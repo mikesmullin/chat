@@ -1,4 +1,4 @@
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 
 use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
@@ -447,14 +447,20 @@ fn edit_target(_this: JsValue, args: js_sys::Array) -> JsValue {
 }
 
 fn drop_session(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let id = js::arg_str(&args, 0);
+    let ids: Vec<String> = match js::arg(&args, 0).dyn_into::<js_sys::Array>() {
+        Ok(a) => a.iter().filter_map(|v| v.as_string()).filter(|s| !s.is_empty()).collect(),
+        Err(_) => {
+            let one = js::arg_str(&args, 0);
+            if one.is_empty() { Vec::new() } else { vec![one] }
+        }
+    };
     let project = js::arg_str(&args, 1);
-    if id.is_empty() {
+    if ids.is_empty() {
         return JsValue::UNDEFINED;
     }
     let sessions = js_sys::Array::from(&js::get(&mjs::store_ref(STORE), "sessions"));
     for row in sessions.iter() {
-        if js::get_str(&row, "id") == id {
+        if ids.iter().any(|id| id == &js::get_str(&row, "id")) {
             js::set_str(&row, "project", &project);
         }
     }

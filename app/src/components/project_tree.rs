@@ -70,6 +70,12 @@ pub const CSS: &str = r#"
 }
 
 .ptree-row.is-session .ptree-name { color: var(--gray); }
+.ptree-row.is-session.is-selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--fg);
+}
+.ptree-row.is-session.is-selected .ptree-name { color: var(--fg); }
 .ptree-row.is-session.is-active {
   background: var(--accent-tint);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
@@ -112,9 +118,13 @@ pub fn tree(st: &str, on_open: &str, on_new: &str) -> Node {
 
 fn row(st: &str, on_open: &str) -> Node {
     let rows = format!("$store.{STORE}.rows({st}.projects, {st}.sessions)");
+    let open = on_open.replace("{}", "r.id");
     let click = format!(
-        "(r.kind === 'session' ? {} : (r.kind === 'unfiled' && $store.{STORE}.toggle(r.drop)))",
-        on_open.replace("{}", "r.id")
+        "(r.kind === 'session' ? \
+            ($event.shiftKey ? $store.{STORE}.rangeSelect(r.id, {rows}) \
+                : $event.metaKey || $event.ctrlKey ? $store.{STORE}.toggleSelect(r.id) \
+                : ($store.{STORE}.replaceSelect(r.id), {open})) \
+            : (r.kind === 'unfiled' && $store.{STORE}.toggle(r.drop)))"
     );
     let group_click = format!(
         "(r.kind === 'project' && {st}.openTreeFolder(r.kind, r.drop, '{}'))",
@@ -133,7 +143,8 @@ fn row(st: &str, on_open: &str) -> Node {
                  + (r.open ? ' is-open' : '') \
                  + (r.id && r.id === {st}.activeId ? ' is-active' : '') \
                  + (r.kind === 'session' && {st}.unreadSessions.includes(r.id) ? ' is-unread' : '') \
-                 + ($store.{STORE}.dragId === r.id && r.kind === 'session' ? ' is-dragging' : '') \
+                 + (r.kind === 'session' && $store.{STORE}.selected.includes(r.id) ? ' is-selected' : '') \
+                 + (r.kind === 'session' && $store.{STORE}.dragIds.includes(r.id) ? ' is-dragging' : '') \
                  + ($store.{STORE}.dropName === r.drop && r.kind !== 'session' ? ' is-drop' : ''))"
             ),
         )
@@ -443,14 +454,27 @@ fn finish(_this: JsValue, _args: js_sys::Array) -> JsValue {
 }
 
 fn drag_start(_this: JsValue, args: js_sys::Array) -> JsValue {
-    js::set_str(&mjs::store_ref(STORE), "dragId", &js::arg_str(&args, 0));
+    let id = js::arg_str(&args, 0);
+    if id.is_empty() { return JsValue::UNDEFINED; }
+    let st = mjs::store_ref(STORE);
+    let selected: Vec<String> = js::get(&st, "selected")
+        .dyn_into::<js_sys::Array>()
+        .map(|a| a.iter().filter_map(|v| v.as_string()).filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default();
+    let ids: Vec<String> = if selected.iter().any(|s| s == &id) { selected } else { vec![id] };
+    if ids.is_empty() { return JsValue::UNDEFINED; }
+    let arr = js_sys::Array::new();
+    for i in &ids { arr.push(&JsValue::from_str(i)); }
+    let shared: JsValue = arr.clone().into();
+    js::set(&st, "dragIds", &shared);
+    js::set(&st, "selected", &shared);
     mjs::redraw();
     JsValue::UNDEFINED
 }
 
 fn drag_end(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let st = mjs::store_ref(STORE);
-    js::set_str(&st, "dragId", "");
+    js::set(&st, "dragIds", &js_sys::Array::new().into());
     js::set_str(&st, "dropName", "\u{0}");
     mjs::redraw();
     JsValue::UNDEFINED
@@ -458,7 +482,11 @@ fn drag_end(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
 fn over(_this: JsValue, args: js_sys::Array) -> JsValue {
     let st = mjs::store_ref(STORE);
-    if js::get_str(&st, "dragId").is_empty() {
+    let has_drag = js::get(&st, "dragIds")
+        .dyn_into::<js_sys::Array>()
+        .map(|a| a.length() > 0)
+        .unwrap_or(false);
+    if !has_drag {
         return JsValue::UNDEFINED;
     }
     let name = js::arg_str(&args, 0);
@@ -480,10 +508,79 @@ fn out(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 fn take(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let st = mjs::store_ref(STORE);
-    let id = js::get_str(&st, "dragId");
-    js::set_str(&st, "dragId", "");
+    let ids = js::get(&st, "dragIds");
+    js::set(&st, "dragIds", &js_sys::Array::new().into());
     js::set_str(&st, "dropName", "\u{0}");
-    JsValue::from_str(&id)
+    ids
+}
+
+fn replace_select(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let id = js::arg_str(&args, 0);
+    if id.is_empty() { return JsValue::UNDEFINED; }
+    let st = mjs::store_ref(STORE);
+    let arr = js_sys::Array::new();
+    arr.push(&JsValue::from_str(&id));
+    js::set(&st, "selected", &arr.into());
+    js::set_str(&st, "anchor", &id);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn range_select(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let target = js::arg_str(&args, 0);
+    if target.is_empty() { return JsValue::UNDEFINED; }
+    let st = mjs::store_ref(STORE);
+    let rows = js::arg(&args, 1)
+        .dyn_into::<js_sys::Array>()
+        .unwrap_or_else(|_| js_sys::Array::new());
+    let mut ids: Vec<String> = Vec::new();
+    for r in rows.iter() {
+        if js::get_str(&r, "kind") == "session" {
+            let id = js::get_str(&r, "id");
+            if !id.is_empty() { ids.push(id); }
+        }
+    }
+    let target_idx = ids.iter().position(|i| i == &target);
+    let anchor = js::get_str(&st, "anchor");
+    let anchor_idx = if anchor.is_empty() { None } else { ids.iter().position(|i| i == &anchor) };
+    let selected = js_sys::Array::new();
+    match (target_idx, anchor_idx) {
+        (Some(t), Some(a)) => {
+            let (lo, hi) = (a.min(t), a.max(t));
+            for i in lo..=hi { selected.push(&JsValue::from_str(&ids[i])); }
+        }
+        _ => {
+            selected.push(&JsValue::from_str(&target));
+            js::set_str(&st, "anchor", &target);
+        }
+    }
+    js::set(&st, "selected", &selected.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn toggle_select(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let id = js::arg_str(&args, 0);
+    if id.is_empty() { return JsValue::UNDEFINED; }
+    let st = mjs::store_ref(STORE);
+    let cur = js::get(&st, "selected")
+        .dyn_into::<js_sys::Array>()
+        .unwrap_or_else(|_| js_sys::Array::new());
+    let next = js_sys::Array::new();
+    let mut found = false;
+    for v in cur.iter() {
+        if v.as_string().unwrap_or_default() == id {
+            found = true;
+        } else {
+            next.push(&v);
+        }
+    }
+    if !found {
+        next.push(&JsValue::from_str(&id));
+    }
+    js::set(&st, "selected", &next.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
 }
 
 pub fn demo() -> Node {
@@ -501,12 +598,17 @@ pub fn register() {
     d.val("collapsed", &collapsed_from_storage())
         .str("editing", "")
         .str("editDraft", "")
-        .str("dragId", "")
+        .str("anchor", "")
+        .val("selected", &js_sys::Array::new().into())
+        .val("dragIds", &js_sys::Array::new().into())
         .str("dropName", "\u{0}")
         .method("rows", rows)
         .method("toggle", toggle)
         .method("edit", edit)
         .method("finish", finish)
+        .method("replaceSelect", replace_select)
+        .method("toggleSelect", toggle_select)
+        .method("rangeSelect", range_select)
         .method("dragStart", drag_start)
         .method("dragEnd", drag_end)
         .method("over", over)

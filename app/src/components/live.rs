@@ -1,4 +1,4 @@
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 
 use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
@@ -1705,38 +1705,50 @@ fn save_target(_this: JsValue, args: js_sys::Array) -> JsValue {
 }
 
 fn drop_session(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let id = js::arg_str(&args, 0);
+    let ids: Vec<String> = match js::arg(&args, 0).dyn_into::<js_sys::Array>() {
+        Ok(a) => a.iter().filter_map(|v| v.as_string()).filter(|s| !s.is_empty()).collect(),
+        Err(_) => {
+            let one = js::arg_str(&args, 0);
+            if one.is_empty() { Vec::new() } else { vec![one] }
+        }
+    };
     let project = js::arg_str(&args, 1);
-    if id.is_empty() {
+    if ids.is_empty() {
         return JsValue::UNDEFINED;
     }
     let s = mjs::store_ref(STORE);
     let sessions = js_sys::Array::from(&js::get(&s, "sessions"));
-    let mut moved = false;
-    for row in sessions.iter() {
-        if js::get_str(&row, "id") == id {
-            if js::get_str(&row, "project") == project {
-                return JsValue::UNDEFINED;
+    let mut moved: Vec<String> = Vec::new();
+    for id in &ids {
+        let mut changed = false;
+        for row in sessions.iter() {
+            if js::get_str(&row, "id") == *id && js::get_str(&row, "project") != project {
+                js::set_str(&row, "project", &project);
+                changed = true;
             }
-            js::set_str(&row, "project", &project);
-            moved = true;
+        }
+        if changed && !moved.contains(id) {
+            moved.push(id.clone());
         }
     }
-    if !moved {
+    if moved.is_empty() {
         return JsValue::UNDEFINED;
     }
-    if js::get_str(&s, "activeId") == id {
+    let active = js::get_str(&s, "activeId");
+    if moved.iter().any(|id| id == &active) {
         js::set_str(&s, "projectId", &project);
         js::set_str(&js::get(&s, "session"), "project", &project);
     }
     mjs::redraw();
 
-    let payload = js::obj();
-    js::set_str(&payload, "sessionId", &id);
-    js::set_str(&payload, "project", &project);
-    api::project_action("assign", &payload.into(), |v| {
-        apply_projects(&js::get(&v, "projects"));
-    });
+    for id in &moved {
+        let payload = js::obj();
+        js::set_str(&payload, "sessionId", id);
+        js::set_str(&payload, "project", &project);
+        api::project_action("assign", &payload.into(), |v| {
+            apply_projects(&js::get(&v, "projects"));
+        });
+    }
     JsValue::UNDEFINED
 }
 
