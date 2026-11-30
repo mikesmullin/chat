@@ -9,6 +9,7 @@ mod firewall;
 mod hostgit;
 mod jobs;
 mod sbox;
+mod toolfns;
 mod vcs;
 
 use rustex1_devserver::{args_to_config, Config, Server};

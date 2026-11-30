@@ -1521,6 +1521,15 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         }
     }
 
+    if req.method == "GET" && req.path == "/api/tool-fns" {
+        let fns: Vec<serde_json::Value> = crate::toolfns::tool_fns()
+            .into_iter()
+            .map(|(server, fns)| serde_json::json!({ "server": server, "fns": fns }))
+            .collect();
+        let _ = out.json(200, &serde_json::json!({ "toolFns": fns }));
+        return;
+    }
+
     let mut areq = ARequest {
         method: req.method.clone(),
         path: req.path.clone(),

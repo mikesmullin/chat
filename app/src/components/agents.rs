@@ -9,6 +9,8 @@ pub const DEFAULT_ACCENT: &str = "#a78bfa";
 
 pub const DEFAULT_ICON: &str = "robot";
 
+const TOOL_FN_FALLBACK: &str = "auto-approved tools, one per line — empty approves nothing";
+
 fn pick_option(_this: JsValue, args: js_sys::Array) -> JsValue {
     let key = js::arg_str(&args, 0);
     if key == "model" || key == "reasoningEffort" {
@@ -51,6 +53,62 @@ fn blank_draft() -> JsValue {
     d.into()
 }
 
+fn load_tool_fns() {
+    rustex1_kit::api::get("/api/tool-fns", None, |v| {
+        let s = mjs::store_ref(STORE);
+        let raw = js::get(&v, "toolFns");
+        let fns = if raw.is_undefined() || raw.is_null() {
+            js_sys::Array::new()
+        } else {
+            js_sys::Array::from(&raw)
+        };
+        js::set(&s, "toolFns", &fns.into());
+        update_tool_fn_hint(&s);
+        mjs::redraw();
+    });
+}
+
+fn update_tool_fn_hint(s: &JsValue) {
+    let entries = js_sys::Array::from(&js::get(s, "toolFns"));
+    if entries.length() == 0 {
+        js::set_str(s, "toolFnHint", TOOL_FN_FALLBACK);
+        return;
+    }
+    let text = js::get_str(&js::get(s, "draft"), "mcp");
+    let mut selected: Vec<String> = text
+        .split('\n')
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    selected.sort();
+    selected.dedup();
+    let mut out: Vec<String> = Vec::new();
+    for i in 0..entries.length() {
+        let e = entries.get(i);
+        let name = js::get_str(&e, "server");
+        if !selected.iter().any(|n| n == &name) {
+            continue;
+        }
+        for f in js_sys::Array::from(&js::get(&e, "fns")).iter() {
+            if let Some(t) = f.as_string() {
+                out.push(t);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    js::set_str(s, "toolFnHint", &out.join(", "));
+}
+
+fn set_mcp(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let v = js::arg_str(&args, 0);
+    let s = mjs::store_ref(STORE);
+    js::set_str(&js::get(&s, "draft"), "mcp", &v);
+    update_tool_fn_hint(&s);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn load_agents(_this: JsValue, _args: js_sys::Array) -> JsValue {
     rustex1_kit::api::get("/api/agents", None, |v| {
         let s = mjs::store_ref(STORE);
@@ -59,6 +117,7 @@ fn load_agents(_this: JsValue, _args: js_sys::Array) -> JsValue {
         js::set(&s, "mcpPresets", &js::get(&v, "mcpPresets"));
         mjs::redraw();
     });
+    load_tool_fns();
     JsValue::UNDEFINED
 }
 
@@ -114,6 +173,7 @@ fn select(_this: JsValue, args: js_sys::Array) -> JsValue {
     js::set_str(&s, "selected", &name);
     js::set_str(&s, "editing", &name);
     js::set(&s, "draft", &to_draft(&a));
+    update_tool_fn_hint(&s);
     js::set_bool(&s, "open", true);
     js::set_bool(&s, "creating", false);
     js::set_str(&s, "error", "");
@@ -127,6 +187,7 @@ fn new_agent(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     crate::components::aside_panels::close();
     js::set(&s, "draft", &blank_draft());
+    update_tool_fn_hint(&s);
     js::set_str(&s, "selected", "");
     js::set_str(&s, "editing", "");
     js::set_bool(&s, "open", true);
@@ -248,6 +309,8 @@ pub fn register() {
     d.val("agents", &js_sys::Array::new().into())
         .val("engagements", &js_sys::Array::new().into())
         .val("mcpPresets", &js_sys::Array::new().into())
+        .val("toolFns", &js_sys::Array::new().into())
+        .str("toolFnHint", TOOL_FN_FALLBACK)
         .val("draft", &blank_draft())
         .str("selected", "")
         .str("editing", "")
@@ -265,6 +328,7 @@ pub fn register() {
         .method("pickOption", pick_option)
         .method("remove", remove)
         .method("setEngagement", set_engagement)
+        .method("setMcp", set_mcp)
         .method("engagementLabel", engagement_label);
     mjs::store(STORE, &d.finish());
 }

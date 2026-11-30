@@ -6,6 +6,7 @@ use crate::css;
 pub const CSS: &str = r#"
 :is(#sb, #home) .roster {
   display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  justify-content: flex-end;
   padding: 6px 10px; font-size: 11px;
 }
 :is(#sb, #home) .roster .presence-seat:nth-child(n+7) { display: none; }
@@ -13,7 +14,6 @@ pub const CSS: &str = r#"
   width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px;
   display: inline-flex; align-items: center; justify-content: center;
   background: transparent; color: var(--muted); cursor: pointer;
-  margin-left: auto;
 }
 :is(#sb, #home) .roster .browser-toggle:hover { color: var(--text); background: var(--panel-2); }
 :is(#sb, #home) .roster .browser-toggle.is-on { color: var(--pastel-cyan); }

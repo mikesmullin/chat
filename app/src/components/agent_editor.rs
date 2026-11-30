@@ -141,7 +141,7 @@ pub const CSS: &str = r#"
 
 const ST: &str = "$store.agents";
 
-fn field(label: &str, hint: &str, model: &str, placeholder: &str, rows: usize) -> Node {
+fn field_input(rows: usize, placeholder: &str, model: &str, on_input: Option<&str>) -> Node {
     let input = if rows == 0 {
         m("input")
             .attr("type", "text")
@@ -153,12 +153,36 @@ fn field(label: &str, hint: &str, model: &str, placeholder: &str, rows: usize) -
             .attr("placeholder", placeholder)
             .model(model)
     };
+    match on_input {
+        Some(expr) => input.on("input", expr),
+        None => input,
+    }
+}
+
+fn field(label: &str, hint: &str, model: &str, placeholder: &str, rows: usize) -> Node {
     m("div").class("ae-field").kids(vec![
         m("label").class("ae-label").kids(vec![
             m("span").child(lit(label)),
             m("span").class("hint").child(lit(hint)),
         ]),
-        input,
+        field_input(rows, placeholder, model, None),
+    ])
+}
+
+fn field_hint(
+    label: &str,
+    hint_expr: &str,
+    model: &str,
+    placeholder: &str,
+    rows: usize,
+    on_input: Option<&str>,
+) -> Node {
+    m("div").class("ae-field").kids(vec![
+        m("label").class("ae-label").kids(vec![
+            m("span").child(lit(label)),
+            m("span").class("hint").text(hint_expr),
+        ]),
+        field_input(rows, placeholder, model, on_input),
     ])
 }
 
@@ -318,19 +342,21 @@ pub fn agent_editor() -> Node {
                 "/workspace/models/sbox/video/Containerfile",
                 0,
             ),
-            field(
+            field_hint(
                 "MCP servers",
-                "one per line",
+                &format!("({ST}.mcpPresets || []).slice().sort().join(', ')"),
                 &format!("{ST}.draft.mcp"),
                 "file-io\nterm-local",
                 2,
+                Some(&format!("{ST}.setMcp($event.target.value)")),
             ),
-            field(
+            field_hint(
                 "Allowlist",
-                "auto-approved tools, one per line — empty approves nothing",
+                &format!("{ST}.toolFnHint"),
                 &format!("{ST}.draft.allowlist"),
                 "file_io__read_file",
                 4,
+                None,
             ),
 
             m("div").class("ae-actions").kids(vec![

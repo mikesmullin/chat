@@ -35,10 +35,12 @@ fn resolve_attachment(base: &str, raw: &str) -> String {
     trimmed.to_string()
 }
 
+pub const TOOL_VCS_OPEN_PR: &str = "chat__vcs_open_pr";
+
 pub fn register(agent: &mut agl::agent::Agent, session: &str) {
     let session_owned = session.to_string();
     let _ = agent.tool(
-        "chat__vcs_open_pr",
+        TOOL_VCS_OPEN_PR,
         "Open a pull request against a tracked repo and attach files to its \
          description WITHOUT committing them (demo videos, notes, reports). \
          `attachments` are file paths — absolute, or relative to the session's \
