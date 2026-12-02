@@ -234,21 +234,22 @@ impl Gate for GateImpl {
             _ => {}
         }
 
-        if is_loopback(peer) && !logged_in {
-            let document = req.method == "GET"
-                && header(req, "accept").contains("text/html")
-                && req.path != "/login";
-            if document {
-                return GateVerdict::Reply(GateReply {
-                    status: 302,
-                    headers: vec![("location".into(), "/login".into())],
-                    content_type: "text/plain",
-                    body: b"login required".to_vec(),
-                });
-            }
+        if logged_in {
             return GateVerdict::Allow;
         }
-        if logged_in {
+
+        let document = req.method == "GET"
+            && header(req, "accept").contains("text/html")
+            && req.path != "/login";
+        if is_loopback(peer) && document {
+            return GateVerdict::Reply(GateReply {
+                status: 302,
+                headers: vec![("location".into(), "/login".into())],
+                content_type: "text/plain",
+                body: b"login required".to_vec(),
+            });
+        }
+        if is_loopback(peer) {
             return GateVerdict::Allow;
         }
 
@@ -259,6 +260,14 @@ impl Gate for GateImpl {
             return GateVerdict::HangUp;
         }
 
+        if document {
+            return GateVerdict::Reply(GateReply {
+                status: 302,
+                headers: vec![("location".into(), "/login".into())],
+                content_type: "text/plain",
+                body: b"login required".to_vec(),
+            });
+        }
         GateVerdict::Reply(GateReply {
             status: 404,
             headers: vec![],
