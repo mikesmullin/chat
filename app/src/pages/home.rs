@@ -450,18 +450,35 @@ fn saved_width(key: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
+fn saved_bool(key: &str, default: bool) -> bool {
+    let storage = js::get(&js::global(), "localStorage");
+    let v = js::call(&storage, "getItem", &[JsValue::from_str(key)]);
+    match v.as_string().as_deref() {
+        Some("true") => true,
+        Some("false") => false,
+        _ => default,
+    }
+}
+
+fn remember_bool(key: &str, value: bool) {
+    let storage = js::get(&js::global(), "localStorage");
+    js::call(&storage, "setItem", &[JsValue::from_str(key), JsValue::from_str(if value { "true" } else { "false" })]);
+}
+
 fn toggle_aside(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    let open = js::get_bool(&s, "asideOpen");
-    js::set_bool(&s, "asideOpen", !open);
+    let open = !js::get_bool(&s, "asideOpen");
+    js::set_bool(&s, "asideOpen", open);
+    remember_bool("chat.home.asideOpen", open);
     mjs::redraw();
     JsValue::UNDEFINED
 }
 
 fn toggle_rail(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    let open = js::get_bool(&s, "railOpen");
-    js::set_bool(&s, "railOpen", !open);
+    let open = !js::get_bool(&s, "railOpen");
+    js::set_bool(&s, "railOpen", open);
+    remember_bool("chat.home.railOpen", open);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -506,8 +523,8 @@ fn toggle_browser(_this: JsValue, _args: js_sys::Array) -> JsValue {
 pub fn register() {
     css::inject("home", CSS);
     let mut d = Def::new().named("store home");
-    d.bool("asideOpen", false)
-        .bool("railOpen", true)
+    d.bool("asideOpen", saved_bool("chat.home.asideOpen", false))
+        .bool("railOpen", saved_bool("chat.home.railOpen", true))
         .bool("browserOpen", false)
         .num("railWidth", saved_width("chat.home.railWidth"))
         .num("asideWidth", saved_width("chat.home.asideWidth"))
