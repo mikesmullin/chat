@@ -192,19 +192,12 @@ pub fn queues_topic(port: u16) -> Value {
 }
 
 pub fn models() -> Value {
-    let cfg = agl::config::read_user_config();
-    let default = cfg.get("default_model").and_then(|v| v.to_scalar_string()).unwrap_or_default();
-    let mut models = Vec::<String>::new();
-    if let Some(providers) = cfg.get("context_windows").and_then(|v| v.as_map()) {
-        for (provider, entries) in providers {
-        if let Some(entries) = entries.as_map() {
-            for name in entries.keys() {
-            let id = format!("{provider}:{name}");
-            if !models.contains(&id) { models.push(id); }
-            }
-        }
-        }
-    }
+    let raw = agl::config::read_user_default_model().unwrap_or_default();
+    let default = match raw.split_once(':') {
+        Some((p, m)) => format!("{}:{m}", agl::agent::normalize_gateway_provider(p)),
+        None => raw,
+    };
+    let mut models = agl::agent::list_models();
     if !default.is_empty() && !models.contains(&default) { models.push(default.clone()); }
     serde_json::json!({"default_model": default, "models": models})
 }

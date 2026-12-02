@@ -853,7 +853,7 @@ fn push_message_as(s: &JsValue, kind: &str, text: &str, name: &str, handle: &str
 
 
 const MODEL_KEY: &str = "mjs-chat.model";
-const DEFAULT_MODEL: &str = "llama-server:default";
+const DEFAULT_MODEL: &str = "local-server:default";
 
 fn saved_model() -> String {
     let ls = js::get(&js::global(), "localStorage");
