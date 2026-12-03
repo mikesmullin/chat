@@ -1473,7 +1473,8 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             None => (rest, ""),
         };
         if !id.is_empty() && sub == "viewer" {
-            match crate::sbox::viewer_url(id) {
+            let origin = query_str(req, "origin");
+            match crate::sbox::viewer_url(id, &origin) {
                 Ok(v) => {
                     let _ = out.json(200, &v);
                 }

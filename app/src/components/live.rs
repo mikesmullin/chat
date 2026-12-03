@@ -1949,7 +1949,15 @@ fn load_viewer_url(_this: JsValue, _args: js_sys::Array) -> JsValue {
     }
     js::set_bool(&s, "viewerFetching", true);
     let want = id.clone();
-    rustex1_kit::api::get(&format!("/api/browser/{id}/viewer"), None, move |v| {
+    let origin = js::get_str(&js::get(&js::global(), "location"), "origin");
+    let origin = js::call(
+        &js::global(),
+        "encodeURIComponent",
+        &[JsValue::from_str(&origin)],
+    )
+    .as_string()
+    .unwrap_or_default();
+    rustex1_kit::api::get(&format!("/api/browser/{id}/viewer?origin={origin}"), None, move |v| {
         let s = mjs::store_ref(STORE);
         js::set_bool(&s, "viewerFetching", false);
         if js::get_str(&s, "browserSandboxId") != want {

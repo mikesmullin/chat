@@ -239,8 +239,22 @@ pub fn create(
     Ok(id)
 }
 
-pub(crate) fn viewer_url(id: &str) -> Result<Value, String> {
-    request("GET", &format!("/api/containers/{id}/viewer"), None)
+pub(crate) fn viewer_url(id: &str, origin: &str) -> Result<Value, String> {
+    let path = if origin.is_empty() {
+        format!("/api/containers/{id}/viewer")
+    } else {
+        let encoded: String = origin
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                other => format!("%{other:02X}"),
+            })
+            .collect();
+        format!("/api/containers/{id}/viewer?origin={encoded}")
+    };
+    request("GET", &path, None)
 }
 
 pub fn state(id: &str) -> Option<String> {
