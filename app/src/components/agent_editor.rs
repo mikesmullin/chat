@@ -385,6 +385,13 @@ pub fn agent_editor() -> Node {
                 4,
                 None,
             ),
+            field(
+                "Aliases",
+                "one rule per line — `tool: alias`",
+                &format!("{ST}.draft.aliases"),
+                "sandbox__read: read\nsandbox__write: write",
+                3,
+            ),
 
             m("div").class("ae-actions").kids(vec![
                 m("button")

@@ -33,6 +33,7 @@ const TEXT_FIELDS: &[&str] = &[
     "model",
     "reasoningEffort",
     "allowlist",
+    "aliases",
     "accentColor",
     "icon",
     "maxTurns",
