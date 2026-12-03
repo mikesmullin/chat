@@ -9,7 +9,7 @@ pub const DEFAULT_ACCENT: &str = "#a78bfa";
 
 pub const DEFAULT_ICON: &str = "robot";
 
-const TOOL_FN_FALLBACK: &str = "auto-approved tools, one per line — empty approves nothing";
+const TOOL_FN_FALLBACK: &str = "one rule per line — `tool` or `tool:command-pattern` (`*` is a wildcard) — empty approves nothing";
 
 fn pick_option(_this: JsValue, args: js_sys::Array) -> JsValue {
     let key = js::arg_str(&args, 0);
@@ -33,11 +33,11 @@ const TEXT_FIELDS: &[&str] = &[
     "model",
     "reasoningEffort",
     "allowlist",
-    "policyMode",
     "accentColor",
     "icon",
     "maxTurns",
     "containerFile",
+    "isolation",
 ];
 
 fn blank_draft() -> JsValue {
@@ -46,7 +46,7 @@ fn blank_draft() -> JsValue {
         js::set_str(&d, f, "");
     }
     js::set_str(&d, "engagement", "engaged");
-    js::set_str(&d, "policyMode", "ask");
+    js::set_str(&d, "isolation", "host");
     js::set_str(&d, "accentColor", DEFAULT_ACCENT);
     js::set_str(&d, "icon", DEFAULT_ICON);
     js::set_str(&d, "mcp", "");
@@ -86,7 +86,8 @@ fn update_tool_fn_hint(s: &JsValue) {
     for i in 0..entries.length() {
         let e = entries.get(i);
         let name = js::get_str(&e, "server");
-        if !selected.iter().any(|n| n == &name) {
+        let always = js::get_bool(&e, "always");
+        if !always && !selected.iter().any(|n| n == &name) {
             continue;
         }
         for f in js_sys::Array::from(&js::get(&e, "fns")).iter() {
@@ -97,6 +98,10 @@ fn update_tool_fn_hint(s: &JsValue) {
     }
     out.sort();
     out.dedup();
+    if out.is_empty() {
+        js::set_str(s, "toolFnHint", TOOL_FN_FALLBACK);
+        return;
+    }
     js::set_str(s, "toolFnHint", &out.join(", "));
 }
 
@@ -115,6 +120,7 @@ fn load_agents(_this: JsValue, _args: js_sys::Array) -> JsValue {
         js::set(&s, "agents", &js::get(&v, "agents"));
         js::set(&s, "engagements", &js::get(&v, "engagements"));
         js::set(&s, "mcpPresets", &js::get(&v, "mcpPresets"));
+        js::set(&s, "isolations", &js::get(&v, "isolations"));
         mjs::redraw();
     });
     load_tool_fns();
@@ -304,11 +310,30 @@ fn engagement_label(_this: JsValue, args: js_sys::Array) -> JsValue {
     })
 }
 
+fn set_isolation(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let v = js::arg_str(&args, 0);
+    let s = mjs::store_ref(STORE);
+    js::set_str(&js::get(&s, "draft"), "isolation", &v);
+    js::set_str(&s, "saved", "");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn isolation_label(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let v = js::arg_str(&args, 0);
+    JsValue::from_str(match v.as_str() {
+        "host" => "runs on this machine, with host tools",
+        "sandbox" => "runs in its container, with sandbox tools",
+        _ => "",
+    })
+}
+
 pub fn register() {
     let mut d = Def::new().named("store agents");
     d.val("agents", &js_sys::Array::new().into())
         .val("engagements", &js_sys::Array::new().into())
         .val("mcpPresets", &js_sys::Array::new().into())
+        .val("isolations", &js_sys::Array::new().into())
         .val("toolFns", &js_sys::Array::new().into())
         .str("toolFnHint", TOOL_FN_FALLBACK)
         .val("draft", &blank_draft())
@@ -328,7 +353,9 @@ pub fn register() {
         .method("pickOption", pick_option)
         .method("remove", remove)
         .method("setEngagement", set_engagement)
+        .method("setIsolation", set_isolation)
         .method("setMcp", set_mcp)
-        .method("engagementLabel", engagement_label);
+        .method("engagementLabel", engagement_label)
+        .method("isolationLabel", isolation_label);
     mjs::store(STORE, &d.finish());
 }

@@ -4,8 +4,9 @@ Projects inherit from the slash-separated prefixes of their name; a session
 inherits from its project, with the session's own nonempty values winning.
 An absent, null, or empty text value inherits. The first version includes
 purpose, notes, routing, memory budget, workspace root, and worktree
-configuration. Title, project membership, participants, model, reasoning,
-allowlists, and runtime state remain session properties.
+configuration. Title, project membership, participants, and runtime state
+remain session properties. Model, reasoning effort and the tool allowlist are
+agent properties only — a session never overrides them.
 
 New sessions start with no routing override; the effective default remains
 `everyone`. Existing sessions retain their stored routing choice. The editor's

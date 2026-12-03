@@ -82,9 +82,10 @@ beside it, injected by `css.rs`) and the `kind` it answers to — and the
 transcript is the list of those cards, composed in `session::card_kids`. The
 design guide mounts the same builders against the `samples` store, so a card
 is changed in exactly one place and both pages follow. `web/styles.css` is now
-the `--mjs-*` token skin and a handful of shared utilities, not the components' look. The composer carries the draft, the model and reasoning-effort
-dropdowns, the tool allowlist with its policy mode, the context pie, the
-last turn's metrics — and the stop button.
+the `--mjs-*` token skin and a handful of shared utilities, not the components' look. The composer carries the draft, the attach button, the stop
+button and send. Model, reasoning effort and the tool allowlist are per-agent
+properties, edited in the agent editor — the composer carries no session-level
+overrides for them.
 
 **Stopping a turn** (`POST /api/abort`) cancels the provider requests in
 flight for that session, rather than only closing the browser's stream: the
@@ -129,7 +130,7 @@ Agents are rows in the database, created and edited in the right-hand column
 | `soul`, `goals`, `memory` | the system prompt's three parts; `memory` is the one the agent may rewrite itself |
 | `engagement` | `engaged` (take part), `invoked` (only when `@mentioned`), `relevant` (a decision model judges each turn) |
 | `model`, `reasoningEffort`, `maxTurns` | per-agent overrides; blank means the project default, which is a different thing from `0` |
-| `allowlist`, `policyMode`, `mcp` | which tools it may call, and whether calls are `ask`/`strict`/`open` |
+| `allowlist` | which tools it may call, one rule per line: `tool` or `tool:command-pattern`, where `*` matches any run of characters (no regex). It is always enforced — a call not covered asks for approval, or is denied |
 | `accentColor`, `icon` | how it is drawn — a hex accent, and a bare [Phosphor](https://phosphoricons.com) name (`robot`, `dog`, `terminal`). Both default when blank, so clearing the box is how an agent goes back to the app's own look |
 
 The appearance fields are honoured everywhere an agent appears: the rail, the
@@ -191,7 +192,7 @@ Served in-process on `/api/*`. The same routes serve from angela's standalone
 | the room | `GET|POST /api/sessions/{id}/participants`, `POST|DELETE /api/participants/{pid}` |
 | memory | `GET /api/sessions/{id}/view`, `GET /api/sessions/{id}/zoom`, `POST /api/sessions/{id}/compact` |
 | agents | `GET|POST /api/agents`, `GET|POST|DELETE /api/agents/{name}` |
-| settings | `GET|POST /api/settings`, `POST /api/sessions/{id}/settings`, `POST /api/allowlist`, `POST /api/composer-settings` |
+| settings | `GET|POST /api/settings`, `POST /api/sessions/{id}/settings` |
 | the rest | `GET /api/health`, `GET /api/models` (from agl's user config) |
 
 ## Environment

@@ -28,6 +28,29 @@ fn who(icon: &str, name: &str) -> Node {
     ])
 }
 
+pub fn is_person(st: &str, handle_expr: &str) -> String {
+    format!(
+        "(({handle_expr}) === 'user' || ({st}.userName && ({handle_expr}) === {st}.userName) \
+         || ($store.ident.name && ({handle_expr}) === $store.ident.name))"
+    )
+}
+
+pub fn icon_expr(st: &str, handle_expr: &str) -> String {
+    format!(
+        "({} ? '{}' : {st}.iconOf(({handle_expr}) || ''))",
+        is_person(st, handle_expr),
+        presence::USER_ICON
+    )
+}
+
+pub fn accent_expr(st: &str, handle_expr: &str) -> String {
+    format!(
+        "({} ? '{}' : {st}.accentOf(({handle_expr}) || ''))",
+        is_person(st, handle_expr),
+        presence::USER_ACCENT
+    )
+}
+
 pub fn who_link(icon: &str, accent: &str, name: &str, on: &str) -> Node {
     m("button")
         .class("name-tag")
@@ -37,13 +60,18 @@ pub fn who_link(icon: &str, accent: &str, name: &str, on: &str) -> Node {
         .child(who(icon, name))
 }
 
-pub fn mention(st: &str, handle: &str) -> Node {
-    let user = format!("({handle} === 'user' || ({st}.userName && {handle} === {st}.userName))");
-    let icon = format!("({user} ? '{}' : {st}.iconOf({handle}))", presence::USER_ICON);
+pub fn inline(st: &str, handle_expr: &str) -> Node {
     m("span")
         .class("name-tag")
-        .bind("style", &format!("('--agent-accent: ' + ({user} ? '{}' : {st}.accentOf({handle})))", presence::USER_ACCENT))
-        .child(who(&icon, handle))
+        .bind("style", &format!("('--agent-accent: ' + {})", accent_expr(st, handle_expr)))
+        .child(who(&icon_expr(st, handle_expr), handle_expr))
+}
+
+pub fn mention(st: &str, handle: &str) -> Node {
+    m("span")
+        .class("name-tag")
+        .bind("style", &format!("('--agent-accent: ' + {})", accent_expr(st, handle)))
+        .child(who(&icon_expr(st, handle), handle))
 }
 
 pub fn byline(st: &str, handle_expr: &str, ts_expr: &str, when: &str) -> Node {
@@ -51,7 +79,7 @@ pub fn byline(st: &str, handle_expr: &str, ts_expr: &str, when: &str) -> Node {
         .class("name-tag")
         .iff(when)
         .kids(vec![
-            who(&format!("{st}.iconOf({handle_expr} || '')"), handle_expr),
+            who(&icon_expr(st, handle_expr), handle_expr),
             m("span")
                 .class("name-tag-when")
                 .show(ts_expr)

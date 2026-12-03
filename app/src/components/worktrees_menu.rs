@@ -53,7 +53,7 @@ pub fn menu(live: &str) -> Node {
                                 .bind("title", "w.path")
                                 .on("click", &format!("{live}.editTarget('worktree', w.id)"))
                                 .kids(vec![
-                                    Node::icon("git-fork"),
+                                    Node::icon("git-branch"),
                                     m("span").class("wt-name").text("w.branch"),
                                 ]),
                         ]),

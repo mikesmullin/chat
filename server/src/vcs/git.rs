@@ -261,3 +261,32 @@ pub fn git_common_dir(dir: &Path) -> Option<String> {
         .ok()
         .map(|c| c.to_string_lossy().to_string())
 }
+
+pub fn worktrees_on_branch(dir: &Path, branch: &str) -> Vec<std::path::PathBuf> {
+    let Ok(raw) = git(dir, &["worktree", "list", "--porcelain"]) else {
+        return Vec::new();
+    };
+    let want = format!("refs/heads/{branch}");
+    let mut out = Vec::new();
+    let mut path: Option<String> = None;
+    for line in raw.lines() {
+        if let Some(rest) = line.strip_prefix("worktree ") {
+            path = Some(rest.trim().to_string());
+        } else if let Some(rest) = line.strip_prefix("branch ") {
+            if rest.trim() == want {
+                if let Some(p) = path.take() {
+                    out.push(std::path::PathBuf::from(p));
+                }
+            }
+        } else if line.trim().is_empty() {
+            path = None;
+        }
+    }
+    out
+}
+
+pub fn is_clean(dir: &Path) -> bool {
+    run(dir, &["status", "--porcelain", "--untracked-files=no"])
+        .map(|o| o.status_ok && o.stdout_str().trim().is_empty())
+        .unwrap_or(false)
+}

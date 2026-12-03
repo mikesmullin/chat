@@ -8,7 +8,7 @@ use rustex1_kit::js;
 use crate::components::search_input;
 use crate::css;
 
-const ENTRIES: [(&'static str, &'static str, &'static str); 85] = [
+const ENTRIES: [(&'static str, &'static str, &'static str); 84] = [
     ("Approval Card", "/storybook/approval-card", "0"),
     ("Assistant Card", "/storybook/assistant-card", "0"),
     ("Counter", "/storybook/counter", "0"),
@@ -68,7 +68,6 @@ const ENTRIES: [(&'static str, &'static str, &'static str); 85] = [
     ("Pull Request Card", "/storybook/pr-card", "1"),
     ("PR Thread", "/storybook/pr-thread", "1"),
     ("Review Form", "/storybook/review-form", "1"),
-    ("Review Changes", "/storybook/review-changes", "1"),
     ("Diff Card", "/storybook/diff-card", "2"),
     ("Diff View", "/storybook/diff-view", "2"),
     ("Markdown Diff Preview", "/storybook/md-diff", "2"),

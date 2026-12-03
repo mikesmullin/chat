@@ -60,6 +60,7 @@ fn toggle(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set_bool(&s, "advanced", advanced);
     remember(advanced);
     mjs::redraw();
+    crate::components::live::schedule_virtual();
     JsValue::UNDEFINED
 }
 

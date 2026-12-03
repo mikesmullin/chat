@@ -12,6 +12,20 @@ use serde_json::{json, Value};
 
 use crate::err::ApiError;
 
+/// Host path of the git checkout mounted at /work for the PR's source branch.
+fn worktree_mount(c: &rusqlite::Connection, repo_name: &str, branch: &str) -> Option<PathBuf> {
+    let repo_id = store::repo_by_name(c, repo_name)
+        .and_then(|r| r.get("id").and_then(Value::as_str).map(str::to_string))?;
+    store::list_worktrees(c)
+        .into_iter()
+        .find(|w| {
+            w.get("repoId").and_then(Value::as_str) == Some(repo_id.as_str())
+                && w.get("branch").and_then(Value::as_str) == Some(branch)
+        })
+        .and_then(|w| w.get("path").and_then(Value::as_str).map(PathBuf::from))
+        .filter(|p| p.is_dir())
+}
+
 pub fn id_for(prefix: &str, path: &str) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in path.as_bytes() {
@@ -226,6 +240,13 @@ fn pr_create(root: &Path, body: &Value, author: Option<&str>) -> Result<Value, A
             .and_then(|p| p.get("id"))
             .and_then(Value::as_i64)
             .unwrap_or(0);
+        let source_branch = created
+            .get("pr")
+            .and_then(|p| p.get("sourceBranch"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let mount = worktree_mount(c, &repo_name, &source_branch);
         let mut attachments = Vec::new();
         if let Some(list) = body.get("attachments").and_then(Value::as_array) {
             for item in list {
@@ -238,11 +259,12 @@ fn pr_create(root: &Path, body: &Value, author: Option<&str>) -> Result<Value, A
                     continue;
                 }
                 let name = item.get("name").and_then(Value::as_str);
+                let path = attachments::resolve_path(mount.as_deref(), source);
                 attachments.push(attachments::attach_from_path(
                     root,
                     c,
                     pr_id,
-                    source,
+                    &path,
                     name,
                 )?);
             }
@@ -382,9 +404,16 @@ fn pr_attach(root: &Path, query: &str, body: &Value, raw: &[u8]) -> Result<Value
             .unwrap_or_else(|| query_value(query, "name"));
         let name = name.as_str();
         let name = if name.is_empty() { "file" } else { name };
+        let source_branch = pr
+            .get("sourceBranch")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let mount = worktree_mount(c, &repo_name, &source_branch);
         if let Some(path) = body.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty())
         {
-            attachments::attach_from_path(root, c, pr_id, path, Some(name))
+            let path = attachments::resolve_path(mount.as_deref(), path);
+            attachments::attach_from_path(root, c, pr_id, &path, Some(name))
         } else if !raw.is_empty() {
             attachments::attach_bytes(root, c, pr_id, name, raw)
         } else {
@@ -393,7 +422,60 @@ fn pr_attach(root: &Path, query: &str, body: &Value, raw: &[u8]) -> Result<Value
     })?
 }
 
-fn pr_cleanup(root: &Path, body: &Value) -> Result<Value, ApiError> {
+fn pr_detach(root: &Path, query: &str, body: &Value) -> Result<Value, ApiError> {
+    let repo_name = body
+        .get("repo")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| query_value(query, "repo"));
+    let number = body
+        .get("number")
+        .and_then(Value::as_i64)
+        .or_else(|| body.get("number").and_then(Value::as_str).and_then(|s| s.parse().ok()))
+        .unwrap_or_else(|| query_value(query, "number").parse().unwrap_or(0));
+    let id = body
+        .get("id")
+        .and_then(Value::as_i64)
+        .or_else(|| body.get("attachmentId").and_then(Value::as_i64))
+        .or_else(|| body.get("attachment_id").and_then(Value::as_i64))
+        .or_else(|| query_value(query, "id").parse().ok())
+        .or_else(|| query_value(query, "attachmentId").parse().ok())
+        .unwrap_or(0);
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| query_value(query, "name"));
+    crate::db::with(root, |c| {
+        let pr = store::get_pr(c, &repo_name, number).ok_or_else(|| {
+            ApiError::not_found("pr_not_found", format!("pr {number} not found"))
+        })?;
+        let pr_id = pr.get("id").and_then(Value::as_i64).unwrap_or(0);
+        let attachment_id = if id > 0 {
+            id
+        } else if !name.is_empty() {
+            store::list_attachments(c, pr_id)
+                .into_iter()
+                .find_map(|a| {
+                    if a.get("name").and_then(Value::as_str) == Some(name.as_str()) {
+                        a.get("id").and_then(Value::as_i64)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        if attachment_id <= 0 {
+            return Err(ApiError::validation("an attachment id or name is required"));
+        }
+        attachments::delete_attachment(root, c, pr_id, attachment_id)
+    })?
+}
+
+fn pr_cleanup(root: &Path, body: &Value, actor: Option<&str>) -> Result<Value, ApiError> {
     let repo_name = body.get("repo").and_then(Value::as_str).unwrap_or_default().to_string();
     let number = body
         .get("number")
@@ -422,6 +504,7 @@ fn pr_cleanup(root: &Path, body: &Value) -> Result<Value, ApiError> {
         let repo = store::repo_by_name(c, &repo_name).ok_or_else(|| {
             ApiError::not_found("repo_not_found", format!("repo '{repo_name}' not found"))
         })?;
+        let pr_id = pr.get("id").and_then(Value::as_i64).unwrap_or(0);
         let repo_id = repo.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
         let path = PathBuf::from(repo.get("path").and_then(Value::as_str).unwrap_or_default());
         let source = pr
@@ -469,6 +552,15 @@ fn pr_cleanup(root: &Path, body: &Value) -> Result<Value, ApiError> {
             }
             git::git(&path, &["branch", "-D", &source]).map_err(ApiError::internal)?;
             notes.push(format!("branch {source} deleted"));
+        }
+        let who = actor.map(str::trim).filter(|a| !a.is_empty()).unwrap_or("someone");
+        for note in &notes {
+            let (kind, detail) = match note.split_once(' ') {
+                Some(("worktree", rest)) => ("worktree_removed", rest.trim_end_matches(" removed").to_string()),
+                Some(("branch", rest)) => ("branch_deleted", rest.trim_end_matches(" deleted").to_string()),
+                _ => ("cleaned", note.clone()),
+            };
+            store::insert_event(c, pr_id, kind, who, &detail).map_err(ApiError::internal)?;
         }
         Ok(json!({ "ok": true, "notes": notes }))
     })?
@@ -536,7 +628,8 @@ pub fn handle(
         "pr-review" => pr_review(root, body, actor)?,
         "pr-merge" => pr_merge(root, body, actor)?,
         "pr-attach" => pr_attach(root, query, body, raw)?,
-        "pr-cleanup" => pr_cleanup(root, body)?,
+        "pr-detach" => pr_detach(root, query, body)?,
+        "pr-cleanup" => pr_cleanup(root, body, actor)?,
         "pr-delete" => pr_delete(root, query, body)?,
         _ => return Err(ApiError::not_found("not_found", format!("unknown vcs action {action}"))),
     };

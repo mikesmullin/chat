@@ -14,7 +14,7 @@ pub const CSS: &str = r#"
   color: #fff; white-space: nowrap;
 }
 .pr-pill .ph { font-size: 14px; line-height: 1; }
-.pr-pill.p-open { background: var(--pastel-green, #22c55e); }
+.pr-pill.p-open { background: #166534; }
 .pr-pill.p-review { background: var(--mjs-yellow); color: #201a05; }
 .pr-pill.p-approved { background: var(--accent); }
 .pr-pill.p-merged { background: var(--pastel-purple, #a78bfa); }

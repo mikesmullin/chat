@@ -1,18 +1,39 @@
-use rustex1_kit::h::{lit, m, Node};
+use rustex1_kit::h::{m, Node};
 use rustex1_kit::{js, mjs};
 use wasm_bindgen::JsValue;
 
-use crate::components::dropdown;
 use crate::components::samples;
 use crate::css;
 
 pub const CSS: &str = r#"
 .mjs-chat .composer {
+  --composer-glow: #1f3b9b;
   border-top: 1px solid var(--mjs-line);
   background: var(--mjs-panel);
   padding: 12px 16px 16px;
   flex-shrink: 0;
+  position: relative;
+  isolation: isolate;
 }
+.mjs-chat .composer::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 170px;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .22s ease;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--composer-glow) 62%, transparent) 0%,
+    color-mix(in srgb, var(--composer-glow) 26%, transparent) 46%,
+    transparent 100%
+  );
+}
+.mjs-chat .composer:has(.draft-ta:focus)::before { opacity: 1; }
 .mjs-chat.mode-sidebar .composer { padding: 8px; }
 .mjs-chat .composer-inner {
   max-width: 900px;
@@ -140,43 +161,8 @@ pub const CSS: &str = r#"
 }
 
 
-.mjs-chat .composer-box .dropdown.dd-model { margin-left: auto; }
-.mjs-chat .composer-box .dropdown-value { max-width: 150px; }
+    .mjs-chat .composer-box .composer-attach { margin-right: auto; }
 
-.mjs-chat .allowlist-panel { display: flex; flex-direction: column; gap: 4px; }
-.mjs-chat .allowlist-label {
-  font-size: 11px;
-  color: var(--mjs-dim);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.mjs-chat .allowlist-source { font-size: 10px; opacity: 0.75; }
-.mjs-chat .allowlist-revert {
-  margin-left: auto;
-  background: transparent;
-  border: 0;
-  color: var(--mjs-accent);
-  font-size: 10px;
-  cursor: pointer;
-  padding: 0 2px;
-}
-.mjs-chat .allowlist-revert:hover { text-decoration: underline; }
-.mjs-chat .allowlist-ta {
-  width: 100%;
-  min-height: 72px;
-  max-height: 160px;
-  resize: vertical;
-  border-radius: 10px;
-  border: 1px solid var(--mjs-line);
-  background: var(--mjs-bg);
-  color: var(--mjs-dim);
-  padding: 8px 10px;
-  font-family: var(--mjs-mono);
-  font-size: 12px;
-  outline: none;
-}
-.mjs-chat .allowlist-ta:focus { border-color: var(--mjs-accent); color: var(--mjs-ink); }
 .mjs-chat .composer-metrics {
   display: flex;
   justify-content: flex-start;
@@ -190,7 +176,6 @@ pub const CSS: &str = r#"
 }
 .mjs-chat .composer-metrics .metric-chip:last-child { margin-right: 0; }
 
-.mjs-chat .composer-box .dropdown.dd-policy { margin-right: 2px; }
 
 .mjs-chat .composer-box .btn-primary,
 .mjs-chat .composer-box .btn-stop,
@@ -293,7 +278,6 @@ pub fn panel(st: &str) -> Node {
                 .class("composer-metrics")
                 .show(&format!("$store.mode.advanced && {st}.lastMetrics"))
                 .inner_html(&format!("{st}.lastMetrics")),
-            allowlist_panel(st),
             m("div").class("composer-box").kids(vec![
                 m("textarea")
                     .class("draft-ta")
@@ -331,9 +315,6 @@ pub fn panel(st: &str) -> Node {
                         .attr("accept", "image/png,image/jpeg,image/gif,image/webp")
                         .attr("style", "display:none")
                         .on("change", &format!("{st}.imageChosen($event)")),
-                    dropdown::policy("dd-policy", st),
-                    dropdown::model("dd-model", st),
-                    dropdown::level("", st),
                     m("button")
                         .class("btn-stop")
                         .attr("type", "button")
@@ -359,34 +340,3 @@ pub fn panel(st: &str) -> Node {
     )
 }
 
-fn allowlist_panel(st: &str) -> Node {
-    m("div")
-        .class("allowlist-panel")
-        .show(&format!("{st}.allowlistOpen && !{st}.unrestricted"))
-        .kids(vec![
-            m("label").class("allowlist-label").kids(vec![
-                lit("session allowed commands (one rule per line)"),
-                m("span")
-                    .class("allowlist-source")
-                    .text(&format!(
-                        "{st}.allowlistOverridden ? '· session rules' : '· no session rules'"
-                    )),
-                m("button")
-                    .class("allowlist-revert")
-                    .attr("type", "button")
-                    .attr("title", "Clear session rules")
-                    .show(&format!("{st}.allowlistOverridden"))
-                    .on("click", &format!("{st}.revertAllowlist()"))
-                    .child(lit("clear")),
-            ]),
-            m("textarea")
-                .class("allowlist-ta")
-                .attr("spellcheck", "false")
-                .attr(
-                    "placeholder",
-                    "file_io__read_file\nterm_local__bash:ls.*\n\n(empty = deny everything)",
-                )
-                .model(&format!("{st}.allowlist"))
-                .on("blur", &format!("{st}.saveAllowlist()")),
-        ])
-}

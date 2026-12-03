@@ -157,7 +157,9 @@ pub fn create_pr(c: &Connection, repo_name: &str, input: &Value) -> Result<Value
     if let Some(existing) = store::find_open_pr_number(c, repo_id, &source, &target) {
         return Err(ApiError::conflict(
             "pr_already_open",
-            format!("an open PR already exists for '{source}' → '{target}'"),
+            format!(
+                "an open PR already exists for '{source}' → '{target}' (#{existing}) — reuse it: attach files to it instead of opening a new one"
+            ),
         )
         .detail(json!({ "number": existing })));
     }
@@ -176,13 +178,73 @@ pub fn create_pr(c: &Connection, repo_name: &str, input: &Value) -> Result<Value
     Ok(json!({ "pr": store::get_pr_by_id(c, pr_id) }))
 }
 
+fn author_display_name(c: &Connection, author: &str) -> String {
+    if let Some(sid) = author.strip_prefix("agent:") {
+        let named: Option<String> = c
+            .query_row(
+                "SELECT handle FROM participants WHERE conversation_id = ?1 AND kind = 'agent' AND active = 1 ORDER BY id LIMIT 1",
+                [sid],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(h) = named.filter(|h| !h.trim().is_empty()) {
+            return h;
+        }
+    }
+    author.to_string()
+}
+
+pub fn update_pr_text(
+    c: &Connection,
+    repo_name: &str,
+    number: i64,
+    input: &Value,
+) -> Result<Value, ApiError> {
+    let title = str_field(input, "title", 200, false)?.filter(|t| !t.trim().is_empty());
+    let description = str_field(input, "description", 10000, false)?;
+    if title.is_none() && description.is_none() {
+        return Err(validation_field(
+            "title",
+            "empty_update",
+            "pass a title or a description to update",
+        ));
+    }
+    let pr = pr_or_404(c, repo_name, number)?;
+    let state = pr.get("state").and_then(Value::as_str).unwrap_or_default();
+    if TERMINAL_STATES.contains(&state) {
+        return Err(ApiError::conflict(
+            "state_frozen",
+            format!("pr {number} is '{state}'; its title and description are closed"),
+        ));
+    }
+    let pr_id = pr.get("id").and_then(Value::as_i64).unwrap_or(0);
+    store::update_pr_text(c, pr_id, title.as_deref(), description.as_deref())
+        .map_err(ApiError::internal)?;
+    let mut updated = Vec::new();
+    if title.is_some() {
+        updated.push("title");
+    }
+    if description.is_some() {
+        updated.push("description");
+    }
+    Ok(json!({
+        "pr": store::get_pr_by_id(c, pr_id).unwrap_or(Value::Null),
+        "updated": updated,
+    }))
+}
+
 pub fn get_pr_json(c: &Connection, repo_name: &str, raw_number: &str) -> Result<Value, ApiError> {
     require_repo(c, repo_name)?;
     let number = parse_pr_number(raw_number)?;
     let pr = pr_or_404(c, repo_name, number)?;
     let pr_id = pr.get("id").and_then(Value::as_i64).unwrap_or(0);
     let mut out = pr.clone();
+    out["authorName"] = json!(author_display_name(
+        c,
+        out.get("author").and_then(Value::as_str).unwrap_or_default()
+    ));
     out["reviews"] = Value::Array(store::list_reviews(c, pr_id));
+    out["events"] = Value::Array(store::list_events(c, pr_id));
     out["attachments"] = Value::Array(store::list_attachments(c, pr_id));
     out["approvals"] = json!(store::count_approvals(c, pr_id));
     out["latestDecisive"] = json!(store::latest_decisive(c, pr_id));

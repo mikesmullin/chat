@@ -13,7 +13,7 @@ use crate::components::{
     diff_card, diff_view, cron_field, field, hint_text, history_tree, input_prompt, item_group, job_card, job_panel, job_row,
     job_run_chip, jobs_menu, journal_tail, label, md_diff_preview, merge_panel, nav_rail, notification_toggle,
     perf_badge, pipeline_graph, pipelines_menu, pr_avatar, pr_card, pr_panel, pr_state_badge, pr_state_pill,
-    pr_thread, prs_menu, radio_input, range_input, repo_card, repo_panel, repos_menu, review_changes, review_form,
+    pr_thread, prs_menu, radio_input, range_input, repo_card, repo_panel, repos_menu, review_form,
     presence, profile_panel, reasoning_card, relative_timestamp, sandboxes_menu, session, session_editor, session_panel,
     session_state,
     run_panel, run_state_badge, sandbox_chip_state, stage_timeline, system_card, tab, tag_input, task_list, text_area,
@@ -317,9 +317,6 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/storybook/review-form", "Review Form", |_| {
         route_def("route /storybook/review-form", "Review Form", review_form::demo())
-    });
-    rt.route("/storybook/review-changes", "Review Changes", |_| {
-        route_def("route /storybook/review-changes", "Review Changes", review_changes::demo())
     });
     rt.route("/storybook/diff-card", "Diff Card", |_| {
         route_def("route /storybook/diff-card", "Diff Card", diff_card::demo())

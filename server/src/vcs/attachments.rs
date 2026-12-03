@@ -34,6 +34,28 @@ fn guess_mime(name: &str) -> &'static str {
     }
 }
 
+/// Resolve an attachment argument to a host path.
+///
+/// `/work/...` paths are sandbox paths: they always refer to the checkout mounted at
+/// `/work` inside the sandbox (`mount`, e.g. the session's worktree) — map them onto that.
+/// Absolute host paths are used as-is; relative paths resolve against `mount`.
+pub fn resolve_path(mount: Option<&Path>, raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("/work/") {
+        return match mount {
+            Some(root) => root.join(rest).to_string_lossy().to_string(),
+            None => trimmed.to_string(),
+        };
+    }
+    if Path::new(trimmed).is_absolute() {
+        return trimmed.to_string();
+    }
+    match mount {
+        Some(root) => root.join(trimmed).to_string_lossy().to_string(),
+        None => trimmed.to_string(),
+    }
+}
+
 fn safe_name(raw: &str) -> String {
     let base = Path::new(raw)
         .file_name()
@@ -118,6 +140,25 @@ pub fn attach_bytes(
         "size": bytes.len(),
         "mime": mime,
     }))
+}
+
+pub fn delete_attachment(
+    root: &Path,
+    c: &rusqlite::Connection,
+    pr_id: i64,
+    attachment_id: i64,
+) -> Result<Value, ApiError> {
+    let _ = root;
+    let (name, path): (String, String) = c
+        .query_row(
+            "SELECT name, path FROM pr_attachments WHERE pr_id = ?1 AND id = ?2",
+            rusqlite::params![pr_id, attachment_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| ApiError::not_found("attachment_not_found", "attachment not found"))?;
+    let _ = std::fs::remove_file(&path);
+    store::delete_attachment(c, pr_id, attachment_id).map_err(ApiError::internal)?;
+    Ok(json!({ "removed": attachment_id, "name": name }))
 }
 
 pub fn read_attachment(

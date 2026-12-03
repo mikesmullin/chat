@@ -22,18 +22,54 @@ pub(crate) fn apply_sessions(v: JsValue) {
         js::set(&s, "sessions", &js::get(&v, "sessions"));
         js::set_str(&s, "projectRoot", &js::get_str(&v, "projectRoot"));
         rebuild_tabs(&s);
-        if js::get_str(&s, "activeId").is_empty() {
-            let tabs = js_sys::Array::from(&js::get(&s, "tabs"));
-            if tabs.length() > 0 {
-                let remembered = read_active_id();
-                let id = tabs.iter().find(|tab| js::get_str(tab, "id") == remembered)
-                    .map(|tab| js::get_str(&tab, "id"))
-                    .unwrap_or_else(|| js::get_str(&tabs.get(0), "id"));
-                set_active(&s, &id);
-                open_session_by_id(&id);
+        let pending = crate::permalink::take_pending();
+        let mut forced_url_session = false;
+        if let Some(view) = pending.as_ref() {
+            if !view.session.is_empty() && session_in_store(&s, &view.session) {
+                add_open_id(&view.session);
+                rebuild_tabs(&s);
+                set_active(&s, &view.session);
+                open_session_by_id(&view.session);
+                crate::permalink::defer_aside(view.aside.clone());
+                forced_url_session = true;
+            }
+        }
+        if !forced_url_session {
+            if js::get_str(&s, "activeId").is_empty() {
+                let tabs = js_sys::Array::from(&js::get(&s, "tabs"));
+                if tabs.length() > 0 {
+                    let remembered = read_active_id();
+                    let id = tabs.iter().find(|tab| js::get_str(tab, "id") == remembered)
+                        .map(|tab| js::get_str(&tab, "id"))
+                        .unwrap_or_else(|| js::get_str(&tabs.get(0), "id"));
+                    set_active(&s, &id);
+                    open_session_by_id(&id);
+                }
+            }
+            if let Some(view) = pending.as_ref() {
+                match view.aside.clone() {
+                    Some(spec) if session_dependent(&spec) && !js::get_str(&s, "activeId").is_empty() => {
+                        crate::permalink::defer_aside(Some(spec));
+                    }
+                    Some(spec) => crate::permalink::restore_aside(spec),
+                    None => {
+                        if js::get_str(&s, "activeId").is_empty() {
+                            crate::permalink::arm_capture();
+                        }
+                    }
+                }
             }
         }
     }
+
+fn session_dependent(spec: &crate::permalink::AsideSpec) -> bool {
+    spec.panel == "session" || spec.panel == "browser"
+}
+
+fn session_in_store(s: &JsValue, id: &str) -> bool {
+    let list = js_sys::Array::from(&js::get(s, "sessions"));
+    list.iter().any(|row| js::get_str(&row, "id") == id)
+}
 
 fn open_session_by_id(id: &str) {
     SESSION_LOADING.with(|v| *v.borrow_mut() = id.to_string());
@@ -44,11 +80,17 @@ fn open_session_by_id(id: &str) {
         if js::get_str(&s, "activeId") != want {
             return;
         }
-        let msgs = js_sys::Array::from(&js::get(&v, "messages"));
+        let raw = js::get(&v, "messages");
+        let msgs = if js::is_missing(&raw) || raw.is_null() {
+            js_sys::Array::new()
+        } else {
+            js_sys::Array::from(&raw)
+        };
         for m in msgs.iter() {
             add_html(&m);
         }
         js::set(&s, "messages", &msgs.clone().into());
+        virt_schedule();
         js::set(&s, "session", &js::get(&v, "session"));
         let queue = js::get(&v, "queue");
         let empty = empty_queue();
@@ -62,34 +104,14 @@ fn open_session_by_id(id: &str) {
             },
         );
         let meta = js::get(&v, "session");
-        let model = js::get_str(&meta, "model");
-        if !model.is_empty() {
-            js::set_str(&s, "model", &model);
-            js::set_str(&mjs::store_ref("dropdown"), "model", &model);
-        }
         js::set_str(&s, "projectId", &js::get_str(&meta, "project"));
-        let config = js::get(&meta, "config");
-        let reasoning = js::get_str(&config, "reasoningEffort");
-        js::set_str(&mjs::store_ref("dropdown"), "level", if reasoning.is_empty() { "medium" } else { &reasoning });
-        persist_composer_settings(JsValue::UNDEFINED, js_sys::Array::new());
         store_metrics(&s, &session_metrics(&msgs));
-        let text = js::get_str(&v, "allowlist");
-        js::set_str(&s, "allowlist", &text);
-        let overridden = js::get_bool(&v, "allowlistOverridden");
-        js::set_bool(&s, "allowlistOverridden", overridden);
-        let unrestricted = js::get_str(&v, "allowlistMode") == "unrestricted";
-        js::set_bool(&s, "unrestricted", unrestricted);
-        js::set_str(
-            &mjs::store_ref("dropdown"),
-            "policy",
-            if unrestricted { "Unrestricted" } else { "Allowlist" },
-        );
-        js::set_str(&s, "allowlistBaseline", "");
         clear_stream(&s);
         store_roster(&s, &js_sys::Array::from(&js::get(&v, "participants")));
         js::set_str(&s, "cursor", &js::get_str(&v, "cursor"));
         refresh_browser_sandbox(JsValue::UNDEFINED, js_sys::Array::new());
         SESSION_LOADING.with(|v| v.borrow_mut().clear());
+        crate::permalink::restore_deferred_aside();
         let turn_done = replay_active_turn(&want);
         mjs::redraw();
         if turn_done {
@@ -213,6 +235,9 @@ fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     rebuild_tabs(&s);
     set_active(&s, &id);
     js::set(&s, "messages", &js_sys::Array::new().into());
+    clear_window(&s, &JsValue::UNDEFINED);
+    forget_heights();
+    virt_reset();
     clear_stream(&s);
     pin_to_bottom();
     mjs::redraw();
@@ -401,14 +426,6 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set_str(&payload, "content", &content);
     let active = js::get_str(&s, "activeId");
     if !active.is_empty() { set_active(&s, &active); }
-    let model = js::get_str(&s, "model");
-    if !model.is_empty() {
-        js::set_str(&payload, "model", &model);
-    }
-    let reasoning = js::get_str(&mjs::store_ref("dropdown"), "level");
-    if !reasoning.is_empty() {
-        js::set_str(&payload, "reasoningEffort", &reasoning);
-    }
     if !active.is_empty() {
         js::set_str(&payload, "sessionId", &active);
     }
@@ -637,6 +654,7 @@ fn replay_active_turn(id: &str) -> bool {
     let baseline = js_sys::Array::from(&js::get(&turn, "baseline"));
     for row in baseline.iter() { add_html(&row); }
     js::set(&s, "messages", &baseline.into());
+    virt_schedule();
     clear_stream(&s);
     let mut done = false;
     let mut started = false;
@@ -806,6 +824,7 @@ fn push_card(s: &JsValue, card: &JsValue, kind: &str, text_override: Option<&str
     let next = list.clone();
     next.push(&m.into());
     js::set(s, "messages", &next.into());
+    virt_schedule();
 }
 
 fn attach_turn(list: &js_sys::Array, m: &JsValue, turn: &str) {
@@ -849,34 +868,11 @@ fn push_message_as(s: &JsValue, kind: &str, text: &str, name: &str, handle: &str
     let next = list.clone();
     next.push(&m.into());
     js::set(s, "messages", &next.into());
+    virt_schedule();
 }
 
 
-const MODEL_KEY: &str = "mjs-chat.model";
 const DEFAULT_MODEL: &str = "local-server:default";
-
-fn saved_model() -> String {
-    let ls = js::get(&js::global(), "localStorage");
-    if !ls.is_undefined() && !ls.is_null() {
-        if let Some(v) = js::call(&ls, "getItem", &[JsValue::from_str(MODEL_KEY)]).as_string() {
-            if !v.trim().is_empty() {
-                return v;
-            }
-        }
-    }
-    DEFAULT_MODEL.to_string()
-}
-
-fn save_model(m: &str) {
-    if m.trim().is_empty() {
-        return;
-    }
-    let ls = js::get(&js::global(), "localStorage");
-    if ls.is_undefined() || ls.is_null() {
-        return;
-    }
-    js::call(&ls, "setItem", &[JsValue::from_str(MODEL_KEY), JsValue::from_str(m)]);
-}
 
 fn default_models() -> JsValue {
     let a = js_sys::Array::new();
@@ -884,26 +880,8 @@ fn default_models() -> JsValue {
     a.into()
 }
 
-fn set_model(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let v = js::arg_str(&args, 0);
-    if v.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    js::set_str(&mjs::store_ref(STORE), "model", &v);
-    js::set_str(&mjs::store_ref("dropdown"), "model", &v);
-    save_model(&v);
-    persist_composer_settings(JsValue::UNDEFINED, js_sys::Array::new());
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
 pub fn load_models() {
     crate::api::models(apply_models);
-}
-
-fn refresh_models(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    load_models();
-    JsValue::UNDEFINED
 }
 
 fn same_json(a: &JsValue, b: &JsValue) -> bool {
@@ -918,16 +896,6 @@ pub(crate) fn apply_models(v: JsValue) {
         }
         let changed = !same_json(&js::get(&s, "models"), &models);
         if changed { js::set(&s, "models", &models); }
-        let current = js::get_str(&s, "model");
-        let arr = js_sys::Array::from(&models);
-        let valid = arr.iter().any(|x| x.as_string().as_deref() == Some(&current));
-        if current.is_empty() || !valid {
-            let configured = js::get_str(&v, "default_model");
-            let pick = if configured.is_empty() { DEFAULT_MODEL.to_string() } else { configured };
-            js::set_str(&s, "model", &pick);
-            js::set_str(&mjs::store_ref("dropdown"), "model", &pick);
-            save_model(&pick);
-        }
     }
 
 
@@ -982,11 +950,11 @@ fn decide_approval(_this: JsValue, args: js_sys::Array) -> JsValue {
 pub fn register() {
     let mut d = Def::new().named("store live");
     d.val("sessions", &js_sys::Array::new().into())
-        .str("model", &saved_model())
         .val("models", &default_models())
         .val("tabs", &js_sys::Array::new().into())
         .str("previewId", "")
         .val("messages", &js_sys::Array::new().into())
+        .val("window", &js_sys::Array::new().into())
         .val("session", &js::obj().into())
         .str("activeId", "")
         .str("activeProject", "")
@@ -1017,11 +985,6 @@ pub fn register() {
         .str("streamHandle", "")
         .str("streamReasoning", "")
         .str("projectRoot", "")
-        .str("allowlist", "")
-        .str("allowlistBaseline", "")
-        .bool("allowlistOpen", false)
-        .bool("allowlistOverridden", false)
-        .bool("unrestricted", false)
         .bool("waiting", false)
         .val("queue", &empty_queue())
         .val("approvals", &js_sys::Array::new().into())
@@ -1077,16 +1040,10 @@ pub fn register() {
         .method("turnEdges", crate::components::session::turn_edges)
         .method("streamEdges", crate::components::session::stream_edges)
         .method("refreshStream", refresh_stream)
+        .method("virt", virt_now)
         .method("relAgo", rel_ago)
         .method("onScroll", on_scroll)
-        .method("keepPinned", keep_pinned)
         .method("deleteSession", delete_session)
-        .method("toggleAllowlist", toggle_allowlist)
-        .method("saveAllowlist", save_allowlist)
-        .method("revertAllowlist", revert_allowlist)
-        .method("setPolicy", set_policy)
-        .method("setReasoning", set_reasoning)
-        .method("persistComposerSettings", persist_composer_settings)
         .method("loadProjects", load_projects)
         .method("loadTargets", load_targets)
         .method("loadAutomations", load_automations)
@@ -1102,6 +1059,7 @@ pub fn register() {
         .method("toggleThread", toggle_thread)
         .method("removeAgent", remove_agent)
         .method("openSessionRow", open_session_row)
+        .method("openSessionEditor", open_session_editor)
         .method("openGroupEditor", crate::components::group_editor::open)
         .method("openTreeFolder", crate::components::group_editor::open_folder)
         .method("refreshBrowserSandbox", refresh_browser_sandbox)
@@ -1122,81 +1080,9 @@ pub fn register() {
         .method("stop", stop)
         .method("dequeue", dequeue)
         .method("decideApproval", decide_approval)
-        .method("setModel", set_model)
-        .method("refreshModels", refresh_models)
         .method("toggleSandboxGroup", crate::components::sandboxes_menu::toggle_group)
         .method("sboxRemove", sbox_remove);
     mjs::store(STORE, &d.finish());
-}
-
-fn toggle_allowlist(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let open = js::get_bool(&s, "allowlistOpen");
-    js::set_bool(&s, "allowlistOpen", !open);
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn persist_composer_settings(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let live = mjs::store_ref(STORE);
-    let id = js::get_str(&live, "activeId");
-    if id.is_empty() { return JsValue::UNDEFINED; }
-    let dd = mjs::store_ref("dropdown");
-    let payload = js::obj();
-    js::set_str(&payload, "sessionId", &id);
-    js::set_str(&payload, "model", &js::get_str(&live, "model"));
-    js::set_str(&payload, "reasoningEffort", &js::get_str(&dd, "level"));
-    rustex1_kit::api::post_json("/api/composer-settings", &payload.into(), |_| {});
-    JsValue::UNDEFINED
-}
-
-fn set_reasoning(_this: JsValue, args: js_sys::Array) -> JsValue {
-    js::set_str(&mjs::store_ref("dropdown"), "level", &js::arg_str(&args, 0));
-    persist_composer_settings(JsValue::UNDEFINED, js_sys::Array::new());
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn save_allowlist(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let text = js::get_str(&s, "allowlist");
-    let baseline = js::get_str(&s, "allowlistBaseline");
-    let overridden = text != baseline;
-    js::set_bool(&s, "allowlistOverridden", overridden);
-
-    let id = js::get_str(&s, "activeId");
-    if id.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    let payload = js::obj();
-    js::set_str(&payload, "sessionId", &id);
-    js::set_str(&payload, "allowlist", &text);
-    js::set(&payload, "overridden", &JsValue::from_bool(overridden));
-    rustex1_kit::api::post_json("/api/allowlist", &payload.into(), |_| {});
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn revert_allowlist(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let id = js::get_str(&s, "activeId");
-    if id.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    let payload = js::obj();
-    js::set_str(&payload, "sessionId", &id);
-    js::set_str(&payload, "allowlist", "");
-    js::set(&payload, "overridden", &JsValue::FALSE);
-    rustex1_kit::api::post_json("/api/allowlist", &payload.into(), move |_| {
-        let s = mjs::store_ref(STORE);
-        js::set_bool(&s, "allowlistOverridden", false);
-        let id = js::get_str(&s, "activeId");
-        if !id.is_empty() {
-            open_session_by_id(&id);
-        }
-        mjs::redraw();
-    });
-    JsValue::UNDEFINED
 }
 
 
@@ -1454,7 +1340,491 @@ fn close_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 
 
+
 const STICK_SLACK_PX: f64 = 48.0;
+
+const VIRT_PAGE_MULTIPLE: f64 = 3.0;
+const VIRT_OVERSCAN_PX: f64 = 900.0;
+const VIRT_MAX_ROWS: usize = 200;
+const VIRT_MAX_PASSES: u32 = 3;
+const VIRT_AVG_SAMPLES: u32 = 40;
+const VIRT_RESTORE_FRAMES: u32 = 3;
+const VIRT_FALLBACK_ROW_PX: f64 = 140.0;
+const VIRT_MIN_ROW_PX: f64 = 24.0;
+
+thread_local! {
+    static ROW_HEIGHTS: std::cell::RefCell<std::collections::HashMap<String, f64>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static KIND_AVG: std::cell::RefCell<std::collections::HashMap<String, (f64, u32)>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn row_estimate(kind: &str) -> f64 {
+    KIND_AVG.with(|m| {
+        let m = m.borrow();
+        match m.get(kind) {
+            Some((sum, n)) if *n > 0 => (sum / *n as f64).max(VIRT_MIN_ROW_PX),
+            _ => VIRT_FALLBACK_ROW_PX,
+        }
+    })
+}
+
+fn record_height(id: &str, kind: &str, height: f64) {
+    if id.is_empty() {
+        return;
+    }
+    ROW_HEIGHTS.with(|h| {
+        h.borrow_mut().insert(id.to_string(), height);
+    });
+    if height < 4.0 || kind.is_empty() {
+        return;
+    }
+    KIND_AVG.with(|m| {
+        let mut m = m.borrow_mut();
+        let entry = m.entry(kind.to_string()).or_insert((0.0, 0));
+        if entry.1 >= VIRT_AVG_SAMPLES {
+            return;
+        }
+        entry.0 += height;
+        entry.1 += 1;
+    });
+}
+
+fn height_of(id: &str, kind: &str) -> f64 {
+    match ROW_HEIGHTS.with(|h| h.borrow().get(id).copied()) {
+        Some(h) => h,
+        None => row_estimate(kind),
+    }
+}
+
+fn forget_heights() {
+    ROW_HEIGHTS.with(|h| h.borrow_mut().clear());
+    KIND_AVG.with(|m| m.borrow_mut().clear());
+}
+
+struct VirtWindow {
+    start: usize,
+    end: usize,
+    pad_top: f64,
+    pad_bottom: f64,
+}
+
+fn virt_window(rows: &[Row], scroll: f64, client: f64) -> VirtWindow {
+    let n = rows.len();
+    if n == 0 {
+        return VirtWindow { start: 0, end: 0, pad_top: 0.0, pad_bottom: 0.0 };
+    }
+    let heights: Vec<f64> = rows.iter().map(|r| height_of(&r.id, &r.kind)).collect();
+    let total: f64 = heights.iter().sum();
+    let viewport = client.max(1.0);
+    let scroll = scroll.clamp(0.0, (total - viewport).max(0.0));
+    let budget = viewport * VIRT_PAGE_MULTIPLE + VIRT_OVERSCAN_PX * 2.0;
+    let view_top = (scroll - VIRT_OVERSCAN_PX).max(0.0);
+
+    let mut start = 0usize;
+    let mut offset = 0.0f64;
+    while start < n && offset + heights[start] < view_top {
+        offset += heights[start];
+        start += 1;
+    }
+
+    let mut end = start;
+    let mut stack = 0.0f64;
+    while end < n && end - start < VIRT_MAX_ROWS && (end < start + 4 || stack < budget) {
+        stack += heights[end];
+        end += 1;
+    }
+
+    VirtWindow {
+        start,
+        end,
+        pad_top: offset,
+        pad_bottom: (total - offset - stack).max(0.0),
+    }
+}
+
+struct Row {
+    item: JsValue,
+    id: String,
+    kind: String,
+}
+
+fn message_rows(list: &js_sys::Array, advanced: bool) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(list.length() as usize);
+    for item in list.iter() {
+        let kind = js::get_str(&item, "kind");
+        let notice = js::get(&item, "commandNotice").is_truthy();
+        if !advanced && !notice && crate::components::session::hidden_kind(&kind) {
+            continue;
+        }
+        rows.push(Row {
+            id: js::get_str(&item, "id"),
+            kind,
+            item,
+        });
+    }
+    rows
+}
+
+#[derive(Default)]
+struct VirtState {
+    start: usize,
+    end: usize,
+    pad_top: f64,
+    pad_bottom: f64,
+    scheduled: bool,
+    passes: u32,
+}
+
+thread_local! {
+    static VIRT: std::cell::RefCell<VirtState> = std::cell::RefCell::new(VirtState::default());
+    static VIRT_GEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static SCROLL_OWN: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
+}
+
+fn set_scroll_top(el: &JsValue, value: f64) {
+    SCROLL_OWN.with(|f| f.set(value));
+    js::set_num(el, "scrollTop", value);
+}
+
+fn scroll_is_own(top: f64) -> bool {
+    SCROLL_OWN.with(|f| {
+        let want = f.replace(f64::NAN);
+        want.is_finite() && (want - top).abs() < 1.0
+    })
+}
+
+fn virt_generation() -> u32 {
+    VIRT_GEN.with(|g| g.get())
+}
+
+fn virt_invalidate() {
+    VIRT_GEN.with(|g| g.set(g.get().wrapping_add(1)));
+    VIRT.with(|v| v.borrow_mut().passes = 0);
+}
+
+fn virt_reset() {
+    VIRT.with(|v| *v.borrow_mut() = VirtState::default());
+}
+
+fn spacer(el: &JsValue, index: u32) {
+    let nodes = js::call(el, "querySelectorAll", &[JsValue::from_str(":scope > .vpad")]);
+    if js::is_missing(&nodes) {
+        return;
+    }
+    let node = js_sys::Reflect::get(&nodes, &JsValue::from(index)).unwrap_or(JsValue::UNDEFINED);
+    if js::is_missing(&node) {
+        return;
+    }
+    let style = js::get(&node, "style");
+    if js::is_missing(&style) {
+        return;
+    }
+    let px = if index == 0 {
+        VIRT.with(|v| v.borrow().pad_top)
+    } else {
+        VIRT.with(|v| v.borrow().pad_bottom)
+    };
+    js::set_str(&style, "height", &format!("{px}px"));
+}
+
+fn paint_spacers(el: &JsValue) {
+    spacer(el, 0);
+    spacer(el, 1);
+}
+
+fn set_window(s: &JsValue, rows: &[Row], el: &JsValue, win: &VirtWindow) {
+    let changed = VIRT.with(|v| {
+        let mut v = v.borrow_mut();
+        let changed = v.start != win.start || v.end != win.end || (v.start == 0 && v.end == 0);
+        v.start = win.start;
+        v.end = win.end;
+        v.pad_top = win.pad_top;
+        v.pad_bottom = win.pad_bottom;
+        changed
+    });
+    paint_spacers(el);
+    if !changed {
+        return;
+    }
+    let slice = js_sys::Array::new();
+    for i in win.start..win.end {
+        slice.push(&rows[i].item);
+    }
+    js::set(s, "window", &slice.into());
+}
+
+fn clear_window(s: &JsValue, el: &JsValue) {
+    let had = VIRT.with(|v| {
+        let mut v = v.borrow_mut();
+        let had = v.start != 0 || v.end != 0;
+        v.start = 0;
+        v.end = 0;
+        v.pad_top = 0.0;
+        v.pad_bottom = 0.0;
+        had
+    });
+    if !js::is_missing(el) {
+        paint_spacers(el);
+    }
+    if had {
+        js::set(s, "window", &js_sys::Array::new().into());
+    }
+}
+
+fn window_anchored(s: &JsValue, rows: &[Row]) -> bool {
+    let win = js_sys::Array::from(&js::get(s, "window"));
+    let (start, end) = VIRT.with(|v| {
+        let v = v.borrow();
+        (v.start, v.end)
+    });
+    if win.length() as usize != end.saturating_sub(start) || end > rows.len() {
+        return false;
+    }
+    if end == start {
+        return rows.is_empty();
+    }
+    js::get_str(&win.get(0), "id") == rows[start].id
+}
+
+fn top_visible_row(el: &JsValue) -> Option<(String, f64)> {
+    let rows = js::call(el, "querySelectorAll", &[JsValue::from_str("[data-mid]")]);
+    if js::is_missing(&rows) {
+        return None;
+    }
+    let base = js::get_num(&js::call(el, "getBoundingClientRect", &[]), "top");
+    let count = js::get_num(&rows, "length") as u32;
+    let mut best: Option<(String, f64)> = None;
+    for i in 0..count {
+        let row = js_sys::Reflect::get(&rows, &JsValue::from(i)).unwrap_or(JsValue::UNDEFINED);
+        if js::is_missing(&row) {
+            continue;
+        }
+        let y = js::get_num(&js::call(&row, "getBoundingClientRect", &[]), "top") - base;
+        if y < -1.0 {
+            continue;
+        }
+        let id = js::call(&row, "getAttribute", &[JsValue::from_str("data-mid")])
+            .as_string()
+            .unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        best = Some((id, y));
+        break;
+    }
+    best
+}
+
+fn row_offset(el: &JsValue, id: &str) -> Option<f64> {
+    let row = js::call(
+        el,
+        "querySelector",
+        &[JsValue::from_str(&format!("[data-mid='{id}']"))],
+    );
+    if js::is_missing(&row) {
+        return None;
+    }
+    let base = js::get_num(&js::call(el, "getBoundingClientRect", &[]), "top");
+    Some(js::get_num(&js::call(&row, "getBoundingClientRect", &[]), "top") - base)
+}
+
+fn measure_rows(el: &JsValue) {
+    let rows = js::call(el, "querySelectorAll", &[JsValue::from_str("[data-mid]")]);
+    if js::is_missing(&rows) {
+        return;
+    }
+    let count = js::get_num(&rows, "length") as u32;
+    for i in 0..count {
+        let row = js_sys::Reflect::get(&rows, &JsValue::from(i)).unwrap_or(JsValue::UNDEFINED);
+        if js::is_missing(&row) {
+            continue;
+        }
+        let id = js::call(&row, "getAttribute", &[JsValue::from_str("data-mid")])
+            .as_string()
+            .unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let kind = js::call(&row, "getAttribute", &[JsValue::from_str("data-mkind")])
+            .as_string()
+            .unwrap_or_default();
+        let rect = js::call(&row, "getBoundingClientRect", &[]);
+        record_height(&id, &kind, js::get_num(&rect, "height"));
+    }
+}
+
+fn virt_update(el: &JsValue) {
+    if js::is_missing(el) {
+        return;
+    }
+
+    let s = mjs::store_ref(STORE);
+    let list = js_sys::Array::from(&js::get(&s, "messages"));
+    let advanced = js::get_bool(&mjs::store_ref("mode"), "advanced");
+    let rows = message_rows(&list, advanced);
+    let n = rows.len();
+    if n == 0 {
+        clear_window(&s, el);
+        return;
+    }
+
+    let top = js::get(&el, "scrollTop").as_f64().unwrap_or(0.0);
+    let height = js::get(&el, "scrollHeight").as_f64().unwrap_or(0.0);
+    let client = js::get(&el, "clientHeight").as_f64().unwrap_or(0.0);
+    if client <= 1.0 {
+        virt_schedule();
+        return;
+    }
+    paint_spacers(el);
+
+    let stick = js::get_bool(&s, "stickBottom");
+    let (start, end, pad_top, pad_bottom) = VIRT.with(|v| {
+        let v = v.borrow();
+        (v.start, v.end, v.pad_top, v.pad_bottom)
+    });
+    let anchored = window_anchored(&s, &rows);
+
+    if anchored && end > start {
+        let win_top = pad_top;
+        let win_bottom = (height - pad_bottom).max(win_top);
+        let margin = (client * 0.5).min(400.0);
+        let covered = win_bottom - win_top >= client
+            && top >= win_top + margin
+            && top + client <= win_bottom - margin;
+        let tail_ok = !stick || end == n;
+        if covered && tail_ok {
+            if stick {
+                follow_bottom(el);
+            }
+            return;
+        }
+        if stick && end == n {
+            if top + client < win_bottom - 1.0 {
+                follow_bottom(el);
+            }
+            return;
+        }
+    }
+
+    measure_rows(el);
+    let probe = virt_window(&rows, if stick { f64::MAX / 4.0 } else { top }, client);
+    let repaged = probe.start != start || probe.end != end;
+    let anchor = if repaged && !stick { top_visible_row(el) } else { None };
+    set_window(&s, &rows, el, &probe);
+
+    if !stick {
+        restore_scroll(el, anchor, top, client, VIRT_RESTORE_FRAMES);
+    }
+    let passes = VIRT.with(|v| {
+        let mut v = v.borrow_mut();
+        v.passes += 1;
+        v.passes
+    });
+    if repaged && passes < VIRT_MAX_PASSES {
+        virt_schedule();
+    }
+}
+
+fn follow_bottom(el: &JsValue) {
+    let height = js::get_num(&el, "scrollHeight");
+    let now = js::get(&el, "scrollTop").as_f64().unwrap_or(0.0);
+    let client = js::get_num(&el, "clientHeight");
+    if height - (now + client) > 1.0 {
+        set_scroll_top(el, height);
+    }
+}
+
+fn virt_now(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    virt_schedule();
+    JsValue::UNDEFINED
+}
+
+fn virt_tick() {
+    let el = messages_el();
+    if js::is_missing(&el) {
+        return;
+    }
+    virt_update(&el);
+}
+
+fn messages_el() -> JsValue {
+    let Some(nodes) = js::query_all("#home .messages, .session-demo .messages") else {
+        return JsValue::UNDEFINED;
+    };
+    let count = js::get_num(&nodes, "length") as u32;
+    for i in 0..count {
+        let node = js_sys::Reflect::get(&nodes, &JsValue::from(i)).unwrap_or(JsValue::UNDEFINED);
+        if js::is_missing(&node) || js::is_missing(&js::get(&node, "offsetParent")) {
+            continue;
+        }
+        if js::get_num(&js::call(&node, "getBoundingClientRect", &[]), "height") > 0.0 {
+            return node;
+        }
+    }
+    JsValue::UNDEFINED
+}
+
+pub(crate) fn schedule_virtual() {
+    virt_schedule();
+}
+
+fn virt_schedule() {
+    let already = VIRT.with(|v| {
+        let mut v = v.borrow_mut();
+        let already = v.scheduled;
+        v.scheduled = true;
+        already
+    });
+    if already {
+        return;
+    }
+    let boot = rustex1_kit::lifecycle::token();
+    let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
+        VIRT.with(|v| v.borrow_mut().scheduled = false);
+        if !rustex1_kit::lifecycle::am_current_token(&boot) {
+            return;
+        }
+        virt_tick();
+    });
+    js::call(&js_sys::global(), "requestAnimationFrame", &[cb]);
+}
+
+fn restore_scroll(el: &JsValue, anchor: Option<(String, f64)>, want: f64, client: f64, frames: u32) {
+    if frames == 0 || js::is_missing(el) {
+        return;
+    }
+    let gen = virt_generation();
+    let el_next = el.clone();
+    let target = el.clone();
+    let g = js_sys::global();
+    let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
+        if js::is_missing(&target) || virt_generation() != gen {
+            return;
+        }
+        let limit = client.max(1.0) * 6.0;
+        let now = js::get(&target, "scrollTop").as_f64().unwrap_or(0.0);
+        let mut settled = true;
+        match anchor.as_ref().and_then(|(id, y)| row_offset(&target, id).map(|cur| (id, *y, cur))) {
+            Some((_, before, cur)) => {
+                let delta = cur - before;
+                if delta.abs() > 0.5 && delta.abs() < limit {
+                    set_scroll_top(&target, now + delta);
+                    settled = false;
+                }
+            }
+            None => {
+                let drift = now - want;
+                if drift.abs() > 1.0 && drift.abs() < limit {
+                    js::set_num(&target, "scrollTop", want);
+                    settled = false;
+                }
+            }
+        }
+        if !settled {
+            restore_scroll(&el_next, anchor, want, client, frames - 1);
+        }
+    });
+    js::call(&g, "requestAnimationFrame", &[cb]);
+}
 
 fn on_scroll(_this: JsValue, args: js_sys::Array) -> JsValue {
     let ev = js::arg(&args, 0);
@@ -1463,6 +1833,10 @@ fn on_scroll(_this: JsValue, args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     let top = js::get(&el, "scrollTop").as_f64().unwrap_or(0.0);
+    let own = scroll_is_own(top);
+    if !own {
+        virt_invalidate();
+    }
     let height = js::get(&el, "scrollHeight").as_f64().unwrap_or(0.0);
     let client = js::get(&el, "clientHeight").as_f64().unwrap_or(0.0);
     let at_bottom = height - (top + client) <= STICK_SLACK_PX;
@@ -1476,25 +1850,9 @@ fn on_scroll(_this: JsValue, args: js_sys::Array) -> JsValue {
             crate::components::notification_toggle::clear_session_unread(&s, &active_id);
         }
     }
-    JsValue::UNDEFINED
-}
-
-fn keep_pinned(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let el = js::arg(&args, 0);
-    if js::is_missing(&el) {
-        return JsValue::UNDEFINED;
+    if !own {
+        virt_schedule();
     }
-    let s = mjs::store_ref(STORE);
-    if !js::get_bool(&s, "stickBottom") {
-        return JsValue::UNDEFINED;
-    }
-    let el2 = el.clone();
-    let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
-        let h = js::get(&el2, "scrollHeight");
-        js::set(&el2, "scrollTop", &h);
-    });
-    let g = js_sys::global();
-    js::call(&g, "requestAnimationFrame", &[cb]);
     JsValue::UNDEFINED
 }
 
@@ -1885,31 +2243,6 @@ fn edit_target(_this: JsValue, args: js_sys::Array) -> JsValue {
             JsValue::from_str(STORE),
         ],
     );
-    JsValue::UNDEFINED
-}
-
-fn set_policy(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let mode = js::arg_str(&args, 0);
-    let unrestricted = mode == "Unrestricted";
-    let s = mjs::store_ref(STORE);
-    js::set_bool(&s, "unrestricted", unrestricted);
-    if !unrestricted {
-        js::set_bool(&s, "allowlistOpen", true);
-    }
-    mjs::redraw();
-
-    let id = js::get_str(&s, "activeId");
-    if id.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    let payload = js::obj();
-    js::set_str(&payload, "sessionId", &id);
-    js::set_str(
-        &payload,
-        "mode",
-        if unrestricted { "unrestricted" } else { "allowlist" },
-    );
-    rustex1_kit::api::post_json("/api/allowlist", &payload.into(), |_| {});
     JsValue::UNDEFINED
 }
 
@@ -2681,26 +3014,36 @@ fn defined_agent_field(handle: &str, field: &str) -> String {
         .unwrap_or_default()
 }
 
+pub(crate) fn accent_for(handle: &str) -> String {
+    let found = defined_agent_field(handle, "accentColor");
+    if found.is_empty() {
+        crate::components::agents::DEFAULT_ACCENT.to_string()
+    } else {
+        found
+    }
+}
+
+pub(crate) fn icon_for(handle: &str) -> String {
+    let found = defined_agent_field(handle, "icon");
+    if found.is_empty() {
+        crate::components::agents::DEFAULT_ICON.to_string()
+    } else {
+        found
+    }
+}
+
 fn accent_of(_this: JsValue, args: js_sys::Array) -> JsValue {
     let handle = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
-    let mut found = js::get_str(&js::get(&s, "accents"), &handle);
-    if found.is_empty() { found = defined_agent_field(&handle, "accentColor"); }
-    JsValue::from_str(if found.is_empty() {
-        crate::components::agents::DEFAULT_ACCENT
-    } else {
-        &found
-    })
+    let found = js::get_str(&js::get(&s, "accents"), &handle);
+    let out = if found.is_empty() { accent_for(&handle) } else { found };
+    JsValue::from_str(&out)
 }
 
 fn icon_of(_this: JsValue, args: js_sys::Array) -> JsValue {
     let handle = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
-    let mut found = js::get_str(&js::get(&s, "icons"), &handle);
-    if found.is_empty() { found = defined_agent_field(&handle, "icon"); }
-    JsValue::from_str(if found.is_empty() {
-        crate::components::agents::DEFAULT_ICON
-    } else {
-        &found
-    })
+    let found = js::get_str(&js::get(&s, "icons"), &handle);
+    let out = if found.is_empty() { icon_for(&handle) } else { found };
+    JsValue::from_str(&out)
 }

@@ -42,15 +42,21 @@ pub const CSS: &str = r#"
   display: flex; align-items: center; gap: 8px;
   padding: 10px 12px; border-top: 1px solid var(--border);
 }
-:is(#sb, #home) .mp-reason { font-size: 11px; color: var(--gray-dim); }
-:is(#sb, #home) .mp-merge {
+:is(#sb, #home) .mp-merge,
+:is(#sb, #home) .mp-action {
   margin-left: auto;
   display: inline-flex; align-items: center; gap: 6px;
   border: 0; border-radius: 8px; padding: 7px 15px;
-  background: var(--pastel-green, #22c55e); color: #fff;
-  font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer;
+  color: #fff; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer;
+  transition: background-color .13s, opacity .13s;
 }
 :is(#sb, #home) .mp-merge:disabled { opacity: .45; cursor: default; }
+:is(#sb, #home) .mp-merge { background: #166534; }
+:is(#sb, #home) .mp-merge:hover:not(:disabled) { background: #1a7a3e; }
+:is(#sb, #home) .mp-action { background: #7a4a05; }
+:is(#sb, #home) .mp-action:hover { background: #8f5706; }
+:is(#sb, #home) .mp-merge:focus-visible,
+:is(#sb, #home) .mp-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 :is(#sb, #home) .mp-ghost {
   display: inline-flex; align-items: center; gap: 5px;
   border: 1px solid var(--border); border-radius: 8px;
@@ -58,7 +64,6 @@ pub const CSS: &str = r#"
   font: inherit; font-size: 11.5px; cursor: pointer;
 }
 :is(#sb, #home) .mp-ghost:hover { color: var(--fg); border-color: var(--accent); }
-:is(#sb, #home) .mp-ghost.danger:hover { color: var(--danger, #d9534f); border-color: var(--danger, #d9534f); }
 .merge-panel-demo { width: min(440px, 100%); }
 "#;
 
@@ -126,8 +131,12 @@ pub fn parts(st: &str) -> Vec<Node> {
                     m("code").text(&format!("({s}.mergeCommit || '').slice(0, 10)")),
                 ]),
         ]),
-        m("div").class("mp-foot").kids(vec![
-            m("span").class("mp-reason").text(&format!("({st}.mergeReason() || 'good to go')")),
+        m("div")
+            .class("mp-foot")
+            .show(&format!(
+                "({s}.state !== 'merged' && {s}.state !== 'rejected') || ({s}.state === 'merged' && !((({st}.pr || {{}}).events || []).some(e => e.kind === 'worktree_removed' || e.kind === 'branch_deleted')))"
+            ))
+            .kids(vec![
             m("button")
                 .class("mp-merge")
                 .attr("type", "button")
@@ -136,17 +145,14 @@ pub fn parts(st: &str) -> Vec<Node> {
                 .on("click", &format!("{st}.mergePr()"))
                 .kids(vec![Node::icon("git-merge"), m("span").child(lit("Merge pull request"))]),
             m("button")
-                .class("mp-ghost")
+                .class("mp-action")
                 .attr("type", "button")
-                .show(&format!("{s}.state === 'merged'"))
+                .attr("title", "delete the source branch and reap its worktree")
+                .show(&format!(
+                    "{s}.state === 'merged' && !((({st}.pr || {{}}).events || []).some(e => e.kind === 'worktree_removed' || e.kind === 'branch_deleted'))"
+                ))
                 .on("click", &format!("{st}.cleanupPr('branch')"))
-                .kids(vec![Node::icon("trash"), m("span").child(lit("delete branch + reap worktree"))]),
-            m("button")
-                .class("mp-ghost danger")
-                .attr("type", "button")
-                .show(&format!("{s}.state === 'merged' || {s}.state === 'rejected'"))
-                .on("click", &format!("{st}.deletePr()"))
-                .kids(vec![Node::icon("x"), m("span").child(lit("delete pull request"))]),
+                .kids(vec![Node::icon("trash"), m("span").child(lit("Delete Worktree"))]),
         ]),
     ])]
 }

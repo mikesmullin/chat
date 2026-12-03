@@ -190,6 +190,21 @@ CREATE TABLE triggers (
 CREATE INDEX idx_triggers_job ON triggers (job_id, created_at DESC, id DESC);
 "#,
     ),
+    (
+        "0003_pr_events",
+        r#"
+CREATE TABLE pr_events (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  pr_id      INTEGER NOT NULL REFERENCES prs(id) ON DELETE CASCADE,
+  kind       TEXT    NOT NULL,
+  actor      TEXT    NOT NULL DEFAULT '',
+  detail     TEXT    NOT NULL DEFAULT '',
+  created_at TEXT    NOT NULL
+);
+
+CREATE INDEX idx_pr_events_pr ON pr_events (pr_id, created_at, id);
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {

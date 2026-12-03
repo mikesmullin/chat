@@ -442,7 +442,7 @@ fn required_capability(req: &Request) -> Option<&'static str> {
         let action = p.trim_start_matches("/api/vcs/").trim_matches('/');
         return match action {
             "repo-add" | "repo-update" | "repo-remove" => Some("repo.manage"),
-            "pr-create" | "pr-attach" => Some("pr.create"),
+            "pr-create" | "pr-attach" | "pr-detach" => Some("pr.create"),
             "pr-review" => Some("pr.review"),
             "pr-merge" | "pr-cleanup" | "pr-delete" => Some("pr.merge"),
             _ => None,
@@ -1374,35 +1374,6 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         return;
     }
 
-    if req.path == "/api/composer-settings" && req.method == "POST" {
-        let payload: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-        let id = payload.get("sessionId").and_then(Value::as_str).unwrap_or("");
-        let root = project_root();
-        let result = angela::conv_store::ConvStore::new(root).ok().and_then(|store| {
-            let old = store.load(id)?;
-            let mut patch = serde_json::Map::new();
-            for key in [
-                "model",
-                "allowlist",
-                "allowlistMode",
-                "allowlistSource",
-            ] {
-                if let Some(value) = payload.get(key) { patch.insert(key.into(), value.clone()); }
-            }
-            if let Some(reasoning) = payload.get("reasoningEffort") {
-                let mut config = old.get("config").and_then(Value::as_object).cloned().unwrap_or_default();
-                config.insert("reasoningEffort".into(), reasoning.clone());
-                patch.insert("config".into(), Value::Object(config));
-            }
-            store.update_meta(id, patch)
-        });
-        let (status, body) = match result {
-            Some(session) => (200, serde_json::json!({"ok": true, "session": session})),
-            None => (404, serde_json::json!({"ok": false, "error": "session not found"})),
-        };
-        let _ = out.json(status, &body);
-        return;
-    }
     if req.method == "POST"
         && req.path.starts_with("/api/sessions/")
         && req.path.ends_with("/settings")
@@ -1517,7 +1488,9 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
     if req.method == "GET" && req.path == "/api/tool-fns" {
         let fns: Vec<serde_json::Value> = crate::toolfns::tool_fns()
             .into_iter()
-            .map(|(server, fns)| serde_json::json!({ "server": server, "fns": fns }))
+            .map(|(server, always, fns)| {
+                serde_json::json!({ "server": server, "always": always, "fns": fns })
+            })
             .collect();
         let _ = out.json(200, &serde_json::json!({ "toolFns": fns }));
         return;

@@ -782,6 +782,11 @@ fn toggle_card(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn thread_edge(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let pr = js::get(&mjs::store_ref(STORE), "prSample");
+    JsValue::from_str(&crate::components::vcs::thread_edges(&pr, &js::arg_str(&args, 0), js::arg_num(&args, 1, 0.0)))
+}
+
 fn accent_of(_this: JsValue, args: js_sys::Array) -> JsValue {
     let found = js::get_str(
         &js::get(&mjs::store_ref(STORE), "accents"),
@@ -889,6 +894,7 @@ pub fn register() {
     let mut d = Def::new().named("store samples");
     d
         .val("messages", &messages())
+        .val("window", &messages())
         .val("queue", &queue_sample())
         .val("threads", &js_sys::Array::new().into())
         .val("approvals", &js_sys::Array::new().into())
@@ -941,10 +947,6 @@ pub fn register() {
         .bool("waiting", false)
         .bool("stopping", false)
         .bool("stopUnconfirmed", false)
-        .str("allowlist", "")
-        .bool("allowlistOpen", false)
-        .bool("allowlistOverridden", false)
-        .bool("unrestricted", false)
         .str("lastMetrics", &metrics)
         .num("promptTokens", 1761.0)
         .num("totalTokens", 1975.0)
@@ -972,12 +974,12 @@ pub fn register() {
         .method("toggleCard", toggle_card)
         .method("accentOf", accent_of)
         .method("iconOf", icon_of)
+        .method("threadEdge", thread_edge)
         .method("statusParts", crate::components::system_card::status_parts)
         .method("turnEdges", crate::components::session::turn_edges)
         .method("streamEdges", crate::components::session::stream_edges)
         .method("refreshStream", refresh_stream)
         .method("relAgo", crate::components::live::rel_ago)
-        .method("keepPinned", inert)
         .method("onScroll", inert)
         .method("forkPrompt", inert)
         .method("send", send_sample)
@@ -994,15 +996,9 @@ pub fn register() {
         .method("compact", inert)
         .method("toggleThread", inert)
         .method("removeAgent", inert)
-        .method("saveAllowlist", inert)
-        .method("revertAllowlist", inert)
-        .method("setModel", inert)
-        .method("setPolicy", inert)
-        .method("setReasoning", inert)
         .method("openGroupEditor", crate::components::group_editor::open)
         .method("openTreeFolder", crate::components::group_editor::open_folder)
         .method("dropSession", drop_session)
-        .method("refreshModels", inert)
         .method("loadProjects", inert)
         .method("loadTargets", inert)
         .method("saveTarget", save_target_sample)
@@ -1014,7 +1010,6 @@ pub fn register() {
         .method("loadViewerUrl", inert)
         .method("editTarget", edit_target)
         .method("createTarget", create_target)
-        .method("persistComposerSettings", inert)
         .method("noop", inert)
         .method("toggleSandboxGroup", crate::components::sandboxes_menu::toggle_group)
         .method("sboxRemove", sbox_remove_sample);
@@ -1125,11 +1120,11 @@ fn pr_sample() -> JsValue {
     js::set_str(&pr, "description", description);
     js::set_str(&pr, "descriptionHtml", &crate::helpers::markdown_to_html(description));
     js::set_str(&pr, "author", "Bob");
-    js::set_str(&pr, "state", "approved");
+    js::set_str(&pr, "state", "merged");
     js::set_str(&pr, "createdAt", "2026-11-27T22:04:00.000Z");
     js::set_str(&pr, "updatedAt", "2026-11-27T22:31:00.000Z");
-    js::set(&pr, "mergeCommit", &JsValue::NULL);
-    js::set(&pr, "mergedBy", &JsValue::NULL);
+    js::set_str(&pr, "mergeCommit", "9f2c41ab77de00112233445566778899aabbccdd");
+    js::set_str(&pr, "mergedBy", "Alice");
     let reviews = js_sys::Array::new();
     let r1 = js::obj();
     js::set_num(&r1, "id", 11.0);
@@ -1146,6 +1141,22 @@ fn pr_sample() -> JsValue {
     js::set_str(&r2, "createdAt", "2026-11-27T22:13:00.000Z");
     reviews.push(&r2);
     js::set(&pr, "reviews", &reviews);
+    let events = js_sys::Array::new();
+    let e1 = js::obj();
+    js::set_num(&e1, "id", 31.0);
+    js::set_str(&e1, "kind", "worktree_removed");
+    js::set_str(&e1, "actor", "Alice");
+    js::set_str(&e1, "detail", "wde0aca0eda856ce");
+    js::set_str(&e1, "createdAt", "2026-11-27T22:40:00.000Z");
+    events.push(&e1);
+    let e2 = js::obj();
+    js::set_num(&e2, "id", 32.0);
+    js::set_str(&e2, "kind", "branch_deleted");
+    js::set_str(&e2, "actor", "Alice");
+    js::set_str(&e2, "detail", "chat/ember-f701ab9a");
+    js::set_str(&e2, "createdAt", "2026-11-27T22:40:01.000Z");
+    events.push(&e2);
+    js::set(&pr, "events", &events);
     let attachments = js_sys::Array::new();
     let at = js::obj();
     js::set_num(&at, "id", 3.0);

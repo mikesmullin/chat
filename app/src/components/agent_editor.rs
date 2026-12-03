@@ -201,6 +201,21 @@ fn mode(value: &str, label: &str, icon: &str) -> Node {
         ])
 }
 
+fn isolation_mode(value: &str, label: &str, icon: &str) -> Node {
+    m("button")
+        .class("ae-mode")
+        .attr("type", "button")
+        .bind(
+            "class",
+            &format!("({ST}.draft.isolation === '{value}' ? 'is-on' : '')"),
+        )
+        .on("click", &format!("{ST}.setIsolation('{value}')"))
+        .kids(vec![
+            m("i").class(&format!("ph {icon}")),
+            m("span").child(lit(label)),
+        ])
+}
+
 pub fn agent_editor() -> Node {
     m("div")
         .class("agent-editor")
@@ -335,9 +350,21 @@ pub fn agent_editor() -> Node {
                     .attr("placeholder", "5")
                     .model(&format!("{ST}.draft.maxTurns")),
             ]),
+
+            m("div").class("ae-field").kids(vec![
+                m("label").class("ae-label").child(lit("Isolation")),
+                m("div").class("ae-modes").kids(vec![
+                    isolation_mode("host", "Host", "ph-desktop"),
+                    isolation_mode("sandbox", "Sandbox", "ph-shipping-container"),
+                ]),
+                m("p")
+                    .class("ae-mode-note")
+                    .text(&format!("{ST}.isolationLabel({ST}.draft.isolation)")),
+            ]),
             field(
                 "Containerfile",
-                "absolute host path; empty = runs on the host",
+                "absolute host path; sandbox isolation requires one",
+
                 &format!("{ST}.draft.containerFile"),
                 "/workspace/models/sbox/video/Containerfile",
                 0,
@@ -354,7 +381,7 @@ pub fn agent_editor() -> Node {
                 "Allowlist",
                 &format!("{ST}.toolFnHint"),
                 &format!("{ST}.draft.allowlist"),
-                "file_io__read_file",
+                "file_io__read_file\nterm_local__bash:ls*\nterm_local__exec:pwd",
                 4,
                 None,
             ),

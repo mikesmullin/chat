@@ -39,9 +39,6 @@ pub const CSS: &str = r#"
 }
 .dropdown:hover .dropdown-icon.tone-green { color: var(--pastel-green); }
 .dropdown:hover .dropdown-icon.tone-accent { color: var(--accent); }
-.dropdown:hover .dropdown-icon.tone-policy { color: var(--muted); }
-.dropdown .dropdown-icon.tone-policy.unrestricted,
-.dropdown:hover .dropdown-icon.tone-policy.unrestricted { color: var(--pastel-red); }
 
 .dropdown-value { overflow: hidden; text-overflow: ellipsis; }
 .dropdown-caret {
@@ -91,8 +88,6 @@ pub const CSS: &str = r#"
 .dropdown-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .dropdown-item.on { color: var(--accent-soft); background: var(--accent-tint); }
 .dropdown-item-label { flex: 1 1 auto; }
-.dropdown-model-tools { display: flex; justify-content: flex-end; }
-.dropdown-model-tools .model-refresh { width: auto; padding: 5px 8px; }
 .dropdown-item-check {
   font-size: 12px;
   color: var(--accent);
@@ -101,86 +96,6 @@ pub const CSS: &str = r#"
 
 .dropdown-demo { display: flex; align-items: center; gap: 18px; }
 "#;
-
-fn item(key: &str, value: &str, after: Option<&str>) -> Node {
-    let is_on = format!("$store.{STORE}.{key} === '{value}'");
-    let mut click = format!("$store.{STORE}.pick('{key}', '{value}')");
-    if let Some(expr) = after {
-        click.push_str("; ");
-        click.push_str(&expr.replace("{}", value));
-    }
-    m("button")
-        .class("dropdown-item")
-        .attr("type", "button")
-        .bind("class", &format!("({is_on} ? 'on' : '')"))
-        .on("click", &click)
-        .kids(vec![
-            m("span").class("dropdown-item-label").child(lit(value)),
-            m("i").class("ph ph-check dropdown-item-check").show(&is_on),
-        ])
-}
-
-fn model_item(st: &str) -> Node {
-    m("button").class("dropdown-item")
-        .attr("type", "button")
-        .bind("class", "($store.dropdown.model === modelOption ? 'on' : '')")
-        .on("click", &format!("{st}.setModel(modelOption)"))
-        .kids(vec![m("span").class("dropdown-item-label").text("modelOption"),
-                   m("i").class("ph ph-check dropdown-item-check").show("$store.dropdown.model === modelOption")])
-}
-
-pub fn dropdown(key: &str, icon: &str, tone: &str, extra: &str, options: &[&str], st: &str) -> Node {
-    dropdown_ex(key, icon, tone, extra, options, None, st)
-}
-
-pub fn dropdown_ex(
-    key: &str,
-    icon: &str,
-    tone: &str,
-    extra: &str,
-    options: &[&str],
-    after: Option<&str>,
-    st: &str,
-) -> Node {
-    let is_open = format!("$store.{STORE}.open === '{key}'");
-    let value_expr = if key == "model" { format!("{st}.model") } else { format!("$store.{STORE}.{key}") };
-    m("div")
-        .class(&format!("dropdown {extra}"))
-        .bind("class", &format!("({is_open} ? 'open' : '')"))
-        .on("click.outside", &format!("$store.{STORE}.closeIf('{key}')"))
-        .kids(vec![
-            m("button")
-                .class("dropdown-btn")
-                .attr("type", "button")
-                .on("click", &format!("$store.{STORE}.toggle('{key}')"))
-                .kids(vec![
-                    m("i")
-                        .class(&format!("ph ph-{icon} dropdown-icon tone-{tone}"))
-                        .bind(
-                            "class",
-                            &format!(
-                                "($store.{STORE}.{key} === 'Unrestricted' ? 'unrestricted' : '')"
-                            ),
-                        ),
-                    m("span")
-                        .class("dropdown-value")
-                        .text(&value_expr),
-                    m("i").class("ph ph-caret-down dropdown-caret"),
-                ]),
-            m("div")
-                .class("dropdown-menu")
-                .show(&is_open)
-                .kids(if key == "model" {
-                    vec![m("div").class("dropdown-model-tools").child(m("button").class("dropdown-item model-refresh").attr("type", "button")
-                        .attr("title", "Refresh models").attr("aria-label", "Refresh models")
-                        .on("click", &format!("{st}.refreshModels()"))
-                        .child(m("i").class("ph ph-arrows-clockwise"))),
-                        model_item(st).for_each(&format!("modelOption in {st}.models"))]
-                } else {
-                    options.iter().map(|o| item(key, o, after)).collect()
-                }),
-        ])
-}
 
 pub const LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
@@ -218,38 +133,12 @@ pub fn agent_option(field: &str, icon: &str) -> Node {
             m("div").class("dropdown-menu").show(&open).kids(rows)])
 }
 
-pub fn model(extra: &str, st: &str) -> Node {
-    dropdown("model", "cpu", "green", extra, &[], st)
-}
-
-pub fn level(extra: &str, st: &str) -> Node {
-    dropdown_ex(
-        "level", "brain", "accent", extra, LEVELS,
-        Some(&format!("{st}.setReasoning('{{}}')")),
-        st,
-    )
-}
-
-pub const POLICIES: &[&str] = &["Allowlist", "Unrestricted"];
-
-pub fn policy(extra: &str, st: &str) -> Node {
-    dropdown_ex(
-        "policy",
-        "shield-check",
-        "policy",
-        extra,
-        POLICIES,
-        Some(&format!("{st}.setPolicy('{{}}')")),
-        st,
-    )
-}
-
 pub fn demo() -> Node {
     m("div")
         .class("dropdown-demo")
         .kids(vec![
-            model("", crate::components::samples::EXPR),
-            level("", crate::components::samples::EXPR),
+            agent_option("model", "cpu"),
+            agent_option("reasoningEffort", "brain"),
         ])
 }
 
@@ -258,19 +147,6 @@ fn toggle(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let now = js::get_str(&s, "open");
     js::set_str(&s, "open", if now == key { "" } else { &key });
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn pick(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let key = js::arg_str(&args, 0);
-    let value = js::arg_str(&args, 1);
-    if key.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    let s = mjs::store_ref(STORE);
-    js::set_str(&s, &key, &value);
-    js::set_str(&s, "open", "");
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -289,11 +165,7 @@ pub fn register() {
     css::inject("dropdown", CSS);
     let mut d = Def::new().named("store dropdown");
     d.str("open", "")
-        .str("model", "")
-        .str("level", "medium")
-        .str("policy", "Allowlist")
         .method("toggle", toggle)
-        .method("pick", pick)
         .method("closeIf", close_if);
     mjs::store(STORE, &d.finish());
 }

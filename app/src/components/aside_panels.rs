@@ -27,4 +27,5 @@ pub fn close() {
     close_field("jobs", "runOpen");
     close_field("jobs", "jobOpen");
     close_field("jobs", "jobFormOpen");
+    close_field("home", "browserOpen");
 }

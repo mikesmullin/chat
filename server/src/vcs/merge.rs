@@ -168,8 +168,18 @@ pub fn merge_pr(
         )));
     }
     let commit = out.stdout_str().trim().to_string();
+    let checkouts: Vec<std::path::PathBuf> = git::worktrees_on_branch(repo_path, &target)
+        .into_iter()
+        .filter(|p| git::is_clean(p))
+        .collect();
     git::git(repo_path, &["update-ref", &format!("refs/heads/{target}"), &commit])
         .map_err(ApiError::internal)?;
+    let mut synced = Vec::new();
+    for path in &checkouts {
+        if git::git(path, &["reset", "--hard", &commit]).is_ok() {
+            synced.push(path.to_string_lossy().to_string());
+        }
+    }
 
     store::update_pr_merge(c, pr_id, &commit, merged_by)?;
 
@@ -182,6 +192,7 @@ pub fn merge_pr(
             "sourceBranch": source,
             "targetBranch": target,
             "mergedAt": crate::db::now_iso(),
+            "checkoutsUpdated": synced,
         },
     }))
 }

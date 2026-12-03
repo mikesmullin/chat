@@ -164,7 +164,7 @@ pub fn create(
     worktree_path: &str,
     repo_git_dir: &str,
 ) -> Result<String, String> {
-    let payload = json!({ "image": image, "network": true, "resources": { "cpus": 8 } });
+    let payload = json!({ "image": image, "network": true, "resources": { "cpus": 0 } });
 
     let mut volumes: Vec<Value> = Vec::new();
     if !worktree_path.trim().is_empty() {

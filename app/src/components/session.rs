@@ -22,50 +22,18 @@ pub const CSS: &str = r#"
   overscroll-behavior: contain;
 }
 .mjs-chat.mode-sidebar .messages { padding: 10px; }
+.mjs-chat .messages > .vpad { flex: 0 0 auto; width: 100%; }
+.mjs-chat .messages > .turn-row,
+.mjs-chat .messages > .msg-block,
+.mjs-chat .messages > .thread-row { flex: 0 0 auto; }
 
 :is(#sb, #home) .turn-row {
   display: flex;
   align-items: stretch;
   gap: 10px;
 }
-:is(#sb, #home) .turn-rail {
-  flex: 0 0 auto;
-  width: 18px;
-  position: relative;
-  display: flex;
-  justify-content: center;
-}
 :is(#sb, #home) .turn-row { --turn-gap: 4px; --dot-center: 10px; }
 :is(#sb, #home) .turn-row:has(.bubble-assistant) { --dot-center: 14px; }
-:is(#sb, #home) .turn-row.in-turn .turn-rail::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: calc(var(--turn-gap) * -1);
-  left: 50%;
-  width: 4px; margin-left: -2px;
-  background: color-mix(in srgb, var(--agent-accent, #a78bfa) 45%, transparent);
-}
-:is(#sb, #home) .turn-row.turn-first .turn-rail::before {
-  top: var(--dot-center); border-radius: 2px 2px 0 0;
-}
-:is(#sb, #home) .turn-row.turn-last .turn-rail::before {
-  top: 0;
-  bottom: auto;
-  height: var(--dot-center);
-  border-radius: 0 0 2px 2px;
-}
-:is(#sb, #home) .turn-row.turn-first.turn-last .turn-rail::before { display: none; }
-:is(#sb, #home) .turn-dot {
-  position: absolute;
-  top: calc(var(--dot-center) - 9px); left: 50%;
-  width: 18px; height: 18px; margin-left: -9px;
-  box-sizing: border-box;
-  border: 2px solid var(--panel, #161616);
-  border-radius: 50%;
-  background: var(--agent-accent, #a78bfa);
-}
-:is(#sb, #home) .turn-row.no-turn .turn-dot { display: none; }
 :is(#sb, #home) .turn-row .msg-block { flex: 1 1 auto; min-width: 0; }
 :is(#sb, #home) .turn-row .msg-block.msg-user {
   align-items: flex-end;
@@ -135,6 +103,10 @@ fn card_kids(st: &str, v: &str) -> Vec<Node> {
 
 const SIMPLE_HIDDEN: &[&str] = &["system", "system_prompt", "agent_prompt", "reasoning", "tool_call", "tool_result"];
 
+pub(crate) fn hidden_kind(kind: &str) -> bool {
+    SIMPLE_HIDDEN.contains(&kind)
+}
+
 fn visible_event(v: &str) -> String {
     let kinds = SIMPLE_HIDDEN.iter().map(|kind| format!("'{kind}'")).collect::<Vec<_>>().join(", ");
     format!("($store.mode.advanced || {v}.commandNotice || ![{kinds}].includes({v}.kind))")
@@ -199,15 +171,11 @@ pub(crate) fn stream_edges(this: JsValue, args: js_sys::Array) -> JsValue {
 pub fn row(st: &str, v: &str, parts: Vec<Node>) -> Node {
     m("div")
         .class("turn-row")
-        .bind(
-            "class",
-            &format!(
-                "(({v}.turn ? 'in-turn' : 'no-turn') + {st}.turnEdges({v}, $store.mode.advanced))"
-            ),
-        )
         .bind("style", &format!("('--agent-accent: ' + {st}.accentOf({v}.handle || ''))"))
         .kids(vec![
-            m("div").class("turn-rail").child(m("span").class("turn-dot")),
+            crate::components::rail::rail(&format!(
+                "(({v}.turn ? 'in-turn' : 'no-turn') + {st}.turnEdges({v}, $store.mode.advanced))"
+            )),
             m("div")
                 .class("msg-block")
                 .bind("class", &format!("(({v}.kind === 'user' ? 'msg-user' : '') + (({v}.from && {v}.from !== $store.ident.name) ? ' msg-from-other' : ''))"))
@@ -234,7 +202,7 @@ pub fn messages_threaded(st: &str) -> Node {
     m("div")
         .class("messages")
         .effect(&format!(
-            "({st}.streamText, {st}.compacted, {st}.treeOpen, {st}.waiting, {st}.refreshStream($el), {st}.keepPinned($el))"
+            "({st}.streamText, {st}.compacted, {st}.treeOpen, {st}.waiting, {st}.refreshStream($el))"
         ))
         .on("scroll", &format!("{st}.onScroll($event)"))
         .on(
@@ -283,9 +251,9 @@ pub fn messages(st: &str) -> Node {
     m("div")
         .class("messages")
         .effect(&format!(
-            "({st}.messages.length, {st}.streamText, {st}.streamReasoning, \
+            "({st}.messages.length, {st}.window, {st}.streamText, {st}.streamReasoning, \
               {st}.compacted, {st}.treeOpen, $store.mode.advanced, {st}.waiting, \
-              {st}.refreshStream($el), {st}.keepPinned($el))"
+              {st}.refreshStream($el))"
         ))
         .on("scroll", &format!("{st}.onScroll($event)"))
         .on(
@@ -293,10 +261,18 @@ pub fn messages(st: &str) -> Node {
             "$event.target.tagName === 'IMG' && $store.lightbox.open($event.target.src)",
         )
         .kids(vec![
+        m("div").class("vpad"),
+
         row(st, "m", card_kids(st, "m"))
-            .for_each(&format!("m in {st}.messages"))
+            .for_each(&format!("m in {st}.window"))
             .key("m.id")
+            .attr("data-mid", "")
+            .bind("data-mid", "m.id")
+            .attr("data-mkind", "")
+            .bind("data-mkind", "m.kind")
             .show(&visible_event("m")),
+
+        m("div").class("vpad"),
 
         row(st, "ap", approval_card::parts(st, "ap"))
             .for_each(&format!("ap in {st}.approvals"))
@@ -304,11 +280,10 @@ pub fn messages(st: &str) -> Node {
 
         m("div")
             .class("turn-row in-turn")
-            .bind("class", &format!("{st}.streamEdges('reasoning', $store.mode.advanced)"))
             .show(&format!("$store.mode.advanced && {st}.streamReasoning"))
             .bind("style", &format!("('--agent-accent: ' + {st}.accentOf({st}.streamHandle))"))
             .kids(vec![
-            m("div").class("turn-rail").child(m("span").class("turn-dot")),
+            crate::components::rail::rail(&format!("'in-turn' + {st}.streamEdges('reasoning', $store.mode.advanced)")),
             m("div").class("msg-block").child(
                 m("div")
                     .class("fold-card fold-reasoning")
@@ -328,11 +303,10 @@ pub fn messages(st: &str) -> Node {
             )]),
         m("div")
             .class("turn-row in-turn")
-            .bind("class", &format!("{st}.streamEdges('answer', $store.mode.advanced)"))
             .show(&format!("{st}.streamText"))
             .bind("style", &format!("('--agent-accent: ' + {st}.accentOf({st}.streamHandle))"))
             .kids(vec![
-                m("div").class("turn-rail").child(m("span").class("turn-dot")),
+                crate::components::rail::rail(&format!("'in-turn' + {st}.streamEdges('answer', $store.mode.advanced)")),
                 m("div").class("msg-block").child(
                     streaming_answer(),
                 ),

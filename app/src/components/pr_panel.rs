@@ -1,7 +1,7 @@
 use rustex1_kit::h::{lit, m, Node};
 
 use crate::components::{
-    diff_card, merge_panel, pr_state_pill, pr_thread, review_changes, review_form, vcs,
+    diff_card, merge_panel, name_tag, pr_state_pill, pr_thread, review_form, vcs,
 };
 use crate::css;
 
@@ -21,26 +21,40 @@ pub const CSS: &str = r#"
   margin-bottom: 10px;
 }
 :is(#sb, #home) .prp-sub code {
+  display: inline-flex; align-items: center; gap: 4px;
+  line-height: 1; box-sizing: border-box; height: 20px;
   background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px;
   padding: 0 5px;
+  color: #797c86;
 }
+:is(#sb, #home) .prp-sub code span { line-height: 1; display: inline-block; white-space: nowrap; }
 :is(#sb, #home) .prp-attach {
-  display: flex; gap: 6px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   margin-bottom: 10px;
 }
+:is(#sb, #home) .prp-file {
+  display: inline-flex; align-items: center; gap: 2px;
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 2px 4px 2px 10px; font-size: 10.5px; color: var(--gray);
+  background: var(--panel-2);
+}
+:is(#sb, #home) .prp-file:hover { border-color: var(--accent); }
 :is(#sb, #home) .prp-attach a {
   display: inline-flex; align-items: center; gap: 5px;
-  border: 1px solid var(--border); border-radius: 999px;
-  padding: 2px 10px; font-size: 10.5px; color: var(--gray);
-  background: var(--panel-2); text-decoration: none;
+  color: inherit; text-decoration: none;
 }
-:is(#sb, #home) .prp-attach a:hover { color: var(--fg); border-color: var(--accent); }
-:is(#sb, #home) .prp-tools { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+:is(#sb, #home) .prp-attach a:hover { color: var(--fg); }
+:is(#sb, #home) .prp-unattach {
+  display: inline-flex; align-items: center;
+  border: 0; border-radius: 50%; padding: 2px;
+  font: inherit; color: var(--gray-dim); background: transparent; cursor: pointer;
+}
+:is(#sb, #home) .prp-unattach:hover { color: var(--danger, #d9534f); }
 :is(#sb, #home) .prp-body > * + * { margin-top: 10px; }
 :is(#sb, #home) .prp-btn {
   display: inline-flex; align-items: center; gap: 5px;
   border: 1px solid var(--border); border-radius: 8px;
-  padding: 4px 10px; background: var(--panel-2); color: var(--gray);
+  padding: 4px 5px; background: var(--panel-2); color: var(--gray);
   font: inherit; font-size: 11px; cursor: pointer;
 }
 :is(#sb, #home) .prp-btn:hover { color: var(--fg); border-color: var(--accent); }
@@ -155,33 +169,49 @@ fn detail(st: &str) -> Node {
                 Node::host(pr_state_pill::NAME, &[]).bind("state", &format!("{st}.pr.state")),
             ]),
             m("div").class("prp-sub").kids(vec![
-                m("code").text(&format!("{st}.pr.sourceBranch")),
+                m("code").kids(vec![
+                    Node::icon("git-branch"),
+                    m("span").text(&format!("{st}.pr.sourceBranch")),
+                ]),
                 Node::icon("arrow-right"),
-                m("code").text(&format!("{st}.pr.targetBranch")),
+                m("code").kids(vec![
+                    Node::icon("git-branch"),
+                    m("span").text(&format!("{st}.pr.targetBranch")),
+                ]),
                 m("span").child(rustex1_kit::h::lit("opened by")),
-                m("b").text(&format!("{st}.pr.author || 'someone'")),
+                name_tag::inline(st, &format!("{st}.pr.authorName || {st}.pr.author")),
             ]),
             m("div")
                 .class("prp-attach")
-                .show(&format!("{st}.pr.attachments && {st}.pr.attachments.length > 0"))
-                .kids(vec![m("a")
-                    .attr("target", "_blank")
-                    .attr("rel", "noopener")
+                .show(&format!("({st}.pr.attachments && {st}.pr.attachments.length > 0) || ({st}.pr.state !== 'merged' && {st}.pr.state !== 'rejected')"))
+                .kids(vec![m("span")
+                    .class("prp-file")
                     .for_each(&format!("at in {st}.pr.attachments"))
                     .key("at.id")
-                    .bind("href", &format!("'/api/vcs/pr-attachment?id=' + at.id"))
                     .kids(vec![
-                        Node::icon_dyn("(at.mime.indexOf('video') === 0 ? 'ph-video' : at.mime.indexOf('image') === 0 ? 'ph-image' : 'ph-file')"),
-                        m("span").text("at.name"),
-                    ])]),
-            m("div").class("prp-tools").kids(vec![
+                        m("a")
+                            .attr("target", "_blank")
+                            .attr("rel", "noopener")
+                            .bind("href", &format!("'/api/vcs/pr-attachment?id=' + at.id"))
+                            .kids(vec![
+                                Node::icon("paperclip"),
+                                m("span").text("at.name"),
+                            ]),
+                        m("button")
+                            .class("prp-unattach")
+                            .attr("type", "button")
+                            .attr("title", "'remove ' + at.name")
+                            .show(&format!("{st}.pr.state !== 'merged' && {st}.pr.state !== 'rejected'"))
+                            .on("click", &format!("{st}.detachAttachment(at.id)"))
+                            .kids(vec![Node::icon("x")]),
+                    ]),
                 m("button")
                     .class("prp-btn")
                     .attr("type", "button")
                     .attr("title", "attach a file from this machine")
                     .show(&format!("{st}.pr.state !== 'merged' && {st}.pr.state !== 'rejected'"))
                     .on("click", &format!("{st}.addAttachment()"))
-                    .kids(vec![Node::icon("paperclip"), m("span").text("'attach file'")]),
+                    .kids(vec![Node::icon("plus")]),
             ]),
             m("input")
                 .class("pr-attach-input")
@@ -197,8 +227,8 @@ fn panel_body(st: &str) -> Node {
     let mut kids = merge_panel::parts(st);
     kids.extend(diff_card::parts(st));
     kids.extend(pr_thread::parts(st, &format!("{st}.pr")));
-    kids.extend(review_changes::parts(st));
-    kids.extend(review_form::parts(st));
+    let open = format!("{st}.status.state !== 'merged' && {st}.status.state !== 'rejected'");
+    kids.extend(review_form::parts(st).into_iter().map(|node| node.show(&open)));
     m("div").class("prp-body").kids(kids)
 }
 

@@ -13,7 +13,16 @@ pub fn esc_html(s: &str) -> String {
 }
 
 pub fn format_elapsed(ms: f64) -> String {
-    format!("{:.3}s", (ms.max(0.0)) / 1000.0)
+    let seconds = ms.max(0.0) / 1000.0;
+    if seconds < 60.0 {
+        return format!("{seconds:.3}s");
+    }
+    let total = seconds.round() as u64;
+    if total < 3600 {
+        return format!("{}m {}s", total / 60, total % 60);
+    }
+    let (hours, rest) = (total / 3600, total % 3600);
+    format!("{hours}h {}m {}s", rest / 60, rest % 60)
 }
 
 

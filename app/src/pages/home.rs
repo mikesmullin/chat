@@ -514,6 +514,9 @@ fn toggle_section(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn toggle_browser(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let next = !js::get_bool(&s, "browserOpen");
+    if next {
+        crate::components::aside_panels::close();
+    }
     js::set_bool(&s, "browserOpen", next);
     js::set_bool(&s, "asideOpen", next);
     mjs::redraw();

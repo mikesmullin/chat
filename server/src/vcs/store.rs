@@ -436,6 +436,21 @@ pub fn update_pr_merge(c: &Connection, pr_id: i64, commit: &str, merged_by: Opti
     .map_err(|e| e.to_string())
 }
 
+pub fn update_pr_text(
+    c: &Connection,
+    pr_id: i64,
+    title: Option<&str>,
+    description: Option<&str>,
+) -> Result<(), String> {
+    let now = now_iso();
+    c.execute(
+        "UPDATE prs SET title = COALESCE(?2, title), description = COALESCE(?3, description), updated_at = ?4 WHERE id = ?1",
+        params![pr_id, title, description, now],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
 pub fn touch_pr(c: &Connection, pr_id: i64) -> Result<(), String> {
     let now = now_iso();
     c.execute(
@@ -489,6 +504,42 @@ pub fn list_reviews(c: &Connection, pr_id: i64) -> Vec<Value> {
     .collect()
 }
 
+pub fn insert_event(
+    c: &Connection,
+    pr_id: i64,
+    kind: &str,
+    actor: &str,
+    detail: &str,
+) -> Result<i64, String> {
+    c.execute(
+        "INSERT INTO pr_events (pr_id, kind, actor, detail, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![pr_id, kind, actor, detail, now_iso()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(c.last_insert_rowid())
+}
+
+pub fn list_events(c: &Connection, pr_id: i64) -> Vec<Value> {
+    let mut st = c
+        .prepare(
+            "SELECT id, kind, actor, detail, created_at FROM pr_events
+             WHERE pr_id = ?1 ORDER BY created_at ASC, id ASC",
+        )
+        .unwrap();
+    st.query_map([pr_id], |row| {
+        Ok(json!({
+            "id": row.get::<_, i64>(0)?,
+            "kind": row.get::<_, String>(1)?,
+            "actor": row.get::<_, String>(2)?,
+            "detail": row.get::<_, String>(3)?,
+            "createdAt": row.get::<_, String>(4)?,
+        }))
+    })
+    .unwrap()
+    .flatten()
+    .collect()
+}
+
 pub fn count_approvals(c: &Connection, pr_id: i64) -> i64 {
     c.query_row(
         "SELECT COUNT(*) FROM reviews WHERE pr_id = ?1 AND decision = 'approve'",
@@ -525,6 +576,14 @@ pub fn insert_attachment(
     )
     .map_err(|e| e.to_string())?;
     Ok(c.last_insert_rowid())
+}
+
+pub fn delete_attachment(c: &Connection, pr_id: i64, attachment_id: i64) -> Result<usize, String> {
+    c.execute(
+        "DELETE FROM pr_attachments WHERE pr_id = ?1 AND id = ?2",
+        params![pr_id, attachment_id],
+    )
+    .map_err(|e| e.to_string())
 }
 
 pub fn list_attachments(c: &Connection, pr_id: i64) -> Vec<Value> {

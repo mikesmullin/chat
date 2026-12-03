@@ -36,7 +36,8 @@ pub fn parts(st: &str) -> Vec<Node> {
     let files = format!("{st}.diffFiles");
     vec![m("details")
         .class("diff-card")
-        .attr("open", "")
+        .bind("open", &format!("({st}.diffOpen ? 'open' : null)"))
+        .on("click", &format!("$event.preventDefault(); {st}.toggleDiff()"))
         .kids(vec![
             m("summary").kids(vec![
                 Node::icon("caret-right").class("ph ph-caret-right dc-caret"),

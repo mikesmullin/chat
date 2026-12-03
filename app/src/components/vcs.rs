@@ -114,6 +114,38 @@ fn set_diff_mode(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+const DIFF_OPEN_KEY: &str = "vcs.diffOpen";
+
+fn diff_open_from_storage() -> bool {
+    let storage = js::get(&js::global(), "localStorage");
+    if storage.is_undefined() || storage.is_null() {
+        return true;
+    }
+    js::call(&storage, "getItem", &[JsValue::from_str(DIFF_OPEN_KEY)])
+        .as_string()
+        .as_deref()
+        != Some("0")
+}
+
+fn toggle_diff(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let open = !js::get_bool(&s, "diffOpen");
+    js::set_bool(&s, "diffOpen", open);
+    let storage = js::get(&js::global(), "localStorage");
+    if !storage.is_undefined() && !storage.is_null() {
+        js::call(
+            &storage,
+            "setItem",
+            &[
+                JsValue::from_str(DIFF_OPEN_KEY),
+                JsValue::from_str(if open { "1" } else { "0" }),
+            ],
+        );
+    }
+    redraw();
+    JsValue::UNDEFINED
+}
+
 fn open_pr_form(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     crate::components::aside_panels::close();
@@ -399,6 +431,39 @@ fn attachment_chosen(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn accent_of(_this: JsValue, args: js_sys::Array) -> JsValue {
+    JsValue::from_str(&crate::components::live::accent_for(&js::arg_str(&args, 0)))
+}
+
+fn icon_of(_this: JsValue, args: js_sys::Array) -> JsValue {
+    JsValue::from_str(&crate::components::live::icon_for(&js::arg_str(&args, 0)))
+}
+
+fn detach_attachment(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let repo = js::get_str(&s, "prRepo");
+    let number = js::get_str(&s, "prNumber");
+    let id = js::arg_num(&args, 0, 0.0) as i64;
+    if repo.is_empty() || number.is_empty() || id <= 0 {
+        return JsValue::UNDEFINED;
+    }
+    let repo_c = repo.clone();
+    let number_c = number.clone();
+    api::vcs_delete("pr-detach", &format!("repo={repo}&number={number}&id={id}"), move |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get(&v, "ok").as_bool() == Some(false) {
+            notice(&s, &js::get_str(&v, "error"));
+            redraw();
+            return;
+        }
+        let args = js_sys::Array::new();
+        args.push(&JsValue::from_str(&repo_c));
+        args.push(&JsValue::from_str(&number_c));
+        open_pr(JsValue::UNDEFINED, args);
+    });
+    JsValue::UNDEFINED
+}
+
 fn repo_remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let name = js::get_str(&s, "repoOpen");
@@ -593,6 +658,58 @@ fn toggle_wt_group(this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn rows_of(value: &JsValue) -> js_sys::Array {
+    if js_sys::Array::is_array(value) {
+        js_sys::Array::from(value)
+    } else {
+        js_sys::Array::new()
+    }
+}
+
+pub(crate) fn thread_edges(pr: &JsValue, kind: &str, index: f64) -> String {
+    let mut authors: Vec<String> = Vec::new();
+    let mut slots: Vec<(&str, usize)> = Vec::new();
+    if !js::get_str(pr, "description").trim().is_empty() {
+        let named = js::get_str(pr, "authorName");
+        authors.push(if named.is_empty() { js::get_str(pr, "author") } else { named });
+        slots.push(("desc", 0));
+    }
+    for (i, rv) in rows_of(&js::get(pr, "reviews")).iter().enumerate() {
+        authors.push(js::get_str(&rv, "reviewer"));
+        slots.push(("review", i));
+    }
+    if js::get_str(pr, "state") == "merged" && !js::get_str(pr, "mergeCommit").is_empty() {
+        authors.push(js::get_str(pr, "mergedBy"));
+        slots.push(("merge", 0));
+    }
+    for (i, ev) in rows_of(&js::get(pr, "events")).iter().enumerate() {
+        authors.push(js::get_str(&ev, "actor"));
+        slots.push(("event", i));
+    }
+    let at = index.max(0.0) as usize;
+    let Some(pos) = slots.iter().position(|(k, i)| *k == kind && *i == at) else {
+        return String::new();
+    };
+    let first = pos == 0 || authors[pos - 1] != authors[pos];
+    let last = pos + 1 == authors.len() || authors[pos + 1] != authors[pos];
+    if first && last {
+        return String::new();
+    }
+    let mut out = String::from("in-turn");
+    if first {
+        out.push_str(" turn-first");
+    }
+    if last {
+        out.push_str(" turn-last");
+    }
+    out
+}
+
+fn thread_edge(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let pr = js::get(&mjs::store_ref(STORE), "pr");
+    JsValue::from_str(&thread_edges(&pr, &js::arg_str(&args, 0), js::arg_num(&args, 1, 0.0)))
+}
+
 fn checks_ok(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     for check in js_sys::Array::from(&js::get(&s, "checks")).iter() {
@@ -695,6 +812,7 @@ pub fn register() {
         .str("prNumber", "")
         .str("diffText", "")
         .str("diffMode", "code")
+        .bool("diffOpen", diff_open_from_storage())
         .str("descriptionHtml", "")
         .str("reviewDecision", "comment")
         .str("reviewComment", "")
@@ -721,6 +839,7 @@ pub fn register() {
         .method("setListState", set_list_state)
         .method("openPr", open_pr)
         .method("setDiffMode", set_diff_mode)
+        .method("toggleDiff", toggle_diff)
         .method("openPrForm", open_pr_form)
         .method("openRepo", open_repo)
         .method("closeRepo", close_repo)
@@ -736,6 +855,11 @@ pub fn register() {
         .method("deletePr", delete_pr)
         .method("addAttachment", add_attachment)
         .method("attachmentChosen", attachment_chosen)
+        .method("accentOf", accent_of)
+        .method("iconOf", icon_of)
+        .method("relAgo", crate::components::live::rel_ago)
+        .method("threadEdge", thread_edge)
+        .method("detachAttachment", detach_attachment)
         .method("repoRemove", repo_remove)
         .method("prsForRepo", prs_for_repo)
         .method("repoNames", repo_names)
