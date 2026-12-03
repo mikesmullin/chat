@@ -62,12 +62,6 @@ pub const CSS: &str = r#"
   font-variant-numeric: tabular-nums;
 }
 .ptree-time .ui-reltime { min-width: 0; font: inherit; color: inherit; }
-@media (max-width: 900px) {
-  .ptree-row { justify-content: center; padding: 4px 0; }
-  .ptree-row .ptree-caret,
-  .ptree-row .ptree-name,
-  .ptree-row .ptree-time { display: none; }
-}
 
 .ptree-row.is-session .ptree-name { color: var(--gray); }
 .ptree-row.is-session.is-selected {

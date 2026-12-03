@@ -177,21 +177,9 @@ pub const CSS: &str = r#"
 @media (max-width: 900px) {
   .home-gutter { display: none; }
   #home,
-  #home.aside-collapsed { grid-template-columns: 60px minmax(0, 1fr); }
+  #home.aside-collapsed { grid-template-columns: var(--rail-w, 216px) minmax(0, 1fr); }
   #home.rail-collapsed,
   #home.rail-collapsed.aside-collapsed { grid-template-columns: 0px minmax(0, 1fr); }
-  .home-rail { padding: 10px 0; margin-right: 8px; gap: 12px; }
-  .home-rail-content { gap: 12px; }
-  .home-projects { padding: 10px 6px 4px; }
-  .home-agents { padding: 0 6px 10px; }
-  .home-sandboxes { padding: 0 6px 10px; }
-  .home-automations { padding: 0 6px 10px; }
-  .home-repos { padding: 0 6px 10px; }
-  .home-worktrees { padding: 0 6px 10px; }
-  .home-pipelines { padding: 0 6px 10px; }
-  .home-prs { padding: 0 6px 10px; }
-  .home-jobs { padding: 0 6px 10px; }
-  .home-col { margin-right: 8px; isolation: isolate; }
   .home-aside-toggle-row {
     display: flex; justify-content: flex-end; flex: 0 0 auto;
     padding: 6px 8px 0;
@@ -202,8 +190,6 @@ pub const CSS: &str = r#"
     margin: 0; z-index: 60;
     box-shadow: 0 16px 48px rgba(0, 0, 0, .55);
   }
-  .rail-settings { justify-content: center; padding-left: 0; padding-right: 0; }
-  .rail-settings span { display: none; }
 }
 "#;
 

@@ -35,12 +35,6 @@ button.rail-title:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rail-add:hover { color: var(--accent); background: var(--panel-2); }
 
 .rail-head-demo { display: flex; flex-direction: column; gap: 18px; width: 264px; }
-
-@media (max-width: 900px) {
-  .rail-head .rail-title span { display: none; }
-  .rail-head { justify-content: center; }
-  .rail-head .rail-add { margin-left: 0; }
-}
 "#;
 
 fn button(icon: &str, tip: &str, on: &str) -> Node {

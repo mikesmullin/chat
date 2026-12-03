@@ -27,12 +27,6 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .agent-empty {
   font-size: 12px; color: var(--gray-dim); padding: 6px 8px; line-height: 1.5;
 }
-@media (max-width: 900px) {
-  :is(#sb, #home) .agent-row { justify-content: center; padding-left: 0; padding-right: 0; }
-  :is(#sb, #home) .agent-row .nm,
-  :is(#sb, #home) .agent-row .eng,
-  :is(#sb, #home) .agent-empty { display: none; }
-}
 "#;
 
 pub fn agents_menu_live() -> Node {
