@@ -26,7 +26,25 @@ pub fn panel(st: &str) -> Node {
         field("Memory budget", "optional", &format!("{ST}.memoryHigh"), "", 0),
         field("Workspace root", "optional absolute path", &format!("{ST}.workspaceRoot"), "", 0),
         m("div").class("se-worktree").kids(session_editor::worktree_config(st, ST)),
-        m("div").class("ae-actions").child(m("button").class("ae-btn primary").attr("type", "button").on("click", &format!("{ST}.save()")).child(lit("Save"))),
+        m("div").class("ae-actions").kids(vec![
+            m("button")
+                .class("ae-btn primary")
+                .attr("type", "button")
+                .on("click", &format!("{ST}.save()"))
+                .child(lit("Save")),
+            m("span").class("spacer"),
+            m("button")
+                .class("ae-btn danger")
+                .attr("type", "button")
+                .bind("class", &format!("({ST}.confirmDelete ? 'is-confirm' : '')"))
+                .on("click", &format!("{ST}.remove()"))
+                .kids(vec![
+                    Node::icon("trash"),
+                    m("span").text(&format!(
+                        "({ST}.confirmDelete ? 'Really delete group?' : 'Delete')"
+                    )),
+                ]),
+        ]),
     ])
 }
 
@@ -56,6 +74,7 @@ fn seed(_this: JsValue, args: js_sys::Array) -> JsValue {
     let wt = js::get(&props, "worktree");
     for (key, field) in [("repoId", "worktreeRepoId"), ("branchPattern", "worktreeBranchPattern"), ("pathPattern", "worktreePathPattern")] { js::set_str(&draft, field, &js::get_str(&wt, key)); }
     js::set_str(&draft, "message", "");
+    js::set_bool(&draft, "confirmDelete", false);
     JsValue::UNDEFINED
 }
 
@@ -155,8 +174,38 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref("groupDraft");
+    let name = js::get_str(&s, "name");
+    if name.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    if !js::get_bool(&s, "confirmDelete") {
+        js::set_bool(&s, "confirmDelete", true);
+        mjs::redraw();
+        return JsValue::UNDEFINED;
+    }
+    js::set_bool(&s, "confirmDelete", false);
+    if js::get_str(&s, "from") == "samples" {
+        js::set_str(&s, "messageTone", "ok");
+        js::set_str(&s, "message", "Sample deleted");
+        mjs::redraw();
+        return JsValue::UNDEFINED;
+    }
+    js::set_bool(&s, "open", false);
+    let live = mjs::store_ref("live");
+    if js::get_str(&live, "activeProject") == name {
+        js::set_str(&live, "activeProject", "");
+    }
+    crate::components::aside_panels::close();
+    let args: [JsValue; 2] = [JsValue::from_str("delete"), JsValue::from_str(&name)];
+    js::call(&live, "saveProject", &args);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 pub fn register() {
     let mut d = Def::new().named("store groupDraft");
-    d.bool("open", false).str("from", "samples").str("name", "").str("purpose", "").str("notes", "").str("soulAppendage", "").str("defaultAgents", "").str("routing", "").str("memoryHigh", "").str("workspaceRoot", "").str("worktreeRepoId", "").str("worktreeBranchPattern", "").str("worktreePathPattern", "").str("message", "").str("messageTone", "").method("seed", seed).method("save", save).method("pickRepo", pick_repo).method("setRouting", set_routing);
+    d.bool("open", false).bool("confirmDelete", false).str("from", "samples").str("name", "").str("purpose", "").str("notes", "").str("soulAppendage", "").str("defaultAgents", "").str("routing", "").str("memoryHigh", "").str("workspaceRoot", "").str("worktreeRepoId", "").str("worktreeBranchPattern", "").str("worktreePathPattern", "").str("message", "").str("messageTone", "").method("seed", seed).method("save", save).method("remove", remove).method("pickRepo", pick_repo).method("setRouting", set_routing);
     mjs::store("groupDraft", &d.finish());
 }
