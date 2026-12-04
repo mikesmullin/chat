@@ -92,7 +92,7 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .ae-btn:hover { color: var(--fg); }
 :is(#sb, #home) .ae-btn.primary { color: var(--accent); }
-:is(#sb, #home) .ae-btn.danger:hover { color: var(--danger, #d9534f); }
+:is(#sb, #home) .ae-btn.danger,
 :is(#sb, #home) .ae-btn.is-confirm { color: var(--danger, #d9534f); }
 :is(#sb, #home) .ae-btn[disabled] { opacity: .5; cursor: default; }
 :is(#sb, #home) .ae-input-icon { position: relative; display: flex; align-items: center; }
