@@ -1834,15 +1834,19 @@ fn on_scroll(_this: JsValue, args: js_sys::Array) -> JsValue {
     }
     let top = js::get(&el, "scrollTop").as_f64().unwrap_or(0.0);
     let own = scroll_is_own(top);
+    let prev = js::get(&el, "__mjsScrollPrev").as_f64().unwrap_or(top);
+    js::set_num(&el, "__mjsScrollPrev", top);
     if !own {
         virt_invalidate();
     }
     let height = js::get(&el, "scrollHeight").as_f64().unwrap_or(0.0);
     let client = js::get(&el, "clientHeight").as_f64().unwrap_or(0.0);
     let at_bottom = height - (top + client) <= STICK_SLACK_PX;
+    let scrolled_up = !own && top < prev - 0.5;
     let s = mjs::store_ref(STORE);
-    if js::get_bool(&s, "stickBottom") != at_bottom {
-        js::set_bool(&s, "stickBottom", at_bottom);
+    let stick = at_bottom && !scrolled_up;
+    if js::get_bool(&s, "stickBottom") != stick {
+        js::set_bool(&s, "stickBottom", stick);
     }
     if at_bottom {
         let active_id = js::get_str(&s, "activeId");
