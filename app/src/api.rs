@@ -249,6 +249,14 @@ pub fn jobs_post<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, t
     rustex1_kit::api::post_json(&format!("/api/jobs/{action}"), payload, then);
 }
 
+pub fn mcp_list<F: FnMut(JsValue) + 'static>(then: F) {
+    rustex1_kit::api::get("/api/mcp", None, then);
+}
+
+pub fn mcp_post<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
+    rustex1_kit::api::post_json(&format!("/api/mcp/{action}"), payload, then);
+}
+
 pub fn vcs_text<F: FnMut(JsValue) + 'static>(action: &str, query: &str, then: F) {
     let url = if query.is_empty() {
         format!("/api/vcs/{action}")

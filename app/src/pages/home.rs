@@ -6,9 +6,9 @@ use rustex1_kit::{js, mjs};
 
 use crate::components::{
     agent_editor, agents_menu, browser_pane, confirm_delete, identity_switcher, job_panel,
-    jobs_menu, lightbox, mode_toggle, perf_badge, pipelines_menu, profile_panel, project_tree,
-    pr_panel, prs_menu, repo_panel, repos_menu, run_panel, sandboxes_menu, session_editor,
-    session_panel, share_dialog, tab, target_form, worktrees_menu,
+    jobs_menu, lightbox, mcp_menu, mode_toggle, perf_badge, pipelines_menu, profile_panel,
+    project_tree, pr_panel, prs_menu, repo_panel, repos_menu, run_panel, sandboxes_menu,
+    session_editor, session_panel, share_dialog, tab, target_form, worktrees_menu,
 };
 use crate::css;
 
@@ -85,6 +85,7 @@ pub const CSS: &str = r#"
 .home-pipelines { padding: 0 14px; }
 .home-prs { padding: 0 14px; }
 .home-jobs { padding: 0 14px; }
+.home-mcps { padding: 0 14px; }
 
 .home-col {
   min-width: 0;
@@ -230,6 +231,9 @@ fn rail() -> Node {
                 m("div").class("home-jobs")
                     .show("($store.jobs.jobs.length > 0 || $store.live.automations.length > 0 || $store.ident.can('job.manage'))")
                     .child(jobs_menu::menu(LIVE)),
+                m("div").class("home-mcps")
+                    .show("($store.live.mcps.length > 0 || $store.ident.can('mcp.manage'))")
+                    .child(mcp_menu::menu(LIVE)),
             ]),
             m("div").class("home-settings").kids(vec![
                 m("div").class("home-settings-row").child(
@@ -316,7 +320,7 @@ pub fn shell() -> Node {
     m("div")
         .attr("id", "home")
         .class("home")
-        .init("$store.live.loadProjects(); $store.live.loadSessions(); $store.live.loadTargets(); $store.live.loadAutomations(); $store.vcs.loadRepos(); $store.vcs.loadPrs(); $store.jobs.loadJobs(); $store.jobs.loadRuns()")
+        .init("$store.live.loadProjects(); $store.live.loadSessions(); $store.live.loadTargets(); $store.live.loadAutomations(); $store.live.loadMcps(); $store.vcs.loadRepos(); $store.vcs.loadPrs(); $store.jobs.loadJobs(); $store.jobs.loadRuns()")
         .bind(
             "class",
             &format!(
@@ -487,10 +491,14 @@ fn toggle_section(_this: JsValue, args: js_sys::Array) -> JsValue {
         "pipelines" => "pipelinesOpen",
         "prs" => "prsOpen",
         "jobs" => "jobsOpen",
+        "mcps" => "mcpsOpen",
         _ => return JsValue::UNDEFINED,
     };
     let open = !js::get_bool(&s, key);
     js::set_bool(&s, key, open);
+    if key == "mcpsOpen" && open {
+        crate::components::live::load_mcps(JsValue::UNDEFINED, js_sys::Array::new());
+    }
     let storage = js::get(&js::global(), "localStorage");
     js::call(&storage, "setItem", &[JsValue::from_str(&format!("chat.rail.{key}")), JsValue::from_str(if open { "true" } else { "false" })]);
     mjs::redraw();
@@ -527,6 +535,7 @@ pub fn register() {
         .bool("pipelinesOpen", section_open("pipelinesOpen"))
         .bool("prsOpen", section_open("prsOpen"))
         .bool("jobsOpen", section_open("jobsOpen"))
+        .bool("mcpsOpen", section_open("mcpsOpen"))
         .method("toggleAside", toggle_aside)
         .method("toggleRail", toggle_rail)
         .method("toggleBrowser", toggle_browser)

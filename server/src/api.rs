@@ -456,6 +456,9 @@ fn required_capability(req: &Request) -> Option<&'static str> {
             _ => None,
         };
     }
+    if p == "/api/mcp/disconnect" || p == "/api/mcp/reconnect" {
+        return Some("mcp.manage");
+    }
     None
 }
 
@@ -1484,6 +1487,55 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             }
             return;
         }
+    }
+
+    if req.method == "GET" && req.path == "/api/mcp" {
+        let port = state.config.port;
+        let servers: Vec<serde_json::Value> = angela::mcp_presets::all()
+            .into_iter()
+            .map(|s| {
+                serde_json::json!({
+                    "name": s.name,
+                    "description": s.description,
+                    "disabled": s.disabled,
+                    "connected": angela(port).state.mcp.is_connected(&s.name),
+                })
+            })
+            .collect();
+        let _ = out.json(200, &serde_json::json!({ "servers": servers }));
+        return;
+    }
+    if req.method == "POST"
+        && (req.path == "/api/mcp/disconnect" || req.path == "/api/mcp/reconnect")
+    {
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let name = body.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let presets = angela::mcp_presets::all();
+        let Some(info) = presets.iter().find(|s| s.name == name) else {
+            let _ = out.json(404, &serde_json::json!({ "ok": false, "error": format!("no MCP server `{name}`") }));
+            return;
+        };
+        let pool = &angela(state.config.port).state.mcp;
+        let result = if req.path == "/api/mcp/reconnect" {
+            if info.disabled {
+                Err(format!("MCP `{name}` is disabled in mcp.json"))
+            } else {
+                pool.disconnect(&name);
+                pool.connect_preset(&name, &project_root())
+            }
+        } else {
+            pool.disconnect(&name);
+            Ok(())
+        };
+        match result {
+            Ok(()) => {
+                let _ = out.json(200, &serde_json::json!({ "ok": true }));
+            }
+            Err(e) => {
+                let _ = out.json(502, &serde_json::json!({ "ok": false, "error": e }));
+            }
+        }
+        return;
     }
 
     if req.method == "GET" && req.path == "/api/tool-fns" {

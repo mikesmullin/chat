@@ -34,6 +34,7 @@ pub mod journal_tail;
 pub mod lightbox;
 pub mod live;
 pub mod markdown;
+pub mod mcp_menu;
 pub mod mode_toggle;
 pub mod label;
 pub mod name_tag;
@@ -135,6 +136,7 @@ pub fn register() {
     lightbox::register();
     live::register();
     markdown::register();
+    mcp_menu::register();
     mode_toggle::register();
     label::register();
     perf_badge::register();

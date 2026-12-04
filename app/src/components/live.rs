@@ -974,6 +974,9 @@ pub fn register() {
         .val("repoBranches", &js_sys::Array::new().into())
         .val("repos", &js_sys::Array::new().into())
         .val("automations", &js_sys::Array::new().into())
+        .val("mcps", &js_sys::Array::new().into())
+        .str("mcpBusy", "")
+        .str("mcpError", "")
         .bool("sboxUp", false)
         .str("projectId", "")
         .str("draft", "")
@@ -1048,6 +1051,8 @@ pub fn register() {
         .method("loadProjects", load_projects)
         .method("loadTargets", load_targets)
         .method("loadAutomations", load_automations)
+        .method("loadMcps", load_mcps)
+        .method("toggleMcp", toggle_mcp)
         .method("saveTarget", save_target)
         .method("dropSession", drop_session)
         .method("saveProject", save_project)
@@ -1953,6 +1958,54 @@ fn apply_automations(v: &JsValue) {
         js::set(&s, "automations", &list);
         mjs::redraw();
     }
+}
+
+pub(crate) fn load_mcps(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    api::mcp_list(|v| {
+        let s = mjs::store_ref(STORE);
+        let list = js::get(&v, "servers");
+        if !list.is_undefined() && !list.is_null() && !same_json(&js::get(&s, "mcps"), &list) {
+            js::set(&s, "mcps", &list);
+            mjs::redraw();
+        }
+    });
+    JsValue::UNDEFINED
+}
+
+fn toggle_mcp(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::arg_str(&args, 0);
+    if name.is_empty() || js::get_str(&s, "mcpBusy") == name {
+        return JsValue::UNDEFINED;
+    }
+    let mut connected = false;
+    for row in js_sys::Array::from(&js::get(&s, "mcps")).iter() {
+        if js::get_str(&row, "name") == name {
+            connected = js::get_bool(&row, "connected");
+            break;
+        }
+    }
+    let action = if connected { "disconnect" } else { "reconnect" };
+    js::set_str(&s, "mcpBusy", &name);
+    js::set_str(&s, "mcpError", "");
+    mjs::redraw();
+    let payload = js::obj();
+    js::set_str(&payload, "name", &name);
+    api::mcp_post(action, &payload.into(), move |v| {
+        let s = mjs::store_ref(STORE);
+        js::set_str(&s, "mcpBusy", "");
+        if js::get(&v, "ok").as_bool() == Some(false) {
+            let error = js::get_str(&v, "error");
+            let text = if error.is_empty() {
+                format!("could not {action} `{name}`")
+            } else {
+                error
+            };
+            crate::components::validation_info::note(STORE, "mcpError", &text);
+        }
+        load_mcps(JsValue::UNDEFINED, js_sys::Array::new());
+    });
+    JsValue::UNDEFINED
 }
 
 fn refresh_browser_sandbox(_this: JsValue, _args: js_sys::Array) -> JsValue {

@@ -394,6 +394,57 @@ fn sample_automations() -> JsValue {
     out.into()
 }
 
+const MCPS: &[(&str, &str, bool, bool)] = &[
+    (
+        "zen",
+        "Control the Zen browser through mcp-zen: DOM snapshots, text search, tabs, navigation, screenshots.",
+        true,
+        false,
+    ),
+    (
+        "computer-use",
+        "Native desktop control by observation-scoped targets: DOM + OCR discovery, verified typing, native clicks.",
+        false,
+        false,
+    ),
+    ("file-io", "Read and write files under the project root.", false, false),
+    (
+        "video-transcribe",
+        "YouTube subtitles via yt-dlp auto-subtitles (fast, no download, no API key).",
+        false,
+        true,
+    ),
+];
+
+fn sample_mcps() -> JsValue {
+    let out = js_sys::Array::new();
+    for (name, description, connected, disabled) in MCPS {
+        let o = js::obj();
+        js::set_str(&o, "name", name);
+        js::set_str(&o, "description", description);
+        js::set(&o, "connected", &JsValue::from_bool(*connected));
+        js::set(&o, "disabled", &JsValue::from_bool(*disabled));
+        out.push(&o);
+    }
+    out.into()
+}
+
+fn toggle_mcp_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::arg_str(&args, 0);
+    let next = js_sys::Array::new();
+    for row in js_sys::Array::from(&js::get(&s, "mcps")).iter() {
+        let row = row.clone();
+        if js::get_str(&row, "name") == name {
+            js::set_bool(&row, "connected", !js::get_bool(&row, "connected"));
+        }
+        next.push(&row);
+    }
+    js::set(&s, "mcps", &next.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 const PROJECTS: &[(&str, &str, &str, &str)] = &[
     ("psicom/chat", "psicom/chat", "brackets-angle", ""),
     ("psicom/sbox", "psicom/sbox", "brackets-angle", ""),
@@ -925,6 +976,8 @@ pub fn register() {
         .str("sboxConfirmId", "")
         .str("sboxError", "")
         .val("automations", &sample_automations())
+        .val("mcps", &sample_mcps())
+        .str("mcpBusy", "computer-use")
         .str("activeProject", "")
         .val("projects", &targets(PROJECTS))
         .val("worktrees", &targets(WORKTREES))
@@ -1017,6 +1070,8 @@ pub fn register() {
         .method("dropSession", drop_session)
         .method("loadProjects", inert)
         .method("loadTargets", inert)
+        .method("loadMcps", inert)
+        .method("toggleMcp", toggle_mcp_sample)
         .method("saveTarget", save_target_sample)
         .method("saveProject", inert)
         .method("renameTreeRow", rename_tree_row)
