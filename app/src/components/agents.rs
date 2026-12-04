@@ -253,6 +253,7 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
         let saved = js::get_str(&agent, "name");
         js::set_str(&s, "error", "");
         crate::components::validation_info::note("agents", "saved", "Saved");
+        crate::components::form_toolbar::saved_flash("agents");
         js::set_bool(&s, "creating", false);
         js::set_str(&s, "editing", &saved);
         js::set_str(&s, "selected", &saved);

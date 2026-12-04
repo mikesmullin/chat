@@ -608,6 +608,7 @@ fn repo_save(_this: JsValue, _args: js_sys::Array) -> JsValue {
             return;
         }
         notice(&s, "saved");
+        crate::components::form_toolbar::saved_flash("vcs");
         load_repos(JsValue::UNDEFINED, js_sys::Array::new());
     });
     redraw();

@@ -4,7 +4,7 @@ use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
-use crate::components::{picker, presence, validation_info};
+use crate::components::{form_toolbar, picker, presence, validation_info};
 use crate::css;
 
 const STORE: &str = "sessionDraft";
@@ -195,6 +195,17 @@ pub fn panel(st: &str) -> Node {
         .class("agent-editor session-editor")
         .show(&format!("{ST}.open"))
         .kids(vec![
+        form_toolbar::bar(vec![
+            form_toolbar::tool_save("'Save'", "sessionDraft", &format!("{ST}.save()")),
+            form_toolbar::tool_label("users-three", "Share…", "$store.share.openForActive()"),
+            form_toolbar::tool(
+                &format!("({ST}.confirmDelete ? 'Really delete?' : 'Delete')"),
+                "trash",
+                &format!("{ST}.delete()"),
+            )
+            .class("ae-tool danger")
+            .bind("class", &format!("({ST}.confirmDelete ? ' is-confirm' : '')")),
+        ]),
         m("div").class("agent-editor-head").kids(vec![
             Node::icon("chat-circle"),
             m("span").class("agent-editor-title").child(lit("Edit session")),
@@ -261,33 +272,6 @@ pub fn panel(st: &str) -> Node {
         ),
         worktree_section(st),
         participants(),
-        m("div").class("ae-actions").kids(vec![
-            m("span")
-                .class("ae-btn primary")
-                .attr("title", "Save")
-                .on("click", &format!("{ST}.save()"))
-                .child(m("span").child(lit("Save"))),
-            m("button")
-                .class("ae-btn")
-                .attr("type", "button")
-                .on("click", "$store.share.openForActive()")
-                .kids(vec![
-                    Node::icon("users-three").class("ph ph-users-three"),
-                    m("span").child(lit("Share…")),
-                ]),
-            m("span").class("spacer"),
-            m("button")
-                .class("ae-btn danger")
-                .attr("type", "button")
-                .bind("class", &format!("({ST}.confirmDelete ? 'is-confirm' : '')"))
-                .on("click", &format!("{ST}.delete()"))
-                .kids(vec![
-                    Node::icon("trash").class("ph ph-trash"),
-                    m("span").text(&format!(
-                        "({ST}.confirmDelete ? 'Really delete?' : 'Delete')"
-                    )),
-                ]),
-        ]),
     ])
 }
 
@@ -420,6 +404,7 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
             }
             js::call(&mjs::store_ref("live"), "loadSessions", &[]);
             say(&s, "ok", "Saved");
+            crate::components::form_toolbar::saved_flash("sessionDraft");
             mjs::redraw();
         },
     );

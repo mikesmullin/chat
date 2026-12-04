@@ -2,13 +2,23 @@ use wasm_bindgen::JsValue;
 use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::{js, mjs};
 use rustex1_kit::mjs::Def;
-use crate::components::{session_editor, validation_info};
+use crate::components::{form_toolbar, session_editor, validation_info};
 
 const ST: &str = "$store.groupDraft";
 
 pub fn panel(st: &str) -> Node {
     let field = session_editor::field;
     m("div").class("agent-editor session-editor").show(&format!("{ST}.open")).kids(vec![
+        form_toolbar::bar(vec![
+            form_toolbar::tool_save("'Save'", "groupDraft", &format!("{ST}.save()")),
+            form_toolbar::tool(
+                &format!("({ST}.confirmDelete ? 'Really delete group?' : 'Delete')"),
+                "trash",
+                &format!("{ST}.remove()"),
+            )
+            .class("ae-tool danger")
+            .bind("class", &format!("({ST}.confirmDelete ? ' is-confirm' : '')")),
+        ]),
         m("div").class("agent-editor-head").kids(vec![Node::icon("folder-open"), m("span").class("agent-editor-title").child(lit("Edit group"))]),
         m("div").class("ae-field").kids(vec![
             m("label").class("ae-label").kids(vec![m("span").child(lit("Name"))]),
@@ -26,25 +36,6 @@ pub fn panel(st: &str) -> Node {
         field("Memory budget", "optional", &format!("{ST}.memoryHigh"), "", 0),
         field("Workspace root", "optional absolute path", &format!("{ST}.workspaceRoot"), "", 0),
         m("div").class("se-worktree").kids(session_editor::worktree_config(st, ST)),
-        m("div").class("ae-actions").kids(vec![
-            m("button")
-                .class("ae-btn primary")
-                .attr("type", "button")
-                .on("click", &format!("{ST}.save()"))
-                .child(lit("Save")),
-            m("span").class("spacer"),
-            m("button")
-                .class("ae-btn danger")
-                .attr("type", "button")
-                .bind("class", &format!("({ST}.confirmDelete ? 'is-confirm' : '')"))
-                .on("click", &format!("{ST}.remove()"))
-                .kids(vec![
-                    Node::icon("trash"),
-                    m("span").text(&format!(
-                        "({ST}.confirmDelete ? 'Really delete group?' : 'Delete')"
-                    )),
-                ]),
-        ]),
     ])
 }
 
@@ -137,6 +128,7 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
     if js::get_str(&s, "from") == "samples" {
         js::set_str(&s, "messageTone", "ok");
         js::set_str(&s, "message", "Sample saved");
+        crate::components::form_toolbar::saved_flash("groupDraft");
         mjs::redraw();
         return JsValue::UNDEFINED;
     }
@@ -168,7 +160,10 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
         js::set_str(&draft, "messageTone", if failed { "error" } else { "ok" });
         let message = if failed { js::get_str(&v, "error") } else { "Saved".to_string() };
         js::set_str(&draft, "message", &message);
-        if !failed { js::call(&mjs::store_ref("live"), "loadProjects", &[]); }
+        if !failed {
+            crate::components::form_toolbar::saved_flash("groupDraft");
+            js::call(&mjs::store_ref("live"), "loadProjects", &[]);
+        }
         mjs::redraw();
     });
     JsValue::UNDEFINED

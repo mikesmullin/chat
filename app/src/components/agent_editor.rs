@@ -1,7 +1,7 @@
 use rustex1_kit::h::{lit, m, Node};
 
 use crate::css;
-use crate::components::{dropdown, validation_info};
+use crate::components::{dropdown, form_toolbar, validation_info};
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .agent-editor {
@@ -81,10 +81,6 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .ae-icon input { flex: 1; font-family: var(--mono, monospace); }
 
-:is(#sb, #home) .ae-actions {
-  display: flex; align-items: center; gap: 8px; padding-top: 2px;
-}
-:is(#sb, #home) .ae-actions .spacer { flex: 1; }
 :is(#sb, #home) .ae-btn {
   display: inline-flex; align-items: center; gap: 5px;
   border: 0; border-radius: 7px; background: var(--panel-2); color: var(--gray);
@@ -221,6 +217,28 @@ pub fn agent_editor() -> Node {
         .class("agent-editor")
         .show(&format!("{ST}.open"))
         .kids(vec![
+            form_toolbar::bar(vec![
+                form_toolbar::tool_save(
+                    &format!("({ST}.saving ? 'Saving…' : 'Save')"),
+                    "agents",
+                    &format!("{ST}.save()"),
+                )
+                .bind("disabled", &format!("{ST}.saving")),
+                form_toolbar::tool_label(
+                    "users-three",
+                    "Share…",
+                    "$store.share.open('agent', $store.agents.draft.name)",
+                )
+                .show(&format!("!{ST}.creating")),
+                form_toolbar::tool(
+                    &format!("({ST}.confirmDelete ? 'Really delete?' : 'Delete')"),
+                    "trash",
+                    &format!("{ST}.remove()"),
+                )
+                .class("ae-tool danger")
+                .bind("class", &format!("({ST}.confirmDelete ? ' is-confirm' : '')"))
+                .show(&format!("!{ST}.creating")),
+            ]),
             m("div").class("agent-editor-head").kids(vec![
                 Node::icon("robot"),
                 m("span")
@@ -392,40 +410,6 @@ pub fn agent_editor() -> Node {
                 "sandbox__read: read\nsandbox__write: write",
                 3,
             ),
-
-            m("div").class("ae-actions").kids(vec![
-                m("button")
-                    .class("ae-btn primary")
-                    .attr("type", "button")
-                    .bind("disabled", &format!("{ST}.saving"))
-                    .on("click", &format!("{ST}.save()"))
-                    .kids(vec![
-                        Node::icon("check").class("ph ph-check"),
-                        m("span").text(&format!("({ST}.saving ? 'Saving…' : 'Save')")),
-                    ]),
-                m("button")
-                    .class("ae-btn")
-                    .attr("type", "button")
-                    .show(&format!("!{ST}.creating"))
-                    .on("click", "$store.share.open('agent', $store.agents.draft.name)")
-                    .kids(vec![
-                        Node::icon("users-three").class("ph ph-users-three"),
-                        m("span").child(lit("Share…")),
-                    ]),
-                m("span").class("spacer"),
-                m("button")
-                    .class("ae-btn danger")
-                    .attr("type", "button")
-                    .show(&format!("!{ST}.creating"))
-                    .bind("class", &format!("({ST}.confirmDelete ? 'is-confirm' : '')"))
-                    .on("click", &format!("{ST}.remove()"))
-                    .kids(vec![
-                        Node::icon("trash").class("ph ph-trash"),
-                        m("span").text(&format!(
-                            "({ST}.confirmDelete ? 'Really delete?' : 'Delete')"
-                        )),
-                    ]),
-            ]),
         ])
 }
 

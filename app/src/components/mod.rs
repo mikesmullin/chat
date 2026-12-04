@@ -19,6 +19,7 @@ pub mod error_card;
 pub mod cron_field;
 pub mod field;
 pub mod fold_card;
+pub mod form_toolbar;
 pub mod hint_text;
 pub mod input_prompt;
 pub mod history_tree;
@@ -119,6 +120,7 @@ pub fn register() {
     decision_card::register();
     demo::register();
     fold_card::register();
+    form_toolbar::register();
     name_tag::register();
     notification_toggle::register();
     profile_panel::register();

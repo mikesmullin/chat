@@ -5,7 +5,7 @@ use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
 use crate::css;
-use crate::components::{cron_field, field, name_tag, picker, validation_info};
+use crate::components::{cron_field, field, form_toolbar, name_tag, picker, validation_info};
 
 const STORE: &str = "tform";
 const ST: &str = "$store.tform";
@@ -80,6 +80,36 @@ pub fn panel() -> Node {
         .class("agent-editor target-form")
         .show(&format!("{ST}.open"))
         .kids(vec![
+            form_toolbar::bar(vec![
+                form_toolbar::tool(
+                    &format!(
+                        "({ST}.busy ? 'Working…' : ({ST}.mode === 'edit' ? ({ST}.kind === 'automation' ? 'Save' : 'Rename') : 'Create'))"
+                    ),
+                    "floppy-disk",
+                    &format!("{ST}.save()"),
+                )
+                .class("ae-tool primary")
+                .show(&format!(
+                    "({ST}.mode !== 'edit' || {ST}.kind === 'project' || {ST}.kind === 'automation')"
+                ))
+                .bind("disabled", &format!("({ST}.busy || !{ST}.ready())")),
+                form_toolbar::tool_label(
+                    "users-three",
+                    "Share…",
+                    "$store.share.open($store.tform.kind, $store.tform.name)",
+                )
+                .show(&format!(
+                    "({ST}.mode === 'edit' && ['project', 'automation'].includes({ST}.kind))"
+                )),
+                form_toolbar::tool(
+                    &format!("({ST}.confirming ? 'Really delete?' : 'Delete')"),
+                    "trash",
+                    &format!("{ST}.remove()"),
+                )
+                .class("ae-tool danger")
+                .bind("class", &format!("({ST}.confirming ? ' is-confirm' : '')"))
+                .show(&format!("({ST}.mode === 'edit' && {ST}.deletable())")),
+            ]),
             m("div").class("agent-editor-head").kids(vec![
                 Node::icon_dyn(&format!("{ST}.icon")),
                 m("span")
@@ -87,6 +117,10 @@ pub fn panel() -> Node {
                     .text(&format!("{ST}.heading")),
             ]),
             validation_info::live("'error'", &format!("{ST}.error")),
+            m("p")
+                .class("tform-note")
+                .show(&format!("{ST}.confirming"))
+                .text(&format!("{ST}.dangerNote")),
             field::field(
                 "Name",
                 false,
@@ -379,40 +413,6 @@ pub fn panel() -> Node {
                     Node::icon("warning").class("ph ph-warning tform-warn-icon"),
                     m("span").text(&format!("{ST}.note")),
                 ]),
-            m("div").class("ae-actions").kids(vec![
-                m("button")
-                    .class("ae-btn primary")
-                    .attr("type", "button")
-                    .show(&format!("({ST}.mode !== 'edit' || {ST}.kind === 'project' || {ST}.kind === 'automation')"))
-                    .bind("disabled", &format!("({ST}.busy || !{ST}.ready())"))
-                    .on("click", &format!("{ST}.save()"))
-                    .text(&format!(
-                        "({ST}.busy ? 'Working…' : ({ST}.mode === 'edit' ? ({ST}.kind === 'automation' ? 'Save' : 'Rename') : 'Create'))"
-                    )),
-                m("button")
-                    .class("ae-btn")
-                    .attr("type", "button")
-                    .show(&format!("({ST}.mode === 'edit' && ['project', 'automation'].includes({ST}.kind))"))
-                    .on("click", "$store.share.open($store.tform.kind, $store.tform.name)")
-                    .kids(vec![
-                        Node::icon("users-three").class("ph ph-users-three"),
-                        m("span").child(lit("Share…")),
-                    ]),
-                m("span").class("spacer"),
-                m("button")
-                    .class("ae-btn danger")
-                    .attr("type", "button")
-                    .show(&format!("{ST}.mode === 'edit' && {ST}.deletable()"))
-                    .bind("class", &format!("({ST}.confirming ? 'is-confirm' : '')"))
-                    .on("click", &format!("{ST}.remove()"))
-                    .text(&format!(
-                        "({ST}.confirming ? 'Really delete?' : 'Delete')"
-                    )),
-            ]),
-            m("p")
-                .class("tform-note")
-                .show(&format!("{ST}.confirming"))
-                .text(&format!("{ST}.dangerNote")),
         ])
 }
 

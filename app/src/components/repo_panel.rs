@@ -1,6 +1,6 @@
 use rustex1_kit::h::{lit, m, Node};
 
-use crate::components::{validation_info, vcs};
+use crate::components::{form_toolbar, validation_info, vcs};
 use crate::css;
 
 pub const CSS: &str = r#"
@@ -17,6 +17,18 @@ pub fn panel() -> Node {
         .class("agent-editor repo-panel")
         .show(&format!("{st}.repoPanelOpen"))
         .kids(vec![
+            form_toolbar::bar(vec![
+                form_toolbar::tool_save("'Save'", "vcs", &format!("{st}.repoSave()")),
+                form_toolbar::tool(
+                    &format!(
+                        "({st}.removeArmed === {repo} ? 'Click again to untrack' : 'Untrack this repo (the repo on disk is never touched)')"
+                    ),
+                    "trash",
+                    &format!("{st}.repoRemove()"),
+                )
+                .class("ae-tool danger")
+                .bind("class", &format!("({st}.removeArmed === {repo} ? ' is-confirm' : '')")),
+            ]),
             m("div").class("agent-editor-head").kids(vec![
                 Node::icon("github-logo"),
                 m("span").class("agent-editor-title").child(lit("Edit repository")),
@@ -61,30 +73,6 @@ pub fn panel() -> Node {
                 ),
             ]),
             validation_info::live("'error'", &format!("{st}.repoError")),
-            m("div").class("ae-actions").kids(vec![
-                m("button")
-                    .class("ae-btn primary")
-                    .attr("type", "button")
-                    .on("click", &format!("{st}.repoSave()"))
-                    .kids(vec![Node::icon("check"), m("span").child(lit("Save"))]),
-                m("span").class("spacer"),
-                m("button")
-                    .class("ae-btn danger")
-                    .attr("type", "button")
-                    .bind("class", &format!(
-                        "('ae-btn danger' + ({st}.removeArmed === {repo} ? ' is-confirm' : ''))"
-                    ))
-                    .bind("title", &format!(
-                        "({st}.removeArmed === {repo} ? 'Click again to untrack' : 'Untrack this repo (the repo on disk is never touched)')"
-                    ))
-                    .on("click", &format!("{st}.repoRemove()"))
-                    .kids(vec![
-                        Node::icon("trash"),
-                        m("span").text(&format!(
-                            "({st}.removeArmed === {repo} ? 'click again to untrack' : 'untrack')"
-                        )),
-                    ]),
-            ]),
             m("p").class("repol-note").child(lit(
                 "untracking removes this row from the registry — the repository, its branches and its history on disk are never deleted",
             )),
