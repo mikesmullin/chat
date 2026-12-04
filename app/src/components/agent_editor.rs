@@ -1,7 +1,7 @@
 use rustex1_kit::h::{lit, m, Node};
 
 use crate::css;
-use crate::components::{dropdown, form_toolbar, validation_info};
+use crate::components::{color_field, dropdown, form_toolbar, validation_info};
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .agent-editor {
@@ -58,18 +58,6 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .ae-mode-note {
   font-size: 11px; color: var(--gray-dim); line-height: 1.5; min-height: 16px;
 }
-
-:is(#sb, #home) .ae-color { display: flex; gap: 8px; align-items: center; }
-:is(#sb, #home) .ae-color input[type="color"] {
-  width: 38px; height: 30px; padding: 0; flex: 0 0 auto;
-  background: var(--panel-2); border: 1px solid transparent; border-radius: 8px;
-  cursor: pointer;
-}
-:is(#sb, #home) .ae-color input[type="color"]::-webkit-color-swatch-wrapper { padding: 3px; }
-:is(#sb, #home) .ae-color input[type="color"]::-webkit-color-swatch {
-  border: 0; border-radius: 5px;
-}
-:is(#sb, #home) .ae-color-hex { flex: 1; font-family: var(--mono, monospace); }
 
 :is(#sb, #home) .ae-icon { display: flex; gap: 8px; align-items: center; }
 :is(#sb, #home) .ae-icon .ae-icon-preview {
@@ -327,22 +315,7 @@ pub fn agent_editor() -> Node {
                     ]),
             ]),
 
-            m("div").class("ae-field").kids(vec![
-                m("label").class("ae-label").kids(vec![
-                    m("span").child(lit("Accent colour")),
-                    m("span").class("hint").child(lit("how it is drawn")),
-                ]),
-                m("div").class("ae-color").kids(vec![
-                    m("input")
-                        .attr("type", "color")
-                        .model(&format!("{ST}.draft.accentColor")),
-                    m("input")
-                        .attr("type", "text")
-                        .class("ae-color-hex")
-                        .attr("spellcheck", "false")
-                        .model(&format!("{ST}.draft.accentColor")),
-                ]),
-            ]),
+            color_field::field("Accent colour", "how it is drawn", &format!("{ST}.draft.accentColor")),
 
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").child(lit("Model")),

@@ -969,6 +969,7 @@ pub fn register() {
         .val("sandboxes", &sandbox_rows())
         .val("browserSandboxes", &browser_rows())
         .str("browserSandboxId", "sbox-sample-1")
+        .str("color", "#a78bfa")
         .str("browserViewerUrl", "")
         .bool("viewerFetching", false)
         .val("sandboxGroups", &crate::components::sandboxes_menu::group_rows(&sandbox_rows()))

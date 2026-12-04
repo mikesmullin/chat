@@ -16,6 +16,7 @@ pub mod diff_view;
 pub mod counter;
 pub mod dropdown;
 pub mod error_card;
+pub mod color_field;
 pub mod cron_field;
 pub mod field;
 pub mod fold_card;
@@ -130,6 +131,7 @@ pub fn register() {
     counter::register();
     dropdown::register();
     error_card::register();
+    color_field::register();
     cron_field::register();
     field::register();
     hint_text::register();
