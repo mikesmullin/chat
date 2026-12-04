@@ -4,8 +4,8 @@ use rustex1_kit::{js, lifecycle, Runtime};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use crate::components::{
-    agents_menu, approval_card, assistant_card, browser_pane, composer, decision_card,
-    samples, mode_toggle,
+    agents_menu, approval_card, assistant_card, browser_pane, composer, confirm_delete,
+    decision_card, samples, mode_toggle,
     dropdown, error_card, fold_card, identity_switcher, picker, project_tree, prompt_card, queued_card, rail_head,
     search_input,
     share_dialog,
@@ -461,6 +461,13 @@ pub fn register(rt: &mut Runtime) {
             "route /storybook/approval-card",
             "Approval Card",
             approval_card::demo(),
+        )
+    });
+    rt.route("/storybook/confirm-delete", "Confirm Delete", |_| {
+        route_def(
+            "route /storybook/confirm-delete",
+            "Confirm Delete",
+            confirm_delete::demo(),
         )
     });
     rt.route("/storybook/thinking", "Thinking", |_| {

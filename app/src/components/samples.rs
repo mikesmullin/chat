@@ -829,6 +829,20 @@ fn inert(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn ask_delete(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let ids = js_sys::Array::new();
+    for row in js_sys::Array::from(&js::get(&s, "sessions")).iter().take(3) {
+        let id = js::get_str(&row, "id");
+        if !id.is_empty() {
+            ids.push(&JsValue::from_str(&id));
+        }
+    }
+    let prompt = mjs::store_ref("confirmDelete");
+    js::call(&prompt, "prompt", &[ids.into()]);
+    JsValue::UNDEFINED
+}
+
 fn refresh_stream(this: JsValue, args: js_sys::Array) -> JsValue {
     let answer = crate::helpers::markdown_to_html(&js::get_str(&this, "streamText"));
     let reasoning = crate::helpers::markdown_to_html(&js::get_str(&this, "streamReasoning"));
@@ -969,6 +983,8 @@ pub fn register() {
         .method("previewSession", preview_session)
         .method("pinTab", pin_tab)
         .method("deleteSession", inert)
+        .method("deleteSessions", inert)
+        .method("askDelete", ask_delete)
         .method("closeTab", close_tab)
         .method("newSession", inert)
         .method("toggleCard", toggle_card)

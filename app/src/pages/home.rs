@@ -5,10 +5,10 @@ use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
 use crate::components::{
-    agent_editor, agents_menu, browser_pane, identity_switcher, job_panel, jobs_menu, lightbox,
-    mode_toggle, perf_badge, pipelines_menu, profile_panel, project_tree, pr_panel, prs_menu,
-    repo_panel, repos_menu, run_panel, sandboxes_menu, session_editor, session_panel, share_dialog,
-    tab, target_form, worktrees_menu,
+    agent_editor, agents_menu, browser_pane, confirm_delete, identity_switcher, job_panel,
+    jobs_menu, lightbox, mode_toggle, perf_badge, pipelines_menu, profile_panel, project_tree,
+    pr_panel, prs_menu, repo_panel, repos_menu, run_panel, sandboxes_menu, session_editor,
+    session_panel, share_dialog, tab, target_form, worktrees_menu,
 };
 use crate::css;
 
@@ -329,7 +329,7 @@ pub fn shell() -> Node {
                 "('--rail-w:' + ($store.{STORE}.railWidth ? $store.{STORE}.railWidth + 'px' : 'initial') + '; --aside-w:' + ($store.{STORE}.asideWidth ? $store.{STORE}.asideWidth + 'px' : 'initial'))"
             ),
         )
-        .kids(vec![rail(), gutter("left"), main_col(), gutter("right"), aside(), lightbox::lightbox()])
+        .kids(vec![rail(), gutter("left"), main_col(), gutter("right"), aside(), lightbox::lightbox(), confirm_delete::dialog()])
 }
 
 fn gutter(side: &str) -> Node {

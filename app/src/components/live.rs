@@ -1044,6 +1044,7 @@ pub fn register() {
         .method("relAgo", rel_ago)
         .method("onScroll", on_scroll)
         .method("deleteSession", delete_session)
+        .method("deleteSessions", delete_sessions)
         .method("loadProjects", load_projects)
         .method("loadTargets", load_targets)
         .method("loadAutomations", load_automations)
@@ -1148,6 +1149,60 @@ fn delete_session(_this: JsValue, args: js_sys::Array) -> JsValue {
         crate::components::notification_toggle::finish_delete(&s, &id, js::get_bool(&v, "ok"));
         load_sessions(JsValue::UNDEFINED, js_sys::Array::new());
     });
+    JsValue::UNDEFINED
+}
+
+fn delete_sessions(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let ids: Vec<String> = js::arg(&args, 0)
+        .dyn_into::<js_sys::Array>()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let s = mjs::store_ref(STORE);
+    for id in &ids {
+        crate::components::notification_toggle::begin_delete(id);
+    }
+    let keep = js_sys::Array::new();
+    for row in js_sys::Array::from(&js::get(&s, "sessions")).iter() {
+        if !ids.iter().any(|gone| js::get_str(&row, "id") == *gone) {
+            keep.push(&row);
+        }
+    }
+    js::set(&s, "sessions", &keep.into());
+    for id in &ids {
+        remove_open_id(id);
+    }
+    rebuild_tabs(&s);
+    let active = js::get_str(&s, "activeId");
+    if ids.iter().any(|gone| *gone == active) {
+        set_active(&s, "");
+        js::set(&s, "messages", &js_sys::Array::new().into());
+        clear_stream(&s);
+    }
+    mjs::redraw();
+
+    let left = std::rc::Rc::new(std::cell::Cell::new(ids.len() as u32));
+    for id in ids {
+        let left = std::rc::Rc::clone(&left);
+        api::delete_session(&id.clone(), move |v| {
+            let store = mjs::store_ref(STORE);
+            crate::components::notification_toggle::finish_delete(&store, &id, js::get_bool(&v, "ok"));
+            let pending = left.get();
+            if pending > 0 {
+                left.set(pending - 1);
+            }
+            if pending == 1 {
+                load_sessions(JsValue::UNDEFINED, js_sys::Array::new());
+            }
+        });
+    }
     JsValue::UNDEFINED
 }
 

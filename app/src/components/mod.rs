@@ -8,6 +8,7 @@ pub mod approval_card;
 pub mod assistant_card;
 pub mod browser_pane;
 pub mod composer;
+pub mod confirm_delete;
 pub mod decision_card;
 pub mod demo;
 pub mod diff_card;
@@ -113,6 +114,7 @@ pub fn register() {
     assistant_card::register();
     browser_pane::register();
     composer::register();
+    confirm_delete::register();
     decision_card::register();
     demo::register();
     fold_card::register();

@@ -8,9 +8,10 @@ use rustex1_kit::js;
 use crate::components::search_input;
 use crate::css;
 
-const ENTRIES: [(&'static str, &'static str, &'static str); 84] = [
+const ENTRIES: [(&'static str, &'static str, &'static str); 85] = [
     ("Approval Card", "/storybook/approval-card", "0"),
     ("Assistant Card", "/storybook/assistant-card", "0"),
+    ("Confirm Delete", "/storybook/confirm-delete", "0"),
     ("Counter", "/storybook/counter", "0"),
     ("Dropdown", "/storybook/dropdown", "0"),
     ("Decision Card", "/storybook/decision-card", "0"),
