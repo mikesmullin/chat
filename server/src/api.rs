@@ -192,6 +192,19 @@ pub fn queues_topic(port: u16) -> Value {
 }
 
 pub fn models() -> Value {
+    // When AIGW_URL is set, the aigw catalog is the single source of models
+    // (fresh fetch, stale cache on failure). Only when aigw is configured but
+    // unreachable *and* nothing is cached do we fall back to the legacy list,
+    // so the picker degrades instead of emptying.
+    if crate::aigw::url().is_some() {
+        if let Some(v) = crate::aigw::catalog_or_stale() {
+            return v;
+        }
+    }
+    legacy_models()
+}
+
+fn legacy_models() -> Value {
     let raw = agl::config::read_user_default_model().unwrap_or_default();
     let default = match raw.split_once(':') {
         Some((p, m)) => format!("{}:{m}", agl::agent::normalize_gateway_provider(p)),

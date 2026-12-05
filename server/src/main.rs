@@ -1,5 +1,6 @@
 mod api;
 mod assistant_text;
+mod aigw;
 mod auth;
 mod automations;
 mod db;
