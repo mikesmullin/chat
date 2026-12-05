@@ -174,9 +174,9 @@ fn plus(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = _this.clone();
     let selected = js::get_str(&s, "selectedFolder");
     if selected.is_empty() {
-        open_create(JsValue::UNDEFINED, js_sys::Array::new());
+        open_create(_this, js_sys::Array::new());
     } else {
-        open_item_form(JsValue::UNDEFINED, js_sys::Array::new());
+        open_item_form(_this, js_sys::Array::new());
     }
     JsValue::UNDEFINED
 }
