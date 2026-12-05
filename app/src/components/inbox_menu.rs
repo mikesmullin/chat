@@ -79,7 +79,9 @@ fn tree(st: &str) -> Node {
                     "class",
                     &format!(
                         "('ptree-row' + (r.kind === 'item' ? ' is-session is-leaf' : '') \
-                         + (r.open ? ' is-open' : ''))"
+                         + (r.open ? ' is-open' : '') \
+                         + (r.kind === 'folder' && {st}.folderOpen \
+                            && {st}.selectedFolder === r.name ? ' is-current' : ''))"
                     ),
                 )
                 .on(

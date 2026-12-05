@@ -78,6 +78,11 @@ pub const CSS: &str = r#"
 .ptree-row.is-unread .ptree-name { font-weight: bold; }
 
 .ptree-row.is-dragging { opacity: .4; }
+.ptree-row.is-current {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--fg);
+}
 .ptree-row.is-drop {
   background: var(--accent-glow);
   border-color: var(--accent);
@@ -139,7 +144,9 @@ fn row(st: &str, on_open: &str) -> Node {
                  + (r.kind === 'session' && {st}.unreadSessions.includes(r.id) ? ' is-unread' : '') \
                  + (r.kind === 'session' && $store.{STORE}.selected.includes(r.id) ? ' is-selected' : '') \
                  + (r.kind === 'session' && $store.{STORE}.dragIds.includes(r.id) ? ' is-dragging' : '') \
-                 + ($store.{STORE}.dropName === r.drop && r.kind !== 'session' ? ' is-drop' : ''))"
+                 + ($store.{STORE}.dropName === r.drop && r.kind !== 'session' ? ' is-drop' : '') \
+                 + (r.kind === 'project' && $store.groupDraft.open \
+                    && $store.groupDraft.name === r.name ? ' is-current' : ''))"
             ),
         )
         .bind("title", "r.name")
