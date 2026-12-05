@@ -11,7 +11,11 @@ pub const CSS: &str = r#"
   color: var(--gray); font-size: 12px; cursor: pointer;
 }
 :is(#sb, #home) .job-row:hover { background: var(--panel-2); color: var(--fg); }
-:is(#sb, #home) .job-row.is-active { background: var(--accent-tint); border-color: color-mix(in srgb, var(--accent) 40%, transparent); color: var(--fg); }
+:is(#sb, #home) .job-row.is-active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--fg);
+}
 :is(#sb, #home) .job-row-name {
   flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -27,8 +31,11 @@ pub const CSS: &str = r#"
 pub fn parts(st: &str, v: &str) -> Vec<Node> {
     vec![m("div")
         .class("job-row")
-        .bind("class", &format!("({st}.jobName === {v}.name ? 'job-row is-active' : 'job-row') + ({v}.enabled ? '' : ' job-row-off')"))
-        .on("click", &format!("{st}.openJob({v}.name)"))
+        .bind(
+            "class",
+            &format!("({st}.jobOpen && {st}.jobName === {v}.name ? 'job-row is-active' : 'job-row') + ({v}.enabled ? '' : ' job-row-off')"),
+        )
+        .on("click", &format!("{st}.toggleJobPanel({v}.name)"))
         .kids(vec![
             Node::icon_dyn(&format!("({v}.cron ? 'ph-clock' : 'ph-hand-tap')")),
             m("span").class("job-row-name").text(&format!("{v}.display || {v}.name")),

@@ -49,13 +49,16 @@ fn toggle_pr_state(_this: JsValue, args: js_sys::Array) -> JsValue {
     let next =
         crate::helpers::toggle_in_array(&js::get(&s, "prStates"), &js::arg_str(&args, 0));
     js::set(&s, "prStates", &next);
+    crate::helpers::ls_set_str_list(PR_FILTERS_KEY, &next);
     redraw();
     JsValue::UNDEFINED
 }
 
 fn toggle_filters_open(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    js::set_bool(&s, "filtersOpen", !js::get_bool(&s, "filtersOpen"));
+    let open = !js::get_bool(&s, "filtersOpen");
+    js::set_bool(&s, "filtersOpen", open);
+    crate::helpers::ls_set_bool(PR_FILTERS_OPEN_KEY, open);
     redraw();
     JsValue::UNDEFINED
 }
@@ -76,6 +79,7 @@ fn toggle_all_pr_states(_this: JsValue, _args: js_sys::Array) -> JsValue {
         crate::helpers::str_array(ALL_PR_FILTERS)
     };
     js::set(&s, "prStates", &next);
+    crate::helpers::ls_set_str_list(PR_FILTERS_KEY, &next);
     redraw();
     JsValue::UNDEFINED
 }
@@ -135,6 +139,26 @@ fn open_pr(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn toggle_pr(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let repo = js::arg_str(&args, 0);
+    let number = js::arg_str(&args, 1);
+    if repo.is_empty() || number.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    if js::get_bool(&s, "prOpen")
+        && js::get_str(&s, "prRepo") == repo
+        && js::get_str(&s, "prNumber") == number
+    {
+        js::set_bool(&s, "prOpen", false);
+        js::set_str(&s, "prRepo", "");
+        js::set_str(&s, "prNumber", "");
+        redraw();
+        return JsValue::UNDEFINED;
+    }
+    open_pr(_this, args)
+}
+
 fn set_diff_mode(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_str(&s, "diffMode", &js::arg_str(&args, 0));
@@ -143,6 +167,27 @@ fn set_diff_mode(_this: JsValue, args: js_sys::Array) -> JsValue {
 }
 
 const DIFF_OPEN_KEY: &str = "vcs.diffOpen";
+const PR_FILTERS_OPEN_KEY: &str = "chat.vcs.filtersOpen";
+const PR_FILTERS_KEY: &str = "chat.vcs.prStates";
+const WT_OPEN_KEY: &str = "chat.vcs.wtOpen";
+const PRS_OPEN_KEY: &str = "chat.vcs.prsOpen";
+
+fn saved_wt_open() -> JsValue {
+    crate::helpers::ls_object(WT_OPEN_KEY).unwrap_or_else(|| js::obj().into())
+}
+
+fn saved_prs_open() -> JsValue {
+    crate::helpers::ls_object(PRS_OPEN_KEY).unwrap_or_else(|| js::obj().into())
+}
+
+fn saved_pr_states() -> JsValue {
+    crate::helpers::ls_str_list(PR_FILTERS_KEY)
+        .unwrap_or_else(|| crate::helpers::str_array(&["open", "review", "approved"]))
+}
+
+fn saved_pr_filters_open() -> bool {
+    crate::helpers::ls_bool(PR_FILTERS_OPEN_KEY, false)
+}
 
 fn diff_open_from_storage() -> bool {
     let storage = js::get(&js::global(), "localStorage");
@@ -601,6 +646,22 @@ fn open_repo(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn toggle_repo(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::arg_str(&args, 0);
+    if name.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    if js::get_bool(&s, "repoPanelOpen") && js::get_str(&s, "repoOpen") == name {
+        js::set_bool(&s, "repoPanelOpen", false);
+        js::set_str(&s, "repoOpen", "");
+        js::set_str(&s, "removeArmed", "");
+        redraw();
+        return JsValue::UNDEFINED;
+    }
+    open_repo(_this, args)
+}
+
 fn close_repo(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_bool(&s, "repoPanelOpen", false);
@@ -667,6 +728,7 @@ fn toggle_prs_group(this: JsValue, args: js_sys::Array) -> JsValue {
     }
     let map = js::get(&this, "prsOpen");
     js::set(&map, &name, &JsValue::from_bool(!open));
+    crate::helpers::ls_set_object(PRS_OPEN_KEY, &js::get(&this, "prsOpen"));
     redraw();
     JsValue::UNDEFINED
 }
@@ -683,6 +745,7 @@ fn toggle_wt_group(this: JsValue, args: js_sys::Array) -> JsValue {
     }
     let map = js::get(&this, "wtOpen");
     js::set(&map, &id, &JsValue::from_bool(!open));
+    crate::helpers::ls_set_object(WT_OPEN_KEY, &js::get(&this, "wtOpen"));
     redraw();
     JsValue::UNDEFINED
 }
@@ -829,15 +892,15 @@ pub fn register() {
         .val("worktrees", &js_sys::Array::new().into())
         .val("prs", &js_sys::Array::new().into())
         .val("checks", &js_sys::Array::new().into())
-        .val("wtOpen", &js::obj().into())
-        .val("prsOpen", &js::obj().into())
+        .val("wtOpen", &saved_wt_open())
+        .val("prsOpen", &saved_prs_open())
         .val("pr", &js::obj().into())
         .val("status", &js::obj().into())
         .val("diffFiles", &js_sys::Array::new().into())
         .val("formSourceBranches", &js_sys::Array::new().into())
         .val("formTargetBranches", &js_sys::Array::new().into())
-        .val("prStates", &crate::helpers::str_array(&["open", "review", "approved"]))
-        .bool("filtersOpen", false)
+        .val("prStates", &saved_pr_states())
+        .bool("filtersOpen", saved_pr_filters_open())
         .str("prRepo", "")
         .str("prNumber", "")
         .str("diffText", "")
@@ -870,10 +933,12 @@ pub fn register() {
         .method("toggleAllPrStates", toggle_all_pr_states)
         .method("toggleFiltersOpen", toggle_filters_open)
         .method("openPr", open_pr)
+        .method("togglePr", toggle_pr)
         .method("setDiffMode", set_diff_mode)
         .method("toggleDiff", toggle_diff)
         .method("openPrForm", open_pr_form)
         .method("openRepo", open_repo)
+        .method("toggleRepo", toggle_repo)
         .method("closeRepo", close_repo)
         .method("repoSave", repo_save)
         .method("pickFormRepo", pick_form_repo)

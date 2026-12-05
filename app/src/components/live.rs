@@ -966,7 +966,7 @@ pub fn register() {
         .str("browserViewerUrl", "")
         .bool("viewerFetching", false)
         .val("sandboxGroups", &js_sys::Array::new().into())
-        .val("sandboxOpen", &js::obj().into())
+        .val("sandboxOpen", &crate::components::sandboxes_menu::saved_sandbox_open())
         .str("sboxConfirmId", "")
         .str("sboxError", "")
         .val("projects", &js_sys::Array::new().into())
@@ -1059,6 +1059,7 @@ pub fn register() {
         .method("renameTreeRow", rename_tree_row)
         .method("pickTarget", pick_target)
         .method("editTarget", edit_target)
+        .method("toggleTarget", toggle_target)
         .method("createTarget", create_target)
         .method("loadView", load_view)
         .method("compact", compact)
@@ -1086,7 +1087,7 @@ pub fn register() {
         .method("stop", stop)
         .method("dequeue", dequeue)
         .method("decideApproval", decide_approval)
-        .method("toggleSandboxGroup", crate::components::sandboxes_menu::toggle_group)
+        .method("toggleSandboxGroup", crate::components::sandboxes_menu::toggle_group_persisted)
         .method("sboxRemove", sbox_remove);
     mjs::store(STORE, &d.finish());
 }
@@ -2350,6 +2351,23 @@ fn create_target(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn toggle_target(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let kind = js::arg_str(&args, 0);
+    let id = js::arg_str(&args, 1);
+    if kind.is_empty() || id.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let form = mjs::store_ref("tform");
+    if js::get_bool(&form, "open")
+        && js::get_str(&form, "kind") == kind
+        && js::get_str(&form, "original") == id
+    {
+        js::call(&form, "close", &[]);
+        return JsValue::UNDEFINED;
+    }
+    edit_target(_this, args)
+}
+
 fn edit_target(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_str(&s, "sboxConfirmId", "");
@@ -2724,7 +2742,6 @@ fn open_session_editor(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set(&draft, "seats", &seats.into());
     js::set_str(&draft, "inviteHandle", "");
     js::set_bool(&draft, "open", true);
-    js::set_str(&mjs::store_ref("agents"), "selected", "");
     js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
     mjs::redraw();
     JsValue::UNDEFINED

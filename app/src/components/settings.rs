@@ -31,8 +31,6 @@ fn open_panel(_this: JsValue, _args: js_sys::Array) -> JsValue {
     crate::components::aside_panels::close();
     js::set_bool(&s, "open", true);
     js::set_str(&s, "saved", "");
-    let agents = mjs::store_ref("agents");
-    js::set_str(&agents, "selected", "");
     js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
     load(JsValue::UNDEFINED, js_sys::Array::new());
     mjs::redraw();

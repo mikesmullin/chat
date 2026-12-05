@@ -8,6 +8,23 @@ use crate::api;
 pub const STORE: &str = "inbox";
 pub const EXPR: &str = "$store.inbox";
 
+const FILTERS_OPEN_KEY: &str = "chat.inbox.filtersOpen";
+const ITEM_FILTERS_KEY: &str = "chat.inbox.itemFilters";
+const OPEN_FOLDERS_KEY: &str = "chat.inbox.openFolders";
+
+fn saved_open_folders() -> JsValue {
+    crate::helpers::ls_object(OPEN_FOLDERS_KEY).unwrap_or_else(|| js::obj().into())
+}
+
+fn saved_item_filters() -> JsValue {
+    crate::helpers::ls_str_list(ITEM_FILTERS_KEY)
+        .unwrap_or_else(|| crate::helpers::str_array(&["idle", "running"]))
+}
+
+fn saved_filters_open() -> bool {
+    crate::helpers::ls_bool(FILTERS_OPEN_KEY, false)
+}
+
 fn redraw() {
     mjs::redraw();
 }
@@ -166,6 +183,7 @@ pub fn toggle_folder(_this: JsValue, args: js_sys::Array) -> JsValue {
         js::set_bool(&next, &fname, if fname == name { !was } else { was });
     }
     js::set(&_this, "openFolders", &next.into());
+    crate::helpers::ls_set_object(OPEN_FOLDERS_KEY, &js::get(&_this, "openFolders"));
     redraw();
     JsValue::UNDEFINED
 }
@@ -277,6 +295,7 @@ pub fn toggle_all_filters(_this: JsValue, _args: js_sys::Array) -> JsValue {
         crate::helpers::str_array(ALL_ITEM_FILTERS)
     };
     js::set(&s, "itemFilters", &next);
+    crate::helpers::ls_set_str_list(ITEM_FILTERS_KEY, &next);
     redraw();
     JsValue::UNDEFINED
 }
@@ -343,6 +362,7 @@ fn save_folder(_this: JsValue, _args: js_sys::Array) -> JsValue {
         // The new folder may not be in `folders` yet (load is async).
         js::set_bool(&next, &name, true);
         js::set(&s, "openFolders", &next.into());
+        crate::helpers::ls_set_object(OPEN_FOLDERS_KEY, &js::get(&s, "openFolders"));
         redraw();
     });
     JsValue::UNDEFINED
@@ -677,13 +697,16 @@ pub fn toggle_item_filter(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let next = crate::helpers::toggle_in_array(&js::get(&s, "itemFilters"), &js::arg_str(&args, 0));
     js::set(&s, "itemFilters", &next);
+    crate::helpers::ls_set_str_list(ITEM_FILTERS_KEY, &next);
     redraw();
     JsValue::UNDEFINED
 }
 
 pub fn toggle_filters_open(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    js::set_bool(&s, "filtersOpen", !js::get_bool(&s, "filtersOpen"));
+    let open = !js::get_bool(&s, "filtersOpen");
+    js::set_bool(&s, "filtersOpen", open);
+    crate::helpers::ls_set_bool(FILTERS_OPEN_KEY, open);
     redraw();
     JsValue::UNDEFINED
 }
@@ -764,10 +787,10 @@ pub fn register() {
     d.val("folders", &js_sys::Array::new().into())
         .val("items", &js_sys::Array::new().into())
         .val("projects", &js_sys::Array::new().into())
-        .val("openFolders", &js::obj().into())
+        .val("openFolders", &saved_open_folders())
         .str("selectedFolder", "")
-        .val("itemFilters", &crate::helpers::str_array(&["idle", "running"]))
-        .bool("filtersOpen", false)
+        .val("itemFilters", &saved_item_filters())
+        .bool("filtersOpen", saved_filters_open())
         .bool("folderOpen", false)
         .bool("folderFormOpen", false)
         .bool("itemFormOpen", false)

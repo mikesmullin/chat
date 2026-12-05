@@ -12,11 +12,16 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .jobs-prompt-row {
   display: flex; align-items: center; gap: 6px;
   width: 100%; text-align: left;
-  border: 0; border-radius: 7px;
+  border: 1px solid transparent; border-radius: 7px;
   background: transparent; color: var(--gray);
   padding: 4px 8px; cursor: pointer; font: inherit; font-size: 12px; line-height: 18px;
 }
 :is(#sb, #home) .jobs-prompt-row:hover { background: var(--panel-2); color: var(--fg); }
+:is(#sb, #home) .jobs-prompt-row.is-selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--fg);
+}
 :is(#sb, #home) .jobs-prompt-row.is-off { opacity: .45; }
 :is(#sb, #home) .jobs-prompt-row i { color: var(--gray-dim); font-size: 13px; }
 :is(#sb, #home) .jobs-prompt-name {
@@ -68,8 +73,13 @@ pub fn menu(st: &str) -> Node {
                         .class("jobs-prompt-row")
                         .for_each(&format!("a in {st}.automations"))
                         .key("a.id")
-                        .bind("class", "('jobs-prompt-row ' + (a.enabled === false ? 'is-off' : ''))")
-                        .on("click", &format!("{st}.editTarget('automation', a.id)"))
+                        .bind(
+                            "class",
+                            "('jobs-prompt-row ' + (a.enabled === false ? 'is-off' : '') \
+                              + ($store.tform.open && $store.tform.kind === 'automation' \
+                              && $store.tform.original === a.id ? ' is-selected' : ''))",
+                        )
+                        .on("click", &format!("{st}.toggleTarget('automation', a.id)"))
                         .bind("title", "(a.prompt || a.cron || a.name)")
                         .kids(vec![
                             Node::icon("timer"),

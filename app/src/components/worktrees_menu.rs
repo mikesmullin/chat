@@ -8,11 +8,16 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .wt-row {
   display: flex; align-items: center; gap: 6px;
   width: calc(100% - 24px); margin-left: 24px; text-align: left;
-  border: 0; border-radius: 7px;
+  border: 1px solid transparent; border-radius: 7px;
   background: transparent; color: var(--gray);
   padding: 4px 8px; cursor: pointer; font: inherit; font-size: 12px; line-height: 18px;
 }
 :is(#sb, #home) .wt-row:hover { background: var(--panel-2); color: var(--fg); }
+:is(#sb, #home) .wt-row.is-selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--fg);
+}
 :is(#sb, #home) .wt-row i { color: var(--gray-dim); font-size: 13px; }
 :is(#sb, #home) .wt-name {
   flex: 1 1 auto; min-width: 0;
@@ -50,8 +55,13 @@ pub fn menu(live: &str) -> Node {
                                 .class("wt-row")
                                 .for_each(&format!("w in {st}.worktreesForRepo(r.id)"))
                                 .key("w.id")
+                                .bind(
+                                    "class",
+                                    "('wt-row' + ($store.tform.open && $store.tform.kind === 'worktree' \
+                                      && $store.tform.original === w.id ? ' is-selected' : ''))",
+                                )
                                 .bind("title", "w.path")
-                                .on("click", &format!("{live}.editTarget('worktree', w.id)"))
+                                .on("click", &format!("{live}.toggleTarget('worktree', w.id)"))
                                 .kids(vec![
                                     Node::icon("git-branch"),
                                     m("span").class("wt-name").text("w.branch"),

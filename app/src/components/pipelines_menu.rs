@@ -12,12 +12,16 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .pipe-row {
   display: flex; align-items: center; gap: 6px;
   width: 100%; text-align: left;
-  border: 0; border-radius: 7px;
+  border: 1px solid transparent; border-radius: 7px;
   background: transparent; color: var(--gray);
   padding: 4px 8px; cursor: pointer; font: inherit; font-size: 11.5px; line-height: 18px;
 }
 :is(#sb, #home) .pipe-row:hover { background: var(--panel-2); color: var(--fg); }
-:is(#sb, #home) .pipe-row.is-active { background: var(--accent-tint); color: var(--fg); }
+:is(#sb, #home) .pipe-row.is-active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--fg);
+}
 :is(#sb, #home) .pipe-name {
   flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -46,7 +50,7 @@ pub fn menu() -> Node {
                             .for_each(&format!("run in {st}.runsForBasedir(b)"))
                             .key("run.id")
                             .bind("class", &format!("({st}.runId === '' + run.id ? 'pipe-row is-active' : 'pipe-row')"))
-                            .on("click", &format!("{st}.openRun('' + run.id)"))
+                            .on("click", &format!("{st}.toggleRun('' + run.id)"))
                             .bind("title", &format!("{st}.runLabel(run)"))
                             .kids(vec![
                                 Node::host(run_state_badge::NAME, &[]).bind("state", "run.state"),

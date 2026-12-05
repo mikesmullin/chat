@@ -1,5 +1,69 @@
 use wasm_bindgen::JsValue;
 
+use rustex1_kit::js;
+
+fn ls_get(key: &str) -> Option<String> {
+    let storage = js::get(&js::global(), "localStorage");
+    if js::is_missing(&storage) || storage.is_null() {
+        return None;
+    }
+    js::call(&storage, "getItem", &[JsValue::from_str(key)]).as_string()
+}
+
+fn ls_set(key: &str, value: &str) {
+    let storage = js::get(&js::global(), "localStorage");
+    if js::is_missing(&storage) || storage.is_null() {
+        return;
+    }
+    js::call(&storage, "setItem", &[JsValue::from_str(key), JsValue::from_str(value)]);
+}
+
+pub fn ls_bool(key: &str, default: bool) -> bool {
+    match ls_get(key).as_deref() {
+        Some("true") => true,
+        Some("false") => false,
+        _ => default,
+    }
+}
+
+pub fn ls_set_bool(key: &str, value: bool) {
+    ls_set(key, if value { "true" } else { "false" });
+}
+
+pub fn ls_object(key: &str) -> Option<JsValue> {
+    let text = ls_get(key)?;
+    let json = js::get(&js::global(), "JSON");
+    let parsed = js::call(&json, "parse", &[JsValue::from_str(&text)]);
+    if parsed.is_object() {
+        Some(parsed)
+    } else {
+        None
+    }
+}
+
+pub fn ls_set_object(key: &str, value: &JsValue) {
+    let json = js::get(&js::global(), "JSON");
+    let text = js::call(&json, "stringify", &[value.clone()]);
+    ls_set(key, &text.as_string().unwrap_or_default());
+}
+
+pub fn ls_str_list(key: &str) -> Option<JsValue> {
+    let text = ls_get(key)?;
+    let json = js::get(&js::global(), "JSON");
+    let parsed = js::call(&json, "parse", &[JsValue::from_str(&text)]);
+    if js_sys::Array::is_array(&parsed) {
+        Some(parsed)
+    } else {
+        None
+    }
+}
+
+pub fn ls_set_str_list(key: &str, values: &JsValue) {
+    let json = js::get(&js::global(), "JSON");
+    let text = js::call(&json, "stringify", &[values.clone()]);
+    ls_set(key, &text.as_string().unwrap_or_default());
+}
+
 pub fn esc_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {

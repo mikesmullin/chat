@@ -71,8 +71,8 @@ pub const CSS: &str = r#"
 }
 .ptree-row.is-session.is-selected .ptree-name { color: var(--fg); }
 .ptree-row.is-session.is-active {
-  background: var(--accent-tint);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 .ptree-row.is-session.is-active .ptree-name { color: var(--fg); }
 .ptree-row.is-unread .ptree-name { font-weight: bold; }
@@ -145,6 +145,8 @@ fn row(st: &str, on_open: &str) -> Node {
                  + (r.kind === 'session' && $store.{STORE}.selected.includes(r.id) ? ' is-selected' : '') \
                  + (r.kind === 'session' && $store.{STORE}.dragIds.includes(r.id) ? ' is-dragging' : '') \
                  + ($store.{STORE}.dropName === r.drop && r.kind !== 'session' ? ' is-drop' : '') \
+                 + (r.kind === 'session' && $store.sessionDraft.open \
+                    && $store.sessionDraft.id === r.id ? ' is-current' : '') \
                  + (r.kind === 'project' && $store.groupDraft.open \
                     && $store.groupDraft.name === r.name ? ' is-current' : ''))"
             ),

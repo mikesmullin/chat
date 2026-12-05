@@ -125,6 +125,18 @@ pub fn group_rows(rows: &JsValue) -> JsValue {
     out.into()
 }
 
+const SANDBOX_OPEN_KEY: &str = "chat.live.sandboxOpen";
+
+pub fn saved_sandbox_open() -> JsValue {
+    crate::helpers::ls_object(SANDBOX_OPEN_KEY).unwrap_or_else(|| js::obj().into())
+}
+
+pub fn toggle_group_persisted(this: JsValue, args: js_sys::Array) -> JsValue {
+    toggle_group(this.clone(), args.clone());
+    crate::helpers::ls_set_object(SANDBOX_OPEN_KEY, &js::get(&this, "sandboxOpen"));
+    JsValue::UNDEFINED
+}
+
 pub fn toggle_group(this: JsValue, args: js_sys::Array) -> JsValue {
     let image = js::arg_str(&args, 0);
     if image.is_empty() {
@@ -146,7 +158,7 @@ fn row(st: &str) -> Node {
         .for_each("r in g.rows")
         .key("r.id")
         .class("item-row")
-        .on("click", &format!("{st}.editTarget('sandbox', r.id)"))
+        .on("click", &format!("{st}.toggleTarget('sandbox', r.id)"))
         .kids(vec![
             Node::icon("desktop"),
             m("span").class("item-name").text(

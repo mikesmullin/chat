@@ -10,19 +10,20 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .agent-row {
   display: flex; align-items: center; gap: 8px;
   width: 100%; text-align: left;
-  border: 0; border-radius: 8px;
+  border: 1px solid transparent; border-radius: 8px;
   background: transparent; color: var(--gray);
   padding: 5px 8px; cursor: pointer; font: inherit; line-height: 18px;
 }
 :is(#sb, #home) .agent-row:hover { background: var(--panel-2); color: var(--fg); }
-:is(#sb, #home) .agent-row.is-selected { background: var(--panel-2); color: var(--fg); }
+:is(#sb, #home) .agent-row.is-selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--fg);
+}
 :is(#sb, #home) .agent-row i { color: var(--agent-accent, #a78bfa); font-size: 14px; line-height: 18px; }
 :is(#sb, #home) .agent-row .nm {
   flex: 1; min-width: 0; font-size: 12px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-:is(#sb, #home) .agent-row .eng {
-  flex: 0 0 auto; font-size: 11px; color: var(--gray-dim); line-height: 18px;
 }
 :is(#sb, #home) .agent-empty {
   font-size: 12px; color: var(--gray-dim); padding: 6px 8px; line-height: 1.5;
@@ -49,20 +50,15 @@ pub fn agents_menu_live() -> Node {
                     .bind(
                         "class",
                         &format!(
-                            "('agent-row ' + (a.name === {st}.selected ? 'is-selected' : ''))"
+                            "('agent-row ' + ({st}.open && a.name === {st}.editing ? 'is-selected' : ''))"
                         ),
                     )
-                    .on("click", &format!("{st}.select(a.name)"))
+                    .on("click", &format!("{st}.toggle(a.name)"))
                     .bind("title", &format!("{st}.engagementLabel(a.engagement)"))
                     .bind("style", "('--agent-accent: ' + (a.accentColor || '#a78bfa'))")
                     .kids(vec![
                         Node::icon_dyn("(a.icon || 'robot')"),
                         m("span").class("nm").text("a.name"),
-                        m("i").bind(
-                            "class",
-                            "'eng ph ' + (a.engagement === 'engaged' ? 'ph-chats-circle' \
-                              : a.engagement === 'relevant' ? 'ph-funnel' : 'ph-at')",
-                        ),
                     ]),
                 m("p")
                     .class("agent-empty")

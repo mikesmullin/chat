@@ -90,8 +90,7 @@ fn read_aside() -> Option<AsideSpec> {
         if js::get_bool(&agents, "open") {
             let new_agent = js::get_bool(&agents, "creating");
             let editing = js::get_str(&agents, "editing");
-            let selected = js::get_str(&agents, "selected");
-            let id = if new_agent { String::new() } else if !editing.is_empty() { editing } else { selected };
+            let id = if new_agent { String::new() } else { editing };
             return Some(AsideSpec { panel: "agent".into(), id, new_agent, ..Default::default() });
         }
     }
@@ -316,7 +315,7 @@ fn ready(spec: &AsideSpec) -> bool {
                 let s = mjs::store_ref("agents");
                 js::get_bool(&s, "open") && (
                     (spec.new_agent && js::get_bool(&s, "creating"))
-                    || (!spec.new_agent && (js::get_str(&s, "editing") == spec.id || js::get_str(&s, "selected") == spec.id))
+                    || (!spec.new_agent && js::get_str(&s, "editing") == spec.id)
                 )
             }
         }

@@ -99,6 +99,21 @@ fn open_run(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn toggle_run(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let id = js::arg_str(&args, 0);
+    if id.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    if js::get_bool(&s, "runOpen") && js::get_str(&s, "runId") == id {
+        js::set_bool(&s, "runOpen", false);
+        js::set_str(&s, "runId", "");
+        redraw();
+        return JsValue::UNDEFINED;
+    }
+    open_run(_this, args)
+}
+
 fn refresh_run() {
     let s = mjs::store_ref(STORE);
     let id = js::get_str(&s, "runId");
@@ -152,6 +167,21 @@ fn open_job(_this: JsValue, args: js_sys::Array) -> JsValue {
     js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
     redraw();
     JsValue::UNDEFINED
+}
+
+fn toggle_job_panel(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::arg_str(&args, 0);
+    if name.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    if js::get_bool(&s, "jobOpen") && js::get_str(&s, "jobName") == name {
+        js::set_bool(&s, "jobOpen", false);
+        js::set_str(&s, "jobName", "");
+        redraw();
+        return JsValue::UNDEFINED;
+    }
+    open_job(_this, args)
 }
 
 fn open_job_form(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -390,9 +420,11 @@ pub fn register() {
         .method("basedirs", basedirs)
         .method("runsForBasedir", runs_for_basedir)
         .method("openRun", open_run)
+        .method("toggleRun", toggle_run)
         .method("pollRun", poll_run)
         .method("closeRun", close_run)
         .method("openJob", open_job)
+        .method("toggleJobPanel", toggle_job_panel)
         .method("openJobForm", open_job_form)
         .method("formInput", form_input)
         .method("registerJob", register_job)

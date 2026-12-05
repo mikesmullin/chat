@@ -13,8 +13,13 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
         m("button")
             .class("wt-row")
             .attr("type", "button")
+            .bind(
+                "class",
+                "('wt-row' + ($store.vcs.prOpen && $store.vcs.prRepo === {v}.repo \
+                  && $store.vcs.prNumber === '' + {v}.number ? ' is-selected' : ''))",
+            )
             .bind("title", &format!("{v}.title"))
-            .on("click", &format!("{st}.openPr({v}.repo, '' + {v}.number)"))
+            .on("click", &format!("{st}.togglePr({v}.repo, '' + {v}.number)"))
             .kids(vec![
                 Node::icon("git-pull-request"),
                 m("span").class("pr-num").text(&format!("'#' + {v}.number")),

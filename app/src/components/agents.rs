@@ -177,7 +177,6 @@ fn select(_this: JsValue, args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     };
     crate::components::aside_panels::close();
-    js::set_str(&s, "selected", &name);
     js::set_str(&s, "editing", &name);
     js::set(&s, "draft", &to_draft(&a));
     update_tool_fn_hint(&s);
@@ -190,12 +189,28 @@ fn select(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn toggle(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::arg_str(&args, 0);
+    if name.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let was_open = js::get_bool(&s, "open")
+        && !js::get_bool(&s, "creating")
+        && js::get_str(&s, "editing") == name;
+    if was_open {
+        js::set_bool(&s, "confirmDelete", false);
+        close(_this, js_sys::Array::new());
+        return JsValue::UNDEFINED;
+    }
+    return select(_this, args);
+}
+
 fn new_agent(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     crate::components::aside_panels::close();
     js::set(&s, "draft", &blank_draft());
     update_tool_fn_hint(&s);
-    js::set_str(&s, "selected", "");
     js::set_str(&s, "editing", "");
     js::set_bool(&s, "open", true);
     js::set_bool(&s, "creating", true);
@@ -210,7 +225,7 @@ fn new_agent(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn close(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_bool(&s, "open", false);
-    js::set_str(&s, "selected", "");
+    js::set_str(&s, "editing", "");
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -256,7 +271,6 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
         crate::components::form_toolbar::saved_flash("agents");
         js::set_bool(&s, "creating", false);
         js::set_str(&s, "editing", &saved);
-        js::set_str(&s, "selected", &saved);
         js::set(&s, "draft", &to_draft(&agent));
         load_agents(JsValue::UNDEFINED, js_sys::Array::new());
         mjs::redraw();
@@ -285,7 +299,6 @@ fn remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
             return;
         }
         js::set_bool(&s, "open", false);
-        js::set_str(&s, "selected", "");
         js::set_str(&s, "editing", "");
         load_agents(JsValue::UNDEFINED, js_sys::Array::new());
         mjs::redraw();
@@ -339,7 +352,6 @@ pub fn register() {
         .val("toolFns", &js_sys::Array::new().into())
         .str("toolFnHint", TOOL_FN_FALLBACK)
         .val("draft", &blank_draft())
-        .str("selected", "")
         .str("editing", "")
         .bool("open", false)
         .bool("creating", false)
@@ -349,6 +361,7 @@ pub fn register() {
         .str("saved", "")
         .method("loadAgents", load_agents)
         .method("select", select)
+        .method("toggle", toggle)
         .method("newAgent", new_agent)
         .method("close", close)
         .method("save", save)
