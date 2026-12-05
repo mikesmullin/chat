@@ -30,6 +30,9 @@ pub mod job_card;
 pub mod job_panel;
 pub mod job_row;
 pub mod job_run_chip;
+pub mod inbox;
+pub mod inbox_menu;
+pub mod inbox_panel;
 pub mod jobs;
 pub mod jobs_menu;
 pub mod journal_tail;
@@ -184,6 +187,7 @@ pub fn register() {
 
     vcs::register();
     jobs::register();
+    inbox::register();
     pr_state_badge::register();
     pr_state_pill::register();
     run_state_badge::register();
@@ -216,4 +220,6 @@ pub fn register() {
     pr_panel::register();
     run_panel::register();
     job_panel::register();
+    inbox_menu::register();
+    inbox_panel::register();
 }

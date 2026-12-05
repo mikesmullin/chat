@@ -11,13 +11,6 @@ pub const CSS: &str = r#"
   font-size: 13px; font-weight: 700; color: var(--fg);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-:is(#sb, #home) .jobp-btn {
-  display: inline-flex; align-items: center; gap: 5px;
-  border: 1px solid var(--border); border-radius: 8px;
-  padding: 4px 10px; background: var(--panel-2); color: var(--gray);
-  font: inherit; font-size: 11px; cursor: pointer;
-}
-:is(#sb, #home) .jobp-btn:hover { color: var(--fg); border-color: var(--accent); }
 :is(#sb, #home) .jobp-runs { display: flex; flex-direction: column; }
 :is(#sb, #home) .jobp-run {
   display: flex; align-items: center; gap: 7px;
@@ -65,12 +58,6 @@ pub fn panel() -> Node {
             m("div").class("jobp-head").kids(vec![
                 Node::icon("wrench"),
                 m("span").class("jobp-title").text(&format!("{st}.jobName || 'Track a Jobfile'")),
-                m("button")
-                    .class("jobp-btn")
-                    .attr("type", "button")
-                    .attr("title", "close")
-                    .on("click", &format!("{st}.jobOpen = false; {st}.jobFormOpen = false"))
-                    .child(Node::icon("x")),
             ]),
             m("div").show(&format!("{st}.jobOpen")).kids(job_card::parts(st)),
             m("div").class("jobp-runs").show(&format!("{st}.jobOpen")).kids(vec![

@@ -210,10 +210,9 @@ pub fn panel(st: &str) -> Node {
             Node::icon("chat-circle"),
             m("span").class("agent-editor-title").child(lit("Edit session")),
         ]),
-        validation_info::live(
-            &format!("({ST}.messageTone ? ' ' + {ST}.messageTone : '')"),
-            &format!("{ST}.message"),
-        ),
+        validation_info::error(&format!(
+            "({ST}.messageTone === 'error' ? {ST}.message : '')"
+        )),
         m("div").class("ae-field").kids(vec![
             m("label").class("ae-label").kids(vec![
                 m("span").child(lit("Session id")),

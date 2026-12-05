@@ -285,6 +285,14 @@ pub fn jobs_topic(_port: u16) -> Value {
     serde_json::json!({ "jobs": jobs, "runs": runs, "queue": queue })
 }
 
+pub fn inbox_topic(_port: u16) -> Value {
+    let root = project_root();
+    match crate::inbox::list_folders(&root) {
+        Ok(folders) => serde_json::json!({ "folders": folders }),
+        Err(_) => serde_json::json!({ "folders": [] }),
+    }
+}
+
 pub fn prs_topic(_port: u16) -> Value {
     let root = project_root();
     crate::db::with(&root, |c| {
@@ -453,6 +461,14 @@ fn required_capability(req: &Request) -> Option<&'static str> {
         return match action {
             "job-register" | "job-delete" | "job-enable" => Some("job.manage"),
             "run-enqueue" | "run-answer" | "run-stop" => Some("job.trigger"),
+            _ => None,
+        };
+    }
+    if p.starts_with("/api/inbox/") {
+        let action = p.trim_start_matches("/api/inbox/").trim_matches('/');
+        return match action {
+            "folder-create" | "folder-update" | "folder-delete" | "folder-token"
+            | "item-add" | "item-play" | "item-update" | "item-delete" => Some("inbox.manage"),
             _ => None,
         };
     }
@@ -957,6 +973,44 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             .to_string();
         let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
         match crate::jobs::handle(&root, &req.method, &action, &req.query, &body) {
+            Ok((status, value)) => {
+                let _ = out.json(status, &value);
+            }
+            Err(e) => {
+                let _ = out.json(e.status, &e.to_json());
+            }
+        }
+        return;
+    }
+
+    if req.path.starts_with("/api/inbox/") {
+        let root = project_root();
+        let action = req
+            .path
+            .trim_start_matches("/api/inbox/")
+            .trim_matches('/')
+            .to_string();
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let result = if action == "ingest" {
+            // The webhook carries no device cookie; the per-folder bearer
+            // token is the credential and the handler enforces it.
+            let token = req
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+                .map(|(_, v)| {
+                    v.trim()
+                        .strip_prefix("Bearer ")
+                        .or_else(|| v.trim().strip_prefix("bearer "))
+                        .unwrap_or("")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            crate::inbox::ingest(&root, &body, &token)
+        } else {
+            crate::inbox::handle(&root, &req.method, &action, &req.query, &body)
+        };
+        match result {
             Ok((status, value)) => {
                 let _ = out.json(status, &value);
             }

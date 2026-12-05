@@ -49,11 +49,12 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .ae-modes { display: flex; gap: 4px; }
 :is(#sb, #home) .ae-mode {
   flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  border: 0; border-radius: 7px; background: var(--panel-2); color: var(--gray-dim);
+  border: 1px solid transparent; border-radius: 7px;
+  background: var(--panel-2); color: var(--gray-dim);
   padding: 6px 4px; cursor: pointer; font: inherit; font-size: 11px; line-height: 18px;
 }
 :is(#sb, #home) .ae-mode:hover { color: var(--fg); }
-:is(#sb, #home) .ae-mode.is-on { color: var(--accent); }
+:is(#sb, #home) .ae-mode.is-on { color: var(--accent); border-color: var(--accent); }
 :is(#sb, #home) .ae-mode i { line-height: 18px; }
 :is(#sb, #home) .ae-mode-note {
   font-size: 11px; color: var(--gray-dim); line-height: 1.5; min-height: 16px;
@@ -235,10 +236,7 @@ pub fn agent_editor() -> Node {
                         "({ST}.creating ? 'New agent' : 'Edit agent')"
                     )),
             ]),
-            validation_info::live(
-                &format!("({ST}.error ? 'error' : 'ok')"),
-                &format!("({ST}.error ? {ST}.error : {ST}.saved)"),
-            ),
+            validation_info::error(&format!("{ST}.error")),
             field("Name", "the @handle", &format!("{ST}.draft.name"), "scout", 0),
             field(
                 "Description",
@@ -397,7 +395,7 @@ pub fn settings_panel() -> Node {
                 Node::icon("gear").class("ph ph-gear"),
                 m("span").class("agent-editor-title").child(lit("Settings")),
             ]),
-            validation_info::live("'error'", "$store.ident.error"),
+            validation_info::error("$store.ident.error"),
             m("div").class("ae-field").show("$store.ident.admin").kids(vec![
                 m("label").class("ae-label").kids(vec![
                     m("span").child(lit("Shields")),

@@ -249,6 +249,23 @@ pub fn jobs_post<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, t
     rustex1_kit::api::post_json(&format!("/api/jobs/{action}"), payload, then);
 }
 
+pub fn inbox_get<F: FnMut(JsValue) + 'static>(action: &str, query: &str, then: F) {
+    let url = if query.is_empty() {
+        format!("/api/inbox/{action}")
+    } else {
+        format!("/api/inbox/{action}?{query}")
+    };
+    rustex1_kit::api::get(&url, None, then);
+}
+
+pub fn inbox_post<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
+    rustex1_kit::api::post_json(&format!("/api/inbox/{action}"), payload, then);
+}
+
+pub fn inbox_get_projects<F: FnMut(JsValue) + 'static>(then: F) {
+    rustex1_kit::api::get("/api/projects", None, then);
+}
+
 pub fn mcp_list<F: FnMut(JsValue) + 'static>(then: F) {
     rustex1_kit::api::get("/api/mcp", None, then);
 }

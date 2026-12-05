@@ -116,7 +116,7 @@ pub fn panel() -> Node {
                     .class("agent-editor-title")
                     .text(&format!("{ST}.heading")),
             ]),
-            validation_info::live("'error'", &format!("{ST}.error")),
+            validation_info::error(&format!("{ST}.error")),
             m("p")
                 .class("tform-note")
                 .show(&format!("{ST}.confirming"))

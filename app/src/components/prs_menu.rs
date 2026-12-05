@@ -4,60 +4,69 @@ use crate::components::{pr_card, rail_head, vcs};
 use crate::css;
 
 pub const CSS: &str = r#"
-:is(#sb, #home) .prs-settings { position: relative; display: inline-flex; flex: 0 0 auto; }
-:is(#sb, #home) .prs-settings.is-open .rail-add { background: var(--panel-2); color: var(--accent); }
-:is(#sb, #home) .prs-settings-menu {
-  position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 40;
-  min-width: 148px; padding: 4px;
-  display: flex; flex-direction: column; gap: 1px;
-  background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, .55);
-}
-:is(#sb, #home) .prs-settings-label {
-  padding: 5px 8px 3px; font-size: 10px; letter-spacing: .05em;
-  text-transform: uppercase; color: var(--gray-dim);
-}
+:is(#sb, #home) .prs-filter { position: relative; display: inline-flex; flex: 0 0 auto; }
+:is(#sb, #home) .prs-filter.is-open .rail-add { background: var(--panel-2); color: var(--accent); }
 .prs-menu-demo { width: 300px; }
 "#;
 
-fn settings_menu() -> Node {
+fn filter_toggle() -> Node {
     let st = vcs::EXPR;
     m("div")
-        .class("prs-settings rail-middle")
-        .bind("class", "($store.dropdown.open === 'prs-filter' ? 'is-open' : '')")
-        .on("click.outside", "$store.dropdown.closeIf('prs-filter')")
+        .class("prs-filter rail-middle")
+        .bind(
+            "class",
+            &format!("('prs-filter rail-middle' + ({st}.filtersOpen ? ' is-open' : ''))"),
+        )
+        .kids(vec![m("button")
+            .class("rail-add")
+            .attr("type", "button")
+            .attr("title", "Filter pull requests")
+            .attr("aria-label", "Filter pull requests")
+            .on("click", &format!("{st}.toggleFiltersOpen()"))
+            .child(Node::icon("funnel"))])
+}
+
+fn filter_pill(value: &str) -> Node {
+    let st = vcs::EXPR;
+    m("button")
+        .class("filter-pill")
+        .attr("type", "button")
+        .bind(
+            "class",
+            &format!("('filter-pill' + ({st}.prStates.indexOf('{value}') >= 0 ? ' on' : ''))"),
+        )
+        .on("click", &format!("{st}.togglePrState('{value}')"))
+        .child(lit(value))
+}
+
+const ALL: [&str; 5] = ["open", "review", "approved", "merged", "rejected"];
+
+fn filter_pill_all() -> Node {
+    let st = vcs::EXPR;
+    let expr = format!(
+        "['{}'].every((s) => {st}.prStates.indexOf(s) >= 0)",
+        ALL.join("','")
+    );
+    m("button")
+        .class("filter-pill")
+        .attr("type", "button")
+        .bind("class", &format!("('filter-pill' + ({expr} ? ' on' : ''))"))
+        .on("click", &format!("{st}.toggleAllPrStates()"))
+        .child(lit("all"))
+}
+
+fn filter_pills() -> Node {
+    let st = vcs::EXPR;
+    m("div")
+        .class("filter-pills")
+        .show(&format!("{st}.filtersOpen"))
         .kids(vec![
-            m("button")
-                .class("rail-add")
-                .attr("type", "button")
-                .attr("title", "Filter pull requests")
-                .attr("aria-label", "Filter pull requests")
-                .on("click", "$store.dropdown.toggle('prs-filter')")
-                .child(Node::icon("funnel")),
-            m("div")
-                .class("prs-settings-menu")
-                .show("$store.dropdown.open === 'prs-filter'")
-                .kids(vec![
-                    m("span").class("prs-settings-label").child(lit("Filter")),
-                    m("button")
-                        .class("dropdown-item")
-                        .attr("type", "button")
-                        .bind("class", &format!("({st}.listState === 'active' ? 'on' : '')"))
-                        .on("click", &format!("{st}.setListState('active'); $store.dropdown.closeIf('prs-filter')"))
-                        .kids(vec![
-                            m("span").class("dropdown-item-label").child(lit("active")),
-                            m("i").class("ph ph-check dropdown-item-check").show(&format!("{st}.listState === 'active'")),
-                        ]),
-                    m("button")
-                        .class("dropdown-item")
-                        .attr("type", "button")
-                        .bind("class", &format!("({st}.listState === 'all' ? 'on' : '')"))
-                        .on("click", &format!("{st}.setListState('all'); $store.dropdown.closeIf('prs-filter')"))
-                        .kids(vec![
-                            m("span").class("dropdown-item-label").child(lit("all")),
-                            m("i").class("ph ph-check dropdown-item-check").show(&format!("{st}.listState === 'all'")),
-                        ]),
-                ]),
+            filter_pill_all(),
+            filter_pill("open"),
+            filter_pill("review"),
+            filter_pill("approved"),
+            filter_pill("merged"),
+            filter_pill("rejected"),
         ])
 }
 
@@ -70,7 +79,7 @@ pub fn menu() -> Node {
             rail_head::head_with(
                 "Pull Requests",
                 "git-pull-request",
-                Some(settings_menu()),
+                Some(filter_toggle()),
                 Some((
                     "Open PR",
                     &format!("{st}.openPrForm()"),
@@ -78,6 +87,7 @@ pub fn menu() -> Node {
                 )),
                 Some("prs"),
             ),
+            filter_pills(),
             m("div")
                 .class("wt-list")
                 .show("$store.home.prsOpen")

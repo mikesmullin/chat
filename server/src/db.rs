@@ -205,6 +205,37 @@ CREATE TABLE pr_events (
 CREATE INDEX idx_pr_events_pr ON pr_events (pr_id, created_at, id);
 "#,
     ),
+    (
+        "0004_inbox",
+        r#"
+CREATE TABLE inbox_folders (
+  name         TEXT    PRIMARY KEY,
+  project      TEXT    NOT NULL DEFAULT '',
+  concurrency  INTEGER NOT NULL DEFAULT 1,
+  interaction  TEXT    NOT NULL DEFAULT 'manual'
+               CHECK (interaction IN ('manual','automatic')),
+  ingest_token TEXT    NOT NULL,
+  created_at   TEXT    NOT NULL,
+  updated_at   TEXT    NOT NULL
+);
+
+CREATE TABLE inbox_items (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  inbox_folder TEXT    NOT NULL REFERENCES inbox_folders(name) ON DELETE CASCADE,
+  body         TEXT    NOT NULL,
+  state        INTEGER NOT NULL DEFAULT 0
+               CHECK (state IN (0,1,2,3)),
+  queued_at    TEXT,
+  session_id   TEXT    NOT NULL DEFAULT '',
+  error        TEXT    NOT NULL DEFAULT '',
+  created_at   TEXT    NOT NULL,
+  updated_at   TEXT    NOT NULL
+);
+
+CREATE INDEX idx_inbox_items_folder_state ON inbox_items (inbox_folder, state, id);
+CREATE INDEX idx_inbox_items_session ON inbox_items (session_id);
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {

@@ -27,5 +27,12 @@ pub fn close() {
     close_field("jobs", "runOpen");
     close_field("jobs", "jobOpen");
     close_field("jobs", "jobFormOpen");
+    close_field("inbox", "folderOpen");
+    close_field("inbox", "folderFormOpen");
+    close_field("inbox", "itemFormOpen");
+    if mjs::has_store("inbox") {
+        let s = mjs::store_ref("inbox");
+        js::set_str(&s, "itemEditing", "");
+    }
     close_field("home", "browserOpen");
 }

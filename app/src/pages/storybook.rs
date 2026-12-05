@@ -11,7 +11,7 @@ use crate::components::{
     share_dialog,
     target_form,
     diff_card, diff_view, color_field, cron_field, field, hint_text, history_tree, input_prompt, item_group, job_card, job_panel, job_row,
-    job_run_chip, jobs_menu, journal_tail, label, mcp_menu, md_diff_preview, merge_panel, nav_rail, notification_toggle,
+    inbox_menu, inbox_panel, job_run_chip, jobs_menu, journal_tail, label, mcp_menu, md_diff_preview, merge_panel, nav_rail, notification_toggle,
     perf_badge, pipeline_graph, pipelines_menu, pr_avatar, pr_card, pr_panel, pr_state_badge, pr_state_pill,
     pr_thread, prs_menu, radio_input, range_input, repo_card, repo_panel, repos_menu, review_form,
     presence, profile_panel, reasoning_card, relative_timestamp, sandboxes_menu, session, session_editor, session_panel,
@@ -408,6 +408,20 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/storybook/job-panel", "Job Panel", |_| {
         route_def("route /storybook/job-panel", "Job Panel", job_panel::demo())
+    });
+    rt.route("/storybook/inbox-menu", "Inbox Menu", |_| {
+        route_def(
+            "route /storybook/inbox-menu",
+            "Inbox Menu",
+            inbox_menu::menu(samples::EXPR),
+        )
+    });
+    rt.route("/storybook/inbox-panel", "Inbox Panel", |_| {
+        route_def(
+            "route /storybook/inbox-panel",
+            "Inbox Panel",
+            inbox_panel::panel(samples::EXPR),
+        )
     });
     rt.route("/storybook/duration", "Duration", |_| {
         route_def("route /storybook/duration", "Duration", ui_duration::demo())

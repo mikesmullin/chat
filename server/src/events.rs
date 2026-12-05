@@ -7,8 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 struct Snapshot {
-    values: [Option<Value>; 7],
-    versions: [u64; 7],
+    values: [Option<Value>; 8],
+    versions: [u64; 8],
     turns: HashMap<u64, Turn>,
     turn_version: u64,
 }
@@ -42,6 +42,10 @@ pub fn bump_queues() {
 
 pub fn bump_jobs() {
     publish(5, crate::api::jobs_topic(0));
+}
+
+pub fn bump_inbox() {
+    publish(7, crate::api::inbox_topic(0));
 }
 
 pub fn bump_prs() {
@@ -223,6 +227,7 @@ pub fn start(state: Arc<State>) {
         let mut model_at = Instant::now() - Duration::from_secs(600);
         let mut jobs_at = Instant::now() - Duration::from_secs(3);
         let mut prs_at = Instant::now() - Duration::from_secs(3);
+        let mut inbox_at = Instant::now() - Duration::from_secs(2);
         loop {
             if session_at.elapsed() >= Duration::from_secs(4) {
                 sessions = crate::api::sessions(state.config.port);
@@ -241,6 +246,10 @@ pub fn start(state: Arc<State>) {
             if prs_at.elapsed() >= Duration::from_secs(2) {
                 publish(6, crate::api::prs_topic(state.config.port));
                 prs_at = Instant::now();
+            }
+            if inbox_at.elapsed() >= Duration::from_secs(2) {
+                publish(7, crate::api::inbox_topic(state.config.port));
+                inbox_at = Instant::now();
             }
             let mut pending = serde_json::Map::new();
             if let Some(rows) = sessions.get("sessions").and_then(Value::as_array) {
@@ -341,8 +350,8 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
         return;
     }
     let f = feed();
-    let mut seen = [0; 7];
-    let mut previous: [Option<Value>; 7] = [None, None, None, None, None, None, None];
+    let mut seen = [0; 8];
+    let mut previous: [Option<Value>; 8] = [None, None, None, None, None, None, None, None];
     let mut turns_seen: HashMap<u64, usize> = HashMap::new();
     let mut turn_version = 0;
     let mut initial = true;
@@ -356,7 +365,7 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
             guard = g;
         }
         let mut frames = Vec::new();
-        for (i, name) in ["sessions", "models", "approvals", "sandboxes", "queues", "jobs", "prs"].iter().enumerate() {
+        for (i, name) in ["sessions", "models", "approvals", "sandboxes", "queues", "jobs", "prs", "inbox"].iter().enumerate() {
             if guard.versions[i] != seen[i] {
                 seen[i] = guard.versions[i];
                 if let Some(value) = &guard.values[i] {

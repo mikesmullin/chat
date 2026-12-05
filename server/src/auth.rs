@@ -214,6 +214,13 @@ impl Gate for GateImpl {
             return GateVerdict::HangUp;
         }
 
+        // The inbox webhook authenticates with its per-folder bearer token
+        // instead of a device cookie; the handler enforces the token. The
+        // ban/firewall checks in `early` still apply.
+        if req.method == "POST" && req.path == "/api/inbox/ingest" {
+            return GateVerdict::Allow;
+        }
+
         let token = cookie_of(req);
         let logged_in = token
             .as_ref()

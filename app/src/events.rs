@@ -119,6 +119,7 @@ pub fn start() {
         "turn-event",
         "turn-finished",
         "jobs",
+        "inbox",
         "prs",
     ] {
         let token = lifecycle::token();
@@ -151,6 +152,7 @@ pub fn start() {
                     "turn-finished" => crate::components::notification_toggle::completed(
                         &js::get_str(&value, "sessionId"), &js::get_str(&value, "turnId"), js::get(&value, "completedAt").as_f64()),
                     "jobs" => crate::components::jobs::apply_topic(value),
+                    "inbox" => crate::components::inbox::apply_topic(value),
                     "prs" => crate::components::vcs::apply_topic(value),
                     _ => {}
                 }

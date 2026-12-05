@@ -7,6 +7,7 @@ mod err;
 mod events;
 mod firewall;
 mod hostgit;
+mod inbox;
 mod jobs;
 mod sbox;
 mod toolfns;
@@ -22,6 +23,7 @@ fn main() {
     angela::chat_tools::set_extra_tools(std::sync::Arc::new(
         |agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate| {
             crate::vcs::agent_tool::register(agent, gate);
+            crate::inbox::agent_tool::register(agent, gate);
         },
     ));
 
@@ -35,6 +37,7 @@ fn main() {
     jobs::scheduler::ensure_scheduled(&api::project_root());
     jobs::scheduler::start(&api::project_root());
     jobs::orchestrator::start(&api::project_root());
+    inbox::pump::start(&api::project_root());
 
     let _ = api::angela(config.port);
     automations::recover_queue();

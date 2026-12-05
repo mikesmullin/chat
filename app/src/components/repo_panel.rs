@@ -72,7 +72,7 @@ pub fn panel() -> Node {
                     )
                 ),
             ]),
-            validation_info::live("'error'", &format!("{st}.repoError")),
+            validation_info::error(&format!("{st}.repoError")),
             m("p").class("repol-note").child(lit(
                 "untracking removes this row from the registry — the repository, its branches and its history on disk are never deleted",
             )),

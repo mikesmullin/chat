@@ -17,7 +17,7 @@ pub fn panel() -> Node {
                 Node::icon("user").class("ph ph-user"),
                 m("span").class("agent-editor-title").child(lit("Profile")),
             ]),
-            validation_info::live("'error'", "$store.ident.error"),
+            validation_info::error("$store.ident.error"),
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").kids(vec![
                     m("span").child(lit("Location")),

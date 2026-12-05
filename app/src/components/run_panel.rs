@@ -53,12 +53,6 @@ pub fn panel() -> Node {
                     .show(&format!("{st}.runActive({st}.run)"))
                     .on("click", &format!("{st}.stopRun('' + {st}.runId)"))
                     .kids(vec![Node::icon("stop"), m("span").child(lit("stop"))]),
-                m("button")
-                    .class("runp-btn")
-                    .attr("type", "button")
-                    .attr("title", "close")
-                    .on("click", &format!("{st}.closeRun()"))
-                    .child(Node::icon("x")),
             ]),
             m("div").class("runp-meta").kids(vec![
                 m("span").text(&format!("'job ' + {st}.run.jobName")),

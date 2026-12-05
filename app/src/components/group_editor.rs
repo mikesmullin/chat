@@ -27,7 +27,9 @@ pub fn panel(st: &str) -> Node {
                 m("span").text(&format!("({ST}.name)")),
             ]),
         ]),
-        validation_info::live(&format!("({ST}.messageTone ? ' ' + {ST}.messageTone : '')"), &format!("{ST}.message")),
+        validation_info::error(&format!(
+            "({ST}.messageTone === 'error' ? {ST}.message : '')"
+        )),
         field("Purpose", "optional", &format!("{ST}.purpose"), "", 0),
         field("Notes", "optional", &format!("{ST}.notes"), "", 3),
         field("Soul appendage", "added to each agent's soul; blank inherits", &format!("{ST}.soulAppendage"), "", 4),

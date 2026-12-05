@@ -1025,6 +1025,29 @@ pub fn register() {
         .val("prSample", &pr_sample())
         .val("repoSample", &repo_sample())
         .val("jobSample", &job_sample())
+        .val("folders", &inbox_folders_sample())
+        .val("items", &inbox_items_sample())
+        .str("selectedFolder", "bookmarks")
+        .val("itemFilters", &crate::helpers::str_array(&["idle", "running"]))
+        .bool("filtersOpen", false)
+        .bool("folderOpen", true)
+        .bool("folderFormOpen", false)
+        .bool("itemFormOpen", false)
+        .str("itemEditing", "")
+        .bool("confirmDelete", false)
+        .bool("confirmFolderDelete", false)
+        .bool("tokenShown", false)
+        .str("formError", "")
+        .str("notice", "")
+        .str("formName", "")
+        .str("formProject", "")
+        .str("formInteraction", "manual")
+        .str("formConcurrency", "1")
+        .str("formBody", "")
+        .str("editBody", "")
+        .str("editState", "idle")
+        .str("reassignProject", "")
+        .val("openFolders", &inbox_sample_open())
         .val("diffFiles", &crate::components::diff_view::parse_json(SAMPLE_DIFF))
         .val("journal", &journal_sample())
         .val("runSample", &run_sample())
@@ -1084,7 +1107,37 @@ pub fn register() {
         .method("createTarget", create_target)
         .method("noop", inert)
         .method("toggleSandboxGroup", crate::components::sandboxes_menu::toggle_group)
-        .method("sboxRemove", sbox_remove_sample);
+        .method("sboxRemove", sbox_remove_sample)
+        .method("loadFolders", inert)
+        .method("loadItems", inert)
+        .method("openFolderEdit", inert)
+        .method("toggleFolder", crate::components::inbox::toggle_folder)
+        .method("toggleItemFilter", crate::components::inbox::toggle_item_filter)
+        .method("toggleAllFilters", crate::components::inbox::toggle_all_filters)
+        .method("toggleFiltersOpen", crate::components::inbox::toggle_filters_open)
+        .method("rows", crate::components::inbox::rows)
+        .method("close", crate::components::inbox::close)
+        .method("toggleToken", crate::components::inbox::toggle_token)
+        .method("copyToken", crate::components::inbox::copy_token)
+        .method("plus", inert)
+        .method("openCreate", inert)
+        .method("openItemForm", inert)
+        .method("toggleItemEdit", inert)
+        .method("saveFolder", inert)
+        .method("saveItem", inert)
+        .method("saveItemUpdate", inert)
+        .method("deleteItem", inert)
+        .method("deleteFolder", inert)
+        .method("rotateToken", inert)
+        .method("saveFolderSettings", inert)
+        .method("setInteraction", inert)
+        .method("setFormProject", inert)
+        .method("setEditingState", inert)
+        .method("setReassignProject", inert)
+        .method("tokenDisplay", crate::components::inbox::token_display)
+        .method("setConcurrency", inert)
+        .method("assignProject", inert)
+        .method("playItem", inert);
     mjs::store(STORE, &d.finish());
 }
 
@@ -1263,6 +1316,75 @@ fn job_sample() -> JsValue {
     js::set_str(&job, "sourcePath", "/home/Bob/src/vibe-arcade/.psicom/Jobfile.yaml");
     js::set_str(&job, "sourceSha", "9c22ee44ab");
     job.into()
+}
+
+fn inbox_folders_sample() -> JsValue {
+    let counts = |idle: f64, running: f64, success: f64, fail: f64| {
+        let c = js::obj();
+        js::set_num(&c, "idle", idle);
+        js::set_num(&c, "running", running);
+        js::set_num(&c, "success", success);
+        js::set_num(&c, "fail", fail);
+        c.into()
+    };
+    let out = js_sys::Array::new();
+    let bookmarks = js::obj();
+    js::set_str(&bookmarks, "name", "bookmarks");
+    js::set_str(&bookmarks, "project", "psicom/chat");
+    js::set_num(&bookmarks, "concurrency", 1.0);
+    js::set_str(&bookmarks, "interaction", "manual");
+    js::set_str(&bookmarks, "ingestToken", "sample-bookmark-token");
+    js::set_str(&bookmarks, "createdAt", "2026-11-20T09:00:00.000Z");
+    js::set_str(&bookmarks, "updatedAt", "2026-12-01T10:00:00.000Z");
+    js::set(&bookmarks, "counts", &counts(1.0, 1.0, 1.0, 1.0));
+    out.push(&bookmarks);
+    let email = js::obj();
+    js::set_str(&email, "name", "email");
+    js::set_str(&email, "project", "scratch");
+    js::set_num(&email, "concurrency", 2.0);
+    js::set_str(&email, "interaction", "automatic");
+    js::set_str(&email, "ingestToken", "sample-email-token");
+    js::set_str(&email, "createdAt", "2026-11-22T09:00:00.000Z");
+    js::set_str(&email, "updatedAt", "2026-12-01T10:00:00.000Z");
+    js::set(&email, "counts", &counts(1.0, 0.0, 0.0, 0.0));
+    out.push(&email);
+    out.into()
+}
+
+fn inbox_sample_open() -> JsValue {
+    // The guide's tree starts with both folder groups expanded.
+    let o = js::obj();
+    js::set_bool(&o, "bookmarks", true);
+    js::set_bool(&o, "email", true);
+    o.into()
+}
+
+fn inbox_items_sample() -> JsValue {
+    // Newest first, matching the server's list order.
+    let item = |id: f64, folder: &str, body: &str, state: i64, queued: bool, session: &str, error: &str, created: &str| -> JsValue {
+        let o = js::obj();
+        js::set_num(&o, "id", id);
+        js::set_str(&o, "folder", folder);
+        js::set_str(&o, "body", body);
+        js::set_num(&o, "state", state as f64);
+        if queued {
+            js::set_str(&o, "queuedAt", created);
+        } else {
+            js::set(&o, "queuedAt", &JsValue::NULL);
+        }
+        js::set_str(&o, "sessionId", session);
+        js::set_str(&o, "error", error);
+        js::set_str(&o, "createdAt", created);
+        js::set_str(&o, "updatedAt", created);
+        o.into()
+    };
+    let out = js_sys::Array::new();
+    out.push(&item(6.0, "email", "digest from the arcade list", 0, true, "", "", "2026-12-02T09:00:00.000Z"));
+    out.push(&item(4.0, "bookmarks", "not-even-a-url", 3, false, "s-sample-fail", "fetch failed: 404", "2026-11-30T18:20:00.000Z"));
+    out.push(&item(3.0, "bookmarks", "https://example.com/old-link", 2, false, "s-sample-done", "", "2026-11-28T12:00:00.000Z"));
+    out.push(&item(2.0, "bookmarks", "https://example.com/release-checklist", 1, true, "s-sample-run", "", "2026-12-01T09:40:00.000Z"));
+    out.push(&item(1.0, "bookmarks", "https://example.com/config-notes", 0, true, "", "", "2026-12-01T08:00:00.000Z"));
+    out.into()
 }
 
 fn journal_sample() -> JsValue {

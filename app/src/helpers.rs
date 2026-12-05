@@ -1,3 +1,5 @@
+use wasm_bindgen::JsValue;
+
 pub fn esc_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -463,4 +465,36 @@ pub fn fmt_count(n: f64) -> String {
     } else {
         format!("{:.1}M", n / 1_000_000.0)
     }
+}
+
+pub fn str_array(values: &[&str]) -> JsValue {
+    let a = js_sys::Array::new();
+    for v in values {
+        a.push(&JsValue::from_str(v));
+    }
+    a.into()
+}
+
+pub fn toggle_in_array(arr: &JsValue, value: &str) -> JsValue {
+    let next = js_sys::Array::new();
+    let mut removed = false;
+    for row in js_sys::Array::from(arr).iter() {
+        if let Some(cur) = row.as_string() {
+            if cur == value {
+                removed = true;
+                continue;
+            }
+            next.push(&JsValue::from_str(&cur));
+        }
+    }
+    if !removed {
+        next.push(&JsValue::from_str(value));
+    }
+    next.into()
+}
+
+pub fn arr_has(arr: &JsValue, value: &str) -> bool {
+    js_sys::Array::from(arr)
+        .iter()
+        .any(|row| row.as_string().is_some_and(|w| w == value))
 }

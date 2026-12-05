@@ -35,8 +35,8 @@ pub fn load_repos(_this: JsValue, _args: js_sys::Array) -> JsValue {
 }
 
 fn load_prs(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let state = js::get_str(&mjs::store_ref(STORE), "listState");
-    api::vcs_get("prs", &format!("state={state}&limit=100"), |v| {
+    // The server fetches everything; the pill row filters client-side.
+    api::vcs_get("prs", "state=all&limit=100", |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "prs", &js::get(&v, "prs"));
         redraw();
@@ -44,11 +44,39 @@ fn load_prs(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-fn set_list_state(_this: JsValue, args: js_sys::Array) -> JsValue {
+fn toggle_pr_state(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    let state = js::arg_str(&args, 0);
-    js::set_str(&s, "listState", &state);
-    load_prs(JsValue::UNDEFINED, js_sys::Array::new());
+    let next =
+        crate::helpers::toggle_in_array(&js::get(&s, "prStates"), &js::arg_str(&args, 0));
+    js::set(&s, "prStates", &next);
+    redraw();
+    JsValue::UNDEFINED
+}
+
+fn toggle_filters_open(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_bool(&s, "filtersOpen", !js::get_bool(&s, "filtersOpen"));
+    redraw();
+    JsValue::UNDEFINED
+}
+
+fn state_selected(states: &JsValue, state: &str) -> bool {
+    crate::helpers::arr_has(states, state)
+}
+
+pub const ALL_PR_FILTERS: &[&str] = &["open", "review", "approved", "merged", "rejected"];
+
+fn toggle_all_pr_states(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let cur = js::get(&s, "prStates");
+    let all_on = ALL_PR_FILTERS.iter().all(|f| crate::helpers::arr_has(&cur, f));
+    let next = if all_on {
+        js_sys::Array::new().into()
+    } else {
+        crate::helpers::str_array(ALL_PR_FILTERS)
+    };
+    js::set(&s, "prStates", &next);
+    redraw();
     JsValue::UNDEFINED
 }
 
@@ -518,14 +546,14 @@ fn repo_remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn prs_for_repo(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let repo = js::arg_str(&args, 0);
-    let show_all = js::get_str(&s, "listState") == "all";
+    let states = js::get(&s, "prStates");
     let out = js_sys::Array::new();
     for pr in js_sys::Array::from(&js::get(&s, "prs")).iter() {
         if js::get_str(&pr, "repo") != repo {
             continue;
         }
         let state = js::get_str(&pr, "state");
-        if !show_all && (state == "merged" || state == "rejected") {
+        if !state_selected(&states, &state) {
             continue;
         }
         out.push(&pr);
@@ -808,7 +836,8 @@ pub fn register() {
         .val("diffFiles", &js_sys::Array::new().into())
         .val("formSourceBranches", &js_sys::Array::new().into())
         .val("formTargetBranches", &js_sys::Array::new().into())
-        .str("listState", "active")
+        .val("prStates", &crate::helpers::str_array(&["open", "review", "approved"]))
+        .bool("filtersOpen", false)
         .str("prRepo", "")
         .str("prNumber", "")
         .str("diffText", "")
@@ -837,7 +866,9 @@ pub fn register() {
         .bool("diffLoading", false)
         .method("loadRepos", load_repos)
         .method("loadPrs", load_prs)
-        .method("setListState", set_list_state)
+        .method("togglePrState", toggle_pr_state)
+        .method("toggleAllPrStates", toggle_all_pr_states)
+        .method("toggleFiltersOpen", toggle_filters_open)
         .method("openPr", open_pr)
         .method("setDiffMode", set_diff_mode)
         .method("toggleDiff", toggle_diff)

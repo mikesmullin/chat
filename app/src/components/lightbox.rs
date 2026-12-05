@@ -19,15 +19,6 @@ pub const CSS: &str = r#"
   cursor: inherit;
   transition: transform .12s ease-out;
 }
-.lightbox-close {
-  position: absolute; top: 14px; right: 14px;
-  width: 32px; height: 32px;
-  display: inline-flex; align-items: center; justify-content: center;
-  border: 0; border-radius: 8px;
-  background: rgba(255, 255, 255, .08); color: var(--text);
-  cursor: pointer;
-}
-.lightbox-close:hover { background: rgba(255, 255, 255, .16); }
 "#;
 
 pub fn lightbox() -> Node {
@@ -42,12 +33,6 @@ pub fn lightbox() -> Node {
                 .bind("src", "$store.lightbox.src")
                 .attr("alt", "attachment")
                 .bind("style", "('transform: scale(' + $store.lightbox.scale + ')')"),
-            m("button")
-                .class("lightbox-close")
-                .attr("type", "button")
-                .attr("title", "Close")
-                .attr("aria-label", "Close")
-                .child(Node::icon("x")),
         ])
 }
 

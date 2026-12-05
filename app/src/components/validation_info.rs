@@ -71,6 +71,12 @@ pub fn sample(tone: &str, message: &str) -> Node {
         .kids(vec![icon_for(tone), m("span").child(lit(message))])
 }
 
+/// The banner reports failures only — success is already acknowledged
+/// by the save button's checkmark flash.
+pub fn error(message_expr: &str) -> Node {
+    live("'error'", message_expr)
+}
+
 pub fn live(tone_expr: &str, message_expr: &str) -> Node {
     m("div")
         .class("validation-info")
