@@ -81,7 +81,8 @@ fn tree(st: &str) -> Node {
                         "('ptree-row' + (r.kind === 'item' ? ' is-session is-leaf' : '') \
                          + (r.open ? ' is-open' : '') \
                          + (r.kind === 'folder' && {st}.folderOpen \
-                            && {st}.selectedFolder === r.name ? ' is-current' : ''))"
+                            && {st}.selectedFolder === r.name ? ' is-current' : '') \
+                         + (r.kind === 'item' && {st}.itemEditing === ('' + r.id) ? ' is-current' : ''))"
                     ),
                 )
                 .on(
