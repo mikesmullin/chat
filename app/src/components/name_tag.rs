@@ -74,17 +74,19 @@ pub fn mention(st: &str, handle: &str) -> Node {
         .child(who(&icon_expr(st, handle), handle))
 }
 
-pub fn byline(st: &str, handle_expr: &str, ts_expr: &str, when: &str) -> Node {
+pub fn byline(st: &str, handle_expr: &str, ts_expr: &str, when: &str, extras: Vec<Node>) -> Node {
+    let mut kids = vec![
+        who(&icon_expr(st, handle_expr), handle_expr),
+        m("span")
+            .class("name-tag-when")
+            .show(ts_expr)
+            .text(&format!("'· ' + {st}.relAgo({ts_expr})")),
+    ];
+    kids.extend(extras);
     m("div")
         .class("name-tag")
         .iff(when)
-        .kids(vec![
-            who(&icon_expr(st, handle_expr), handle_expr),
-            m("span")
-                .class("name-tag-when")
-                .show(ts_expr)
-                .text(&format!("'· ' + {st}.relAgo({ts_expr})")),
-        ])
+        .kids(kids)
 }
 
 pub fn user_byline_as(

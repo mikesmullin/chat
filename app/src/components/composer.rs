@@ -1,8 +1,8 @@
-use rustex1_kit::h::{m, Node};
+use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::{js, mjs};
 use wasm_bindgen::JsValue;
 
-use crate::components::samples;
+use crate::components::{name_tag, samples};
 use crate::css;
 
 pub const CSS: &str = r#"
@@ -137,6 +137,49 @@ pub const CSS: &str = r#"
   flex-direction: column;
   gap: 2px;
 }
+
+.mjs-chat .composer-box.reply-attached {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.mjs-chat .composer-reply {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -8px;
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--agent-accent, var(--mjs-accent)) 14%, var(--mjs-panel-2));
+  border: 1px solid var(--mjs-line);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--mjs-dim, var(--muted));
+  position: relative;
+  z-index: 1;
+}
+.mjs-chat .composer-reply .name-tag {
+  min-width: 0;
+  overflow: hidden;
+}
+.mjs-chat .composer-reply .name-tag-who span { overflow: hidden; text-overflow: ellipsis; }
+.mjs-chat .composer-reply-x {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mjs-dim, var(--muted));
+  padding: 0;
+}
+.mjs-chat .composer-reply-x:hover { background: var(--panel-2); color: var(--text); }
+.mjs-chat .composer-reply-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .mjs-chat .composer-box .draft-ta,
 .mjs-chat.mode-sidebar .composer-box .draft-ta {
@@ -278,7 +321,28 @@ pub fn panel(st: &str) -> Node {
                 .class("composer-metrics")
                 .show(&format!("$store.mode.advanced && {st}.lastMetrics"))
                 .inner_html(&format!("{st}.lastMetrics")),
-            m("div").class("composer-box").kids(vec![
+            m("div")
+                .class("composer-reply")
+                .show(&format!("{st}.replyTo"))
+                .bind(
+                    "style",
+                    &format!("('--agent-accent: ' + {st}.accentOf({st}.replyTo))"),
+                )
+                .kids(vec![
+                    m("span").child(lit("Replying to ")),
+                    name_tag::inline(st, &format!("{st}.replyTo")),
+                    m("button")
+                        .class("composer-reply-x")
+                        .attr("type", "button")
+                        .attr("title", "Stop replying to this agent")
+                        .attr("aria-label", "Stop replying to this agent")
+                        .on("click", &format!("{st}.cancelReply()"))
+                        .child(Node::icon("x")),
+                ]),
+            m("div")
+                .class("composer-box")
+                .bind("class", &format!("({st}.replyTo ? 'reply-attached' : '')"))
+                .kids(vec![
                 m("textarea")
                     .class("draft-ta")
                     .model(&format!("{st}.draft"))

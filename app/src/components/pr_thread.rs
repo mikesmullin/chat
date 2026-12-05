@@ -97,6 +97,7 @@ fn items(st: &str, v: &str) -> Vec<Node> {
                         &format!("{v}.authorName || {v}.author || 'someone'"),
                         &format!("{v}.createdAt"),
                         &format!("{v}.authorName || {v}.author"),
+                        vec![],
                     ),
                 ]),
             ]),
