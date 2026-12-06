@@ -122,6 +122,22 @@ pub const CSS: &str = r#"
 .tabs-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #home.aside-collapsed .tabs-toggle.for-aside .ph { transform: scaleX(-1); }
 #home.rail-collapsed .tabs-toggle.for-rail .ph { transform: scaleX(-1); }
+.tabs-runtime {
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: color .13s, border-color .13s, background-color .13s;
+}
+.tabs-runtime:hover { color: var(--text); background: var(--panel-2); border-color: var(--border); }
+.tabs-runtime:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tabs-runtime .ph { font-size: 15px; line-height: 1; }
 
 .home-main,
 .home-aside {
@@ -193,6 +209,8 @@ pub const CSS: &str = r#"
     margin: 0; z-index: 60;
     box-shadow: 0 16px 48px rgba(0, 0, 0, .55);
   }
+  .tabs-runtime { width: 30px; padding: 0; justify-content: center; }
+  .tabs-runtime span { display: none; }
 }
 "#;
 
@@ -251,14 +269,6 @@ fn rail() -> Node {
                             Node::icon("gear").class("ph ph-gear"),
                             m("span").child(lit("Settings")),
                         ]),
-                    m("a")
-                        .class("rail-settings")
-                        .attr("href", "/runtime")
-                        .attr("aria-label", "Runtime")
-                        .kids(vec![
-                            Node::icon("plug").class("ph ph-plug"),
-                            m("span").child(lit("Runtime")),
-                        ]),
                 ]),
                 m("div").class("home-settings-row").kids(vec![
                     identity_switcher::widget(),
@@ -266,6 +276,18 @@ fn rail() -> Node {
                     mode_toggle::button(),
                 ]),
             ]),
+        ])
+}
+
+fn runtime_link() -> Node {
+    m("a")
+        .class("tabs-runtime")
+        .attr("href", "/runtime")
+        .attr("title", "Runtime")
+        .attr("aria-label", "Runtime")
+        .kids(vec![
+            Node::icon("activity"),
+            m("span").child(lit("Runtime")),
         ])
 }
 
@@ -294,6 +316,7 @@ fn main_col() -> Node {
                     .child(Node::icon("sidebar-simple")),
                 tab::tab_bar(LIVE),
                 perf_badge::badge().show("$store.mode.advanced"),
+                runtime_link(),
                 aside_toggle(),
             ]),
         m("section")
