@@ -244,6 +244,12 @@ pub fn tab_bar(st: &str) -> Node {
             .class("tab-plus")
             .attr("type", "button")
             .attr("aria-label", "new session")
+            .bind(
+                "title",
+                &format!(
+                    "({st}.newSessionProject() ? 'New session in ' + {st}.newSessionProject() : 'New session')"
+                ),
+            )
             .show("$store.ident.can('session.create')")
             .on("click", &format!("{st}.newSession()"))
             .child(Node::icon("plus")),

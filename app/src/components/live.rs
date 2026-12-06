@@ -85,6 +85,10 @@ fn open_session_by_id(id: &str) {
         if js::get_str(&s, "activeId") != want {
             return;
         }
+        if js::get(&v, "ok").as_bool() == Some(false) || js::is_missing(&js::get(&v, "session")) {
+            SESSION_LOADING.with(|v| v.borrow_mut().clear());
+            return;
+        }
         let raw = js::get(&v, "messages");
         let msgs = if js::is_missing(&raw) || raw.is_null() {
             js_sys::Array::new()
@@ -112,7 +116,15 @@ fn open_session_by_id(id: &str) {
         js::set_str(&s, "projectId", &js::get_str(&meta, "project"));
         store_metrics(&s, &session_metrics(&msgs));
         clear_stream(&s);
-        store_roster(&s, &js_sys::Array::from(&js::get(&v, "participants")));
+        let people = js::get(&v, "participants");
+        store_roster(
+            &s,
+            &if js_sys::Array::is_array(&people) {
+                js_sys::Array::from(&people)
+            } else {
+                js_sys::Array::new()
+            },
+        );
         js::set_str(&s, "cursor", &js::get_str(&v, "cursor"));
         refresh_browser_sandbox(JsValue::UNDEFINED, js_sys::Array::new());
         SESSION_LOADING.with(|v| v.borrow_mut().clear());
@@ -232,6 +244,7 @@ fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     if js::get_str(&s, "activeId") != id { crate::components::composer::reset_history(&s); }
     js::set_bool(&s, "treeOpen", false);
     js::set_num(&s, "treeEscapeAt", 0.0);
+    crate::components::group_editor::deselect();
     close_preview_on_leave(&s, &id);
     js::set_bool(&s, "compacted", false);
     js::set(&s, "threads", &js_sys::Array::new().into());
@@ -275,11 +288,32 @@ fn keep_tab(id: &str) {
     }
 }
 
+fn project_exists(s: &JsValue, name: &str) -> bool {
+    js_sys::Array::from(&js::get(s, "projects"))
+        .iter()
+        .any(|p| js::get_str(&p, "name") == name)
+}
+
+fn target_project() -> String {
+    let draft = mjs::store_ref("groupDraft");
+    let picked = if js::get_bool(&draft, "open") { js::get_str(&draft, "name") } else { String::new() };
+    let s = mjs::store_ref(STORE);
+    if !picked.is_empty() && project_exists(&s, &picked) {
+        return picked;
+    }
+    if js::get_str(&s, "activeId").is_empty() {
+        return String::new();
+    }
+    js::get_str(&js::get(&s, "session"), "project")
+}
+
+fn new_session_project(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    JsValue::from_str(&target_project())
+}
+
 fn new_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let payload = js::obj();
-    let current = mjs::store_ref(STORE);
-    let project = if js::get_str(&current, "activeId").is_empty() { String::new() }
-        else { js::get_str(&js::get(&current, "session"), "project") };
+    let project = target_project();
     js::set_str(&payload, "project", &project);
     api::new_session(&payload.into(), |v| {
         let s = mjs::store_ref(STORE);
@@ -1270,6 +1304,7 @@ pub fn register() {
         .method("previewSession", preview_session)
         .method("pinTab", pin_tab)
         .method("newSession", new_session)
+        .method("newSessionProject", new_session_project)
         .method("closeTab", close_tab)
         .method("send", send)
         .method("startReply", start_reply)
@@ -2956,10 +2991,12 @@ fn open_session_row(_this: JsValue, args: js_sys::Array) -> JsValue {
     if id.is_empty() {
         return JsValue::UNDEFINED;
     }
+    let group_open = js::get_bool(&mjs::store_ref("groupDraft"), "open");
+    crate::components::group_editor::deselect();
     let s = mjs::store_ref(STORE);
     let home = mjs::store_ref("home");
     if js::get_str(&s, "activeId") == id {
-        if js::get_bool(&mjs::store_ref("groupDraft"), "open") {
+        if group_open {
             open_session_editor(JsValue::UNDEFINED, js_sys::Array::new());
         } else if js::get_bool(&home, "asideOpen") {
             js::set_bool(&home, "asideOpen", false);

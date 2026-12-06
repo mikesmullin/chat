@@ -1131,6 +1131,7 @@ pub fn register() {
         .method("askDelete", ask_delete)
         .method("closeTab", close_tab)
         .method("newSession", inert)
+        .method("newSessionProject", inert)
         .method("toggleCard", toggle_card)
         .method("accentOf", accent_of)
         .method("iconOf", icon_of)

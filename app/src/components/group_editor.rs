@@ -86,6 +86,18 @@ pub fn open_folder(_this: JsValue, args: js_sys::Array) -> JsValue {
     open(JsValue::UNDEFINED, forward)
 }
 
+pub fn deselect() {
+    let draft = mjs::store_ref("groupDraft");
+    let was_open = js::get_bool(&draft, "open");
+    js::set_bool(&draft, "open", false);
+    js::set_bool(&draft, "confirmDelete", false);
+    let live = mjs::store_ref("live");
+    js::set_str(&live, "activeProject", "");
+    if was_open && !js::get_bool(&mjs::store_ref("sessionDraft"), "open") {
+        js::set_bool(&mjs::store_ref("home"), "asideOpen", false);
+    }
+}
+
 pub fn open(_this: JsValue, args: js_sys::Array) -> JsValue {
     let name = js::arg_str(&args, 0);
     if name.is_empty() { return JsValue::UNDEFINED; }
@@ -94,10 +106,14 @@ pub fn open(_this: JsValue, args: js_sys::Array) -> JsValue {
     let draft = mjs::store_ref("groupDraft");
     let home = mjs::store_ref("home");
     if js::get_str(&live, "activeProject") == name && js::get_bool(&draft, "open") {
+        deselect();
         crate::components::aside_panels::close();
         js::set_bool(&home, "asideOpen", false);
     } else {
         js::set_str(&live, "activeProject", &name);
+        if mjs::has_store("ptree") {
+            js::set(&mjs::store_ref("ptree"), "selected", &js_sys::Array::new().into());
+        }
         js::call(&draft, "seed", &[JsValue::from_str(&name), live, JsValue::from_str(&source_name)]);
         crate::components::aside_panels::close();
         js::set_bool(&draft, "open", true);

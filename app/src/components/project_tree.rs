@@ -70,11 +70,8 @@ pub const CSS: &str = r#"
   color: var(--fg);
 }
 .ptree-row.is-session.is-selected .ptree-name { color: var(--fg); }
-.ptree-row.is-session.is-active {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-}
 .ptree-row.is-session.is-active .ptree-name { color: var(--fg); }
+.ptree-row.is-session.is-active .ptree-caret { visibility: hidden; }
 .ptree-row.is-unread .ptree-name { font-weight: bold; }
 
 .ptree-row.is-dragging { opacity: .4; }
@@ -122,7 +119,9 @@ fn row(st: &str, on_open: &str) -> Node {
         "(r.kind === 'session' ? \
             ($event.shiftKey ? $store.{STORE}.rangeSelect(r.id, {rows}) \
                 : $event.metaKey || $event.ctrlKey ? $store.{STORE}.toggleSelect(r.id) \
-                : ($store.{STORE}.replaceSelect(r.id), {open})) \
+                : ($store.{STORE}.selected.includes(r.id) \
+                    ? $store.{STORE}.deselect() \
+                    : ($store.{STORE}.replaceSelect(r.id), {open}))) \
             : (r.kind === 'unfiled' && $store.{STORE}.toggle(r.drop)))"
     );
     let group_click = format!(
@@ -140,7 +139,7 @@ fn row(st: &str, on_open: &str) -> Node {
                 "((r.kind === 'session' ? 'is-session' : '') \
                  + (r.leaf ? ' is-leaf' : '') \
                  + (r.open ? ' is-open' : '') \
-                 + (r.id && r.id === {st}.activeId ? ' is-active' : '') \
+                 + (r.id && r.id === {st}.activeId && !$store.groupDraft.open ? ' is-active' : '') \
                  + (r.kind === 'session' && {st}.unreadSessions.includes(r.id) ? ' is-unread' : '') \
                  + (r.kind === 'session' && $store.{STORE}.selected.includes(r.id) ? ' is-selected' : '') \
                  + (r.kind === 'session' && $store.{STORE}.dragIds.includes(r.id) ? ' is-dragging' : '') \
@@ -517,6 +516,21 @@ fn take(_this: JsValue, _args: js_sys::Array) -> JsValue {
     ids
 }
 
+fn deselect(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let st = mjs::store_ref(STORE);
+    js::set(&st, "selected", &js_sys::Array::new().into());
+    js::set_str(&st, "anchor", "");
+    let session_form = mjs::store_ref("sessionDraft");
+    let had_session_form = js::get_bool(&session_form, "open");
+    js::set_bool(&session_form, "open", false);
+    crate::components::group_editor::deselect();
+    if had_session_form {
+        js::set_bool(&mjs::store_ref("home"), "asideOpen", false);
+    }
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn replace_select(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     if id.is_empty() { return JsValue::UNDEFINED; }
@@ -525,6 +539,7 @@ fn replace_select(_this: JsValue, args: js_sys::Array) -> JsValue {
     arr.push(&JsValue::from_str(&id));
     js::set(&st, "selected", &arr.into());
     js::set_str(&st, "anchor", &id);
+    crate::components::group_editor::deselect();
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -558,6 +573,7 @@ fn range_select(_this: JsValue, args: js_sys::Array) -> JsValue {
         }
     }
     js::set(&st, "selected", &selected.into());
+    crate::components::group_editor::deselect();
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -582,6 +598,7 @@ fn toggle_select(_this: JsValue, args: js_sys::Array) -> JsValue {
         next.push(&JsValue::from_str(&id));
     }
     js::set(&st, "selected", &next.into());
+    crate::components::group_editor::deselect();
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -610,6 +627,7 @@ pub fn register() {
         .method("edit", edit)
         .method("finish", finish)
         .method("replaceSelect", replace_select)
+        .method("deselect", deselect)
         .method("toggleSelect", toggle_select)
         .method("rangeSelect", range_select)
         .method("dragStart", drag_start)
