@@ -64,6 +64,45 @@ pub const CSS: &str = r#"
   font: inherit; font-size: 10.5px; cursor: pointer; padding: 0; text-align: right;
 }
 :is(#sb, #home, #runtime) .rt-log-btn:hover { text-decoration: underline; }
+:is(#sb, #home, #runtime) .rt-presets .rt-row:not(.rt-row-head) { cursor: pointer; }
+:is(#sb, #home, #runtime) .rt-presets .rt-row:not(.rt-row-head):hover {
+  background: color-mix(in srgb, var(--panel-2) 55%, transparent);
+}
+:is(#sb, #home, #runtime) .rt-presets .rt-row.is-selected {
+  background: var(--accent-tint);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+:is(#sb, #home, #runtime) .rt-toolbar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel-2); min-width: 0;
+}
+:is(#sb, #home, #runtime) .rt-toolbar > i { color: var(--accent-soft); font-size: 13px; line-height: 1; }
+:is(#sb, #home, #runtime) .rt-sel {
+  font: 600 11.5px/1.6 var(--mono); color: var(--fg);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+:is(#sb, #home, #runtime) .rt-phase-tag {
+  font: 400 10px/1.6 var(--mono); text-transform: uppercase; letter-spacing: .06em;
+  color: var(--gray-dim); border: 1px solid var(--border); border-radius: 5px;
+  padding: 0 5px;
+}
+:is(#sb, #home, #runtime) .rt-tbtn {
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--border); border-radius: 7px;
+  background: var(--bg); color: var(--gray);
+  padding: 3px 9px; font: 400 11px/1.6 var(--mono); cursor: pointer;
+}
+:is(#sb, #home, #runtime) .rt-tbtn:hover { color: var(--fg); border-color: var(--accent); }
+:is(#sb, #home, #runtime) .rt-tbtn[disabled] { opacity: .5; cursor: default; }
+:is(#sb, #home, #runtime) .rt-tbtn.is-stop { color: var(--danger, #d9534f); border-color: currentColor; }
+:is(#sb, #home, #runtime) .rt-tnote { font: 400 10.5px/1.6 var(--mono); color: var(--gray-dim); }
+:is(#sb, #home, #runtime) .rt-terr { font: 400 10.5px/1.6 var(--mono); color: var(--danger, #d9534f); }
+:is(#sb, #home, #runtime) .rt-tclose {
+  margin-left: auto; border: 0; background: transparent; color: var(--gray-dim);
+  cursor: pointer; padding: 0; font-size: 12px; line-height: 1;
+}
+:is(#sb, #home, #runtime) .rt-tclose:hover { color: var(--fg); }
 :is(#sb, #home, #runtime) .rt-logbox {
   display: flex; flex-direction: column; gap: 0;
   border: 1px solid var(--border); border-radius: 9px; overflow: hidden;
@@ -128,11 +167,54 @@ fn unavailable(st: &str) -> Node {
         .text(&format!("'aigw unreachable — ' + ({rt}.error || 'no state')"))
 }
 
+fn toolbar(st: &str) -> Node {
+    let rt = format!("{st}.runtime");
+    let sel = format!("{st}.rtSelected");
+    let running = format!("{st}.selRunning({rt}, {sel})");
+    m("div")
+        .class("rt-toolbar")
+        .show(&sel)
+        .kids(vec![
+            Node::icon("cursor").class("ph ph-cursor rt-tico"),
+            m("span").class("rt-sel").text(&sel),
+            m("span")
+                .class("rt-phase-tag")
+                .text(&format!("{st}.selPhase({rt}, {sel})")),
+            m("button")
+                .attr("type", "button")
+                .bind(
+                    "class",
+                    &format!("({running} ? 'rt-tbtn is-stop' : 'rt-tbtn')"),
+                )
+                .bind("disabled", &format!("{st}.rtBusy"))
+                .on("click", &format!("{st}.togglePreset()"))
+                .kids(vec![
+                    Node::icon_dyn(&format!("({running} ? 'stop' : 'play')")),
+                    m("span").text(&format!("({running} ? 'stop' : 'start')")),
+                ]),
+            m("span")
+                .class("rt-tnote")
+                .show(&format!("{st}.rtBusy"))
+                .child(lit("working…")),
+            m("span")
+                .class("rt-terr")
+                .show(&format!("{st}.rtError"))
+                .text(&format!("{st}.rtError")),
+            m("button")
+                .class("rt-tclose")
+                .attr("type", "button")
+                .attr("title", "clear selection")
+                .on("click", &format!("{st}.selectPreset('')"))
+                .child(Node::icon("x")),
+        ])
+}
+
 fn presets(st: &str) -> Node {
     let rt = format!("{st}.runtime");
     let row = |kids: Vec<Node>| m("div").class("rt-row").kids(kids);
     m("div").class("rt-section").kids(vec![
         m("div").class("rt-section-head").child(lit("presets")),
+        toolbar(st),
         m("div").class("rt-table rt-presets").kids(vec![
             row(vec![
                 m("span").child(lit("preset")),
@@ -145,9 +227,15 @@ fn presets(st: &str) -> Node {
             ])
             .class("rt-row-head"),
             m("div")
-                .class("rt-row")
+                .bind(
+                    "class",
+                    &format!(
+                        "('rt-row' + ({st}.rtSelected === p.alias ? ' is-selected' : ''))"
+                    ),
+                )
                 .for_each(&format!("p in ({rt}.state.presets || [])"))
                 .key("p.alias")
+                .on("click", &format!("{st}.selectPreset(p.alias)"))
                 .kids(vec![
                     m("span").class("rt-name").kids(vec![
                         m("span").text("p.alias"),
@@ -169,7 +257,7 @@ fn presets(st: &str) -> Node {
                         .class("rt-log-btn")
                         .attr("type", "button")
                         .attr("title", "tail this preset's log")
-                        .on("click", &format!("{st}.loadLog(p.alias)"))
+                        .on("click", &format!("$event.stopPropagation(); {st}.loadLog(p.alias)"))
                         .child(lit("tail")),
                 ]),
         ]),

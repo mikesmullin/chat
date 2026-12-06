@@ -921,6 +921,75 @@ pub(crate) fn apply_metrics(v: JsValue) {
         mjs::redraw();
     }
 
+pub fn select_preset(this: JsValue, args: js_sys::Array) -> JsValue {
+    let alias = js::arg_str(&args, 0);
+    let current = js::get_str(&this, "rtSelected");
+    let next = if current == alias { String::new() } else { alias };
+    js::set_str(&this, "rtSelected", &next);
+    js::set_str(&this, "rtError", "");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn preset_phase(runtime: &JsValue, alias: &str) -> String {
+    if alias.is_empty() {
+        return String::new();
+    }
+    let presets = js::get(&js::get(runtime, "state"), "presets");
+    if !js_sys::Array::is_array(&presets) {
+        return String::new();
+    }
+    for row in js_sys::Array::from(&presets).iter() {
+        if js::get_str(&row, "alias") == alias {
+            return js::get_str(&row, "phase");
+        }
+    }
+    String::new()
+}
+
+pub fn sel_phase(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let runtime = js::arg(&args, 0);
+    let alias = js::arg_str(&args, 1);
+    JsValue::from_str(&preset_phase(&runtime, &alias))
+}
+
+pub fn sel_running(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let runtime = js::arg(&args, 0);
+    let alias = js::arg_str(&args, 1);
+    let phase = preset_phase(&runtime, &alias);
+    JsValue::from_bool(phase == "running" || phase == "starting")
+}
+
+fn toggle_preset(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let alias = js::get_str(&s, "rtSelected");
+    if alias.is_empty() || js::get_bool(&s, "rtBusy") {
+        return JsValue::UNDEFINED;
+    }
+    let runtime = js::get(&s, "runtime");
+    let phase = preset_phase(&runtime, &alias);
+    let action = if phase == "running" || phase == "starting" { "stop" } else { "start" };
+    js::set_bool(&s, "rtBusy", true);
+    js::set_str(&s, "rtError", "");
+    mjs::redraw();
+    let want = alias.clone();
+    crate::api::aigw_preset(&alias, action, move |v| {
+        let s = mjs::store_ref(STORE);
+        js::set_bool(&s, "rtBusy", false);
+        let mut err = js::get_str(&v, "error");
+        if err.is_empty() {
+            let nested = js::get(&js::get(&v, "error"), "message");
+            err = nested.as_string().unwrap_or_default();
+        }
+        js::set_str(&s, "rtError", &err);
+        if js::get_str(&s, "rtSelected") == want {
+            crate::api::aigw_state(apply_runtime);
+        }
+        mjs::redraw();
+    });
+    JsValue::UNDEFINED
+}
+
 fn load_runtime(_this: JsValue, _args: js_sys::Array) -> JsValue {
     crate::api::aigw_state(apply_runtime);
     JsValue::UNDEFINED
@@ -1131,6 +1200,9 @@ pub fn register() {
         .val("queue", &empty_queue())
         .val("runtime", &js::obj().into())
         .val("metrics", &js::obj().into())
+        .str("rtSelected", "")
+        .bool("rtBusy", false)
+        .str("rtError", "")
         .str("logAlias", "")
         .str("logText", "")
         .val("approvals", &js_sys::Array::new().into())
@@ -1232,6 +1304,10 @@ pub fn register() {
         .method("stop", stop)
         .method("dequeue", dequeue)
         .method("loadRuntime", load_runtime)
+        .method("selectPreset", select_preset)
+        .method("togglePreset", toggle_preset)
+        .method("selPhase", sel_phase)
+        .method("selRunning", sel_running)
         .method("loadMetrics", load_metrics)
         .method("loadLog", load_log)
         .method("closeLog", close_log)

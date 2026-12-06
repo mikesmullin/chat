@@ -67,6 +67,15 @@ pub fn aigw_metrics<F: FnMut(JsValue) + 'static>(then: F) {
     rustex1_kit::api::get("/api/aigw/metrics", None, then);
 }
 
+pub fn aigw_preset<F: FnMut(JsValue) + 'static>(alias: &str, action: &str, then: F) {
+    let payload = js::obj();
+    rustex1_kit::api::post_json(
+        &format!("/api/aigw/presets/{alias}/{action}"),
+        &payload.into(),
+        then,
+    );
+}
+
 pub fn aigw_log_tail<F: FnMut(JsValue) + 'static>(alias: &str, lines: u32, then: F) {
     rustex1_kit::api::get(
         &format!("/api/aigw/logs/{alias}?lines={lines}"),

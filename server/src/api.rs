@@ -1189,6 +1189,27 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let _ = out.json(200, &crate::aigw::logs_index());
         return;
     }
+    if req.path.starts_with("/api/aigw/presets/") && req.method == "POST" {
+        let rest = &req.path["/api/aigw/presets/".len()..];
+        let (alias, action) = match rest.rsplit_once('/') {
+            Some(v) => v,
+            None => ("", ""),
+        };
+        if alias.is_empty() {
+            let _ = out.json(400, &serde_json::json!({"ok": false, "error": "missing preset"}));
+            return;
+        }
+        let (status, body) = match action {
+            "start" => crate::aigw::preset_start(alias, 0),
+            "stop" => crate::aigw::preset_stop(alias),
+            _ => (
+                400,
+                serde_json::json!({"ok": false, "error": format!("unknown action `{action}`")}),
+            ),
+        };
+        let _ = out.json(status, &body);
+        return;
+    }
     if req.path.starts_with("/api/aigw/logs/") && req.method == "GET" {
         let alias = &req.path["/api/aigw/logs/".len()..];
         let lines: u32 = req

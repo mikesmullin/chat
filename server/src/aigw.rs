@@ -37,8 +37,12 @@ fn ca_pem() -> Option<Vec<u8>> {
 }
 
 fn client() -> Option<reqwest::blocking::Client> {
+    client_with(Duration::from_secs(5))
+}
+
+fn client_with(timeout: Duration) -> Option<reqwest::blocking::Client> {
     let mut b = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(5))
+        .timeout(timeout)
         .connect_timeout(Duration::from_secs(2));
     if let Some(pem) = ca_pem() {
         if let Ok(ca) = reqwest::Certificate::from_pem(&pem) {
@@ -371,6 +375,31 @@ pub fn log_tail(alias: &str, lines: u32) -> (u16, String) {
         Some((status, text)) => (status, text),
         None => (502, "aigw unreachable".to_string()),
     }
+}
+
+fn admin_post(path: &str) -> (u16, Value) {
+    let Some(base) = base() else {
+        return (503, json!({"ok": false, "error": "AIGW_URL is not set"}));
+    };
+    let Some(client) = client_with(std::time::Duration::from_secs(70)) else {
+        return (503, json!({"ok": false, "error": "aigw client unavailable"}));
+    };
+    match client.post(format!("{base}{path}")).send() {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let body = resp.json::<Value>().unwrap_or(Value::Null);
+            (status, body)
+        }
+        Err(e) => (502, json!({"ok": false, "error": e.to_string()})),
+    }
+}
+
+pub fn preset_start(alias: &str, block_secs: u32) -> (u16, Value) {
+    admin_post(&format!("/admin/presets/{alias}/start?block_secs={block_secs}"))
+}
+
+pub fn preset_stop(alias: &str) -> (u16, Value) {
+    admin_post(&format!("/admin/presets/{alias}/stop"))
 }
 
 #[cfg(test)]
