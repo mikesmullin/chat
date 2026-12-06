@@ -416,6 +416,66 @@ const MCPS: &[(&str, &str, bool, bool)] = &[
     ),
 ];
 
+const SAMPLE_LOG: &str = "\n[2026-12-05 16:50:44] === health OK — running ===\n[2026-12-05 17:47:01] === adopted pid 332016 (survived aigw restart) ===\n[2026-12-05 17:47:01] === health OK — running ===\n[2026-12-05 18:02:11] request: chat.completions model=qwen4-35b-a3b-strata stream=true\n[2026-12-05 18:02:14] finish: stop (2.9s)\n";
+
+fn load_log_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "logAlias", &js::arg_str(&args, 0));
+    js::set_str(&s, "logText", SAMPLE_LOG);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn close_log_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "logAlias", "");
+    js::set_str(&s, "logText", "");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn sample_agent_deps() -> JsValue {
+    let agent = |name: &str, priority: &str, deps: &[(&str, &[&str], bool)]| {
+        let o = js::obj();
+        js::set_str(&o, "name", name);
+        js::set_str(&o, "priority", priority);
+        let models = js_sys::Array::new();
+        for (reference, fallbacks, optional) in deps {
+            if fallbacks.is_empty() && !*optional {
+                models.push(&JsValue::from_str(reference));
+                continue;
+            }
+            let d = js::obj();
+            js::set_str(&d, "ref", reference);
+            let fb = js_sys::Array::new();
+            for f in *fallbacks {
+                fb.push(&JsValue::from_str(f));
+            }
+            js::set(&d, "fallback", &fb.into());
+            js::set_bool(&d, "optional", *optional);
+            models.push(&d);
+        }
+        js::set(&o, "models", &models.into());
+        o.into()
+    };
+    let out = js_sys::Array::new();
+    out.push(&agent(
+        "scout",
+        "normal",
+        &[("local:qwen4-35b-a3b-strata", &["openrouter:deepseek"], false)],
+    ));
+    out.push(&agent(
+        "browser",
+        "normal",
+        &[
+            ("local:liquid-450m", &[], false),
+            ("local:paddleocr", &[], false),
+            ("local:ternary-bonsai-2.5-q2-mtp", &["openrouter:deepseek"], true),
+        ],
+    ));
+    out.into()
+}
+
 fn sample_mcps() -> JsValue {
     let out = js_sys::Array::new();
     for (name, description, connected, disabled) in MCPS {
@@ -959,6 +1019,8 @@ pub fn register() {
     let mut d = Def::new().named("store samples");
     d
         .val("messages", &messages())
+        .val("metrics", &crate::components::metrics_panel::sample())
+        .val("runtime", &crate::components::runtime_panel::sample())
         .val("window", &messages())
         .val("queue", &queue_sample())
         .val("threads", &js_sys::Array::new().into())
@@ -1006,6 +1068,7 @@ pub fn register() {
         .val("others", &others.clone().into())
         .val("activeOthers", &others.into())
         .str("userName", "Bob")
+        .val("agents", &sample_agent_deps())
         .num("agentCount", 2.0)
         .bool("isGroup", true)
         .bool("compacting", false)
@@ -1074,6 +1137,17 @@ pub fn register() {
         .method("streamEdges", crate::components::session::stream_edges)
         .method("refreshStream", refresh_stream)
         .method("relAgo", crate::components::live::rel_ago)
+        .method("spark", crate::components::live::spark_points)
+        .method("pct", crate::components::live::fmt_pct)
+        .method("gib", crate::components::live::fmt_gib)
+        .method("gbPair", crate::components::live::fmt_gb_pair)
+        .method("dur", crate::components::live::fmt_dur)
+        .method("phaseCount", crate::components::live::count_phase)
+        .method("depRef", crate::components::live::dep_ref)
+        .method("depFallback", crate::components::live::dep_fallback)
+        .method("depOptional", crate::components::live::dep_optional)
+        .method("phaseOf", crate::components::live::phase_of)
+        .method("topWait", crate::components::live::top_wait)
         .method("onScroll", inert)
         .method("forkPrompt", inert)
         .method("send", send_sample)
@@ -1095,6 +1169,11 @@ pub fn register() {
         .method("openGroupEditor", crate::components::group_editor::open)
         .method("openTreeFolder", crate::components::group_editor::open_folder)
         .method("dropSession", drop_session)
+        .method("loadAgents", inert)
+        .method("loadLog", load_log_sample)
+        .method("closeLog", close_log_sample)
+        .str("logAlias", "")
+        .str("logText", "")
         .method("loadProjects", inert)
         .method("loadTargets", inert)
         .method("loadMcps", inert)

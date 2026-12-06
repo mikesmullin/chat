@@ -46,6 +46,35 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .ae-field input::placeholder,
 :is(#sb, #home) .ae-field textarea::placeholder { color: var(--gray-dim); }
 
+:is(#sb, #home) .ae-deps { display: flex; flex-direction: column; gap: 6px; }
+:is(#sb, #home) .ae-dep {
+  display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto auto auto auto;
+  gap: 6px; align-items: center;
+}
+:is(#sb, #home) .ae-dep input {
+  width: 100%; box-sizing: border-box; min-width: 0;
+  background: var(--panel-2); color: var(--fg);
+  border: 1px solid transparent; border-radius: 7px;
+  padding: 5px 8px; font: 400 11px/1.6 var(--mono);
+}
+:is(#sb, #home) .ae-dep input:focus { outline: none; border-color: var(--gray-dim); }
+:is(#sb, #home) .ae-dep-opt {
+  border: 1px solid var(--border); border-radius: 6px;
+  background: transparent; color: var(--gray-dim);
+  font: 400 10px/1.6 var(--mono); text-transform: uppercase; letter-spacing: .06em;
+  padding: 1px 6px; cursor: pointer;
+}
+:is(#sb, #home) .ae-dep-opt.is-on { color: var(--pastel-amber); border-color: currentColor; }
+:is(#sb, #home) .ae-dep-move,
+:is(#sb, #home) .ae-dep-del {
+  border: 0; background: transparent; color: var(--gray-dim);
+  padding: 2px; border-radius: 6px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; line-height: 1;
+}
+:is(#sb, #home) .ae-dep-move:hover { color: var(--fg); background: var(--panel-2); }
+:is(#sb, #home) .ae-dep-del:hover { color: var(--danger, #d9534f); background: var(--panel-2); }
+:is(#sb, #home) .ae-deps > .ae-btn { align-self: flex-start; }
 :is(#sb, #home) .ae-modes { display: flex; gap: 4px; }
 :is(#sb, #home) .ae-mode {
   flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
@@ -318,6 +347,78 @@ pub fn agent_editor() -> Node {
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").child(lit("Model")),
                 dropdown::agent_option("model", "cpu"),
+            ]),
+            m("div").class("ae-field").kids(vec![
+                m("label").class("ae-label").kids(vec![
+                    m("span").child(lit("Model deps")),
+                    m("span")
+                        .class("hint")
+                        .child(lit("local:<preset> / provider:model — the turn starts every dep; fallbacks are tried in order")),
+                ]),
+                m("div").class("ae-deps").kids(vec![
+                    m("div")
+                        .class("ae-dep")
+                        .for_each(&format!("(d, i) in {ST}.draft.models"))
+                        .key("i")
+                        .kids(vec![
+                            m("input")
+                                .class("ae-dep-ref")
+                                .attr("type", "text")
+                                .attr("list", "ae-dep-refs")
+                                .attr("spellcheck", "false")
+                                .attr("placeholder", "local:qwen4-35b-a3b-strata")
+                                .bind("value", "d.ref")
+                                .on(
+                                    "change",
+                                    &format!("{ST}.setDepRef($index, $event.target.value)"),
+                                ),
+                            m("input")
+                                .class("ae-dep-fb")
+                                .attr("type", "text")
+                                .attr("spellcheck", "false")
+                                .attr("placeholder", "fallbacks (comma-separated)")
+                                .bind("value", "d.fallback")
+                                .on(
+                                    "change",
+                                    &format!("{ST}.setDepFallback($index, $event.target.value)"),
+                                ),
+                            m("button")
+                                .class("ae-dep-opt")
+                                .attr("type", "button")
+                                .attr("title", "optional — the turn continues if it fails to start")
+                                .bind("class", "(d.optional ? 'ae-dep-opt is-on' : 'ae-dep-opt')")
+                                .on("click", &format!("{ST}.toggleDepOptional($index)"))
+                                .child(lit("opt")),
+                            m("button")
+                                .class("ae-dep-move")
+                                .attr("type", "button")
+                                .attr("title", "move up")
+                                .on("click", &format!("{ST}.moveDep($index, -1)"))
+                                .child(Node::icon("arrow-up")),
+                            m("button")
+                                .class("ae-dep-move")
+                                .attr("type", "button")
+                                .attr("title", "move down")
+                                .on("click", &format!("{ST}.moveDep($index, 1)"))
+                                .child(Node::icon("arrow-down")),
+                            m("button")
+                                .class("ae-dep-del")
+                                .attr("type", "button")
+                                .attr("title", "remove this dep")
+                                .on("click", &format!("{ST}.removeDep($index)"))
+                                .child(Node::icon("x")),
+                        ]),
+                    m("button")
+                        .class("ae-btn")
+                        .attr("type", "button")
+                        .on("click", &format!("{ST}.addDep()"))
+                        .kids(vec![Node::icon("plus"), m("span").child(lit("dep"))]),
+                ]),
+                m("datalist").attr("id", "ae-dep-refs").child(
+                    m("option")
+                        .for_each("ref in $store.live.models")
+                        .bind("value", "ref"),
+                ),
             ]),
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").child(lit("Reasoning")),

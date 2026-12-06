@@ -59,6 +59,22 @@ pub fn models<F: FnMut(JsValue) + 'static>(then: F) {
     rustex1_kit::api::get("/api/models", None, then);
 }
 
+pub fn aigw_state<F: FnMut(JsValue) + 'static>(then: F) {
+    rustex1_kit::api::get("/api/aigw/state", None, then);
+}
+
+pub fn aigw_metrics<F: FnMut(JsValue) + 'static>(then: F) {
+    rustex1_kit::api::get("/api/aigw/metrics", None, then);
+}
+
+pub fn aigw_log_tail<F: FnMut(JsValue) + 'static>(alias: &str, lines: u32, then: F) {
+    rustex1_kit::api::get(
+        &format!("/api/aigw/logs/{alias}?lines={lines}"),
+        None,
+        then,
+    );
+}
+
 pub fn session<F: FnMut(JsValue) + 'static>(id: &str, then: F) {
     rustex1_kit::api::get(&format!("/api/sessions/{id}"), None, then);
 }

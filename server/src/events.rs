@@ -7,8 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 struct Snapshot {
-    values: [Option<Value>; 8],
-    versions: [u64; 8],
+    values: [Option<Value>; 10],
+    versions: [u64; 10],
     turns: HashMap<u64, Turn>,
     turn_version: u64,
 }
@@ -270,6 +270,24 @@ pub fn start(state: Arc<State>) {
             std::thread::sleep(Duration::from_secs(1));
         }
     });
+    std::thread::spawn(move || {
+        if crate::aigw::url().is_none() {
+            return;
+        }
+        loop {
+            publish(8, crate::aigw::state());
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+    std::thread::spawn(move || {
+        if crate::aigw::url().is_none() {
+            return;
+        }
+        loop {
+            publish(9, crate::aigw::metrics());
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
 }
 
 fn delta(previous: &Value, current: &Value, key: &str) -> Value {
@@ -350,8 +368,9 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
         return;
     }
     let f = feed();
-    let mut seen = [0; 8];
-    let mut previous: [Option<Value>; 8] = [None, None, None, None, None, None, None, None];
+    let mut seen = [0; 10];
+    let mut previous: [Option<Value>; 10] =
+        [None, None, None, None, None, None, None, None, None, None];
     let mut turns_seen: HashMap<u64, usize> = HashMap::new();
     let mut turn_version = 0;
     let mut initial = true;
@@ -365,7 +384,21 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
             guard = g;
         }
         let mut frames = Vec::new();
-        for (i, name) in ["sessions", "models", "approvals", "sandboxes", "queues", "jobs", "prs", "inbox"].iter().enumerate() {
+        for (i, name) in [
+        "sessions",
+        "models",
+        "approvals",
+        "sandboxes",
+        "queues",
+        "jobs",
+        "prs",
+        "inbox",
+        "runtime",
+        "metrics",
+    ]
+    .iter()
+    .enumerate()
+    {
             if guard.versions[i] != seen[i] {
                 seen[i] = guard.versions[i];
                 if let Some(value) = &guard.values[i] {

@@ -11,6 +11,11 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .bubble-queued i { line-height: 19px; }
 :is(#sb, #home) .queued-text { overflow-wrap: anywhere; min-width: 0; }
+:is(#sb, #home) .queue-aigw {
+  display: flex; gap: 6px; align-items: baseline;
+  font-size: 11px; color: var(--gray-dim);
+}
+:is(#sb, #home) .queue-aigw i { line-height: 17px; }
 
 :is(#sb, #home) .queue-card { align-items: flex-start; }
 :is(#sb, #home) .queue-card > i { line-height: 19px; margin-top: 1px; }
@@ -48,6 +53,15 @@ pub fn queue_parts(st: &str) -> Vec<Node> {
                     m("div")
                         .class("queued-text")
                         .text(&format!("{st}.queue.reason || 'waiting to run'")),
+                    m("div")
+                        .class("queue-aigw")
+                        .show(&format!("({st}.runtime && {st}.runtime.state && {st}.runtime.state.queue && {st}.runtime.state.queue.waiting > 0)"))
+                        .kids(vec![
+                            Node::icon("hourglass").class("ph ph-hourglass"),
+                            m("span").text(&format!(
+                                "'waiting in aigw: ' + ((({st}.runtime.state && {st}.runtime.state.queue && {st}.runtime.state.queue.waiting) || 0)) + ' (' + {st}.topWait({st}.runtime) + ')'"
+                            )),
+                        ]),
                     m("div")
                         .class("queue-item")
                         .for_each(&format!("(q, i) in {st}.queue.items"))

@@ -121,6 +121,8 @@ pub fn start() {
         "jobs",
         "inbox",
         "prs",
+        "runtime",
+        "metrics",
     ] {
         let token = lifecycle::token();
         let callback = Closure::wrap(Box::new(move |event: JsValue| {
@@ -136,6 +138,8 @@ pub fn start() {
                     }
                     "sessions-delta" => session_delta(&value),
                     "models" => crate::components::live::apply_models(value),
+                    "runtime" => crate::components::live::apply_runtime(value),
+                    "metrics" => crate::components::live::apply_metrics(value),
                     "approvals" => {
                         APPROVALS.with(|s| *s.borrow_mut() = value.clone());
                         crate::components::live::apply_pending(value);

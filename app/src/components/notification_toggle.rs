@@ -146,7 +146,14 @@ fn prime_audio() {
         js::call(&promise, "then", &[ready, failed]);
     }
 }
+fn on_chat_route() -> bool {
+    mjs::router_uri() == "/"
+}
+
 fn chime() {
+    if !on_chat_route() {
+        return;
+    }
     let player = audio();
     if js::is_missing(&player) {
         return;
@@ -166,7 +173,7 @@ fn sync_title() {
     }
     let base = js::get_str(&global, "__chatNotifyBaseTitle");
     let count = js_sys::Array::from(&js::get(&mjs::store_ref("live"), "unreadSessions")).length();
-    let title = if count == 0 {
+    let title = if count == 0 || !on_chat_route() {
         base
     } else {
         format!("{base} ({count})")
@@ -184,7 +191,8 @@ fn schedule() {
         n
     });
     let s = mjs::store_ref("live");
-    if !js::get_bool(&s, "notifyEnabled")
+    if !on_chat_route()
+        || !js::get_bool(&s, "notifyEnabled")
         || js_sys::Array::from(&js::get(&s, "unreadSessions")).length() == 0
     {
         return;
@@ -255,6 +263,16 @@ pub fn start() {
     js::set_bool(&options, "characterData", true);
     js::call(&observer, "observe", &[title, options.into()]);
     js::set(&global, "__chatNotifyTitleObserver", &observer.into());
+    let token = lifecycle::token();
+    let on_route = Closure::wrap(Box::new(move || {
+        if !lifecycle::am_current_token(&token) {
+            return;
+        }
+        sync_title();
+        schedule();
+    }) as Box<dyn FnMut()>)
+    .into_js_value();
+    js::call(&mjs::router(), "onChange", &[on_route]);
     attach_composer_focus_listener();
 }
 

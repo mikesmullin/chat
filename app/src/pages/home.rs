@@ -241,7 +241,7 @@ fn rail() -> Node {
                     .child(mcp_menu::menu(LIVE)),
             ]),
             m("div").class("home-settings").kids(vec![
-                m("div").class("home-settings-row").child(
+                m("div").class("home-settings-row").kids(vec![
                     m("button")
                         .class("rail-settings")
                         .attr("type", "button")
@@ -251,7 +251,15 @@ fn rail() -> Node {
                             Node::icon("gear").class("ph ph-gear"),
                             m("span").child(lit("Settings")),
                         ]),
-                ),
+                    m("a")
+                        .class("rail-settings")
+                        .attr("href", "/runtime")
+                        .attr("aria-label", "Runtime")
+                        .kids(vec![
+                            Node::icon("plug").class("ph ph-plug"),
+                            m("span").child(lit("Runtime")),
+                        ]),
+                ]),
                 m("div").class("home-settings-row").kids(vec![
                     identity_switcher::widget(),
                     m("span").class("home-settings-spacer"),

@@ -51,6 +51,7 @@ fn blank_draft() -> JsValue {
     js::set_str(&d, "accentColor", DEFAULT_ACCENT);
     js::set_str(&d, "icon", DEFAULT_ICON);
     js::set_str(&d, "mcp", "");
+    js::set(&d, "models", &js_sys::Array::new().into());
     d.into()
 }
 
@@ -140,6 +141,170 @@ fn draft_text(draft: &JsValue, field: &str) -> String {
     }
 }
 
+fn dep_text(dep: &JsValue) -> String {
+    if let Some(text) = dep.as_string() {
+        return text;
+    }
+    js::get_str(dep, "ref")
+}
+
+fn dep_fallbacks(dep: &JsValue) -> String {
+    let rows = js_sys::Array::from(&js::get(dep, "fallback"));
+    let list: Vec<String> = rows.iter().filter_map(|r| r.as_string()).collect();
+    list.join(", ")
+}
+
+fn draft_deps(a: &JsValue) -> JsValue {
+    let out = js_sys::Array::new();
+    for dep in js_sys::Array::from(&js::get(a, "models")).iter() {
+        let row = js::obj();
+        js::set_str(&row, "ref", &dep_text(&dep));
+        js::set_str(&row, "fallback", &dep_fallbacks(&dep));
+        js::set_bool(
+            &row,
+            "optional",
+            dep.as_string().is_none() && js::get(&dep, "optional").as_bool() == Some(true),
+        );
+        out.push(&row);
+    }
+    out.into()
+}
+
+fn deps_payload(draft: &JsValue) -> JsValue {
+    let out = js_sys::Array::new();
+    for row in js_sys::Array::from(&js::get(draft, "models")).iter() {
+        let reference = js::get_str(&row, "ref").trim().to_string();
+        if reference.is_empty() {
+            continue;
+        }
+        let fallbacks: Vec<String> = js::get_str(&row, "fallback")
+            .split(|c| c == ',' || c == '\n')
+            .map(|f| f.trim().to_string())
+            .filter(|f| !f.is_empty())
+            .collect();
+        let optional = js::get_bool(&row, "optional");
+        if fallbacks.is_empty() && !optional {
+            out.push(&JsValue::from_str(&reference));
+            continue;
+        }
+        let dep = js::obj();
+        js::set_str(&dep, "ref", &reference);
+        let list = js_sys::Array::new();
+        for f in fallbacks {
+            list.push(&JsValue::from_str(&f));
+        }
+        js::set(&dep, "fallback", &list.into());
+        js::set_bool(&dep, "optional", optional);
+        out.push(&dep);
+    }
+    out.into()
+}
+
+fn deps_of(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::get(&js::get(&s, "draft"), "models")
+}
+
+fn set_deps(s: &JsValue, rows: js_sys::Array) {
+    let draft = js::get(s, "draft");
+    js::set(&draft, "models", &rows.into());
+    js::set_str(s, "saved", "");
+    mjs::redraw();
+}
+
+fn dep_row(s: &JsValue, index: usize) -> Option<JsValue> {
+    let draft = js::get(s, "draft");
+    let rows = js_sys::Array::from(&js::get(&draft, "models"));
+    (index < rows.length() as usize).then(|| rows.get(index as u32))
+}
+
+fn add_dep(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let draft = js::get(&s, "draft");
+    let rows = js_sys::Array::from(&js::get(&draft, "models"));
+    let row = js::obj();
+    js::set_str(&row, "ref", "");
+    js::set_str(&row, "fallback", "");
+    js::set_bool(&row, "optional", false);
+    rows.push(&row);
+    set_deps(&s, rows);
+    JsValue::UNDEFINED
+}
+
+fn remove_dep(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let index = js::arg_num(&args, 0, -1.0) as i64;
+    let s = mjs::store_ref(STORE);
+    let draft = js::get(&s, "draft");
+    let rows = js_sys::Array::from(&js::get(&draft, "models"));
+    let kept = js_sys::Array::new();
+    for (i, row) in rows.iter().enumerate() {
+        if i as i64 != index {
+            kept.push(&row);
+        }
+    }
+    set_deps(&s, kept);
+    JsValue::UNDEFINED
+}
+
+fn move_dep(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let index = js::arg_num(&args, 0, -1.0) as i64;
+    let delta = js::arg_num(&args, 1, 0.0) as i64;
+    let s = mjs::store_ref(STORE);
+    let draft = js::get(&s, "draft");
+    let rows = js_sys::Array::from(&js::get(&draft, "models"));
+    let n = rows.length() as i64;
+    let to = index + delta;
+    if index < 0 || index >= n || to < 0 || to >= n {
+        return JsValue::UNDEFINED;
+    }
+    let mut order: Vec<JsValue> = rows.iter().collect();
+    order.swap(index as usize, to as usize);
+    let out = js_sys::Array::new();
+    for row in order {
+        out.push(&row);
+    }
+    set_deps(&s, out);
+    JsValue::UNDEFINED
+}
+
+fn set_dep_field(_this: JsValue, args: js_sys::Array, field: &str) {
+    let index = js::arg_num(&args, 0, -1.0) as i64;
+    let value = js::arg_str(&args, 1);
+    let s = mjs::store_ref(STORE);
+    let Some(row) = dep_row(&s, index.max(0) as usize) else {
+        return;
+    };
+    js::set_str(&row, field, &value);
+    let draft = js::get(&s, "draft");
+    js::set(&draft, "models", &js::get(&draft, "models"));
+    js::set_str(&s, "saved", "");
+    mjs::redraw();
+}
+
+fn set_dep_ref(this: JsValue, args: js_sys::Array) -> JsValue {
+    set_dep_field(this, args, "ref");
+    JsValue::UNDEFINED
+}
+
+fn set_dep_fallback(this: JsValue, args: js_sys::Array) -> JsValue {
+    set_dep_field(this, args, "fallback");
+    JsValue::UNDEFINED
+}
+
+fn toggle_dep_optional(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let index = js::arg_num(&args, 0, -1.0) as i64;
+    let s = mjs::store_ref(STORE);
+    let Some(row) = dep_row(&s, index.max(0) as usize) else {
+        return JsValue::UNDEFINED;
+    };
+    js::set_bool(&row, "optional", !js::get_bool(&row, "optional"));
+    let draft = js::get(&s, "draft");
+    js::set(&draft, "models", &js::get(&draft, "models"));
+    js::set_str(&s, "saved", "");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn to_draft(a: &JsValue) -> JsValue {
     let d = js::obj();
     for f in TEXT_FIELDS {
@@ -162,6 +327,7 @@ fn to_draft(a: &JsValue) -> JsValue {
     let mcp = js_sys::Array::from(&js::get(a, "mcp"));
     let lines: Vec<String> = mcp.iter().filter_map(|x| x.as_string()).collect();
     js::set_str(&d, "mcp", &lines.join("\n"));
+    js::set(&d, "models", &draft_deps(a));
     d.into()
 }
 
@@ -245,6 +411,7 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
     }
     js::set_str(&payload, "name", &name);
     js::set_str(&payload, "mcp", &js::get_str(&draft, "mcp"));
+    js::set(&payload, "models", &deps_payload(&draft));
 
     let editing = js::get_str(&s, "editing");
     let url = if editing.is_empty() {
@@ -370,6 +537,13 @@ pub fn register() {
         .method("setEngagement", set_engagement)
         .method("setIsolation", set_isolation)
         .method("setMcp", set_mcp)
+        .method("deps", deps_of)
+        .method("addDep", add_dep)
+        .method("removeDep", remove_dep)
+        .method("moveDep", move_dep)
+        .method("setDepRef", set_dep_ref)
+        .method("setDepFallback", set_dep_fallback)
+        .method("toggleDepOptional", toggle_dep_optional)
         .method("engagementLabel", engagement_label)
         .method("isolationLabel", isolation_label);
     mjs::store(STORE, &d.finish());
