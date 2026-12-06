@@ -907,14 +907,37 @@ pub(crate) fn apply_models(v: JsValue) {
         if changed { js::set(&s, "models", &models); }
     }
 
+fn on_runtime_route() -> bool {
+    mjs::router_uri() == "/runtime"
+}
+
+fn queue_key(v: &JsValue) -> String {
+    let q = js::get(&js::get(v, "state"), "queue");
+    let per = js::get(&q, "per_model_waiting");
+    format!(
+        "{}|{}",
+        js::get_num(&q, "waiting"),
+        js_sys::JSON::stringify(&per)
+            .ok()
+            .and_then(|x| x.as_string())
+            .unwrap_or_default()
+    )
+}
+
 pub(crate) fn apply_runtime(v: JsValue) {
         let s = mjs::store_ref(STORE);
-        if same_json(&js::get(&s, "runtime"), &v) { return; }
+        let prev = js::get(&s, "runtime");
+        if on_runtime_route() {
+            if same_json(&prev, &v) { return; }
+        } else if queue_key(&prev) == queue_key(&v) {
+            return;
+        }
         js::set(&s, "runtime", &v);
         mjs::redraw();
     }
 
 pub(crate) fn apply_metrics(v: JsValue) {
+        if !on_runtime_route() { return; }
         let s = mjs::store_ref(STORE);
         if same_json(&js::get(&s, "metrics"), &v) { return; }
         js::set(&s, "metrics", &v);
