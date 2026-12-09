@@ -11,6 +11,18 @@ struct Snapshot {
     versions: [u64; 10],
     turns: HashMap<u64, Turn>,
     turn_version: u64,
+    read_version: u64,
+    reads: HashMap<(i64, String), (u64, Instant, Vec<String>)>,
+}
+
+pub fn session_read(user_id: i64, session_id: &str, turns: Vec<String>) {
+    let f = feed();
+    let mut s = f.snapshot.lock().unwrap();
+    s.read_version += 1;
+    let version = s.read_version;
+    s.reads.retain(|_, (_, at, _)| at.elapsed() < Duration::from_secs(120));
+    s.reads.insert((user_id, session_id.to_string()), (version, Instant::now(), turns));
+    f.changed.notify_all();
 }
 struct Turn {
     session_id: String,
@@ -373,10 +385,11 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
         [None, None, None, None, None, None, None, None, None, None];
     let mut turns_seen: HashMap<u64, usize> = HashMap::new();
     let mut turn_version = 0;
+    let mut read_version = 0;
     let mut initial = true;
     loop {
         let mut guard = f.snapshot.lock().unwrap();
-        if !initial && guard.versions == seen && guard.turn_version == turn_version {
+        if !initial && guard.versions == seen && guard.turn_version == turn_version && guard.read_version == read_version {
             let (g, _) = f
                 .changed
                 .wait_timeout(guard, Duration::from_secs(15))
@@ -458,6 +471,17 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
                 turns_seen.insert(*id, turn.rows.len());
             }
         }
+        if !initial {
+            if let Some(uid) = viewer {
+                for ((owner, session_id), (version, _, turns)) in &guard.reads {
+                    if *owner == uid && *version > read_version {
+                        let data = json!({"sessionId": session_id, "turnIds": turns});
+                        frames.push(format!("event: session-read\ndata: {data}\n\n"));
+                    }
+                }
+            }
+        }
+        read_version = guard.read_version;
         initial = false;
         drop(guard);
         if frames.is_empty() {

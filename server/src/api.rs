@@ -1102,6 +1102,26 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         }
     }
 
+    if req.path == "/api/session/read" && req.method == "POST" {
+        let Some(user) = crate::auth::current_user(req) else {
+            let _ = out.json(401, &serde_json::json!({"ok": false}));
+            return;
+        };
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let id = body.get("sessionId").and_then(Value::as_str).unwrap_or("");
+        if id.is_empty() || angela(state.config.port).state.store.load(id).is_none()
+            || !session_open_to(Some(user.id), id, "read") {
+            let _ = out.json(403, &serde_json::json!({"ok": false}));
+            return;
+        }
+        let turns = body.get("turnIds").and_then(Value::as_array).map(|ids| {
+            ids.iter().take(256).filter_map(Value::as_str)
+                .filter(|id| id.len() <= 32).map(str::to_string).collect()
+        }).unwrap_or_default();
+        crate::events::session_read(user.id, id, turns);
+        let _ = out.json(200, &serde_json::json!({"ok": true}));
+        return;
+    }
     if req.path == "/api/session/status" && req.method == "POST" {
         let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
         let id = body.get("sessionId").and_then(Value::as_str).unwrap_or("");

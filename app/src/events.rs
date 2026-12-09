@@ -118,6 +118,7 @@ pub fn start() {
         "turn-snapshot",
         "turn-event",
         "turn-finished",
+        "session-read",
         "jobs",
         "inbox",
         "prs",
@@ -155,6 +156,7 @@ pub fn start() {
                     "turn-event" => crate::components::live::receive_turn_event(value),
                     "turn-finished" => crate::components::notification_toggle::completed(
                         &js::get_str(&value, "sessionId"), &js::get_str(&value, "turnId"), js::get(&value, "completedAt").as_f64()),
+                    "session-read" => crate::components::notification_toggle::receive_read(&value),
                     "jobs" => crate::components::jobs::apply_topic(value),
                     "inbox" => crate::components::inbox::apply_topic(value),
                     "prs" => crate::components::vcs::apply_topic(value),

@@ -9,6 +9,7 @@ const ENABLED_KEY: &str = "chat.notifications.enabled";
 const UNREAD_KEY: &str = "chat.notifications.unread";
 const SINCE_KEY: &str = "chat.notifications.since";
 const SEEN_KEY: &str = "chat.notifications.seen";
+const UNREAD_TURNS_KEY: &str = "chat.notifications.unreadTurns";
 const SOUND: &str = "/assets/sfx/idle.wav";
 const REMINDER_MS: f64 = 60_000.0;
 
@@ -353,9 +354,40 @@ pub fn mark_read(this: JsValue, args: js_sys::Array) -> JsValue {
 }
 
 pub fn clear_session_unread(this: &JsValue, id: &str) {
+    if !remove_unread(this, id) { return; }
+    let payload = js::obj();
+    js::set_str(&payload, "sessionId", id);
+    let seen = js::call(&storage("sessionStorage"), "getItem", &[JsValue::from_str(SEEN_KEY)])
+        .as_string().unwrap_or_default();
+    let turns = js_sys::Array::new();
+    for turn in seen.split(',').filter(|turn| !turn.is_empty()) {
+        turns.push(&JsValue::from_str(turn));
+    }
+    js::set(&payload, "turnIds", &turns.into());
+    rustex1_kit::api::post_json("/api/session/read", &payload.into(), |_| {});
+}
+
+fn unread_turns() -> JsValue {
+    let text = js::call(&storage("sessionStorage"), "getItem", &[JsValue::from_str(UNREAD_TURNS_KEY)])
+        .as_string().unwrap_or_default();
+    js_sys::JSON::parse(&text).ok().filter(|v| v.is_object() && !v.is_null())
+        .unwrap_or_else(|| js::obj().into())
+}
+
+pub fn receive_read(event: &JsValue) {
+    let id = js::get_str(event, "sessionId");
+    let turns = js_sys::Array::from(&js::get(event, "turnIds"));
+    let latest = js::get_str(&unread_turns(), &id);
+    if !latest.is_empty() && !turns.iter().any(|v| v.as_string().as_deref() == Some(&latest)) {
+        return;
+    }
+    remove_unread(&mjs::store_ref("live"), &id);
+}
+
+fn remove_unread(this: &JsValue, id: &str) -> bool {
     let old = js_sys::Array::from(&js::get(this, "unreadSessions"));
     if old.iter().all(|v| v.as_string().as_deref() != Some(id)) {
-        return;
+        return false;
     }
     let next = js_sys::Array::new();
     for item in old.iter() {
@@ -366,9 +398,15 @@ pub fn clear_session_unread(this: &JsValue, id: &str) {
     if old.length() != next.length() {
         js::set(this, "unreadSessions", &next.into());
         save_unread(this);
+        let turns = unread_turns();
+        js::set(&turns, id, &JsValue::UNDEFINED);
+        if let Ok(text) = js_sys::JSON::stringify(&turns) {
+            js::call(&storage("sessionStorage"), "setItem", &[JsValue::from_str(UNREAD_TURNS_KEY), text.into()]);
+        }
         sync_title();
         schedule();
     }
+    true
 }
 
 pub fn begin_delete(id: &str) {
@@ -471,6 +509,11 @@ pub fn completed(id: &str, turn_id: &str, completed_at: Option<f64>) {
     );
     let active_id = js::get_str(&s, "activeId");
     if !(active_id.is_empty() && active_id == id) {
+        let turns = unread_turns();
+        js::set_str(&turns, id, turn_id);
+        if let Ok(text) = js_sys::JSON::stringify(&turns) {
+            js::call(&storage("sessionStorage"), "setItem", &[JsValue::from_str(UNREAD_TURNS_KEY), text.into()]);
+        }
         let old = js_sys::Array::from(&js::get(&s, "unreadSessions"));
         if !old.iter().any(|v| v.as_string().as_deref() == Some(id)) {
             let next = js_sys::Array::from(&old);
