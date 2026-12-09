@@ -34,17 +34,52 @@ coordinate, and no proxy hop between the model and the browser.
 
 ## Run it
 
+Two services, both backgrounded — this repo's web service on **:3020**, and the
+sandbox backend [`sbox-b`](../sbox-b) on **:3000**. Check what is already
+listening first; don't restart a healthy server.
+
+```bash
+# anything already up?
+ss -tlnp | grep -E ':3020|:3000'
+
+# the web service (:3020)
+cd /workspace/psicom/chat && nohup ./dev.sh > /tmp/chat-server.log 2>&1 &
+
+# sbox-b (:3000) — cargo build is a no-op when up to date
+cd /workspace/psicom/sbox-b && cargo build && nohup ./target/debug/sbox-b > /tmp/sbox-b.log 2>&1 &
+
+# confirm both
+curl -s 127.0.0.1:3020/api/health   # {"ok":true,"port":3020,...}
+curl -s 127.0.0.1:3000/healthz      # {"ok":true}
+```
+
+These are long-running foreground servers: always background them, never block
+on them. `sbox-b` is a separate repo with its own dev loop — this one neither
+builds it nor expects it to exist, so build it first when
+`target/debug/sbox-b` is missing or stale. Its sibling [`sbox-a`](../sbox-a) is
+the wall UI, not needed here.
+
+`./dev.sh` serves on the port in `rustex1.json`, and takes arguments:
+
 ```bash
 ./dev.sh                # → http://127.0.0.1:3020
 ./dev.sh 4000           # another port
 ./dev.sh --rebuild      # force a fresh wasm build on start
 ```
 
-Nothing else to start. `dev.sh` adds the `wasm32-unknown-unknown` target and
-installs the pinned `wasm-bindgen` CLI into `tools/` if either is missing,
-exports `MUSE_API_KEY` from `.angela/.env` if it is not already in the
-environment, builds `chat-server`, then hands the process to the rustex1 dev
-server, which builds the frontend before answering the first request.
+It adds the `wasm32-unknown-unknown` target and installs the pinned
+`wasm-bindgen` CLI into `tools/` if either is missing, exports `MUSE_API_KEY`
+from `.angela/.env` if it is not already in the environment, builds
+`chat-server`, then hands the process to the rustex1 dev server, which builds
+the frontend before answering the first request. It also defaults `AIGW_URL`
+to the local aigw — see [Environment](#environment).
+
+Restart it when the binary is stale (the `angela` and `agl` path dependencies
+are outside the watch set, so a change to one needs this):
+
+```bash
+pkill -x chat-server && nohup ./dev.sh > /tmp/chat-server.log 2>&1 &
+```
 
 It uses **blaze** when that is on `PATH` (the `cargo`-compatible fast rebuild:
 same commands, in-memory incremental, ~10–20× on edits) and `cargo` otherwise;
@@ -209,6 +244,8 @@ which only agents set to `relevant` engagement ever call.
 | `ANGELA_COMPACTOR` | the session's model | the model that writes memory summaries |
 | `ANGELA_DECISIONS_URL` | `http://127.0.0.1:1237/v1` | the decision endpoint — deliberately a *different*, smaller server from the one that generates, because deciding and generating want different models (`_MODEL` and `_API_KEY` go with it) |
 | `MUSE_API_KEY` | from `.angela/.env` | the provider credential |
+| `AIGW_URL` | `https://127.0.0.1:1234`, set by `dev.sh` | the aigw base URL, scheme included — the local aigw serves **https**, not http. Set, the aigw catalog is the single source of models and feeds the runtime panel's metrics and logs. Export your own to point elsewhere (`AIGW_URL=https://10.1.10.49:1234 ./dev.sh`), or export it **empty** to opt out, which falls the model list back to agl's own config and makes `/api/aigw/*` answer `{"available":false,"error":"AIGW_URL is not set"}` with an empty runtime panel |
+| `AIGW_CA_FILE` | `~/.config/aigw/ca.pem`, when that file exists | PEM CA for aigw's self-signed TLS cert; the local aigw serves https, so the default is usually all you need |
 | `CHAT_BUILD` | `blaze` if present, else `cargo` | the build command `dev.sh` uses |
 
 ## Where this came from
