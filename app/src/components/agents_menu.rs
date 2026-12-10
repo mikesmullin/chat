@@ -30,6 +30,9 @@ pub const CSS: &str = r#"
 }
 "#;
 
+// Kept for the rail variant of the agents list; the rail section was retired
+// when the Agents column-2 page took over (Phase 3), so nothing calls it yet.
+#[allow(dead_code)]
 pub fn agents_menu_live() -> Node {
     let st = "$store.agents";
     m("div")

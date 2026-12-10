@@ -1,0 +1,87 @@
+use rustex1_kit::h::{lit, m, Node};
+
+use crate::css;
+
+pub const CSS: &str = r#"
+:is(#sb, #home) .sc-table { display: flex; flex-direction: column; gap: 12px; }
+:is(#sb, #home) .sc-head-row { display: flex; align-items: center; gap: 8px; padding: 0 4px; }
+:is(#sb, #home) .sc-head-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--fg); }
+:is(#sb, #home) .sc-head-count { font-size: 11px; color: var(--gray-dim); }
+:is(#sb, #home) .sc-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px; border-radius: 8px; font-size: 12.5px; color: var(--fg);
+}
+:is(#sb, #home) .sc-row:hover { background: var(--panel-2); }
+:is(#sb, #home) .sc-name {
+  flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: transparent;
+  color: var(--fg); font: inherit; font-weight: 700; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+:is(#sb, #home) .sc-name:hover { color: var(--accent); }
+:is(#sb, #home) .sc-meta { color: var(--gray-dim); font-size: 11px; }
+:is(#sb, #home) .sc-chip {
+  font-size: 10.5px; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--gray-dim); white-space: nowrap;
+}
+:is(#sb, #home) .sc-chip.is-good {
+  color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+:is(#sb, #home) .sc-chip.is-bad {
+  color: var(--danger, #d9534f); border-color: color-mix(in srgb, var(--danger, #d9534f) 45%, transparent);
+}
+:is(#sb, #home) .sc-pct { margin-left: auto; font-size: 11px; color: var(--gray-dim); }
+:is(#sb, #home) .sc-empty { font-size: 12px; color: var(--gray-dim); padding: 0 8px; }
+"#;
+
+pub fn table(st: &str, field: &str) -> Vec<Node> {
+    vec![
+        m("div").class("sc-head-row").kids(vec![
+            m("span").class("sc-head-title").child(lit("Scorers")),
+            m("span")
+                .class("sc-head-count")
+                .text(&format!("{st}.{field}.length + ' configured'")),
+        ]),
+        m("div")
+            .for_each(&format!("s in {st}.{field}"))
+            .key("s.slug")
+            .kids(vec![m("div")
+                .class("sc-row")
+                .kids(vec![
+                    m("button")
+                        .class("sc-name")
+                        .attr("type", "button")
+                        .attr("title", "open this scorer")
+                        .on("click", &format!("{st}.openScorer(s.slug)"))
+                        .text("s.name"),
+                    m("span")
+                        .class("sc-meta")
+                        .text("s.stats.verdicts + (s.stats.verdicts === 1 ? ' classification' : ' classifications')"),
+                    m("span").class("sc-meta").show("s.scopeRef").text("s.scopeRef"),
+                    m("span").class("sc-chip").text("'pass ' + s.passingScore"),
+                    m("span")
+                        .class("sc-chip")
+                        .text("'sample ' + Math.round(s.samplingRate * 100) + '%'"),
+                    m("span")
+                        .class("sc-chip")
+                        .show("s.selfImprovement")
+                        .text("'self-improve'"),
+                    m("span").class("sc-pct").text(
+                        "s.stats.verdicts > 0 ? Math.round(s.stats.passRate * 100) + '% pass' : 'no verdicts'",
+                    ),
+                ])]),
+        m("p")
+            .class("sc-empty")
+            .show(&format!("{st}.{field}.length === 0"))
+            .child(lit("No scorers in this factory's definition yet.")),
+    ]
+}
+
+pub fn demo() -> Node {
+    m("div")
+        .class("sc-table")
+        .kids(table(crate::components::samples::EXPR, "scorersSample"))
+}
+
+pub fn register() {
+    css::inject("scorers-table", CSS);
+}

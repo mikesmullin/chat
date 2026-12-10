@@ -38,6 +38,13 @@ pub fn panel() -> Node {
         .show(&format!("{st}.runOpen"))
         .kids(vec![
             m("div").class("agent-editor-head").kids(vec![
+                m("button")
+                    .class("runp-btn")
+                    .attr("type", "button")
+                    .attr("title", "back to chat")
+                    .attr("aria-label", "back to chat")
+                    .on("click", &format!("{st}.closeRun()"))
+                    .child(lit("back")),
                 Node::icon("path"),
                 m("span").class("agent-editor-title").text(&format!("{st}.runLabel({st}.run)")),
                 Node::host(job_run_chip::NAME, &[]).bind("state", &format!("{st}.run.state")),

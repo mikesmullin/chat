@@ -371,14 +371,15 @@ fn sandbox_rows() -> JsValue {
     out.into()
 }
 
-const AUTOMATIONS: &[(&str, &str, &str, &str, &str, &str, f64, bool)] = &[
-    ("a-triage", "issue-triage", "0 9 * * 1-5", "Triage new issues", "scout", "", 60.0, true),
-    ("a-sweep", "nightly-sweep", "0 2 * * *", "Sweep stale branches", "", "", 30.0, false),
+const AUTOMATIONS: &[(&str, &str, &str, &str, &str, &str, f64, bool, &str, &str, &str)] = &[
+    ("a-triage", "issue-triage", "0 9 * * 1-5", "Triage new issues", "scout", "", 60.0, true, "", "", ""),
+    ("a-sweep", "nightly-sweep", "0 2 * * *", "Sweep stale branches", "", "", 30.0, false, "", "", ""),
+    ("a-ci", "ci webhook intake", "", "", "", "", 30.0, true, "ci", "sdlc", "review"),
 ];
 
 fn sample_automations() -> JsValue {
     let out = js_sys::Array::new();
-    for (id, name, cron, prompt, agent, model, timeout, enabled) in AUTOMATIONS {
+    for (id, name, cron, prompt, agent, model, timeout, enabled, webhook, job, stage) in AUTOMATIONS {
         let o = js::obj();
         js::set_str(&o, "id", id);
         js::set_str(&o, "name", name);
@@ -386,12 +387,890 @@ fn sample_automations() -> JsValue {
         js::set_str(&o, "prompt", prompt);
         js::set_str(&o, "agent", agent);
         js::set_str(&o, "model", model);
+        js::set_str(&o, "webhook", webhook);
+        js::set_str(&o, "job", job);
+        js::set_str(&o, "stage", stage);
         js::set(&o, "timeoutMin", &JsValue::from_f64(*timeout));
         js::set(&o, "enabled", &JsValue::from_bool(*enabled));
         js::set(&o, "nextRun", &JsValue::from_f64(0.0));
         out.push(&o);
     }
     out.into()
+}
+
+const WEBHOOKS: &[(&str, &str, &str, &str, bool, &str)] = &[
+    ("w-ci", "ci", "token", "CI_TOKEN", true, "ci webhook intake"),
+    ("w-slack", "slack-events", "signature", "SLACK_SIGNING", true, ""),
+];
+
+fn webhooks_sample() -> JsValue {
+    let out = js_sys::Array::new();
+    for (id, name, auth_mode, secret, enabled, bound) in WEBHOOKS {
+        let o = js::obj();
+        js::set_str(&o, "id", id);
+        js::set_str(&o, "name", name);
+        js::set_str(&o, "authMode", auth_mode);
+        js::set_str(&o, "secretName", secret);
+        js::set_str(&o, "boundTo", bound);
+        js::set_bool(&o, "enabled", *enabled);
+        out.push(&o);
+    }
+    out.into()
+}
+
+const SCORERS: &[(&str, &str, &str, f64, f64, f64, i64, bool)] = &[
+    (
+        "pr-quality",
+        "pr-quality",
+        "Does the run end in a change a senior reviewer would approve?",
+        0.7,
+        1.0,
+        0.86,
+        12,
+        true,
+    ),
+    (
+        "spec-adherence",
+        "spec-adherence",
+        "Did the implementation match the approved spec, no more, no less?",
+        0.8,
+        0.25,
+        0.74,
+        5,
+        false,
+    ),
+];
+
+fn scorers_sample() -> JsValue {
+    let out = js_sys::Array::new();
+    for (slug, name, description, passing, sampling, avg, verdicts, si) in SCORERS {
+        let stats = js::obj();
+        js::set_num(&stats, "verdicts", *verdicts as f64);
+        js::set_num(&stats, "passed", (*verdicts as f64 * avg).round());
+        js::set_num(&stats, "passRate", *avg);
+        js::set_num(&stats, "avgScore", *avg);
+        js::set_num(&stats, "cost", 0.0);
+        let o = js::obj();
+        js::set_str(&o, "slug", slug);
+        js::set_str(&o, "name", name);
+        js::set_str(&o, "description", description);
+        js::set_str(&o, "scopeMode", "worker");
+        js::set_str(&o, "scopeRef", "implementer");
+        js::set_num(&o, "passingScore", *passing);
+        js::set_num(&o, "samplingRate", *sampling);
+        js::set_str(&o, "model", "local:h2o-lightning-4b");
+        js::set_bool(&o, "selfImprovement", *si);
+        js::set(&o, "stats", &stats.into());
+        out.push(&o);
+    }
+    out.into()
+}
+
+fn scorer_sample_series() -> JsValue {
+    let out = js_sys::Array::new();
+    for (label, rate, cost) in [
+        ("2026-11-28", 0.62, 0.004),
+        ("2026-11-29", 0.71, 0.006),
+        ("2026-11-30", 0.68, 0.003),
+        ("2026-12-01", 0.80, 0.009),
+        ("2026-12-02", 0.75, 0.005),
+        ("2026-12-03", 0.90, 0.011),
+        ("2026-12-04", 0.86, 0.007),
+        ("2026-12-05", 0.93, 0.012),
+    ] {
+        let p = js::obj();
+        js::set_str(&p, "label", label);
+        js::set_num(&p, "passRate", rate);
+        js::set_num(&p, "cost", cost);
+        js::set_num(&p, "n", 4.0);
+        out.push(&p);
+    }
+    out.into()
+}
+
+fn scorer_sample() -> JsValue {
+    let scorer = js::obj();
+    js::set_str(&scorer, "slug", "pr-quality");
+    js::set_str(&scorer, "name", "pr-quality");
+    js::set_str(
+        &scorer,
+        "description",
+        "Does the run end in a change a senior reviewer would approve?",
+    );
+    js::set_str(&scorer, "scopeMode", "worker");
+    js::set_str(&scorer, "scopeRef", "implementer");
+    js::set_num(&scorer, "passingScore", 0.7);
+    js::set_num(&scorer, "samplingRate", 1.0);
+    js::set_str(&scorer, "model", "local:h2o-lightning-4b");
+    js::set_bool(&scorer, "selfImprovement", true);
+
+    let verdicts = js_sys::Array::new();
+    for (id, title, result, score, class, passed, ms) in [
+        (
+            3.0,
+            "Fix cart rounding on multi-currency baskets",
+            "clean (0.78) \u{b7} quality 0.91",
+            0.91,
+            "clean",
+            true,
+            268.0,
+        ),
+        (
+            2.0,
+            "Upgrade storefront to Vite 6.2",
+            "needs-work (0.61) \u{b7} quality 0.54",
+            0.54,
+            "needs-work",
+            false,
+            241.0,
+        ),
+        (
+            1.0,
+            "Route Slack intake through the blueprint",
+            "risky (0.55) \u{b7} quality 0.31",
+            0.31,
+            "risky",
+            false,
+            302.0,
+        ),
+    ] {
+        let v = js::obj();
+        js::set_num(&v, "id", id);
+        js::set_str(&v, "sourceSession", "2026-12-09T09-00-00_alpha");
+        js::set_str(&v, "sourceTitle", title);
+        js::set_str(&v, "result", result);
+        js::set_num(&v, "score", score);
+        js::set_str(&v, "classification", class);
+        js::set_bool(&v, "passed", passed);
+        js::set_num(&v, "durationMs", ms);
+        js::set_num(&v, "cost", 0.0);
+        verdicts.push(&v);
+    }
+
+    let candidates = js_sys::Array::new();
+    for (id, title) in [
+        (
+            "2026-12-10T02-02-36_a02da9",
+            "@researcher in the context of jenkins ci/cd pipeline (sequential\u{2026}",
+        ),
+        (
+            "2026-12-09T16-40-00_delta",
+            "Add ember ring pickups to the arcade HUD",
+        ),
+    ] {
+        let cand = js::obj();
+        js::set_str(&cand, "sessionId", id);
+        js::set_str(&cand, "title", title);
+        candidates.push(&cand);
+    }
+
+    let stats = js::obj();
+    js::set_num(&stats, "verdicts", 3.0);
+    js::set_num(&stats, "passed", 1.0);
+    js::set_num(&stats, "passRate", 0.34);
+    js::set_num(&stats, "avgScore", 0.59);
+
+    let out = js::obj();
+    js::set(&out, "scorer", &scorer.into());
+    js::set(&out, "stats", &stats.into());
+    js::set(&out, "verdicts", &verdicts.into());
+    js::set(&out, "candidates", &candidates.into());
+    js::set(&out, "series", &scorer_sample_series());
+    out.into()
+}
+
+fn scorer_sample_chart(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let scorer = js::get(&s, "scorerSample");
+    crate::components::chart_line::layout(js::get(&scorer, "series"))
+}
+
+fn scorer_sample_open(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::set_str(&mjs::store_ref("home"), "primary", "scorer");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn scorer_sample_close(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::set_str(&mjs::store_ref("home"), "primary", "scorers");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+const DEFINITION_FILES: &[&str] = &[
+    "factory.yaml",
+    "scorers/pr-quality/scorer.md",
+    "benchmarks/code-worked/suite.yaml",
+    "automations/linear-intake/automation.md",
+    "agents/implementer/agent.md",
+];
+
+fn definition_files() -> JsValue {
+    let out = js_sys::Array::new();
+    for path in DEFINITION_FILES {
+        out.push(&(*path).into());
+    }
+    out.into()
+}
+
+fn definition_files_groups() -> JsValue {
+    let files = js_sys::Array::from(&definition_files());
+    let groups = js_sys::Array::new();
+    let mut dirs: Vec<String> = Vec::new();
+    for f in files.iter() {
+        let path = f.as_string().unwrap_or_default();
+        let dir = match path.rsplit_once('/') {
+            Some((d, _)) => d.to_string(),
+            None => ".".to_string(),
+        };
+        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+        let idx = match dirs.iter().position(|d| d == &dir) {
+            Some(i) => i,
+            None => {
+                dirs.push(dir.clone());
+                let g = js::obj();
+                js::set_str(&g, "dir", &dir);
+                js::set(&g, "files", &js_sys::Array::new().into());
+                groups.push(&g.into());
+                dirs.len() - 1
+            }
+        };
+        let g = groups.get(idx as u32);
+        let list = js_sys::Array::try_from(js::get(&g, "files")).unwrap_or_default();
+        let o = js::obj();
+        js::set_str(&o, "path", &path);
+        js::set_str(&o, "name", &name);
+        list.push(&o.into());
+        js::set(&g, "files", &list);
+    }
+    groups.into()
+}
+
+fn definition_file_sample() -> JsValue {
+    let content = "# smoke-factory\nschemaVersion: v1alpha2\nname: smoke-factory\ndescription: Phase 0 smoke fixture\n\nrepositories:\n  - owner: acme\n    name: api-service\n\nworkerDefaults:\n  model: auto\n";
+    let o = js::obj();
+    js::set_str(&o, "path", "factory.yaml");
+    js::set_str(&o, "content", content);
+    js::set_bool(&o, "dirty", false);
+    js::set(&o, "problems", &js_sys::Array::new().into());
+    o.into()
+}
+
+fn definition_line_numbers(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let file = js::get(&s, "definitionFile");
+    let content = js::get_str(&file, "content");
+    let n = content.lines().count().max(1).clamp(1, 400);
+    (1..=n).map(|i| i.to_string()).collect::<Vec<_>>().join("\n").into()
+}
+
+fn definition_open_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let path = js::arg_str(&args, 0);
+    js::set_str(&s, "definitionFilePath", &path);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn definition_input_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let file = js::get(&s, "definitionFile");
+    js::set_str(&file, "content", &js::arg_str(&args, 0));
+    js::set_bool(&file, "dirty", true);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn runners_sample() -> JsValue {
+    let out = js_sys::Array::new();
+    for (name, image, desc, vcpus, mem) in [
+        ("linux-standard", "alpine-desktop:spacesd", "Headless Linux desktop for the foreman, triage, planner and reviewer.", 4.0, 8.0),
+        ("linux-build", "alpine-desktop:spacesd", "Standard desktop plus the toolchains the implementer needs.", 8.0, 16.0),
+    ] {
+        let o = js::obj();
+        js::set_str(&o, "name", name);
+        js::set_str(&o, "image", image);
+        js::set_str(&o, "description", desc);
+        let shape = js::obj();
+        js::set_num(&shape, "vcpus", vcpus);
+        js::set_num(&shape, "memoryGb", mem);
+        js::set(&o, "shape", &shape.into());
+        out.push(&o);
+    }
+    out.into()
+}
+
+fn scope_teams() -> JsValue {
+    let teams = js_sys::Array::new();
+    for (slug, name, factories) in [
+        ("acme-engineering", "Acme Engineering", vec!["smoke-factory", "payments"]),
+        ("studio", "Studio", vec!["arcade"]),
+    ] {
+        let t = js::obj();
+        js::set_str(&t, "slug", slug);
+        js::set_str(&t, "name", name);
+        let fs = js_sys::Array::new();
+        for (i, f) in factories.iter().enumerate() {
+            let fo = js::obj();
+            js::set_str(&fo, "id", &format!("{slug}-{i}"));
+            js::set_str(&fo, "slug", f);
+            js::set_str(&fo, "name", f);
+            fs.push(&fo);
+        }
+        js::set(&t, "factories", &fs.into());
+        teams.push(&t);
+    }
+    teams.into()
+}
+
+fn scope_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let filter = js::get_str(&s, "filter").to_lowercase();
+    let teams = js_sys::Array::try_from(js::get(&s, "teams")).unwrap_or_default();
+    let out = js_sys::Array::new();
+    for t in teams.iter() {
+        let slug = js::get_str(&t, "slug");
+        let name = js::get_str(&t, "name");
+        let team_matches = filter.is_empty() || name.to_lowercase().contains(&filter);
+        let facts = js_sys::Array::try_from(js::get(&t, "factories")).unwrap_or_default();
+        let matched = js_sys::Array::new();
+        for f in facts.iter() {
+            if team_matches || js::get_str(&f, "slug").to_lowercase().contains(&filter) {
+                matched.push(&f);
+            }
+        }
+        if !team_matches && matched.length() == 0 {
+            continue;
+        }
+        let row = js::obj();
+        js::set_str(&row, "slug", &slug);
+        js::set_str(&row, "name", &name);
+        js::set(&row, "factories", &matched.into());
+        js::set_str(&row, "key", &format!("team-{slug}"));
+        out.push(&row);
+    }
+    out.into()
+}
+
+fn scope_pick_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "team", &js::arg_str(&args, 0));
+    js::set_str(&s, "slug", &js::arg_str(&args, 1));
+    js::set_bool(&s, "open", false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn scope_toggle_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let next = !js::get_bool(&s, "open");
+    js::set_bool(&s, "open", next);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn scope_search_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "filter", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn scope_go_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let section = js::arg_str(&args, 0);
+    let home = mjs::store_ref("home");
+    let primary = match section.as_str() {
+        "dashboard" => "metrics",
+        other => other,
+    };
+    js::set_str(&home, "primary", primary);
+    js::set_str(&s, "section", &section);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn scope_route_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "team", &js::arg_str(&args, 0));
+    js::set_str(&s, "section", &js::arg_str(&args, 1));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn metrics_sample() -> JsValue {
+    let totals = js::obj();
+    js::set_num(&totals, "spend", 12.4812);
+    js::set_num(&totals, "agentSpend", 11.2043);
+    js::set_num(&totals, "scoringSpend", 0.0412);
+    js::set_num(&totals, "benchmarkSpend", 1.2357);
+    js::set_num(&totals, "inputTokens", 4812000.0);
+    js::set_num(&totals, "outputTokens", 612400.0);
+    js::set_num(&totals, "sessions", 34.0);
+    js::set_num(&totals, "verdicts", 128.0);
+    js::set_num(&totals, "passRate", 0.71);
+    js::set_num(&totals, "avgScore", 0.74);
+    js::set_num(&totals, "benchmarkRuns", 6.0);
+    js::set_num(&totals, "suggestions", 4.0);
+
+    let by_model = js_sys::Array::new();
+    for (model, turns, input, output, spend) in [
+        ("local:qwen4-35b-a3b-strata", 22.0, 3120000.0, 402000.0, 0.0),
+        ("local:bonsai-2.5", 8.0, 1100000.0, 141000.0, 0.0),
+        ("openrouter:deepseek", 4.0, 592000.0, 69400.0, 12.4400),
+        ("local:h2o-lightning-4b", 128.0, 0.0, 0.0, 0.0412),
+    ] {
+        let m = js::obj();
+        js::set_str(&m, "model", model);
+        js::set_num(&m, "turns", turns);
+        js::set_num(&m, "inputTokens", input);
+        js::set_num(&m, "outputTokens", output);
+        js::set_num(&m, "spend", spend);
+        by_model.push(&m);
+    }
+
+    let spend_by_day = js_sys::Array::new();
+    for (day, model, spend) in [
+        ("2026-12-04", "openrouter:deepseek", 3.12),
+        ("2026-12-04", "local:h2o-lightning-4b", 0.004),
+        ("2026-12-05", "openrouter:deepseek", 4.4021),
+        ("2026-12-05", "local:h2o-lightning-4b", 0.0061),
+        ("2026-12-06", "openrouter:deepseek", 2.1099),
+        ("2026-12-07", "openrouter:deepseek", 0.4802),
+        ("2026-12-07", "local:h2o-lightning-4b", 0.0072),
+        ("2026-12-08", "openrouter:deepseek", 2.379),
+    ] {
+        let d = js::obj();
+        js::set_str(&d, "day", day);
+        js::set_str(&d, "model", model);
+        js::set_num(&d, "spend", spend);
+        spend_by_day.push(&d);
+    }
+
+    let series = js_sys::Array::new();
+    for (label, rate, cost, n) in [
+        ("2026-12-04", 0.62, 3.124, 9.0),
+        ("2026-12-05", 0.71, 4.4082, 12.0),
+        ("2026-12-06", 0.68, 2.1099, 8.0),
+        ("2026-12-07", 0.80, 0.4874, 11.0),
+        ("2026-12-08", 0.75, 2.379, 7.0),
+    ] {
+        let p = js::obj();
+        js::set_str(&p, "label", label);
+        js::set_num(&p, "passRate", rate);
+        js::set_num(&p, "cost", cost);
+        js::set_num(&p, "n", n);
+        series.push(&p);
+    }
+
+    let scorers = js_sys::Array::new();
+    for (slug, verdicts, rate, avg, spend) in [
+        ("pr-quality", 96.0, 0.74, 0.78, 0.031),
+        ("spec-adherence", 32.0, 0.62, 0.66, 0.0102),
+    ] {
+        let s = js::obj();
+        js::set_str(&s, "scorer", slug);
+        js::set_num(&s, "verdicts", verdicts);
+        js::set_num(&s, "passRate", rate);
+        js::set_num(&s, "avgScore", avg);
+        js::set_num(&s, "spend", spend);
+        scorers.push(&s);
+    }
+
+    let background = js::obj();
+    js::set_num(&background, "scoring", 0.0412);
+    js::set_num(&background, "benchmarking", 1.2357);
+    js::set_num(&background, "selfImprovement", 0.8412);
+
+    let out = js::obj();
+    js::set(&out, "totals", &totals.into());
+    js::set(&out, "byModel", &by_model.into());
+    js::set(&out, "spendByDay", &spend_by_day.into());
+    js::set(&out, "series", &series.into());
+    js::set(&out, "scorers", &scorers.into());
+    js::set(&out, "background", &background.into());
+    out.into()
+}
+
+fn metrics_sample_stack(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let m = js::get(&s, "metricsSample");
+    crate::components::chart_stack::layout(js::get(&m, "spendByDay"))
+}
+
+fn metrics_sample_chart(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let m = js::get(&s, "metricsSample");
+    crate::components::chart_line::layout(js::get(&m, "series"))
+}
+
+fn metrics_tab_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "metricTab", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn metrics_range_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "metricRange", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn suites_sample() -> JsValue {
+    let out = js_sys::Array::new();
+    for (slug, name, tasks, runs, state, summary) in [
+        (
+            "code-worked",
+            "Code worked",
+            6.0,
+            3.0,
+            "success",
+            "qwen4 strata 0.91 (5/6) · bonsai 2.5 0.74 (4/6)",
+        ),
+        (
+            "spec-adherence",
+            "Spec adherence",
+            4.0,
+            1.0,
+            "failure",
+            "qwen4 strata 0.55 (2/4)",
+        ),
+    ] {
+        let last = js::obj();
+        js::set_str(&last, "state", state);
+        js::set_str(&last, "summary", summary);
+        let o = js::obj();
+        js::set_str(&o, "slug", slug);
+        js::set_str(&o, "name", name);
+        js::set_str(&o, "description", "Two local models, one task set.");
+        js::set_str(&o, "scopeMode", "task");
+        js::set_str(&o, "scopeRef", "coder");
+        js::set_num(&o, "tasks", tasks);
+        js::set_num(&o, "runs", runs);
+        js::set(&o, "lastRun", &last.into());
+        out.push(&o);
+    }
+    out.into()
+}
+
+fn suite_sample() -> JsValue {
+    let suite = js::obj();
+    js::set_str(&suite, "slug", "code-worked");
+    js::set_str(&suite, "name", "Code worked");
+    js::set_str(
+        &suite,
+        "description",
+        "Two small tasks a worker should finish without a review loop.",
+    );
+    js::set_str(&suite, "scopeMode", "task");
+    js::set_str(&suite, "scopeRef", "coder");
+    js::set_str(&suite, "correctnessScorer", "pr-quality");
+
+    let tasks = js_sys::Array::new();
+    for (slug, title) in [
+        ("off-by-one", "Fix an off-by-one in a page slice"),
+        ("null-deref", "Guard a null deref on an empty cart"),
+    ] {
+        let t = js::obj();
+        js::set_str(&t, "slug", slug);
+        js::set_str(&t, "title", title);
+        js::set_str(&t, "prompt", "…");
+        js::set_str(&t, "successCriteria", "…");
+        tasks.push(&t);
+    }
+
+    let runs = js_sys::Array::new();
+    for (id, state, summary, results) in [
+        (
+            "br-aa11bb",
+            "success",
+            "qwen4 strata 0.91 (5/6) · bonsai 2.5 0.74 (4/6)",
+            [
+                ("local:qwen4-35b-a3b-strata", 0.91, 0.0, 6.0, 5.0, 412000.0),
+                ("local:bonsai-2.5", 0.74, 0.0, 6.0, 4.0, 268000.0),
+            ],
+        ),
+        (
+            "br-cc22dd",
+            "success",
+            "qwen4 strata 0.83 (5/6) · bonsai 2.5 0.66 (4/6)",
+            [
+                ("local:qwen4-35b-a3b-strata", 0.83, 0.0, 6.0, 5.0, 398000.0),
+                ("local:bonsai-2.5", 0.66, 0.0, 6.0, 4.0, 251000.0),
+            ],
+        ),
+    ] {
+        let run = js::obj();
+        js::set_str(&run, "id", id);
+        js::set_str(&run, "state", state);
+        js::set_str(&run, "summary", summary);
+        js::set_num(&run, "tasks", 6.0);
+        js::set_str(&run, "startedAt", "2026-12-09T10:00:00Z");
+        let res = js_sys::Array::new();
+        for (config, correctness, cost, trials, passed, ms) in results {
+            let r = js::obj();
+            js::set_str(&r, "config", config);
+            js::set_num(&r, "correctness", correctness);
+            js::set_num(&r, "cost", cost);
+            js::set_num(&r, "trials", trials);
+            js::set_num(&r, "passed", passed);
+            js::set_num(&r, "durationMs", ms);
+            res.push(&r);
+        }
+        js::set(&run, "results", &res.into());
+        runs.push(&run);
+    }
+
+    let configs = js_sys::Array::new();
+    for c in ["local:qwen4-35b-a3b-strata", "local:bonsai-2.5"] {
+        configs.push(&c.into());
+    }
+
+    let out = js::obj();
+    js::set(&out, "suite", &suite.into());
+    js::set(&out, "tasks", &tasks.into());
+    js::set(&out, "runs", &runs.into());
+    js::set(&out, "configs", &configs.into());
+    out.into()
+}
+
+fn suite_sample_chart(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let suite = js::get(&s, "suiteSample");
+    let runs = js_sys::Array::from(&js::get(&suite, "runs"));
+    let latest = js::get(&runs.get(0), "results");
+    crate::components::dot_plot::layout(latest)
+}
+
+fn suite_result_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let suite = js::get(&s, "suiteSample");
+    let runs = js_sys::Array::from(&js::get(&suite, "runs"));
+    let out = js_sys::Array::new();
+    for run in runs.iter() {
+        let run_id = js::get_str(&run, "id");
+        let short = run_id.chars().rev().take(6).collect::<String>().chars().rev().collect::<String>();
+        for r in js_sys::Array::from(&js::get(&run, "results")).iter() {
+            let row = js::obj();
+            let config = js::get_str(&r, "config");
+            js::set_str(&row, "run", &short);
+            js::set_str(&row, "config", config.rsplit(':').next().unwrap_or(&config));
+            js::set_num(&row, "passed", js::get_num(&r, "passed"));
+            js::set_num(&row, "trials", js::get_num(&r, "trials"));
+            js::set_num(&row, "correctness", js::get_num(&r, "correctness"));
+            js::set_num(&row, "durationMs", js::get_num(&r, "durationMs"));
+            js::set_num(&row, "cost", js::get_num(&r, "cost"));
+            js::set_str(&row, "key", &format!("{run_id}-{config}"));
+            out.push(&row);
+        }
+    }
+    out.into()
+}
+
+fn suite_open_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::set_str(&mjs::store_ref("home"), "primary", "benchmark");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn suite_close_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::set_str(&mjs::store_ref("home"), "primary", "benchmarks");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn suggestions_sample() -> JsValue {
+    let out = js_sys::Array::new();
+    for (id, scorer, target, title, body, fails, status) in [
+        (
+            "si-1",
+            "pr-quality",
+            "definition",
+            "Scope pr-quality scoring to runs that actually produce a code change",
+            "A third of the failing verdicts are personal conversations, not code tasks. Add a `when` guard to the scorer so it only considers runs that opened a PR or touched a worktree.",
+            3.0,
+            "review",
+        ),
+        (
+            "si-2",
+            "spec-adherence",
+            "code",
+            "Show the approved spec in the implementer's context",
+            "Five runs drifted from the spec because the implementer never saw it. Pass the spec stage's `outputs` into the implement stage's prompt.",
+            5.0,
+            "review",
+        ),
+        (
+            "si-3",
+            "pr-quality",
+            "definition",
+            "Require a test run before a PR is opened",
+            "The reviewer rejected two changes for missing tests. Make `implement` fail when no test file changed.",
+            2.0,
+            "approved",
+        ),
+        (
+            "si-4",
+            "spec-adherence",
+            "code",
+            "Stop truncating the diff in the reviewer prompt",
+            "The reviewer approved a change it could not see. The diff is cut at 8k characters; raise it or summarise instead.",
+            1.0,
+            "rejected",
+        ),
+    ] {
+        let o = js::obj();
+        js::set_str(&o, "id", id);
+        js::set_str(&o, "scorer", scorer);
+        js::set_str(&o, "target", target);
+        js::set_str(&o, "title", title);
+        js::set_str(&o, "body", body);
+        js::set_num(&o, "fails", fails);
+        js::set_str(&o, "status", status);
+        js::set_str(&o, "createdAt", "2026-12-09T10:00:00Z");
+        out.push(&o);
+    }
+    out.into()
+}
+
+fn suggestion_counts() -> JsValue {
+    let o = js::obj();
+    js::set_num(&o, "review", 2.0);
+    js::set_num(&o, "approved", 1.0);
+    js::set_num(&o, "rejected", 1.0);
+    js::set_num(&o, "total", 4.0);
+    o.into()
+}
+
+fn suggestion_rows_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let tab = js::get_str(&s, "suggestionTab");
+    let rows = js_sys::Array::from(&js::get(&s, "suggestionsSample"));
+    let out = js_sys::Array::new();
+    for row in rows.iter() {
+        if tab.is_empty() || js::get_str(&row, "status") == tab {
+            out.push(&row);
+        }
+    }
+    out.into()
+}
+
+fn suggestion_tab_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "suggestionTab", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn suggestion_set_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let id = js::arg_str(&args, 0);
+    let status = js::arg_str(&args, 1);
+    let s = mjs::store_ref(STORE);
+    let next = js_sys::Array::new();
+    let mut counts = [0.0f64; 3];
+    for row in js_sys::Array::from(&js::get(&s, "suggestionsSample")).iter() {
+        if js::get_str(&row, "id") == id {
+            js::set_str(&row, "status", &status);
+        }
+        match js::get_str(&row, "status").as_str() {
+            "approved" => counts[0] += 1.0,
+            "rejected" => counts[1] += 1.0,
+            _ => counts[2] += 1.0,
+        }
+        next.push(&row);
+    }
+    let c = js::obj();
+    js::set_num(&c, "approved", counts[0]);
+    js::set_num(&c, "rejected", counts[1]);
+    js::set_num(&c, "review", counts[2]);
+    js::set_num(&c, "total", counts[0] + counts[1] + counts[2]);
+    js::set(&s, "suggestionsSample", &next.into());
+    js::set(&s, "suggestionCounts", &c.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn automation_draft() -> JsValue {
+    let draft = js::obj();
+    js::set_str(&draft, "id", "a-ci");
+    js::set_str(&draft, "name", "ci webhook intake");
+    js::set_str(&draft, "cron", "");
+    js::set_str(&draft, "webhook", "ci");
+    js::set_str(&draft, "job", "sdlc");
+    js::set_str(&draft, "stage", "review");
+    js::set_str(&draft, "agent", "");
+    js::set_str(&draft, "prompt", "");
+    draft.into()
+}
+
+fn automation_edit_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let id = js::arg_str(&args, 0);
+    let draft = js::obj();
+    js::set_str(&draft, "id", &id);
+    for key in ["name", "cron", "webhook", "job", "stage", "agent", "prompt"] {
+        js::set_str(&draft, key, "");
+    }
+    for row in js_sys::Array::from(&js::get(&s, "automations")).iter() {
+        if js::get_str(&row, "id") == id {
+            for key in ["name", "cron", "webhook", "job", "stage", "agent", "prompt"] {
+                js::set_str(&draft, key, &js::get_str(&row, key));
+            }
+        }
+    }
+    js::set(&s, "automationDraft", &draft.into());
+    js::set_bool(&s, "automationFormOpen", true);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn automation_new_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set(&s, "automationDraft", &js::obj().into());
+    js::set_bool(&s, "automationFormOpen", true);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn automation_close_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_bool(&s, "automationFormOpen", false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn toggle_automation_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let id = js::arg_str(&args, 0);
+    let on = js::arg_str(&args, 1) == "true";
+    let next = js_sys::Array::new();
+    for row in js_sys::Array::from(&js::get(&s, "automations")).iter() {
+        if js::get_str(&row, "id") == id {
+            js::set_bool(&row, "enabled", on);
+        }
+        next.push(&row);
+    }
+    js::set(&s, "automations", &next.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn toggle_webhook_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::arg_str(&args, 0);
+    let on = js::arg_str(&args, 1) == "true";
+    let next = js_sys::Array::new();
+    for row in js_sys::Array::from(&js::get(&s, "webhooksSample")).iter() {
+        if js::get_str(&row, "name") == name {
+            js::set_bool(&row, "enabled", on);
+        }
+        next.push(&row);
+    }
+    js::set(&s, "webhooksSample", &next.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
 }
 
 const MCPS: &[(&str, &str, bool, bool)] = &[
@@ -1020,6 +1899,65 @@ pub fn register() {
         .str("sboxConfirmId", "")
         .str("sboxError", "")
         .val("automations", &sample_automations())
+        .val("webhooksSample", &webhooks_sample())
+        .val("scorersSample", &scorers_sample())
+        .val("scorerSample", &scorer_sample())
+        .val("suggestionsSample", &suggestions_sample())
+        .val("suggestionCounts", &suggestion_counts())
+        .val("suitesSample", &suites_sample())
+        .val("suiteSample", &suite_sample())
+        .val("metricsSample", &metrics_sample())
+        .val("runnersSample", &runners_sample())
+        .val("teams", &scope_teams())
+        .str("team", "acme-engineering")
+        .str("slug", "smoke-factory")
+        .str("section", "runs")
+        .str("filter", "")
+        .bool("open", true)
+        .method("scopeRows", scope_rows)
+        .method("scopeRows", scope_rows)
+        .method("pick", scope_pick_sample)
+        .method("toggle", scope_toggle_sample)
+        .method("search", scope_search_sample)
+        .method("go", scope_go_sample)
+        .method("route", scope_route_sample)
+        .val("definitionFiles", &definition_files())
+        .val("definitionFilesGroups", &definition_files_groups())
+        .val("definitionFile", &definition_file_sample())
+        .str("definitionFilePath", "factory.yaml")
+        .method("openFile", definition_open_sample)
+        .method("reloadFile", inert)
+        .method("onEditorInput", definition_input_sample)
+        .method("saveFile", inert)
+        .method("lineNumbers", definition_line_numbers)
+        .str("metricTab", "spend")
+        .str("metricRange", "90d")
+        .method("setMetricTab", metrics_tab_sample)
+        .method("setMetricRange", metrics_range_sample)
+        .method("metricsSampleStack", metrics_sample_stack)
+        .method("metricsSampleChart", metrics_sample_chart)
+        .method("openSuite", suite_open_sample)
+        .method("closeSuite", suite_close_sample)
+        .method("runSuite", inert)
+        .method("resultRows", suite_result_rows)
+        .method("suiteSampleChart", suite_sample_chart)
+        .str("suggestionTab", "review")
+        .method("suggestionRows", suggestion_rows_sample)
+        .method("setSuggestionTab", suggestion_tab_sample)
+        .method("setSuggestion", suggestion_set_sample)
+        .method("runSelfImprovement", inert)
+        .method("openScorer", scorer_sample_open)
+        .method("closeScorer", scorer_sample_close)
+        .method("scoreRun", inert)
+        .method("scorerSampleChart", scorer_sample_chart)
+        .val("automationDraft", &automation_draft())
+        .bool("automationFormOpen", true)
+        .method("editAutomation", automation_edit_sample)
+        .method("newAutomation", automation_new_sample)
+        .method("saveAutomation", automation_close_sample)
+        .method("closeAutomation", automation_close_sample)
+        .method("toggleAutomation", toggle_automation_sample)
+        .method("toggleWebhook", toggle_webhook_sample)
         .val("mcps", &sample_mcps())
         .str("mcpBusy", "computer-use")
         .str("activeProject", "")
@@ -1096,6 +2034,46 @@ pub fn register() {
         .val("diffFiles", &crate::components::diff_view::parse_json(SAMPLE_DIFF))
         .val("journal", &journal_sample())
         .val("runSample", &run_sample())
+        .val("runsSample", &runs_sample())
+        .val("blueprintSample", &blueprint_sample())
+        .str("selectedStage", "")
+        .str("bpHovered", "")
+        .str("bpGraphEdge", "")
+        .str("bpHoverEdge", "")
+        .str("bpHoverStage", "")
+        .str("bpHoverWorker", "")
+        .str("inspectorTab", "overview")
+        .str("stageTab", "overview")
+        .num("bpZoom", 1.0)
+        .num("bpPanX", 10.0)
+        .num("bpPanY", 10.0)
+        .method("selectStage", bp_select_sample)
+        .method("clearStage", bp_clear_sample)
+        .method("setInspectorTab", bp_inspector_tab_sample)
+        .method("setStageTab", bp_stage_tab_sample)
+        .method("zoomIn", zoom_sample)
+        .method("zoomOut", zoom_sample)
+        .method("fitGraph", inert)
+        .method("wheel", inert)
+        .method("panStart", inert)
+        .method("panMove", inert)
+        .method("panEnd", inert)
+        .method("bpKey", inert)
+        .method("stageNode", bp_stage_node_sample)
+        .method("stageRuns", bp_stage_runs_sample)
+        .method("stageIncoming", bp_incoming_sample)
+        .method("stageOutgoing", bp_outgoing_sample)
+        .method("stageTree", bp_tree_sample)
+        .method("runGroups", bp_groups_sample)
+        .method("workerList", bp_workers_sample)
+        .method("runAge", crate::components::live::rel_ago)
+        .method("blueprintSampleGraph", bp_graph)
+        .method("stageAppearance", stage_appearance)
+        .method("workers", workers)
+        .str("tab", "all")
+        .method("rows", runs_rows)
+        .method("setTab", runs_set_tab)
+        .method("runningRun", runs_running)
         .method("sample", sample_of)
         .method("row", row_of)
         .method("decideApproval", decide_approval)
@@ -1463,6 +2441,341 @@ fn journal_sample() -> JsValue {
         rows.push(&e);
     }
     rows.into()
+}
+
+fn blueprint_run(state: &str, job: &str, number: f64, at: &str, title: &str) -> JsValue {
+    let r = js::obj();
+    js::set_str(&r, "state", state);
+    js::set_str(&r, "job", job);
+    js::set_num(&r, "number", number);
+    js::set_str(&r, "startedAt", at);
+    js::set_str(&r, "title", title);
+    js::set_str(&r, "sessionId", "");
+    r.into()
+}
+
+fn blueprint_sample() -> JsValue {
+    let nodes = js_sys::Array::new();
+    for (path, title, worker, prompt, gates, scope, nested, runs) in [
+        (
+            "triage",
+            "Triage",
+            "triage",
+            "Reproduce the problem, find the code involved, and decide the next step.",
+            vec![],
+            false,
+            0.0,
+            vec![
+                blueprint_run("success", "sdlc-smoke", 2.0, "2026-12-10T04:40:00Z", ""),
+                blueprint_run("success", "sdlc-smoke", 1.0, "2026-12-10T03:10:00Z", ""),
+            ],
+        ),
+        (
+            "implement",
+            "Implement",
+            "implementer",
+            "Implement against the approved spec.",
+            vec![],
+            false,
+            0.0,
+            vec![blueprint_run(
+                "success",
+                "sdlc-smoke",
+                2.0,
+                "2026-12-10T04:41:00Z",
+                "Add saved carts for signed-in users",
+            )],
+        ),
+        (
+            "review",
+            "Review",
+            "reviewer",
+            "Review the diff adversarially.",
+            vec!["human-decision"],
+            false,
+            0.0,
+            vec![blueprint_run(
+                "blocked",
+                "sdlc-smoke",
+                2.0,
+                "2026-12-10T04:44:00Z",
+                "Add saved carts for signed-in users",
+            )],
+        ),
+        (
+            "delivery",
+            "Delivery",
+            "foreman",
+            "",
+            vec![],
+            true,
+            2.0,
+            vec![],
+        ),
+        (
+            "delivery/start", "Start", "foreman", "", vec![], false, 0.0, vec![],
+        ),
+        (
+            "delivery/end", "End", "foreman", "", vec![], false, 0.0, vec![],
+        ),
+        (
+            "delivery/spec",
+            "Spec",
+            "planner",
+            "Turn the request into an approved spec.",
+            vec![],
+            false,
+            0.0,
+            vec![],
+        ),
+    ] {
+        let n = js::obj();
+        js::set_str(&n, "id", path);
+        js::set_str(&n, "path", path);
+        js::set_str(&n, "title", title);
+        js::set_str(&n, "worker", worker);
+        js::set_str(&n, "prompt", prompt);
+        let g = js_sys::Array::new();
+        for gate in gates {
+            g.push(&gate.into());
+        }
+        js::set(&n, "gates", &g.into());
+        js::set_bool(&n, "scope", scope);
+        js::set_bool(&n, "reserved", path.ends_with("/start") || path.ends_with("/end"));
+        js::set_num(&n, "nested", nested);
+        js::set_num(&n, "runCount", runs.len() as f64);
+        let list = js_sys::Array::new();
+        for r in runs {
+            list.push(&r);
+        }
+        js::set(&n, "runs", &list.into());
+        nodes.push(&n.into());
+    }
+    let edges = js_sys::Array::new();
+    for (from, to, when, from_title, to_title) in [
+        ("triage", "implement", "", "Triage", "Implement"),
+        ("implement", "review", "", "Implement", "Review"),
+        (
+            "review",
+            "implement",
+            "changes requested",
+            "Review",
+            "Implement",
+        ),
+        ("review", "delivery", "", "Review", "Delivery"),
+        ("delivery", "delivery/start", "", "Delivery", "Start"),
+        ("delivery/start", "delivery/spec", "", "Start", "Spec"),
+        ("delivery/spec", "delivery/end", "", "Spec", "End"),
+    ] {
+        let e = js::obj();
+        js::set_str(&e, "from", from);
+        js::set_str(&e, "to", to);
+        js::set_str(&e, "when", when);
+        js::set_str(&e, "fromTitle", from_title);
+        js::set_str(&e, "toTitle", to_title);
+        edges.push(&e.into());
+    }
+    let workers = js_sys::Array::new();
+    for w in ["triage", "planner", "implementer", "reviewer", "foreman"] {
+        workers.push(&JsValue::from_str(w));
+    }
+    let bp = js::obj();
+    js::set(&bp, "nodes", &nodes.into());
+    js::set(&bp, "edges", &edges.into());
+    js::set_str(&bp, "start", "triage");
+    js::set(&bp, "workers", &workers.into());
+    js::set_num(&bp, "runCount", 4.0);
+    bp.into()
+}
+
+fn bp_stage_node_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let path = js::get_str(&s, "selectedStage");
+    if path.is_empty() {
+        return js::obj().into();
+    }
+    crate::components::blueprint_model::node_of(&js::get(&s, "blueprintSample"), &path)
+}
+
+fn bp_tree_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    crate::components::blueprint_model::stage_tree(&js::get(&s, "blueprintSample"))
+}
+
+fn bp_groups_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    crate::components::blueprint_model::run_groups(&js::get(&s, "blueprintSample"))
+}
+
+fn bp_workers_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    crate::components::blueprint_model::workers(&js::get(&s, "blueprintSample"))
+}
+
+fn bp_incoming_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let path = js::get_str(&s, "selectedStage");
+    crate::components::blueprint_model::edges_of(&js::get(&s, "blueprintSample"), "to", &path)
+}
+
+fn bp_outgoing_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let path = js::get_str(&s, "selectedStage");
+    crate::components::blueprint_model::edges_of(&js::get(&s, "blueprintSample"), "from", &path)
+}
+
+fn bp_clear_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "selectedStage", "");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn bp_inspector_tab_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "inspectorTab", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn bp_stage_tab_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "stageTab", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn bp_stage_runs_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let node = bp_stage_node_sample(JsValue::UNDEFINED, js_sys::Array::new());
+    let runs = js::get(&node, "runs");
+    if js::is_missing(&runs) { js_sys::Array::new().into() } else { runs }
+}
+
+fn bp_select_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "bpHoverStage", "");
+    js::set_str(&s, "bpHoverWorker", "");
+    js::set_str(&s, "bpHoverEdge", "");
+    let path = js::arg_str(&args, 0);
+    if js::get_str(&s, "selectedStage") == path {
+        js::set_str(&s, "selectedStage", "");
+    } else {
+        js::set_str(&s, "selectedStage", &path);
+    }
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn zoom_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let z = js::get_num(&s, "bpZoom");
+    let factor = if js::arg_str(&args, 0) == "in" { 1.2 } else { 1.0 / 1.2 };
+    js::set_num(&s, "bpZoom", (if z <= 0.0 { 1.0 } else { z * factor }).clamp(0.3, 2.5));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn stage_appearance(_this: JsValue, args: js_sys::Array) -> JsValue {
+    crate::components::blueprint_model::stage_appearance(&js::get(&mjs::store_ref(STORE), "blueprintSample"), &js::arg_str(&args, 0))
+}
+
+fn bp_graph(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    crate::components::blueprint_graph::layout_of("samples", "blueprintSample").into()
+}
+
+fn workers(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    unique_workers(&mjs::store_ref("samples"), "blueprintSample")
+}
+
+pub fn unique_workers(s: &JsValue, field: &str) -> JsValue {
+    let bp = js::get(s, field);
+    let nodes = js_sys::Array::try_from(js::get(&bp, "nodes")).unwrap_or_default();
+    let mut seen: Vec<String> = Vec::new();
+    for n in nodes.iter() {
+        let w = js::get_str(&n, "worker");
+        if w.is_empty() || seen.contains(&w) {
+            continue;
+        }
+        seen.push(w);
+    }
+    let out = js_sys::Array::new();
+    for w in seen {
+        out.push(&w.into());
+    }
+    out.into()
+}
+
+fn runs_sample() -> JsValue {
+    let rows = js_sys::Array::new();
+    for (id, title, status, run_state, agent, updated) in [
+        (
+            "2026-12-09T09-00-00_alpha",
+            "Route Slack intake through the blueprint",
+            "running",
+            "running",
+            "foreman",
+            "2026-12-09T10:12:00Z",
+        ),
+        (
+            "2026-12-08T16-40-00_beta",
+            "Fix cart rounding on multi-currency baskets",
+            "ready",
+            "",
+            "implementer",
+            "2026-12-08T17:02:00Z",
+        ),
+        (
+            "2026-12-08T11-05-00_gamma",
+            "Upgrade storefront to Vite 6.2",
+            "error",
+            "failure",
+            "reviewer",
+            "2026-12-08T11:41:00Z",
+        ),
+    ] {
+        let row = js::obj();
+        js::set_str(&row, "sessionId", id);
+        js::set_str(&row, "title", title);
+        js::set_str(&row, "status", status);
+        js::set_str(&row, "runState", run_state);
+        js::set_str(&row, "jobName", "sdlc");
+        js::set_str(&row, "agent", agent);
+        js::set_str(&row, "updatedAt", updated);
+        js::set_str(&row, "stageStarted", updated);
+        rows.push(&row);
+    }
+    rows.into()
+}
+
+fn runs_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref("samples");
+    let tab = js::get_str(&s, "tab");
+    let runs = js_sys::Array::try_from(js::get(&s, "runsSample")).unwrap_or_default();
+    let out = js_sys::Array::new();
+    for row in runs.iter() {
+        if tab.is_empty() || tab == "all" || js::get_str(&row, "status") == tab {
+            out.push(&row);
+        }
+    }
+    out.into()
+}
+
+fn runs_set_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref("samples");
+    js::set_str(&s, "tab", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn runs_running(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref("samples");
+    let runs = js_sys::Array::try_from(js::get(&s, "runsSample")).unwrap_or_default();
+    for row in runs.iter() {
+        if js::get_str(&row, "status") == "running" {
+            return row;
+        }
+    }
+    js::obj().into()
 }
 
 fn run_sample() -> JsValue {

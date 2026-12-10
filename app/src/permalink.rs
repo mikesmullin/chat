@@ -56,8 +56,15 @@ fn parse_current_url() -> View {
     }
     let get = |k: &str| params.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap_or_default();
 
+    let path = js::get_str(&js::get(&global, "location"), "pathname");
+    let session = path
+        .strip_prefix("/runs/")
+        .map(|rest| rest.trim_end_matches('/').to_string())
+        .and_then(|rest| if rest.is_empty() || rest.contains('/') { None } else { decode(&rest) })
+        // Old `/?s=<id>` links keep working; the path form is canonical now.
+        .unwrap_or_else(|| get("s"));
     let mut view = View {
-        session: get("s"),
+        session,
         ..Default::default()
     };
     let panel = get("a");
@@ -166,9 +173,6 @@ fn read_view() -> View {
 
 fn serialize(view: &View) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if !view.session.is_empty() {
-        parts.push(format!("s={}", enc(&view.session)));
-    }
     if let Some(a) = &view.aside {
         parts.push(format!("a={}", enc(&a.panel)));
         if !a.id.is_empty() { parts.push(format!("id={}", enc(&a.id))); }
@@ -193,15 +197,30 @@ fn schedule_capture() {
 
 pub fn capture() {
     if !ARMED.with(|a| a.get()) { return; }
-    if mjs::router_uri() != "/" { return; }
+    // Only the chat page carries a session in the path; a factory page keeps
+    // its own URL while the aside spec rides along in the query.
+    let uri = mjs::router_uri();
+    // `/runs/job/<id>` is a pipeline run page, not a session — it must not be
+    // rewritten to the active session's permalink.
+    let chat = uri == "/" || (uri.starts_with("/runs/") && !uri.starts_with("/runs/job/"));
+    if !chat && !uri.starts_with("/factory/") {
+        return;
+    }
     let view = read_view();
     let qs = serialize(&view);
-    if qs == LAST.with(|l| l.borrow().clone()) { return; }
-    LAST.with(|l| *l.borrow_mut() = qs.clone());
     let global = js::global();
-    let loc = js::get(&global, "location");
-    let path = js::get_str(&loc, "pathname");
+    let path = if chat {
+        if view.session.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/runs/{}", enc(&view.session))
+        }
+    } else {
+        js::get_str(&js::get(&global, "location"), "pathname")
+    };
     let url = if qs.is_empty() { path } else { format!("{path}?{qs}") };
+    if url == LAST.with(|l| l.borrow().clone()) { return; }
+    LAST.with(|l| *l.borrow_mut() = url.clone());
     let history = js::get(&global, "history");
     js::call(
         &history,

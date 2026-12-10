@@ -68,7 +68,7 @@ fn rainbow_rgb(t: f64) -> (u8, u8, u8) {
     cubehelix_rgb(360.0 * t - 100.0, 1.5 - 1.5 * ts, 0.8 - 0.9 * ts)
 }
 
-fn rainbow_hex(t: f64) -> String {
+pub(crate) fn rainbow_hex(t: f64) -> String {
     let (r, g, b) = rainbow_rgb(t);
     format!("#{r:02x}{g:02x}{b:02x}")
 }

@@ -5,6 +5,9 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use crate::components::{
     agents_menu, approval_card, assistant_card, browser_pane, composer, confirm_delete,
+    automations_table,
+    automation_form,
+    workers_grid,
     decision_card, samples, mode_toggle,
     dropdown, error_card, fold_card, identity_switcher, picker, project_tree, prompt_card, queued_card, rail_head,
     search_input,
@@ -16,7 +19,12 @@ use crate::components::{
     pr_thread, prs_menu, radio_input, range_input, repo_card, repo_panel, repos_menu, review_form,
     presence, profile_panel, reasoning_card, relative_timestamp, sandboxes_menu, session, session_editor, session_panel,
     session_state,
-    run_panel, run_state_badge, sandbox_chip_state, stage_timeline, system_card, tab, tag_input, task_list, text_area,
+    run_panel, run_state_badge, run_row, runs_panel, sandbox_chip_state, stage_timeline, system_card, tag_input, task_list, text_area,
+    page_nav,
+    blueprint_graph, blueprint_inspector, blueprint_page, chart_line, scorer_detail, scorers_table,
+    meter_bar, suggestions_table, benchmarks_table, dot_plot, suite_detail, chart_stack, metrics_page,
+    file_tree, code_editor, factory_definition, scope_switcher, runners_list,
+    live_status_bar, state_tabs,
     text_input, thinking, toggle_button, tool_call_card, tool_response_card, ui_duration, ui_tooltip, user_card,
     validation_info, switch, worktrees_menu,
 };
@@ -164,6 +172,79 @@ pub fn register(rt: &mut Runtime) {
         route_def("route /storybook/item-group", "Item Group", group)
     });
 
+    rt.route("/storybook/automations-table", "Automations Table", |_| {
+        route_def("route /storybook/automations-table", "Automations Table", automations_table::demo())
+    });
+    rt.route("/storybook/workers-grid", "Workers Grid", |_| {
+        route_def("route /storybook/workers-grid", "Workers Grid", workers_grid::demo())
+    });
+    rt.route("/storybook/automation-form", "Automation Form", |_| {
+        route_def("route /storybook/automation-form", "Automation Form", automation_form::demo())
+    });
+
+    rt.route("/storybook/scorers-table", "Scorers Table", |_| {
+        route_def("route /storybook/scorers-table", "Scorers Table", scorers_table::demo())
+    });
+
+    rt.route("/storybook/scorer-detail", "Scorer Detail", |_| {
+        route_def("route /storybook/scorer-detail", "Scorer Detail", scorer_detail::demo())
+    });
+
+    rt.route("/storybook/chart-line", "Chart Line", |_| {
+        route_def("route /storybook/chart-line", "Chart Line", chart_line::demo())
+    });
+
+    rt.route("/storybook/meter-bar", "Meter Bar", |_| {
+        route_def("route /storybook/meter-bar", "Meter Bar", meter_bar::demo())
+    });
+
+    rt.route("/storybook/suggestions-table", "Suggestions Table", |_| {
+        route_def("route /storybook/suggestions-table", "Suggestions Table", suggestions_table::demo())
+    });
+
+    rt.route("/storybook/benchmarks-table", "Benchmarks Table", |_| {
+        route_def("route /storybook/benchmarks-table", "Benchmarks Table", benchmarks_table::demo())
+    });
+
+    rt.route("/storybook/suite-detail", "Suite Detail", |_| {
+        route_def("route /storybook/suite-detail", "Suite Detail", suite_detail::demo())
+    });
+
+    rt.route("/storybook/dot-plot", "Dot Plot", |_| {
+        route_def("route /storybook/dot-plot", "Dot Plot", dot_plot::demo())
+    });
+
+    rt.route("/storybook/chart-stack", "Chart Stack", |_| {
+        route_def("route /storybook/chart-stack", "Chart Stack", chart_stack::demo())
+    });
+
+    rt.route("/storybook/metrics-page", "Metrics Page", |_| {
+        route_def("route /storybook/metrics-page", "Metrics Page", metrics_page::demo())
+    });
+
+    rt.route("/storybook/runners-list", "Runners List", |_| {
+        route_def("route /storybook/runners-list", "Runners List", runners_list::demo())
+    });
+
+    rt.route("/storybook/scope-switcher", "Scope Switcher", |_| {
+        route_def("route /storybook/scope-switcher", "Scope Switcher", scope_switcher::demo())
+    });
+
+    rt.route("/storybook/file-tree", "File Tree", |_| {
+        route_def("route /storybook/file-tree", "File Tree", file_tree::demo())
+    });
+
+    rt.route("/storybook/code-editor", "Code Editor", |_| {
+        route_def("route /storybook/code-editor", "Code Editor", code_editor::demo())
+    });
+
+    rt.route("/storybook/factory-definition", "Factory Definition", |_| {
+        route_def(
+            "route /storybook/factory-definition",
+            "Factory Definition",
+            factory_definition::demo(),
+        )
+    });
     rt.route("/storybook/agents", "Agents Menu", |_| {
         route_def(
             "route /storybook/agents",
@@ -176,7 +257,7 @@ pub fn register(rt: &mut Runtime) {
         route_def(
             "route /storybook/sandboxes",
             "Sandboxes Menu",
-            sandboxes_menu::sandboxes_menu(samples::EXPR),
+            sandboxes_menu::page(samples::EXPR),
         )
     });
 
@@ -305,8 +386,8 @@ pub fn register(rt: &mut Runtime) {
         route_def("route /storybook/target-form", "Target Form", target_form::demo())
     });
 
-    rt.route("/storybook/automation-form", "Automation Form", |_| {
-        route_def("route /storybook/automation-form", "Automation Form", target_form::demo_automation())
+    rt.route("/storybook/target-automation", "Automation Target Form", |_| {
+        route_def("route /storybook/target-automation", "Automation Target Form", target_form::demo_automation())
     });
 
     rt.route("/storybook/color-field", "Color Field", |_| {
@@ -391,6 +472,31 @@ pub fn register(rt: &mut Runtime) {
     rt.route("/storybook/job-run-chip", "Job Run Chip", |_| {
         route_def("route /storybook/job-run-chip", "Job Run Chip", job_run_chip::demo())
     });
+    rt.route("/storybook/run-row", "Run Row", |_| {
+        route_def("route /storybook/run-row", "Run Row", run_row::demo())
+    });
+    rt.route("/storybook/state-tabs", "State Tabs", |_| {
+        route_def("route /storybook/state-tabs", "State Tabs", state_tabs::demo())
+    });
+    rt.route("/storybook/live-status-bar", "Live Status Bar", |_| {
+        route_def("route /storybook/live-status-bar", "Live Status Bar", live_status_bar::demo())
+    });
+    rt.route("/storybook/runs-panel", "Runs Panel", |_| {
+        route_def("route /storybook/runs-panel", "Runs Panel", runs_panel::demo())
+    });
+    rt.route("/storybook/page-nav", "Page Nav", |_| {
+        route_def("route /storybook/page-nav", "Page Nav", page_nav::demo())
+    });
+    rt.route("/storybook/blueprint-graph", "Blueprint Graph", |_| {
+        route_def("route /storybook/blueprint-graph", "Blueprint Graph", blueprint_graph::demo())
+    });
+    rt.route("/storybook/blueprint-page", "Blueprint Page", |_| {
+        route_def("route /storybook/blueprint-page", "Blueprint Page", blueprint_page::demo())
+    });
+
+    rt.route("/storybook/blueprint-inspector", "Blueprint Inspector", |_| {
+        route_def("route /storybook/blueprint-inspector", "Blueprint Inspector", blueprint_inspector::demo())
+    });
     rt.route("/storybook/sandbox-chip", "Sandbox Chip", |_| {
         route_def("route /storybook/sandbox-chip", "Sandbox Chip", sandbox_chip_state::demo())
     });
@@ -413,7 +519,7 @@ pub fn register(rt: &mut Runtime) {
         route_def(
             "route /storybook/inbox-menu",
             "Inbox Menu",
-            inbox_menu::menu(samples::EXPR),
+            inbox_menu::page(samples::EXPR),
         )
     });
     rt.route("/storybook/inbox-panel", "Inbox Panel", |_| {
@@ -541,13 +647,6 @@ pub fn register(rt: &mut Runtime) {
                 ]),
         )
     });
-    rt.route("/storybook/tab", "Tab", |_| {
-        route_def("route /storybook/tab", "Tab", tab::demo())
-    });
-    rt.route("/storybook/tab-bar", "Tab Bar", |_| {
-        route_def("route /storybook/tab-bar", "Tab Bar", tab::tab_bar(samples::EXPR))
-    });
-
     rt.route("/storybook/notification-toggle", "Notification Toggle", |_| {
         route_def("route /storybook/notification-toggle", "Notification Toggle", notification_toggle::button(samples::EXPR))
     });

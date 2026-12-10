@@ -70,11 +70,10 @@ fn filter_pills() -> Node {
         ])
 }
 
-pub fn menu() -> Node {
+pub fn page() -> Node {
     let st = vcs::EXPR;
     m("div")
         .class("prs-menu")
-        .bind("class", "($store.home.prsOpen ? '' : 'is-collapsed')")
         .kids(vec![
             rail_head::head_with(
                 "Pull Requests",
@@ -85,12 +84,11 @@ pub fn menu() -> Node {
                     &format!("{st}.openPrForm()"),
                     "$store.ident.can('pr.create')",
                 )),
-                Some("prs"),
+                None,
             ),
             filter_pills(),
             m("div")
                 .class("wt-list")
-                .show("$store.home.prsOpen")
                 .kids(vec![
                     m("div").for_each(&format!("r in {st}.repos")).key(&format!("'pr' + r.id")).kids(vec![
                         m("div")
@@ -120,7 +118,7 @@ pub fn menu() -> Node {
 }
 
 pub fn demo() -> Node {
-    menu()
+    page()
 }
 
 pub fn register() {

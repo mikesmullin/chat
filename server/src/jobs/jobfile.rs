@@ -795,6 +795,7 @@ pub fn load_jobfile_text(
         depth: 0,
     };
     let mut stages = Vec::new();
+    let mut stages_map: Option<Value> = None;
     match doc.get("stages") {
         None => collect.add("stages", "is required — the pipeline must declare at least one stage"),
         Some(Value::Array(list)) if list.is_empty() => {
@@ -804,6 +805,33 @@ pub fn load_jobfile_text(
             for (i, stage) in list.iter().enumerate() {
                 stages.push(validate_stage(&mut collect, stage, &format!("stages[{i}]"), &mut ctx, 0));
             }
+        }
+        Some(Value::Object(map)) if !map.is_empty() => {
+            let allowed = [
+                "name", "agent", "agentfile", "sandbox", "env", "steps", "parallel",
+                "isolation", "budget", "to", "gates", "inputs", "outputs", "prompt",
+                "worker", "extends", "params", "start", "stages", "description",
+                "displayName", "staffing", "workers",
+            ];
+            for (key, stage) in map {
+                let path = format!("stages.{key}");
+                if !is_map(stage) {
+                    collect.add(&path, "must be a stage map");
+                    continue;
+                }
+                for field in stage.as_object().unwrap().keys() {
+                    if !allowed.contains(&field.as_str()) {
+                        collect.add(&format!("{path}.{field}"), "unknown stage field");
+                    }
+                }
+                if stage.get("to").is_none() && stage.get("steps").is_none() && stage.get("prompt").is_none() {
+                    collect.add(&path, "must declare 'to', 'steps' or 'prompt'");
+                }
+                if let Some(list) = stage.get("steps").filter(|v| !v.is_null()) {
+                    validate_steps(&mut collect, list, &format!("{path}.steps"), &mut ctx, false);
+                }
+            }
+            stages_map = doc.get("stages").cloned();
         }
         Some(_) => collect.add("stages", "must be a list of stages"),
     }
@@ -840,7 +868,11 @@ pub fn load_jobfile_text(
     definition.insert("env".into(), Value::Object(env));
     definition.insert("params".into(), params);
     definition.insert("on".into(), triggers);
-    definition.insert("stages".into(), json!(stages));
+    if let Some(map) = stages_map {
+        definition.insert("stages".into(), map);
+    } else {
+        definition.insert("stages".into(), json!(stages));
+    }
     definition.insert("post".into(), post);
 
     let mut hasher = sha2::Sha256::new();

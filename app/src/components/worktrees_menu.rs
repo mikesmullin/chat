@@ -27,16 +27,14 @@ pub const CSS: &str = r#"
 .worktrees-menu-demo { width: 300px; }
 "#;
 
-pub fn menu(live: &str) -> Node {
+pub fn page(live: &str) -> Node {
     let st = vcs::EXPR;
     m("div")
         .class("worktrees-menu")
-        .bind("class", "($store.home.worktreesOpen ? '' : 'is-collapsed')")
         .kids(vec![
-            rail_head::head("Worktrees", "git-fork", None, Some("worktrees")),
+            rail_head::head("Worktrees", "git-fork", None, None),
             m("div")
                 .class("wt-list")
-                .show("$store.home.worktreesOpen")
                 .kids(vec![
                     m("div").for_each(&format!("r in {st}.repos")).key(&format!("'wt' + r.id")).kids(vec![
                         m("div")
@@ -77,7 +75,7 @@ pub fn menu(live: &str) -> Node {
 }
 
 pub fn demo() -> Node {
-    menu(crate::components::samples::EXPR)
+    page(crate::components::samples::EXPR)
 }
 
 pub fn register() {

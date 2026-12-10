@@ -69,7 +69,7 @@ fn filter_pills(st: &str) -> Node {
 fn tree(st: &str) -> Node {
     m("div")
         .class("ptree-list")
-        .show("$store.home.inboxOpen")
+        
         .kids(vec![
             m("div")
                 .for_each(&format!("r in {st}.rows()"))
@@ -145,10 +145,9 @@ fn tree(st: &str) -> Node {
         ])
 }
 
-pub fn menu(st: &str) -> Node {
+pub fn page(st: &str) -> Node {
     m("div")
         .class("inbox-menu")
-        .bind("class", "($store.home.inboxOpen ? '' : 'is-collapsed')")
         .kids(vec![
             rail_head::head_with(
                 "Inbox",
@@ -159,7 +158,7 @@ pub fn menu(st: &str) -> Node {
                     &format!("{st}.plus()"),
                     "$store.ident.can('inbox.manage')",
                 )),
-                Some("inbox"),
+                None,
             ),
             filter_pills(st),
             tree(st),

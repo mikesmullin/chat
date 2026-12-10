@@ -36,11 +36,10 @@ pub const CSS: &str = r#"
 .jobs-menu-demo { width: 300px; }
 "#;
 
-pub fn menu(st: &str) -> Node {
+pub fn page(st: &str) -> Node {
     let js = jobs::EXPR;
     m("div")
         .class("jobs-menu")
-        .bind("class", "($store.home.jobsOpen ? '' : 'is-collapsed')")
         .kids(vec![
             rail_head::head(
                 "Jobs",
@@ -50,11 +49,10 @@ pub fn menu(st: &str) -> Node {
                     &format!("{js}.openJobForm()"),
                     "$store.ident.can('job.manage')",
                 )),
-                Some("jobs"),
+                None,
             ),
             m("div")
                 .class("jobs-list")
-                .show("$store.home.jobsOpen")
                 .kids(vec![
                     m("div").for_each(&format!("b in {js}.basedirs()")).key(&format!("'job' + b")).kids(vec![
                         m("div")
@@ -95,7 +93,7 @@ pub fn menu(st: &str) -> Node {
 }
 
 pub fn demo() -> Node {
-    menu(crate::components::samples::EXPR)
+    page(crate::components::samples::EXPR)
 }
 
 pub fn register() {

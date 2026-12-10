@@ -245,6 +245,19 @@ pub fn jobs_get<F: FnMut(JsValue) + 'static>(action: &str, query: &str, then: F)
     rustex1_kit::api::get(&url, None, then);
 }
 
+pub fn factory_get<F: FnMut(JsValue) + 'static>(action: &str, query: &str, then: F) {
+    let url = if query.is_empty() {
+        format!("/api/factory/{action}")
+    } else {
+        format!("/api/factory/{action}?{query}")
+    };
+    rustex1_kit::api::get(&url, None, then);
+}
+
+pub fn factory_post<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
+    rustex1_kit::api::post_json(&format!("/api/factory/{action}"), payload, then);
+}
+
 pub fn jobs_post<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
     rustex1_kit::api::post_json(&format!("/api/jobs/{action}"), payload, then);
 }

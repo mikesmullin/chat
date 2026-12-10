@@ -230,11 +230,20 @@ fn clear_stream(s: &JsValue) {
     js::set_str(s, "streamHandle", "");
 }
 
+pub fn open_session_public(args: js_sys::Array) -> JsValue {
+    open_session(JsValue::UNDEFINED, args)
+}
+
 fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     if id.is_empty() {
         return JsValue::UNDEFINED;
     }
+    // An explicit open is the user asking for the transcript, so it takes the
+    // column and the URL; boot-time session restore goes through
+    // `open_session_by_id` instead and leaves the routed page alone.
+    js::set_str(&mjs::store_ref("home"), "primary", "");
+    mjs::router_set(&format!("/runs/{id}"));
     let s = mjs::store_ref(STORE);
     if js::get_str(&s, "activeId") != id { crate::components::composer::reset_history(&s); }
     js::set_bool(&s, "treeOpen", false);
@@ -1032,6 +1041,8 @@ pub fn register() {
         .val("repoBranches", &js_sys::Array::new().into())
         .val("repos", &js_sys::Array::new().into())
         .val("automations", &js_sys::Array::new().into())
+        .val("automationDraft", &js::obj().into())
+        .bool("automationFormOpen", false)
         .val("mcps", &js_sys::Array::new().into())
         .str("mcpBusy", "")
         .str("mcpError", "")
@@ -1114,6 +1125,11 @@ pub fn register() {
         .method("loadProjects", load_projects)
         .method("loadTargets", load_targets)
         .method("loadAutomations", load_automations)
+        .method("toggleAutomation", toggle_automation)
+        .method("newAutomation", new_automation)
+        .method("editAutomation", edit_automation)
+        .method("saveAutomation", save_automation)
+        .method("closeAutomation", close_automation)
         .method("loadMcps", load_mcps)
         .method("toggleMcp", toggle_mcp)
         .method("saveTarget", save_target)
@@ -2014,6 +2030,125 @@ pub(crate) fn load_targets(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
 fn load_automations(_this: JsValue, _args: js_sys::Array) -> JsValue {
     api::automations(|v| apply_automations(&v));
+    JsValue::UNDEFINED
+}
+
+fn new_automation(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let draft = js::obj();
+    js::set_str(&draft, "id", "");
+    js::set_str(&draft, "name", "");
+    js::set_str(&draft, "cron", "");
+    js::set_str(&draft, "webhook", "");
+    js::set_str(&draft, "job", "");
+    js::set_str(&draft, "stage", "");
+    js::set_str(&draft, "agent", "");
+    js::set_str(&draft, "prompt", "");
+    js::set(&s, "automationDraft", &draft.into());
+    js::set_bool(&s, "automationFormOpen", true);
+    crate::components::aside_panels::close();
+    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn edit_automation(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let id = js::arg_str(&args, 0);
+    let s = mjs::store_ref(STORE);
+    let rows = js_sys::Array::try_from(js::get(&s, "automations")).unwrap_or_default();
+    let mut found = js::obj().into();
+    for row in rows.iter() {
+        if js::get_str(&row, "id") == id {
+            found = row;
+            break;
+        }
+    }
+    if found.is_undefined() {
+        return JsValue::UNDEFINED;
+    }
+    let draft = js::obj();
+    js::set_str(&draft, "id", &id);
+    for key in ["name", "cron", "webhook", "job", "stage", "agent", "prompt"] {
+        js::set_str(&draft, key, &js::get_str(&found, key));
+    }
+    js::set(&s, "automationDraft", &draft.into());
+    js::set_bool(&s, "automationFormOpen", true);
+    crate::components::aside_panels::close();
+    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    mjs::redraw();
+    fill_automation_inputs(&id);
+    JsValue::UNDEFINED
+}
+
+fn fill_automation_inputs(id: &str) {
+    let keys = ["name", "cron", "webhook", "job", "stage", "agent", "prompt"];
+    let s = mjs::store_ref(STORE);
+    let rows = js_sys::Array::try_from(js::get(&s, "automations")).unwrap_or_default();
+    let mut row = js::obj().into();
+    for r in rows.iter() {
+        if js::get_str(&r, "id") == id {
+            row = r;
+            break;
+        }
+    }
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    let Ok(list) = doc.query_selector_all(".automation-form input") else {
+        return;
+    };
+    let count = list.length().min(keys.len() as u32);
+    for i in 0..count {
+        if let Some(el) = list.item(i) {
+            if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>() {
+                input.set_value(&js::get_str(&row, keys[i as usize]));
+            }
+        }
+    }
+}
+
+fn save_automation(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let keys = ["name", "cron", "webhook", "job", "stage", "agent", "prompt"];
+    let payload = js::obj();
+    let s = mjs::store_ref(STORE);
+    let draft = js::get(&s, "automationDraft");
+    js::set_str(&payload, "id", &js::get_str(&draft, "id"));
+    let doc = web_sys::window().and_then(|w| w.document());
+    if let Some(doc) = doc {
+        if let Ok(list) = doc.query_selector_all(".automation-form input") {
+            let count = list.length().min(keys.len() as u32);
+            for i in 0..count {
+                if let Some(el) = list.item(i) {
+                    if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>() {
+                        js::set_str(&payload, keys[i as usize], &input.value());
+                    }
+                }
+            }
+        }
+    }
+    api::automation_action("automation-save", &payload, |v| {
+        apply_automations(&v);
+        let s = mjs::store_ref(STORE);
+        js::set_bool(&s, "automationFormOpen", false);
+        mjs::redraw();
+    });
+    JsValue::UNDEFINED
+}
+
+fn close_automation(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_bool(&s, "automationFormOpen", false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn toggle_automation(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let id = js::arg_str(&args, 0);
+    let enabled = js::arg_str(&args, 1) == "true";
+    let payload = js::obj();
+    js::set_str(&payload, "id", &id);
+    js::set_bool(&payload, "enabled", enabled);
+    api::automation_action("automation-toggle", &payload, |v| apply_automations(&v));
     JsValue::UNDEFINED
 }
 
@@ -3231,12 +3366,14 @@ pub(crate) fn icon_for(handle: &str) -> String {
     let found = defined_agent_field(handle, "icon");
     if found.is_empty() {
         crate::components::agents::DEFAULT_ICON.to_string()
+    } else if found == "hard-hats" {
+        "hard-hat".to_string()
     } else {
         found
     }
 }
 
-fn accent_of(_this: JsValue, args: js_sys::Array) -> JsValue {
+pub(crate) fn accent_of(_this: JsValue, args: js_sys::Array) -> JsValue {
     let handle = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
     let found = js::get_str(&js::get(&s, "accents"), &handle);
@@ -3244,11 +3381,11 @@ fn accent_of(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::from_str(&out)
 }
 
-fn icon_of(_this: JsValue, args: js_sys::Array) -> JsValue {
+pub(crate) fn icon_of(_this: JsValue, args: js_sys::Array) -> JsValue {
     let handle = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
     let found = js::get_str(&js::get(&s, "icons"), &handle);
-    let out = if found.is_empty() { icon_for(&handle) } else { found };
+    let out = if found.is_empty() { icon_for(&handle) } else if found == "hard-hats" { "hard-hat".to_string() } else { found };
     JsValue::from_str(&out)
 }
 

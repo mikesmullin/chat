@@ -233,33 +233,37 @@ fn execute_run(root: &Path, run_id: i64) {
         failed: false,
     };
 
-    let stages = definition.get("stages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut graph = super::graph::normalise(&definition);
+    if let Some(stage) = run_env.get("START_STAGE") {
+        if graph.node(stage).is_some() {
+            graph.start = stage.clone();
+        }
+    }
     crate::db::with(root, |c| {
-        for (i, stage) in stages.iter().enumerate() {
-            let name = stage.get("name").and_then(Value::as_str).unwrap_or_default();
-            if stage.get("parallel").and_then(Value::as_array).is_some() {
-                let _ = store::insert_stage(c, run_id, name, i as i64, None);
-                for branch_stage in stage.get("parallel").and_then(Value::as_array).unwrap() {
-                    let bname = branch_stage.get("name").and_then(Value::as_str).unwrap_or_default();
-                    let _ = store::insert_stage(c, run_id, bname, i as i64, Some(name));
-                }
-            } else {
-                let _ = store::insert_stage(c, run_id, name, i as i64, None);
-            }
+        for (i, node) in graph.nodes.iter().enumerate() {
+            let _ = store::insert_stage(c, run_id, &node.id, i as i64, node.group.as_deref());
         }
         Ok::<(), String>(())
     })
     .ok();
 
-    for stage in &stages {
+    let mut node = graph.start.clone();
+    while !node.is_empty() {
         if ctx.failed || *ctx.aborted.lock().unwrap() {
             break;
         }
-        if stage.get("parallel").and_then(Value::as_array).is_some() {
-            walk_fork(&mut ctx, stage);
+        let Some(current) = graph.node(&node).cloned() else {
+            break;
+        };
+        if current.stage.get("parallel").and_then(Value::as_array).is_some() {
+            walk_fork(&mut ctx, &current.stage);
         } else {
-            walk_stage(&mut ctx, stage, None);
+            walk_stage(&mut ctx, &current.stage, current.group.as_deref());
         }
+        if ctx.failed {
+            break;
+        }
+        node = decide_next(root, &graph, &node, &mut ctx);
     }
 
     if *ctx.aborted.lock().unwrap() {
@@ -283,6 +287,63 @@ fn execute_run(root: &Path, run_id: i64) {
         super::worktree::remove_run_worktree(Path::new(&repo_path), Path::new(&wt));
     }
     forget_run(run_id);
+}
+
+fn decide_next(root: &Path, graph: &super::graph::Graph, node: &str, ctx: &mut RunContext) -> String {
+    let edges = graph.outgoing(node);
+    if edges.is_empty() {
+        return String::new();
+    }
+    let mut unresolved: Vec<&super::graph::Edge> = Vec::new();
+    for edge in &edges {
+        if edge.when.is_empty() {
+            return edge.to.clone();
+        }
+        unresolved.push(edge);
+    }
+    if unresolved.is_empty() {
+        return String::new();
+    }
+    // Ask the System One model first: the `when:` conditions are prose, so the
+    // judgement is a choice over the outgoing edges, scored against what this
+    // stage just produced.
+    let candidates: Vec<(String, String)> = unresolved
+        .iter()
+        .map(|e| (e.to.clone(), e.when.clone()))
+        .collect();
+    let state = super::store::journal_text(root, run_id_of(&ctx.run), 40);
+    if let Some(target) = super::graph::judge_route(&state, node, &candidates) {
+        return target;
+    }
+    let mut question = format!("Transition from '{node}': which path?");
+    for edge in &unresolved {
+        question.push_str(&format!(" [{}] {}", edge.to, edge.when));
+    }
+    let stage = graph.node(node).map(|n| n.stage.clone()).unwrap_or(Value::Null);
+    let step = serde_json::json!({ "input": { "question": question } });
+    let ok = run_step(ctx, &stage, node, &step, "sandbox", None, 99);
+    if !ok {
+        return String::new();
+    }
+    set_stage(root, run_id_of(&ctx.run), node, "success", None, None, None, false, true);
+    let answer = crate::db::with(root, |c| {
+        store::journal_tail(c, run_id_of(&ctx.run), 40)
+            .into_iter()
+            .rev()
+            .find_map(|entry| {
+                let data = entry.get("data").cloned().unwrap_or(Value::Null);
+                data.get("answer").and_then(Value::as_str).map(str::to_string)
+            })
+    })
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    for edge in &unresolved {
+        if answer.contains(&edge.to) {
+            return edge.to.clone();
+        }
+    }
+    unresolved.first().map(|e| e.to.clone()).unwrap_or_default()
 }
 
 fn finalize_run(root: &Path, run_id: i64, state: &str, error: Option<&str>) {

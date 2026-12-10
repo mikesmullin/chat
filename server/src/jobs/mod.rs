@@ -1,5 +1,6 @@
 pub mod agentfile;
 pub mod drivers;
+pub mod graph;
 pub mod jobfile;
 pub mod orchestrator;
 pub mod queue;

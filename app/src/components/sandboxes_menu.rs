@@ -196,13 +196,12 @@ fn group(st: &str) -> Node {
         ])
 }
 
-pub fn sandboxes_menu(st: &str) -> Node {
+pub fn page(st: &str) -> Node {
     m("div")
         .class("sandboxes-menu")
-        .bind("class", "($store.home.sandboxesOpen ? '' : 'is-collapsed')")
         .kids(vec![
-            rail_head::head("Sandboxes", "cube", None, Some("sandboxes")),
-            m("div").show("$store.home.sandboxesOpen").kids(vec![
+            rail_head::head("Sandboxes", "cube", None, None),
+            m("div").kids(vec![
                 m("p")
                     .class("sandbox-error")
                     .show(&format!("{st}.sboxError"))

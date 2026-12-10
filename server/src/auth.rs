@@ -221,6 +221,12 @@ impl Gate for GateImpl {
             return GateVerdict::Allow;
         }
 
+        // Factory webhook deliveries carry their own credential (bearer token,
+        // url token or signature); the handler enforces it, like inbox ingest.
+        if req.method == "POST" && req.path.starts_with("/wh/") {
+            return GateVerdict::Allow;
+        }
+
         let token = cookie_of(req);
         let logged_in = token
             .as_ref()

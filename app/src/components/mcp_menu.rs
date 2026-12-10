@@ -73,15 +73,13 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .mcp-empty { margin: 0; padding: 10px 6px; color: var(--gray-dim); font-size: 11px; }
 "#;
 
-pub fn menu(st: &str) -> Node {
+pub fn page(st: &str) -> Node {
     m("div")
         .class("mcp-menu")
-        .bind("class", "($store.home.mcpsOpen ? '' : 'is-collapsed')")
         .kids(vec![
-            rail_head::head("MCPs", "plugs", None, Some("mcps")),
+            rail_head::head("MCPs", "plugs", None, None),
             m("div")
                 .class("mcp-list")
-                .show("$store.home.mcpsOpen")
                 .kids(vec![
                     m("div")
                         .for_each(&format!("s in {st}.mcps"))
@@ -134,7 +132,7 @@ pub fn menu(st: &str) -> Node {
 }
 
 pub fn demo() -> Node {
-    menu(crate::components::samples::EXPR)
+    page(crate::components::samples::EXPR)
 }
 
 pub fn register() {

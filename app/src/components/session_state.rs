@@ -20,6 +20,7 @@ const CSS: &str = r#"
 .ui-state-root.done { color: var(--accent); }
 .ui-state-root.working { color: var(--pastel-amber); }
 .ui-state-root.idle { color: var(--gray-dim); }
+.ui-state-root.error { color: var(--danger, #d9534f); }
 .state-ball {
   position: relative; z-index: 1;
   width: 9px; height: 9px; border-radius: 50%;
@@ -76,7 +77,7 @@ fn def() -> Def {
         .prop_str("title", "")
         .tree(
             m("span")
-                .bind("class", "(tone === 'working' ? 'ui-state-root working' : tone === 'idle' ? 'ui-state-root idle' : 'ui-state-root done')")
+                .bind("class", "(tone === 'working' ? 'ui-state-root working' : tone === 'idle' ? 'ui-state-root idle' : tone === 'error' ? 'ui-state-root error' : 'ui-state-root done')")
                 .bind("title", "title")
                 .child(m("span").class("state-ball")),
         );

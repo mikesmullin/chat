@@ -88,12 +88,13 @@ fn runs_for_basedir(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 fn open_run(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    crate::components::aside_panels::close();
     let id = js::arg_str(&args, 0);
     js::set_str(&s, "runId", &id);
     js::set_bool(&s, "runOpen", true);
     js::set(&s, "run", &js::obj());
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    js::set_str(&mjs::store_ref("home"), "primary", "run");
+    // The run page owns its URL, so a pipeline run is linkable like a session.
+    mjs::router_set(&format!("/runs/job/{id}"));
     refresh_run();
     redraw();
     JsValue::UNDEFINED
@@ -154,6 +155,8 @@ fn poll_run(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn close_run(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_bool(&s, "runOpen", false);
+    js::set_str(&mjs::store_ref("home"), "primary", "");
+    mjs::router_set("/");
     redraw();
     JsValue::UNDEFINED
 }

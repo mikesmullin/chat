@@ -43,6 +43,16 @@ fn resolve_env(
             }
         }
     }
+    if let Some(overlay_map) = overlay.as_object() {
+        for (key, value) in overlay_map {
+            let declared = params.as_object().map(|p| p.contains_key(key)).unwrap_or(false);
+            if !declared {
+                if let Some(v) = value.as_str() {
+                    env.insert(key.clone(), json!(v));
+                }
+            }
+        }
+    }
     let mut repo_id = None;
     if let Some(name) = &repo_name {
         let repos = crate::db::with(root, |c| super::super::vcs::store::list_repos(c)).unwrap_or_default();

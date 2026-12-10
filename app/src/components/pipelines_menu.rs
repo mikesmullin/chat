@@ -30,15 +30,14 @@ pub const CSS: &str = r#"
 .pipelines-menu-demo { width: 300px; }
 "#;
 
-pub fn menu() -> Node {
+pub fn page() -> Node {
     let st = jobs::EXPR;
     m("div")
         .class("pipelines-menu")
         .kids(vec![
-            rail_head::head("Pipelines", "path", None, Some("pipelines")),
+            rail_head::head("Pipelines", "path", None, None),
             m("div")
                 .class("pipe-list")
-                .show("$store.home.pipelinesOpen")
                 .kids(vec![
                     m("div").for_each(&format!("b in {st}.basedirs()")).key(&format!("'pipe' + b")).kids(vec![
                         m("div")
@@ -67,7 +66,7 @@ pub fn menu() -> Node {
 }
 
 pub fn demo() -> Node {
-    menu()
+    page()
 }
 
 pub fn register() {

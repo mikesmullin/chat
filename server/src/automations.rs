@@ -104,10 +104,15 @@ pub fn upsert(root: &Path, body: &Value) -> Result<String, String> {
         return Err("an automation needs a name".into());
     }
     let cron = body.get("cron").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-    validate_cron(&cron)?;
+    if !cron.is_empty() {
+        validate_cron(&cron)?;
+    }
+    let webhook = body.get("webhook").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    let job = body.get("job").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    let stage = body.get("stage").and_then(Value::as_str).unwrap_or_default().trim().to_string();
     let prompt = body.get("prompt").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-    if prompt.is_empty() {
-        return Err("an automation needs a prompt".into());
+    if prompt.is_empty() && webhook.is_empty() {
+        return Err("an automation needs a prompt or a webhook trigger".into());
     }
     let timeout = body.get("timeoutMin").and_then(Value::as_f64).filter(|t| *t > 0.0).unwrap_or(60.0);
     let id = body.get("id").and_then(Value::as_str).map(str::to_string).filter(|s| !s.trim().is_empty());
@@ -120,15 +125,22 @@ pub fn upsert(root: &Path, body: &Value) -> Result<String, String> {
             if a.get("id").and_then(Value::as_str) == Some(&id) {
                 found = true;
                 if let Some(obj) = a.as_object_mut() {
+                    let was_enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(false);
                     obj.insert("name".into(), json!(name));
-                    obj.insert("enabled".into(), json!(body.get("enabled").and_then(Value::as_bool).unwrap_or(true)));
+                    obj.insert(
+                        "enabled".into(),
+                        json!(body.get("enabled").and_then(Value::as_bool).unwrap_or(was_enabled)),
+                    );
                     obj.insert("cron".into(), json!(cron));
                     obj.insert("prompt".into(), json!(prompt));
                     obj.insert("agent".into(), json!(body.get("agent").and_then(Value::as_str).unwrap_or_default()));
                     obj.insert("model".into(), json!(body.get("model").and_then(Value::as_str).unwrap_or_default()));
                     obj.insert("timeoutMin".into(), json!(timeout));
                     obj.insert("catchUp".into(), json!(body.get("catchUp").and_then(Value::as_bool).unwrap_or(false)));
-                    let next = next_after(&cron, now).unwrap_or(0);
+                    obj.insert("webhook".into(), json!(webhook));
+                    obj.insert("job".into(), json!(job));
+                    obj.insert("stage".into(), json!(stage));
+                    let next = if cron.is_empty() { 0 } else { next_after(&cron, now).unwrap_or(0) };
                     obj.insert("nextRunAt".into(), json!(next));
                 }
                 break;
@@ -150,9 +162,12 @@ pub fn upsert(root: &Path, body: &Value) -> Result<String, String> {
         m.insert("model".into(), json!(body.get("model").and_then(Value::as_str).unwrap_or_default()));
         m.insert("timeoutMin".into(), json!(timeout));
         m.insert("catchUp".into(), json!(body.get("catchUp").and_then(Value::as_bool).unwrap_or(false)));
+        m.insert("webhook".into(), json!(webhook));
+        m.insert("job".into(), json!(job));
+        m.insert("stage".into(), json!(stage));
         m.insert("createdAt".into(), json!(now));
         m.insert("lastRunAt".into(), json!(0));
-        m.insert("nextRunAt".into(), json!(next_after(&cron, now).unwrap_or(0)));
+        m.insert("nextRunAt".into(), json!(if cron.is_empty() { 0 } else { next_after(&cron, now).unwrap_or(0) }));
         rows.push(Value::Object(m));
         id
     };

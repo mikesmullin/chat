@@ -5,12 +5,16 @@ use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
 use crate::components::{
-    agent_editor, agents_menu, browser_pane, confirm_delete, identity_switcher, inbox, inbox_menu,
+    agent_editor, browser_pane, confirm_delete, identity_switcher, inbox, inbox_menu,
     inbox_panel, job_panel,
     jobs_menu, lightbox, mcp_menu, mode_toggle, perf_badge, pipelines_menu, profile_panel,
-    project_tree, pr_panel, prs_menu, repo_panel, repos_menu, run_panel, sandboxes_menu,
-    session_editor, session_panel, share_dialog, tab, target_form, worktrees_menu,
+    pr_panel, prs_menu, repo_panel, repos_menu, run_panel, runs_panel, page_nav, factory,
+    workers_grid, automations_table, automation_form, scorers_table, scorer_detail,
+    meter_bar, suggestions_table, benchmarks_table, suite_detail, metrics_page, chart_stack, chart_line,
+    factory_definition, scope, scope_switcher, runners_list,
+    sandboxes_menu, session_editor, session_panel, share_dialog, target_form, worktrees_menu,
 };
+use crate::components::blueprint_page;
 use crate::css;
 
 const LIVE: &str = session_panel::LIVE_STORE;
@@ -78,16 +82,8 @@ pub const CSS: &str = r#"
   gap: var(--group-gap);
   overflow-y: auto;
 }
-.home-agents { padding: 0 14px; }
-.home-sandboxes { padding: 0 14px; }
-.home-automations { padding: 0 14px; }
-.home-repos { padding: 0 14px; }
-.home-worktrees { padding: 0 14px; }
-.home-pipelines { padding: 0 14px; }
-.home-prs { padding: 0 14px; }
-.home-jobs { padding: 0 14px; }
-.home-inbox { padding: 0 14px; }
-.home-mcps { padding: 0 14px; }
+.home-nav { padding: 0 6px; }
+.home-rail-head { flex: 0 0 auto; }
 
 .home-col {
   min-width: 0;
@@ -102,10 +98,7 @@ pub const CSS: &str = r#"
   display: flex; align-items: center; gap: 6px;
   padding: 10px 2px 8px;
 }
-.home-tabs .tab-bar {
-  flex: 1 1 auto; min-width: 0;
-  display: flex; overflow-x: auto; overflow-y: hidden;
-}
+.home-tabs-spacer { flex: 1 1 auto; }
 .tabs-toggle {
   flex: 0 0 auto;
   width: 30px; height: 30px;
@@ -135,6 +128,10 @@ pub const CSS: &str = r#"
   overflow: hidden;
 }
 .home-main { flex: 1 1 auto; margin-bottom: 10px; }
+.home-page {
+  height: 100%; min-height: 0; display: flex; flex-direction: column;
+  gap: 12px; overflow: auto; padding: 4px 6px;
+}
 .home-aside { margin: 10px 10px 10px 0; }
 
 .home-main .mjs-chat { height: 100%; background: transparent; border-left: 0; }
@@ -145,7 +142,6 @@ pub const CSS: &str = r#"
 .home-aside-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 12px 12px; }
 .home-aside-toggle-row { display: none; }
 
-.home-projects { padding: 0 14px; }
 .home-settings {
   flex: 0 0 auto; display: flex; flex-direction: column;
   gap: 0; padding-top: 0;
@@ -202,43 +198,13 @@ fn rail() -> Node {
         .attr("aria-label", "Projects, agents and automations")
         .kids(vec![
             m("div").class("home-rail-content").kids(vec![
-                m("div").class("home-projects")
-                    .show(&format!(
-                        "($store.ptree.rows({LIVE}.projects, {LIVE}.sessions).length > 0 \
-                          || $store.ident.can('project.create'))"
-                    ))
-                    .child(project_tree::tree(
-                        LIVE,
-                        &format!("{LIVE}.openSessionRow({{}})"),
-                        &format!("{LIVE}.createTarget('project')"),
-                    )),
-                m("div").class("home-agents")
-                    .show("($store.agents.agents.length > 0 || $store.ident.can('agent.create'))")
-                    .child(agents_menu::agents_menu_live()),
-                m("div").class("home-sandboxes")
-                    .show(&format!("{LIVE}.sandboxGroups.length > 0"))
-                    .child(sandboxes_menu::sandboxes_menu(LIVE)),
-                m("div").class("home-repos")
-                    .show("($store.vcs.repos.length > 0 || $store.ident.can('repo.manage'))")
-                    .child(repos_menu::menu(LIVE)),
-                m("div").class("home-worktrees")
-                    .show("($store.vcs.worktrees.length > 0)")
-                    .child(worktrees_menu::menu(LIVE)),
-                m("div").class("home-prs")
-                    .show("($store.vcs.prs.length > 0 || $store.ident.can('pr.create'))")
-                    .child(prs_menu::menu()),
-                m("div").class("home-pipelines")
-                    .show("($store.jobs.runs.length > 0 || $store.jobs.jobs.length > 0)")
-                    .child(pipelines_menu::menu()),
-                m("div").class("home-jobs")
-                    .show("($store.jobs.jobs.length > 0 || $store.live.automations.length > 0 || $store.ident.can('job.manage'))")
-                    .child(jobs_menu::menu(LIVE)),
-                m("div").class("home-inbox")
-                    .show("($store.inbox.folders.length > 0 || $store.ident.can('inbox.manage'))")
-                    .child(inbox_menu::menu(inbox::EXPR)),
-                m("div").class("home-mcps")
-                    .show("($store.live.mcps.length > 0 || $store.ident.can('mcp.manage'))")
-                    .child(mcp_menu::menu(LIVE)),
+                m("div")
+                    .class("home-rail-head")
+                    .init(&format!("{}.load()", scope::EXPR))
+                    .child(scope_switcher::widget(scope::EXPR)),
+                m("div")
+                    .class("home-nav")
+                    .kids(page_nav::list()),
             ]),
             m("div").class("home-settings").kids(vec![
                 m("div").class("home-settings-row").kids(vec![
@@ -284,14 +250,123 @@ fn main_col() -> Node {
                     .bind("aria-expanded", "($store.home.railOpen ? 'true' : 'false')")
                     .on("click", "$store.home.toggleRail()")
                     .child(Node::icon("sidebar-simple")),
-                tab::tab_bar(LIVE),
+                m("span").class("home-tabs-spacer"),
                 perf_badge::badge().show("$store.mode.advanced"),
                 aside_toggle(),
             ]),
-        m("section")
-            .class("home-main")
-            .show("$store.live.tabs.length > 0")
-            .child(session_panel::session_panel()),
+        m("section").class("home-main").kids(vec![
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == '' && $store.live.tabs.length > 0")
+                .child(session_panel::session_panel()),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'sandboxes'")
+                .kids({
+                    let mut nodes = runners_list::parts(factory::EXPR, "runners");
+                    nodes.push(sandboxes_menu::page(LIVE));
+                    nodes
+                }),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'repos'")
+                .kids(vec![repos_menu::page(LIVE)]),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'worktrees'")
+                .kids(vec![worktrees_menu::page(LIVE)]),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'prs'")
+                .kids(vec![prs_menu::page()]),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'pipelines'")
+                .kids(vec![pipelines_menu::page()]),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'jobs'")
+                .kids(vec![jobs_menu::page(LIVE)]),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'inbox'")
+                .kids(vec![inbox_menu::page(inbox::EXPR)]),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'mcps'")
+                .kids(vec![mcp_menu::page(LIVE)]),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'runs'")
+                .child(runs_panel::page()),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'automations'")
+                .kids(automations_table::table(
+                    "$store.live",
+                    "automations",
+                    factory::EXPR,
+                    "webhooks",
+                )),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'workers'")
+                .kids(workers_grid::grid("$store.agents")),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'scorers'")
+                .init("$store.factory.loadScorers()")
+                .kids(scorers_table::table(factory::EXPR, "scorers")),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'self-improvement'")
+                .init("$store.factory.loadSuggestions()")
+                .kids({
+                    let mut nodes = meter_bar::parts(factory::EXPR, "suggestionCounts");
+                    nodes.extend(suggestions_table::table(
+                        factory::EXPR,
+                        "suggestions",
+                        "suggestionTab",
+                    ));
+                    nodes
+                }),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'benchmarks'")
+                .init("$store.factory.loadSuites()")
+                .kids(benchmarks_table::table(factory::EXPR, "suites")),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'definition'")
+                .kids(factory_definition::parts(factory::EXPR)),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'benchmark'")
+                .kids(suite_detail::parts(factory::EXPR, "suite")),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'metrics'")
+                .init("$store.factory.loadMetrics()")
+                .kids({
+                    let mut nodes = metrics_page::head(factory::EXPR, "metrics");
+                    nodes.extend(chart_stack::parts(factory::EXPR, "metrics", "Spend per day by model"));
+                    nodes.push(chart_line::chart(factory::EXPR, "metrics", "Verdict pass rate and daily spend"));
+                    nodes.extend(metrics_page::tables(factory::EXPR, "metrics"));
+                    nodes
+                }),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'scorer'")
+                .kids(scorer_detail::parts(factory::EXPR, "scorer")),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'run'")
+                .child(run_panel::panel()),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'blueprint'")
+                .kids(blueprint_page::parts(factory::EXPR, "blueprint")),
+        ]),
     ])
 }
 
@@ -313,8 +388,8 @@ fn aside() -> Node {
                 crate::components::group_editor::panel(LIVE),
                 pr_panel::panel(),
                 repo_panel::panel(),
-                run_panel::panel(),
                 job_panel::panel(),
+                automation_form::panel(LIVE),
                 inbox_panel::panel(inbox::EXPR),
                 share_dialog::panel(),
                 ]),
@@ -323,10 +398,19 @@ fn aside() -> Node {
 }
 
 pub fn shell() -> Node {
+    shell_with("")
+}
+
+pub fn shell_with(route: &str) -> Node {
+    // Loaders first, route last: opening the last session clears
+    // `home.primary`, so the route's section must be applied afterwards.
+    let init = format!(
+        "$store.live.loadProjects(); $store.live.loadSessions(); $store.live.loadTargets(); $store.live.loadAutomations(); $store.live.loadMcps(); $store.vcs.loadRepos(); $store.vcs.loadPrs(); $store.jobs.loadJobs(); $store.jobs.loadRuns(); $store.inbox.loadFolders(); $store.inbox.loadItems(); $store.factory.load(); $store.scope.load(); {route}"
+    );
     m("div")
         .attr("id", "home")
         .class("home")
-        .init("$store.live.loadProjects(); $store.live.loadSessions(); $store.live.loadTargets(); $store.live.loadAutomations(); $store.live.loadMcps(); $store.vcs.loadRepos(); $store.vcs.loadPrs(); $store.jobs.loadJobs(); $store.jobs.loadRuns(); $store.inbox.loadFolders(); $store.inbox.loadItems();")
+        .init(&init)
         .bind(
             "class",
             &format!(
@@ -490,28 +574,26 @@ fn toggle_section(_this: JsValue, args: js_sys::Array) -> JsValue {
     let key = match js::arg_str(&args, 0).as_str() {
         "projects" => "projectsOpen",
         "agents" => "agentsOpen",
-        "sandboxes" => "sandboxesOpen",
-        "automations" => "automationsOpen",
-        "repos" => "reposOpen",
-        "worktrees" => "worktreesOpen",
-        "pipelines" => "pipelinesOpen",
-        "prs" => "prsOpen",
-        "jobs" => "jobsOpen",
-        "inbox" => "inboxOpen",
-        "mcps" => "mcpsOpen",
         _ => return JsValue::UNDEFINED,
     };
     let open = !js::get_bool(&s, key);
     js::set_bool(&s, key, open);
-    if key == "mcpsOpen" && open {
-        crate::components::live::load_mcps(JsValue::UNDEFINED, js_sys::Array::new());
-    }
-    if key == "inboxOpen" && open {
-        crate::components::inbox::load_folders(JsValue::UNDEFINED, js_sys::Array::new());
-        crate::components::inbox::load_items(JsValue::UNDEFINED, js_sys::Array::new());
-    }
     let storage = js::get(&js::global(), "localStorage");
-    js::call(&storage, "setItem", &[JsValue::from_str(&format!("chat.rail.{key}")), JsValue::from_str(if open { "true" } else { "false" })]);
+    js::call(
+        &storage,
+        "setItem",
+        &[
+            JsValue::from_str(&format!("chat.rail.{}", &key[..key.len() - 4])),
+            JsValue::from_str(if open { "true" } else { "false" }),
+        ],
+    );
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn set_primary(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "primary", &js::arg_str(&args, 0));
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -532,26 +614,19 @@ pub fn register() {
     css::inject("home", CSS);
     let mut d = Def::new().named("store home");
     d.bool("asideOpen", saved_bool("chat.home.asideOpen", false))
+        .str("primary", "")
         .bool("railOpen", saved_bool("chat.home.railOpen", true))
         .bool("browserOpen", false)
         .num("railWidth", saved_width("chat.home.railWidth"))
         .num("asideWidth", saved_width("chat.home.asideWidth"))
         .str("dragSide", "")
-        .bool("projectsOpen", section_open("projectsOpen"))
-        .bool("agentsOpen", section_open("agentsOpen"))
-        .bool("sandboxesOpen", section_open("sandboxesOpen"))
-        .bool("automationsOpen", section_open("automationsOpen"))
-        .bool("reposOpen", section_open("reposOpen"))
-        .bool("worktreesOpen", section_open("worktreesOpen"))
-        .bool("pipelinesOpen", section_open("pipelinesOpen"))
-        .bool("prsOpen", section_open("prsOpen"))
-        .bool("jobsOpen", section_open("jobsOpen"))
-        .bool("inboxOpen", section_open("inboxOpen"))
-        .bool("mcpsOpen", section_open("mcpsOpen"))
+        .bool("projectsOpen", section_open("projects"))
+        .bool("agentsOpen", section_open("agents"))
         .method("toggleAside", toggle_aside)
         .method("toggleRail", toggle_rail)
         .method("toggleBrowser", toggle_browser)
         .method("toggleSection", toggle_section)
+        .method("setPrimary", set_primary)
         .method("gutterDown", gutter_down)
         .method("gutterMove", gutter_move)
         .method("gutterUp", gutter_up);

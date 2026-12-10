@@ -427,6 +427,26 @@ pub fn journal(
     );
 }
 
+/// The recent journal as plain text — the "output" a routing decision is made
+/// from.
+pub fn journal_text(root: &std::path::Path, run_id: i64, limit: i64) -> String {
+    let rows = crate::db::with(root, |c| journal_tail(c, run_id, limit)).unwrap_or_default();
+    let mut lines: Vec<String> = rows
+        .iter()
+        .map(|r| {
+            let stage = r["stage"].as_str().unwrap_or("");
+            let message = r["message"].as_str().unwrap_or("");
+            if stage.is_empty() {
+                message.to_string()
+            } else {
+                format!("[{stage}] {message}")
+            }
+        })
+        .collect();
+    lines.reverse();
+    lines.join("\n")
+}
+
 pub fn journal_tail(c: &Connection, run_id: i64, limit: i64) -> Vec<Value> {
     c.prepare(
         "SELECT id, stage_name, kind, level, message, data, created_at FROM journal_entries

@@ -6,6 +6,7 @@ mod automations;
 mod db;
 mod err;
 mod events;
+mod factory;
 mod firewall;
 mod hostgit;
 mod inbox;
@@ -25,6 +26,7 @@ fn main() {
         |agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate| {
             crate::vcs::agent_tool::register(agent, gate);
             crate::inbox::agent_tool::register(agent, gate);
+            crate::factory::agent_tool::register(agent, gate);
         },
     ));
 
@@ -38,6 +40,7 @@ fn main() {
     jobs::scheduler::ensure_scheduled(&api::project_root());
     jobs::scheduler::start(&api::project_root());
     jobs::orchestrator::start(&api::project_root());
+    factory::scorers::start(&api::project_root());
     inbox::pump::start(&api::project_root());
 
     let _ = api::angela(config.port);
@@ -48,6 +51,7 @@ fn main() {
         .gate(perimeter.gate())
         .raw("/api/", api::handle_api)
         .raw("/media/", api::handle_api)
+        .raw("/wh/", api::handle_api)
         .on_start(|state| {
             events::start(state);
             automations::start();

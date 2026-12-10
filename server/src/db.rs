@@ -236,6 +236,218 @@ CREATE INDEX idx_inbox_items_folder_state ON inbox_items (inbox_folder, state, i
 CREATE INDEX idx_inbox_items_session ON inbox_items (session_id);
 "#,
     ),
+    (
+        "0005_factory",
+        r#"
+CREATE TABLE teams (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE,
+  slug       TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE team_members (
+  team_id    TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL,
+  role       TEXT NOT NULL DEFAULT 'member'
+             CHECK (role IN ('admin','member','viewer')),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (team_id, user_id)
+);
+
+CREATE TABLE factories (
+  id             TEXT PRIMARY KEY,
+  team_id        TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  name           TEXT NOT NULL,
+  slug           TEXT NOT NULL,
+  description    TEXT NOT NULL DEFAULT '',
+  source_kind    TEXT NOT NULL CHECK (source_kind IN ('path','inline')),
+  source_path    TEXT,
+  source_sha     TEXT NOT NULL DEFAULT '',
+  schema_version TEXT NOT NULL DEFAULT 'v1alpha2',
+  enabled        INTEGER NOT NULL DEFAULT 1,
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL,
+  UNIQUE (team_id, slug)
+);
+
+CREATE INDEX idx_factories_team ON factories (team_id);
+
+CREATE TABLE factory_files (
+  factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  path       TEXT NOT NULL,
+  sha        TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (factory_id, path)
+);
+
+CREATE TABLE session_factory (
+  session_id TEXT PRIMARY KEY,
+  factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  team_id    TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_session_factory_factory ON session_factory (factory_id);
+
+CREATE TABLE webhooks (
+  id                 TEXT PRIMARY KEY,
+  factory_id         TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  name               TEXT NOT NULL,
+  auth_mode          TEXT NOT NULL DEFAULT 'token'
+                     CHECK (auth_mode IN ('token','url_token','signature')),
+  signature_scheme   TEXT NOT NULL DEFAULT '',
+  secret_name        TEXT NOT NULL DEFAULT '',
+  delivery_id_header TEXT NOT NULL DEFAULT '',
+  secret_value       TEXT NOT NULL DEFAULT '',
+  enabled            INTEGER NOT NULL DEFAULT 1,
+  last_delivery_at   TEXT,
+  created_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL,
+  UNIQUE (factory_id, name)
+);
+
+CREATE TABLE scorer_verdicts (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id         TEXT NOT NULL,
+  scorer_id      TEXT NOT NULL,
+  factory_id     TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  score          REAL NOT NULL DEFAULT 0,
+  classification TEXT NOT NULL DEFAULT '',
+  pass           INTEGER NOT NULL DEFAULT 0,
+  cost_usd       REAL NOT NULL DEFAULT 0,
+  duration_ms    INTEGER NOT NULL DEFAULT 0,
+  created_at     TEXT NOT NULL,
+  UNIQUE (run_id, scorer_id)
+);
+
+CREATE INDEX idx_scorer_verdicts_factory ON scorer_verdicts (factory_id, created_at);
+CREATE INDEX idx_scorer_verdicts_run ON scorer_verdicts (run_id);
+"#,
+    ),
+    (
+        "0006_factory_files_content",
+        r#"
+ALTER TABLE factory_files ADD COLUMN content TEXT NOT NULL DEFAULT '';
+
+DROP TABLE IF EXISTS scorer_verdicts;
+"#,
+    ),
+    (
+        "0007_scorers",
+        r#"
+CREATE TABLE scorers (
+  id             TEXT PRIMARY KEY,
+  factory_id     TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  slug           TEXT NOT NULL,
+  name           TEXT NOT NULL,
+  description    TEXT NOT NULL DEFAULT '',
+  scope_mode     TEXT NOT NULL DEFAULT 'worker'
+                 CHECK (scope_mode IN ('worker','stage','task')),
+  scope_ref      TEXT NOT NULL DEFAULT '',
+  passing_score  REAL NOT NULL DEFAULT 0.8,
+  sampling_rate  REAL NOT NULL DEFAULT 1.0,
+  model          TEXT NOT NULL DEFAULT '',
+  self_improvement INTEGER NOT NULL DEFAULT 0,
+  labels         TEXT NOT NULL DEFAULT '[]',
+  enabled        INTEGER NOT NULL DEFAULT 1,
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL,
+  UNIQUE (factory_id, slug)
+);
+
+CREATE INDEX idx_scorers_factory ON scorers (factory_id);
+
+CREATE TABLE scorer_verdicts (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  factory_id      TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  scorer_slug     TEXT NOT NULL,
+  source_session  TEXT NOT NULL,
+  scoring_session TEXT NOT NULL DEFAULT '',
+  result          TEXT NOT NULL DEFAULT '',
+  score           REAL NOT NULL DEFAULT 0,
+  classification  TEXT NOT NULL DEFAULT '',
+  passed          INTEGER NOT NULL DEFAULT 0,
+  cost_usd        REAL NOT NULL DEFAULT 0,
+  duration_ms     INTEGER NOT NULL DEFAULT 0,
+  created_at      TEXT NOT NULL,
+  UNIQUE (source_session, scorer_slug)
+);
+
+CREATE INDEX idx_verdicts_factory ON scorer_verdicts (factory_id, created_at);
+CREATE INDEX idx_verdicts_scorer ON scorer_verdicts (factory_id, scorer_slug, created_at);
+
+CREATE TABLE improvement_suggestions (
+  id         TEXT PRIMARY KEY,
+  factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  scorer_slug TEXT NOT NULL DEFAULT '',
+  title      TEXT NOT NULL,
+  body       TEXT NOT NULL DEFAULT '',
+  target     TEXT NOT NULL DEFAULT 'code' CHECK (target IN ('code','definition')),
+  fails      INTEGER NOT NULL DEFAULT 0,
+  run_session TEXT NOT NULL DEFAULT '',
+  status     TEXT NOT NULL DEFAULT 'review'
+             CHECK (status IN ('review','approved','rejected')),
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_suggestions_factory ON improvement_suggestions (factory_id, created_at);
+
+CREATE TABLE benchmark_suites (
+  id            TEXT PRIMARY KEY,
+  factory_id    TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  slug          TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  description   TEXT NOT NULL DEFAULT '',
+  scope_mode    TEXT NOT NULL DEFAULT 'task'
+                CHECK (scope_mode IN ('worker','stage','task')),
+  scope_ref     TEXT NOT NULL DEFAULT '',
+  correctness_scorer TEXT NOT NULL DEFAULT '',
+  enabled       INTEGER NOT NULL DEFAULT 1,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  UNIQUE (factory_id, slug)
+);
+
+CREATE TABLE benchmark_tasks (
+  id               TEXT PRIMARY KEY,
+  suite_id         TEXT NOT NULL REFERENCES benchmark_suites(id) ON DELETE CASCADE,
+  slug             TEXT NOT NULL,
+  title            TEXT NOT NULL,
+  prompt           TEXT NOT NULL DEFAULT '',
+  success_criteria TEXT NOT NULL DEFAULT '',
+  tags             TEXT NOT NULL DEFAULT '[]',
+  created_at       TEXT NOT NULL,
+  UNIQUE (suite_id, slug)
+);
+
+CREATE TABLE benchmark_runs (
+  id         TEXT PRIMARY KEY,
+  suite_id   TEXT NOT NULL REFERENCES benchmark_suites(id) ON DELETE CASCADE,
+  factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  state      TEXT NOT NULL DEFAULT 'running'
+             CHECK (state IN ('running','success','failure','cancelled')),
+  configs    TEXT NOT NULL DEFAULT '[]',
+  tasks_count INTEGER NOT NULL DEFAULT 0,
+  summary    TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE TABLE benchmark_results (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id      TEXT NOT NULL REFERENCES benchmark_runs(id) ON DELETE CASCADE,
+  config      TEXT NOT NULL,
+  correctness REAL NOT NULL DEFAULT 0,
+  cost_usd    REAL NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  trials      INTEGER NOT NULL DEFAULT 0,
+  passed      INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX idx_bench_results_run ON benchmark_results (run_id);
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {

@@ -12,11 +12,10 @@ pub const CSS: &str = r#"
 .repos-menu-demo { width: 300px; }
 "#;
 
-pub fn menu(live: &str) -> Node {
+pub fn page(live: &str) -> Node {
     let st = vcs::EXPR;
     m("div")
         .class("repos-menu")
-        .bind("class", "($store.home.reposOpen ? '' : 'is-collapsed')")
         .kids(vec![
             rail_head::head(
                 "Repos",
@@ -26,11 +25,10 @@ pub fn menu(live: &str) -> Node {
                     &format!("{live}.createTarget('repo')"),
                     "$store.ident.can('repo.manage')",
                 )),
-                Some("repos"),
+                None,
             ),
             m("div")
                 .class("repos-list")
-                .show("$store.home.reposOpen")
                 .kids(vec![
                     m("div")
                         .class("repos-item")
@@ -46,7 +44,7 @@ pub fn menu(live: &str) -> Node {
 }
 
 pub fn demo() -> Node {
-    menu(crate::components::samples::EXPR)
+    page(crate::components::samples::EXPR)
 }
 
 pub fn register() {

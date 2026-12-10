@@ -996,6 +996,44 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         return;
     }
 
+    if req.path.starts_with("/api/factory/") {
+        let root = project_root();
+        let action = req
+            .path
+            .trim_start_matches("/api/factory/")
+            .trim_matches('/')
+            .to_string();
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let actor = crate::auth::current_user(req).map(|u| u.name.clone());
+        match crate::factory::handle(&root, &req.method, &action, &req.query, &body, actor.as_deref()) {
+            Ok((status, value)) => {
+                let _ = out.json(status, &value);
+            }
+            Err(e) => {
+                let _ = out.json(e.status, &e.to_json());
+            }
+        }
+        return;
+    }
+
+    if req.path.starts_with("/wh/") {
+        let root = project_root();
+        let rest = req.path.trim_start_matches("/wh/").trim_matches('/');
+        let mut parts = rest.splitn(2, '/');
+        let team = parts.next().unwrap_or_default().to_string();
+        let name = parts.next().unwrap_or_default().to_string();
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        match crate::factory::deliver(&root, &team, &name, &req.headers, &req.query, &body, &req.body) {
+            Ok((status, value)) => {
+                let _ = out.json(status, &value);
+            }
+            Err(e) => {
+                let _ = out.json(e.status, &e.to_json());
+            }
+        }
+        return;
+    }
+
     if req.path.starts_with("/api/inbox/") {
         let root = project_root();
         let action = req
