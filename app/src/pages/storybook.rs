@@ -17,7 +17,6 @@ use crate::components::{
     presence, profile_panel, reasoning_card, relative_timestamp, sandboxes_menu, session, session_editor, session_panel,
     session_state,
     run_panel, run_state_badge, sandbox_chip_state, stage_timeline, system_card, tab, tag_input, task_list, text_area,
-    sparkline, metrics_panel, runtime_panel,
     text_input, thinking, toggle_button, tool_call_card, tool_response_card, ui_duration, ui_tooltip, user_card,
     validation_info, switch, worktrees_menu,
 };
@@ -434,23 +433,6 @@ pub fn register(rt: &mut Runtime) {
     rt.route("/storybook/system-card", "System Card", |_| {
         route_def("route /storybook/system-card", "System Card", system_card::demo())
     });
-    rt.route("/storybook/sparkline", "Sparkline", |_| {
-        route_def("route /storybook/sparkline", "Sparkline", sparkline::demo())
-    });
-    rt.route("/storybook/metrics-panel", "Metrics Panel", |_| {
-        route_def(
-            "route /storybook/metrics-panel",
-            "Metrics Panel",
-            metrics_panel::demo(),
-        )
-    });
-    rt.route("/storybook/runtime-panel", "Runtime Panel", |_| {
-        route_def(
-            "route /storybook/runtime-panel",
-            "Runtime Panel",
-            runtime_panel::demo(),
-        )
-    });
     rt.route("/storybook/queued-card", "Queued Card", |_| {
         route_def("route /storybook/queued-card", "Queued Card", queued_card::demo())
     });
@@ -623,7 +605,7 @@ fn register_spa_nav() {
             return;
         }
         let href = js::call_string(&anchor, "getAttribute", &[JsValue::from_str("href")]);
-        if !(href.starts_with("/storybook") || href == "/runtime" || href == "/") {
+        if !(href.starts_with("/storybook") || href == "/") {
             return;
         }
         js::call(&ev, "preventDefault", &[]);

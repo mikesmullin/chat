@@ -1,17 +1,12 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
 use rustex1_kit::mjs::Def;
-use rustex1_kit::{js, lifecycle, mjs};
+use rustex1_kit::{js, mjs};
 
 use crate::api;
 use crate::helpers;
 
 pub const STORE: &str = "live";
-pub const EXPR: &str = "$store.live";
 
 fn load_sessions(_this: JsValue, _args: js_sys::Array) -> JsValue {
     api::sessions(apply_sessions);
@@ -941,10 +936,6 @@ pub(crate) fn apply_models(v: JsValue) {
         if changed { js::set(&s, "models", &models); }
     }
 
-fn on_runtime_route() -> bool {
-    mjs::router_uri() == "/runtime"
-}
-
 fn queue_key(v: &JsValue) -> String {
     let q = js::get(&js::get(v, "state"), "queue");
     let per = js::get(&q, "per_model_waiting");
@@ -959,209 +950,12 @@ fn queue_key(v: &JsValue) -> String {
 }
 
 pub(crate) fn apply_runtime(v: JsValue) {
-        let s = mjs::store_ref(STORE);
-        let prev = js::get(&s, "runtime");
-        if on_runtime_route() {
-            if same_json(&prev, &v) { return; }
-        } else if queue_key(&prev) == queue_key(&v) {
-            return;
-        }
+    let s = mjs::store_ref(STORE);
+    if queue_key(&js::get(&s, "runtime")) != queue_key(&v) {
         js::set(&s, "runtime", &v);
         mjs::redraw();
     }
-
-pub(crate) fn apply_metrics(v: JsValue) {
-        if !on_runtime_route() { return; }
-        let s = mjs::store_ref(STORE);
-        if same_json(&js::get(&s, "metrics"), &v) { return; }
-        js::set(&s, "metrics", &v);
-        mjs::redraw();
-    }
-
-pub fn select_preset(this: JsValue, args: js_sys::Array) -> JsValue {
-    let alias = js::arg_str(&args, 0);
-    let current = js::get_str(&this, "rtSelected");
-    let next = if current == alias { String::new() } else { alias };
-    js::set_str(&this, "rtSelected", &next);
-    js::set_str(&this, "rtError", "");
-    mjs::redraw();
-    JsValue::UNDEFINED
 }
-
-fn preset_phase(runtime: &JsValue, alias: &str) -> String {
-    if alias.is_empty() {
-        return String::new();
-    }
-    let presets = js::get(&js::get(runtime, "state"), "presets");
-    if !js_sys::Array::is_array(&presets) {
-        return String::new();
-    }
-    for row in js_sys::Array::from(&presets).iter() {
-        if js::get_str(&row, "alias") == alias {
-            return js::get_str(&row, "phase");
-        }
-    }
-    String::new()
-}
-
-pub fn sel_phase(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let runtime = js::arg(&args, 0);
-    let alias = js::arg_str(&args, 1);
-    JsValue::from_str(&preset_phase(&runtime, &alias))
-}
-
-pub fn sel_running(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let runtime = js::arg(&args, 0);
-    let alias = js::arg_str(&args, 1);
-    let phase = preset_phase(&runtime, &alias);
-    JsValue::from_bool(phase == "running" || phase == "starting")
-}
-
-fn toggle_preset(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let alias = js::get_str(&s, "rtSelected");
-    if alias.is_empty() || js::get_bool(&s, "rtBusy") {
-        return JsValue::UNDEFINED;
-    }
-    let runtime = js::get(&s, "runtime");
-    let phase = preset_phase(&runtime, &alias);
-    let action = if phase == "running" || phase == "starting" { "stop" } else { "start" };
-    js::set_bool(&s, "rtBusy", true);
-    js::set_str(&s, "rtError", "");
-    mjs::redraw();
-    let want = alias.clone();
-    crate::api::aigw_preset(&alias, action, move |v| {
-        let s = mjs::store_ref(STORE);
-        js::set_bool(&s, "rtBusy", false);
-        let mut err = js::get_str(&v, "error");
-        if err.is_empty() {
-            let nested = js::get(&js::get(&v, "error"), "message");
-            err = nested.as_string().unwrap_or_default();
-        }
-        js::set_str(&s, "rtError", &err);
-        if js::get_str(&s, "rtSelected") == want {
-            crate::api::aigw_state(apply_runtime);
-        }
-        mjs::redraw();
-    });
-    JsValue::UNDEFINED
-}
-
-fn load_runtime(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    crate::api::aigw_state(apply_runtime);
-    JsValue::UNDEFINED
-}
-
-fn load_metrics(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    crate::api::aigw_metrics(apply_metrics);
-    JsValue::UNDEFINED
-}
-
-fn fetch_log(alias: &str) {
-    let want = alias.to_string();
-    crate::api::aigw_log_tail(alias, 200, move |v| {
-        let s = mjs::store_ref(STORE);
-        if js::get_str(&s, "logAlias") != want { return; }
-        let text = if js::get(&v, "ok").as_bool() == Some(true) {
-            js::get_str(&v, "text")
-        } else {
-            let err = js::get_str(&v, "error");
-            if err.is_empty() { "no log available".to_string() } else { err }
-        };
-        if js::get_str(&s, "logText") == text { return; }
-        js::set_str(&s, "logText", &text);
-        mjs::redraw();
-    });
-}
-
-thread_local! {
-    static LOG_TIMER: RefCell<Option<JsValue>> = const { RefCell::new(None) };
-}
-
-fn ensure_log_timer() {
-    if LOG_TIMER.with(|t| t.borrow().is_some()) {
-        return;
-    }
-    let token = lifecycle::token();
-    let slot: Rc<RefCell<Option<JsValue>>> = Rc::new(RefCell::new(None));
-    let handle = slot.clone();
-    let cb = Closure::wrap(Box::new(move || {
-        if !lifecycle::am_current_token(&token) {
-            let id = handle.borrow_mut().take();
-            if let Some(id) = id {
-                js::call_global("clearInterval", &[id]);
-            }
-            return;
-        }
-        let s = mjs::store_ref(STORE);
-        let alias = js::get_str(&s, "logAlias");
-        if alias.is_empty() {
-            return;
-        }
-        fetch_log(&alias);
-    }) as Box<dyn FnMut()>);
-    let id = js::call_global(
-        "setInterval",
-        &[
-            cb.as_ref().unchecked_ref::<JsValue>().clone(),
-            JsValue::from(1000.0),
-        ],
-    );
-    LOG_TIMER.with(|t| *t.borrow_mut() = Some(id.clone()));
-    *slot.borrow_mut() = Some(id);
-    cb.forget();
-}
-
-fn load_log(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let alias = js::arg_str(&args, 0);
-    if alias.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    let s = mjs::store_ref(STORE);
-    js::set_str(&s, "logAlias", &alias);
-    js::set_str(&s, "logText", "loading…");
-    fetch_log(&alias);
-    ensure_log_timer();
-    JsValue::UNDEFINED
-}
-
-fn close_log(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    js::set_str(&s, "logAlias", "");
-    js::set_str(&s, "logText", "");
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-pub fn spark_points(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let raw = js::arg(&args, 0);
-    let max = js::arg_num(&args, 1, 0.0);
-    if !js_sys::Array::is_array(&raw) {
-        return JsValue::from_str("");
-    }
-    let rows = js_sys::Array::from(&raw);
-    let n = rows.length() as usize;
-    if n < 2 {
-        return JsValue::from_str("");
-    }
-    let values: Vec<f64> = rows.iter().map(|r| r.as_f64().unwrap_or(0.0)).collect();
-    let peak = if max > 0.0 {
-        max
-    } else {
-        values.iter().cloned().fold(0.0f64, f64::max).max(1e-9)
-    };
-    let step = 100.0 / (n as f64 - 1.0);
-    let mut out = String::with_capacity(n * 14);
-    for (i, v) in values.iter().enumerate() {
-        if i > 0 {
-            out.push(' ');
-        }
-        let y = (100.0 - 100.0 * (v / peak)).clamp(0.0, 100.0);
-        out.push_str(&format!("{:.2},{:.2}", i as f64 * step, y));
-    }
-    JsValue::from_str(&out)
-}
-
 
 thread_local! {
     static PENDING: std::cell::RefCell<JsValue> = const { std::cell::RefCell::new(JsValue::UNDEFINED) };
@@ -1256,12 +1050,6 @@ pub fn register() {
         .bool("waiting", false)
         .val("queue", &empty_queue())
         .val("runtime", &js::obj().into())
-        .val("metrics", &js::obj().into())
-        .str("rtSelected", "")
-        .bool("rtBusy", false)
-        .str("rtError", "")
-        .str("logAlias", "")
-        .str("logText", "")
         .val("approvals", &js_sys::Array::new().into())
         .bool("stickBottom", true)
         .num("promptTokens", 0.0)
@@ -1361,24 +1149,6 @@ pub fn register() {
         .method("iconOf", icon_of)
         .method("stop", stop)
         .method("dequeue", dequeue)
-        .method("loadRuntime", load_runtime)
-        .method("selectPreset", select_preset)
-        .method("togglePreset", toggle_preset)
-        .method("selPhase", sel_phase)
-        .method("selRunning", sel_running)
-        .method("loadMetrics", load_metrics)
-        .method("loadLog", load_log)
-        .method("closeLog", close_log)
-        .method("spark", spark_points)
-        .method("pct", fmt_pct)
-        .method("gib", fmt_gib)
-        .method("gbPair", fmt_gb_pair)
-        .method("dur", fmt_dur)
-        .method("phaseCount", count_phase)
-        .method("depRef", dep_ref)
-        .method("depFallback", dep_fallback)
-        .method("depOptional", dep_optional)
-        .method("phaseOf", phase_of)
         .method("topWait", top_wait)
         .method("decideApproval", decide_approval)
         .method("toggleSandboxGroup", crate::components::sandboxes_menu::toggle_group_persisted)
@@ -3498,81 +3268,6 @@ pub fn cancel_reply(this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-pub fn fmt_pct(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let ratio = js::arg_num(&args, 0, 0.0);
-    JsValue::from_str(&format!("{}%", (ratio.clamp(0.0, 1.0) * 100.0).round() as i64))
-}
-
-pub fn fmt_gib(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let bytes = js::arg_num(&args, 0, 0.0);
-    JsValue::from_str(&format!("{:.1}", bytes / 1_073_741_824.0))
-}
-
-pub fn fmt_dur(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let secs = js::arg_num(&args, 0, 0.0).max(0.0) as u64;
-    let text = if secs >= 3600 {
-        format!("{}h {:02}m", secs / 3600, (secs % 3600) / 60)
-    } else if secs >= 60 {
-        format!("{}m {:02}s", secs / 60, secs % 60)
-    } else {
-        format!("{secs}s")
-    };
-    JsValue::from_str(&text)
-}
-
-pub fn count_phase(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let list = js::arg(&args, 0);
-    let want = js::arg_str(&args, 1);
-    if !js_sys::Array::is_array(&list) {
-        return JsValue::from(0.0);
-    }
-    let n = js_sys::Array::from(&list)
-        .iter()
-        .filter(|row| js::get_str(row, "phase") == want)
-        .count();
-    JsValue::from(n as f64)
-}
-
-pub fn dep_ref(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let dep = js::arg(&args, 0);
-    if let Some(s) = dep.as_string() {
-        return JsValue::from_str(&s);
-    }
-    JsValue::from_str(&js::get_str(&dep, "ref"))
-}
-
-pub fn dep_fallback(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let dep = js::arg(&args, 0);
-    let rows = js_sys::Array::from(&js::get(&dep, "fallback"));
-    let list: Vec<String> = rows.iter().filter_map(|r| r.as_string()).collect();
-    JsValue::from_str(&list.join(" | "))
-}
-
-pub fn dep_optional(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let dep = js::arg(&args, 0);
-    let optional = dep.as_string().is_none() && js::get(&dep, "optional").as_bool() == Some(true);
-    JsValue::from_bool(optional)
-}
-
-pub fn phase_of(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let runtime = js::arg(&args, 0);
-    let reference = js::arg_str(&args, 1);
-    if !reference.starts_with("local:") {
-        return JsValue::from_str("remote");
-    }
-    let presets = js::get(&js::get(&runtime, "state"), "presets");
-    if !js_sys::Array::is_array(&presets) {
-        return JsValue::from_str("");
-    }
-    for row in js_sys::Array::from(&presets).iter() {
-        let r = format!("local:{}", js::get_str(&row, "alias"));
-        if r == reference {
-            return JsValue::from_str(&js::get_str(&row, "phase"));
-        }
-    }
-    JsValue::from_str("")
-}
-
 pub fn top_wait(_this: JsValue, args: js_sys::Array) -> JsValue {
     let runtime = js::arg(&args, 0);
     let per = js::get(&js::get(&js::get(&runtime, "state"), "queue"), "per_model_waiting");
@@ -3596,11 +3291,4 @@ pub fn top_wait(_this: JsValue, args: js_sys::Array) -> JsValue {
         return JsValue::from_str("");
     }
     JsValue::from_str(&format!("{best}: {best_n}"))
-}
-
-pub fn fmt_gb_pair(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let used = js::arg_num(&args, 0, 0.0);
-    let total = js::arg_num(&args, 1, 0.0);
-    let gb = |v: f64| (v / 1_073_741_824.0).round() as i64;
-    JsValue::from_str(&format!("{}/{}GB", gb(used), gb(total)))
 }

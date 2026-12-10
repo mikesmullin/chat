@@ -108,10 +108,7 @@ pub mod user_card;
 pub mod validation_info;
 pub mod md_diff_preview;
 pub mod merge_panel;
-pub mod metrics_panel;
-pub mod runtime_panel;
 pub mod stage_timeline;
-pub mod sparkline;
 pub mod worktrees_menu;
 
 pub fn register() {
@@ -225,7 +222,4 @@ pub fn register() {
     job_panel::register();
     inbox_menu::register();
     inbox_panel::register();
-    sparkline::register();
-    metrics_panel::register();
-    runtime_panel::register();
 }

@@ -416,24 +416,6 @@ const MCPS: &[(&str, &str, bool, bool)] = &[
     ),
 ];
 
-const SAMPLE_LOG: &str = "\n[2026-12-05 16:50:44] === health OK — running ===\n[2026-12-05 17:47:01] === adopted pid 332016 (survived aigw restart) ===\n[2026-12-05 17:47:01] === health OK — running ===\n[2026-12-05 18:02:11] request: chat.completions model=qwen4-35b-a3b-strata stream=true\n[2026-12-05 18:02:14] finish: stop (2.9s)\n";
-
-fn load_log_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    js::set_str(&s, "logAlias", &js::arg_str(&args, 0));
-    js::set_str(&s, "logText", SAMPLE_LOG);
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn close_log_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    js::set_str(&s, "logAlias", "");
-    js::set_str(&s, "logText", "");
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
 fn sample_agent_deps() -> JsValue {
     let agent = |name: &str, priority: &str, deps: &[(&str, &[&str], bool)]| {
         let o = js::obj();
@@ -1019,11 +1001,7 @@ pub fn register() {
     let mut d = Def::new().named("store samples");
     d
         .val("messages", &messages())
-        .val("metrics", &crate::components::metrics_panel::sample())
-        .val("runtime", &crate::components::runtime_panel::sample())
-        .str("rtSelected", "")
-        .bool("rtBusy", false)
-        .str("rtError", "")
+        .val("runtime", &js_sys::JSON::parse(r#"{"state":{"queue":{"waiting":2,"per_model_waiting":{"local:sample":2}}}}"#).unwrap())
         .val("window", &messages())
         .val("queue", &queue_sample())
         .val("threads", &js_sys::Array::new().into())
@@ -1141,21 +1119,7 @@ pub fn register() {
         .method("streamEdges", crate::components::session::stream_edges)
         .method("refreshStream", refresh_stream)
         .method("relAgo", crate::components::live::rel_ago)
-        .method("spark", crate::components::live::spark_points)
-        .method("pct", crate::components::live::fmt_pct)
-        .method("gib", crate::components::live::fmt_gib)
-        .method("gbPair", crate::components::live::fmt_gb_pair)
-        .method("dur", crate::components::live::fmt_dur)
-        .method("phaseCount", crate::components::live::count_phase)
-        .method("depRef", crate::components::live::dep_ref)
-        .method("depFallback", crate::components::live::dep_fallback)
-        .method("depOptional", crate::components::live::dep_optional)
-        .method("phaseOf", crate::components::live::phase_of)
         .method("topWait", crate::components::live::top_wait)
-        .method("selectPreset", crate::components::live::select_preset)
-        .method("togglePreset", inert)
-        .method("selPhase", crate::components::live::sel_phase)
-        .method("selRunning", crate::components::live::sel_running)
         .method("onScroll", inert)
         .method("forkPrompt", inert)
         .method("send", send_sample)
@@ -1178,10 +1142,6 @@ pub fn register() {
         .method("openTreeFolder", crate::components::group_editor::open_folder)
         .method("dropSession", drop_session)
         .method("loadAgents", inert)
-        .method("loadLog", load_log_sample)
-        .method("closeLog", close_log_sample)
-        .str("logAlias", "")
-        .str("logText", "")
         .method("loadProjects", inert)
         .method("loadTargets", inert)
         .method("loadMcps", inert)

@@ -4,7 +4,6 @@ use rustex1_kit::{mjs, Runtime};
 use rustex1_kit::mjs::Def;
 
 pub mod home;
-pub mod runtime;
 pub mod storybook;
 
 pub fn register(rt: &mut Runtime) {
@@ -13,13 +12,6 @@ pub fn register(rt: &mut Runtime) {
     rt.route("/", "Chat", |_params| {
         let mut d = Def::new().named("route /");
         d.tree(home::shell());
-        d.finish()
-    });
-
-    runtime::register();
-    rt.route("/runtime", "Runtime", |_| {
-        let mut d = Def::new().named("route /runtime");
-        d.tree(runtime::page());
         d.finish()
     });
 

@@ -291,15 +291,7 @@ pub fn start(state: Arc<State>) {
             std::thread::sleep(Duration::from_secs(1));
         }
     });
-    std::thread::spawn(move || {
-        if crate::aigw::url().is_none() {
-            return;
-        }
-        loop {
-            publish(9, crate::aigw::metrics());
-            std::thread::sleep(Duration::from_secs(1));
-        }
-    });
+
 }
 
 fn delta(previous: &Value, current: &Value, key: &str) -> Value {

@@ -244,7 +244,7 @@ which only agents set to `relevant` engagement ever call.
 | `ANGELA_COMPACTOR` | the session's model | the model that writes memory summaries |
 | `ANGELA_DECISIONS_URL` | `http://127.0.0.1:1237/v1` | the decision endpoint — deliberately a *different*, smaller server from the one that generates, because deciding and generating want different models (`_MODEL` and `_API_KEY` go with it) |
 | `MUSE_API_KEY` | from `.angela/.env` | the provider credential |
-| `AIGW_URL` | `https://127.0.0.1:1234`, set by `dev.sh` | the aigw base URL, scheme included — the local aigw serves **https**, not http. Set, the aigw catalog is the single source of models and feeds the runtime panel's metrics and logs. Export your own to point elsewhere (`AIGW_URL=https://10.1.10.49:1234 ./dev.sh`), or export it **empty** to opt out, which falls the model list back to agl's own config and makes `/api/aigw/*` answer `{"available":false,"error":"AIGW_URL is not set"}` with an empty runtime panel |
+| `AIGW_URL` | `https://127.0.0.1:1234`, set by `dev.sh` | The aigw base URL for the model catalog and queue status. The runtime page is served by aigw at `/runtime`. Set it empty to use agl’s model config. |
 | `AIGW_CA_FILE` | `~/.config/aigw/ca.pem`, when that file exists | PEM CA for aigw's self-signed TLS cert; the local aigw serves https, so the default is usually all you need |
 | `CHAT_BUILD` | `blaze` if present, else `cargo` | the build command `dev.sh` uses |
 
