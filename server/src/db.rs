@@ -448,6 +448,150 @@ CREATE TABLE benchmark_results (
 CREATE INDEX idx_bench_results_run ON benchmark_results (run_id);
 "#,
     ),
+    (
+        "0008_definitions_on_disk",
+        r#"
+CREATE TABLE bench_runs_new (
+  id             TEXT PRIMARY KEY,
+  factory_id     TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  suite_slug     TEXT NOT NULL,
+  state          TEXT NOT NULL DEFAULT 'running'
+                 CHECK (state IN ('running','success','failure','cancelled')),
+  configs        TEXT NOT NULL DEFAULT '[]',
+  tasks_count    INTEGER NOT NULL DEFAULT 0,
+  summary        TEXT NOT NULL DEFAULT '',
+  definition_sha TEXT NOT NULL DEFAULT '',
+  started_at     TEXT NOT NULL,
+  finished_at    TEXT
+);
+
+INSERT INTO bench_runs_new (id, factory_id, suite_slug, state, configs, tasks_count, summary, started_at, finished_at)
+  SELECT r.id, r.factory_id, COALESCE(s.slug, ''), r.state, r.configs, r.tasks_count, r.summary, r.started_at, r.finished_at
+  FROM benchmark_runs r LEFT JOIN benchmark_suites s ON s.id = r.suite_id;
+
+CREATE TABLE bench_results_new (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id      TEXT NOT NULL REFERENCES bench_runs_new(id) ON DELETE CASCADE,
+  config      TEXT NOT NULL,
+  correctness REAL NOT NULL DEFAULT 0,
+  cost_usd    REAL NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  trials      INTEGER NOT NULL DEFAULT 0,
+  passed      INTEGER NOT NULL DEFAULT 0
+);
+
+INSERT INTO bench_results_new (id, run_id, config, correctness, cost_usd, duration_ms, trials, passed)
+  SELECT id, run_id, config, correctness, cost_usd, duration_ms, trials, passed FROM benchmark_results;
+
+DROP TABLE benchmark_results;
+DROP TABLE benchmark_runs;
+DROP TABLE benchmark_tasks;
+DROP TABLE benchmark_suites;
+ALTER TABLE bench_runs_new RENAME TO benchmark_runs;
+ALTER TABLE bench_results_new RENAME TO benchmark_results;
+CREATE INDEX idx_bench_results_run ON benchmark_results (run_id);
+CREATE INDEX idx_bench_runs_suite ON benchmark_runs (factory_id, suite_slug, started_at);
+
+DROP TABLE scorers;
+DROP TABLE factory_files;
+DROP TABLE webhooks;
+
+CREATE TABLE webhook_deliveries (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  factory_id  TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  webhook     TEXT NOT NULL,
+  delivery_id TEXT NOT NULL,
+  status      INTEGER NOT NULL,
+  outcome     TEXT NOT NULL DEFAULT '',
+  run_id      INTEGER,
+  bytes       INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL,
+  UNIQUE (factory_id, webhook, delivery_id)
+);
+
+CREATE INDEX idx_deliveries_hook ON webhook_deliveries (factory_id, webhook, created_at);
+
+CREATE TABLE automation_state (
+  factory_id  TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  last_run_at TEXT,
+  next_run_at INTEGER NOT NULL DEFAULT 0,
+  last_run_id INTEGER,
+  PRIMARY KEY (factory_id, name)
+);
+
+ALTER TABLE runs ADD COLUMN factory_id TEXT;
+ALTER TABLE runs ADD COLUMN definition_sha TEXT;
+ALTER TABLE runs ADD COLUMN created_by TEXT;
+ALTER TABLE runs ADD COLUMN title TEXT;
+CREATE INDEX idx_runs_factory ON runs (factory_id, id DESC);
+"#,
+    ),
+    (
+        "0009_run_sessions",
+        r#"
+ALTER TABLE runs ADD COLUMN session_id TEXT;
+CREATE INDEX idx_runs_session ON runs (session_id);
+"#,
+    ),
+    (
+        "0010_asks",
+        r#"
+CREATE TABLE asks (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  run_id INTEGER,
+  questions TEXT NOT NULL,
+  answers TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  answered_by TEXT,
+  created_at TEXT NOT NULL,
+  answered_at TEXT
+);
+CREATE INDEX idx_asks_session ON asks (session_id, status);
+CREATE TABLE ask_mirrors (
+  ask_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  PRIMARY KEY (ask_id, session_id)
+);
+"#,
+    ),
+    (
+        "0011_tasks",
+        r#"
+CREATE TABLE run_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL,
+  stage_path TEXT NOT NULL,
+  stage_title TEXT NOT NULL DEFAULT '',
+  worker TEXT NOT NULL DEFAULT '',
+  prompt TEXT NOT NULL DEFAULT '',
+  session_id TEXT,
+  state TEXT NOT NULL DEFAULT 'idle',
+  error TEXT,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  ended_at TEXT
+);
+CREATE INDEX idx_run_tasks_run ON run_tasks (run_id);
+CREATE INDEX idx_run_tasks_session ON run_tasks (session_id);
+CREATE TABLE task_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  delivered INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_task_messages_session ON task_messages (session_id, delivered);
+CREATE TABLE session_outcomes (
+  session_id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  error TEXT,
+  at TEXT NOT NULL
+);
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {

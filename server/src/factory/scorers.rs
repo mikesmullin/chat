@@ -23,147 +23,96 @@ fn roll() -> f64 {
         .unwrap_or(0.0)
 }
 
-pub fn sync(c: &Connection, factory_id: &str) -> Result<(), String> {
-    let mut stmt = c
-        .prepare("SELECT path, content FROM factory_files WHERE factory_id = ?1 AND path LIKE 'scorers/%/scorer.md'")
-        .map_err(|e| e.to_string())?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([factory_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+fn tree_of(c: &Connection, factory_id: &str) -> Option<super::defs::Tree> {
+    let f = super::store::factory_by_id(c, factory_id)?;
+    let dir = std::path::PathBuf::from(f["sourcePath"].as_str().unwrap_or_default());
+    dir.join("factory.yaml").is_file().then(|| super::defs::committed(&dir))
+}
+
+fn label_values(labels: &Value) -> Vec<Value> {
+    labels
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|l| match l {
+                    Value::String(s) => json!({ "value": s, "description": "", "score": Value::Null }),
+                    other => other.clone(),
+                })
+                .collect()
         })
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .collect();
-    for (path, text) in rows {
-        let mut parts = path.split('/');
-        let _ = parts.next();
-        let Some(slug) = parts.next() else { continue };
-        let doc = crate::factory::grammar::parse_frontmatter(&text).unwrap_or(Value::Null);
-        let name = doc
-            .get("name")
+        .unwrap_or_default()
+}
+
+pub fn defined(tree: &super::defs::Tree, factory_id: &str) -> Vec<Value> {
+    let factory = tree.factory();
+    let defaults = factory.get("scorerDefaults").cloned().unwrap_or(Value::Null);
+    let mut out = Vec::new();
+    for (path, text) in tree.files.iter() {
+        let (kind, slug) = super::grammar::classify(path);
+        if kind != "scorer" {
+            continue;
+        }
+        let (doc, rubric) = super::defs::split_frontmatter(text);
+        let names = |k: &str| -> Vec<String> {
+            doc.get(k)
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default()
+        };
+        let workers: Vec<String> = [names("workers"), names("agents")].concat();
+        let stages = names("stages");
+        let declared = doc
+            .get("scopeMode")
+            .or_else(|| doc.get("scope_mode"))
             .and_then(Value::as_str)
-            .unwrap_or(slug)
-            .to_string();
-        let description = doc
-            .get("description")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let scope_mode = doc
-            .get("scope_mode")
-            .and_then(Value::as_str)
-            .unwrap_or("worker")
-            .to_string();
-        let scope_ref = doc
-            .get("workers")
-            .and_then(Value::as_array)
-            .and_then(|a| a.first())
-            .and_then(Value::as_str)
-            .or_else(|| {
-                doc.get("agents")
-                    .and_then(Value::as_array)
-                    .and_then(|a| a.first())
-                    .and_then(Value::as_str)
-            })
-            .unwrap_or_default()
-            .to_string();
+            .unwrap_or_default();
+        let (scope_mode, scope_ref) = if declared == "task" {
+            ("task", String::new())
+        } else if !stages.is_empty() {
+            ("stage", stages.join(","))
+        } else {
+            ("worker", workers.join(","))
+        };
         let passing = doc
             .get("passingScore")
             .and_then(Value::as_f64)
             .map(|n| if n > 1.0 { n / 100.0 } else { n })
             .unwrap_or(0.8);
-        let sampling = fraction(doc.get("samplingRate").and_then(Value::as_f64), 1.0);
         let model = doc
             .get("model")
+            .or_else(|| defaults.get("model"))
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let self_improvement = doc
-            .get("selfImprovement")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let labels = doc
-            .get("labels")
-            .cloned()
-            .unwrap_or_else(|| json!([]))
-            .to_string();
-        let now = now_iso();
-        c.execute(
-            "INSERT INTO scorers (id, factory_id, slug, name, description, scope_mode, scope_ref,
-                                  passing_score, sampling_rate, model, self_improvement, labels,
-                                  enabled, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1, ?13, ?13)
-             ON CONFLICT (factory_id, slug) DO UPDATE SET
-               name = excluded.name, description = excluded.description,
-               scope_mode = excluded.scope_mode, scope_ref = excluded.scope_ref,
-               passing_score = excluded.passing_score, sampling_rate = excluded.sampling_rate,
-               model = excluded.model, self_improvement = excluded.self_improvement,
-               labels = excluded.labels, updated_at = excluded.updated_at",
-            rusqlite::params![
-                format!("sc-{factory_id}-{slug}"),
-                factory_id,
-                slug,
-                name,
-                description,
-                scope_mode,
-                scope_ref,
-                passing,
-                sampling,
-                model,
-                self_improvement as i64,
-                labels,
-                now
-            ],
-        )
-        .map_err(|e| e.to_string())?;
+        out.push(json!({
+            "id": format!("sc-{factory_id}-{slug}"),
+            "slug": slug,
+            "path": path,
+            "name": doc.get("name").and_then(Value::as_str).unwrap_or(&slug),
+            "description": doc.get("description").and_then(Value::as_str).unwrap_or_default(),
+            "scopeMode": scope_mode,
+            "scopeRef": scope_ref,
+            "workers": workers,
+            "stages": stages,
+            "passingScore": passing,
+            "samplingRate": fraction(doc.get("samplingRate").and_then(Value::as_f64), 1.0),
+            "model": model,
+            "selfImprovement": doc.get("selfImprovement").and_then(Value::as_bool).unwrap_or(false),
+            "labels": label_values(doc.get("labels").unwrap_or(&Value::Null)),
+            "rubric": rubric,
+            "enabled": true,
+        }));
     }
-    Ok(())
+    out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    out
 }
-
-fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
-    let labels: String = r.get::<_, String>(11)?;
-    Ok(json!({
-        "id": r.get::<_, String>(0)?,
-        "slug": r.get::<_, String>(1)?,
-        "name": r.get::<_, String>(2)?,
-        "description": r.get::<_, String>(3)?,
-        "scopeMode": r.get::<_, String>(4)?,
-        "scopeRef": r.get::<_, String>(5)?,
-        "passingScore": r.get::<_, f64>(6)?,
-        "samplingRate": r.get::<_, f64>(7)?,
-        "model": r.get::<_, String>(8)?,
-        "selfImprovement": r.get::<_, i64>(9)? != 0,
-        "labels": crate::db::parse_json(&labels),
-        "enabled": r.get::<_, i64>(10)? != 0,
-    }))
-}
-
-const COLS: &str = "id, slug, name, description, scope_mode, scope_ref, passing_score,
-                    sampling_rate, model, self_improvement, enabled, labels";
 
 pub fn rows(c: &Connection, factory_id: &str) -> Vec<Value> {
-    let Ok(mut stmt) = c.prepare(&format!(
-        "SELECT {COLS} FROM scorers s WHERE factory_id = ?1
-           AND EXISTS (SELECT 1 FROM factory_files f
-                       WHERE f.factory_id = s.factory_id
-                         AND f.path = 'scorers/' || s.slug || '/scorer.md')
-         ORDER BY name"
-    )) else {
-        return Vec::new();
-    };
-    let Ok(iter) = stmt.query_map([factory_id], row) else {
-        return Vec::new();
-    };
-    iter.flatten().collect()
+    tree_of(c, factory_id).map(|t| defined(&t, factory_id)).unwrap_or_default()
 }
 
 pub fn by_slug(c: &Connection, factory_id: &str, slug: &str) -> Option<Value> {
-    c.query_row(
-        &format!("SELECT {COLS} FROM scorers WHERE factory_id = ?1 AND slug = ?2"),
-        rusqlite::params![factory_id, slug],
-        row,
-    )
-    .ok()
+    rows(c, factory_id).into_iter().find(|s| s["slug"].as_str() == Some(slug))
 }
 
 fn stats(c: &Connection, factory_id: &str, slug: &str) -> Value {
@@ -193,7 +142,6 @@ pub fn list(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
         let factory_id = super::store::factory_id(c, team, slug).ok_or_else(|| {
             ApiError::not_found("factory_not_found", format!("factory '{slug}' not found"))
         })?;
-        let _ = sync(c, &factory_id);
         let out: Vec<Value> = rows(c, &factory_id)
             .into_iter()
             .map(|mut s| {
@@ -358,7 +306,6 @@ pub fn detail(root: &Path, team: &str, slug: &str, scorer: &str) -> Result<Value
         let factory_id = super::store::factory_id(c, team, slug).ok_or_else(|| {
             ApiError::not_found("factory_not_found", format!("factory '{slug}' not found"))
         })?;
-        let _ = sync(c, &factory_id);
         let row = by_slug(c, &factory_id, scorer).ok_or_else(|| {
             ApiError::not_found("scorer_not_found", format!("scorer '{scorer}' not found"))
         })?;
@@ -464,28 +411,23 @@ fn transcript(c: &Connection, session: &str, limit: usize) -> String {
 const LEVELS: &[&str] = &["broken", "weak", "acceptable", "good", "excellent"];
 
 fn verdict_questions(scorer: &Value) -> Value {
-    let labels: Vec<String> = scorer["labels"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let labels = if labels.is_empty() {
-        vec!["fail".to_string(), "pass".to_string()]
-    } else {
-        labels
-    };
     let mut criteria = serde_json::Map::new();
-    for label in &labels {
-        criteria.insert(label.clone(), Value::Null);
+    for label in scorer["labels"].as_array().cloned().unwrap_or_default() {
+        if let Some(value) = label["value"].as_str() {
+            let description = label["description"].as_str().unwrap_or_default();
+            criteria.insert(value.to_string(), if description.is_empty() { Value::Null } else { json!(description) });
+        }
     }
+    if criteria.is_empty() {
+        criteria.insert("pass".into(), Value::Null);
+        criteria.insert("fail".into(), Value::Null);
+    }
+    let rubric = scorer["rubric"].as_str().filter(|r| !r.trim().is_empty());
+    let instructions = rubric.or(scorer["description"].as_str()).unwrap_or("Classify this run.");
     json!({
         "classification": {
             "type": "choice",
-            "instructions": scorer["description"].as_str().unwrap_or("Classify this run."),
+            "instructions": instructions,
             "criteria": Value::Object(criteria),
         },
         "quality": {
@@ -494,6 +436,14 @@ fn verdict_questions(scorer: &Value) -> Value {
             "criteria": LEVELS,
         },
     })
+}
+
+fn label_score(scorer: &Value, value: &str) -> Option<f64> {
+    scorer["labels"]
+        .as_array()?
+        .iter()
+        .find(|l| l["value"].as_str() == Some(value))
+        .and_then(|l| l["score"].as_f64())
 }
 
 fn judge(scorer: &Value, source_title: &str, text: &str, flight: &str) -> Result<Value, String> {
@@ -508,7 +458,15 @@ fn judge(scorer: &Value, source_title: &str, text: &str, flight: &str) -> Result
     };
     let state = format!("Run: {source_title}\n\n{text}");
     let body = json!({ "state": state, "questions": verdict_questions(scorer) });
-    let out = crate::aigw::systemone(&model, flight, &format!("{flight}-turn"), &body)?;
+    let (model, out) = match crate::aigw::systemone(&model, flight, &format!("{flight}-turn"), &body) {
+        Ok(out) => (model, out),
+        Err(e) if e.contains("not a decision model") && model != crate::aigw::scorer_model() => {
+            let fallback = crate::aigw::scorer_model();
+            let out = crate::aigw::systemone(&fallback, flight, &format!("{flight}-turn"), &body)?;
+            (fallback, out)
+        }
+        Err(e) => return Err(e),
+    };
     let tokens = out
         .pointer("/usage/input_tokens")
         .and_then(Value::as_u64)
@@ -529,7 +487,7 @@ fn judge(scorer: &Value, source_title: &str, text: &str, flight: &str) -> Result
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
     let span = (LEVELS.len() - 1) as f64;
-    let score = (level / span).clamp(0.0, 1.0);
+    let score = label_score(scorer, &classification).unwrap_or((level / span).clamp(0.0, 1.0));
     Ok(json!({
         "score": score,
         "classification": classification,
@@ -544,7 +502,6 @@ pub fn score(root: &Path, team: &str, slug: &str, scorer: &str, source: &str) ->
         let factory_id = super::store::factory_id(c, team, slug).ok_or_else(|| {
             ApiError::not_found("factory_not_found", format!("factory '{slug}' not found"))
         })?;
-        let _ = sync(c, &factory_id);
         let row = by_slug(c, &factory_id, scorer).ok_or_else(|| {
             ApiError::not_found("scorer_not_found", format!("scorer '{scorer}' not found"))
         })?;
@@ -613,8 +570,7 @@ fn sample_once(root: &Path) {
         let team = factory["teamSlug"].as_str().unwrap_or_default().to_string();
         let slug = factory["slug"].as_str().unwrap_or_default().to_string();
         let rows = crate::db::with(root, |c| {
-            let _ = sync(c, &factory_id);
-            rows(c, &factory_id)
+                rows(c, &factory_id)
         })
         .unwrap_or_default();
         for scorer in rows {

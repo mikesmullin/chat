@@ -194,7 +194,7 @@ fn row(st: &str, on_open: &str) -> Node {
                 .on("focusout", &format!("$store.{STORE}.editing === r.key && ({st}.renameTreeRow(r.kind, r.name, r.id, $el.value), $store.{STORE}.finish())")),
             Node::host("uiSessionState", &[])
                 .bind("tone", &session_state::tone_of("r"))
-                .bind("title", &session_state::tone_of("r"))
+                .bind("title", &session_state::label_of("r"))
                 .iff("r.kind === 'session'"),
             Node::host("uiRelTime", &[])
                 .class("ptree-time relative-timestamp")

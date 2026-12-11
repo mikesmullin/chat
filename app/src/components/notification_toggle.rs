@@ -245,6 +245,7 @@ pub fn start() {
     let callback = Closure::wrap(Box::new(move |_records: JsValue, _observer: JsValue| {
         if lifecycle::am_current_token(&token) {
             sync_title();
+            schedule();
         }
     }) as Box<dyn FnMut(JsValue, JsValue)>)
     .into_js_value();
@@ -264,16 +265,6 @@ pub fn start() {
     js::set_bool(&options, "characterData", true);
     js::call(&observer, "observe", &[title, options.into()]);
     js::set(&global, "__chatNotifyTitleObserver", &observer.into());
-    let token = lifecycle::token();
-    let on_route = Closure::wrap(Box::new(move || {
-        if !lifecycle::am_current_token(&token) {
-            return;
-        }
-        sync_title();
-        schedule();
-    }) as Box<dyn FnMut()>)
-    .into_js_value();
-    js::call(&mjs::router(), "onChange", &[on_route]);
     attach_composer_focus_listener();
 }
 

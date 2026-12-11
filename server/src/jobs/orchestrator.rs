@@ -32,19 +32,35 @@ fn park_for(run_id: i64) -> Arc<(Mutex<Park>, Condvar)> {
         .clone()
 }
 
-fn abort_flag(run_id: i64) -> Arc<Mutex<bool>> {
+pub(crate) fn abort_flag(run_id: i64) -> Arc<Mutex<bool>> {
     let mut map = aborts().lock().unwrap();
     map.entry(run_id)
         .or_insert_with(|| Arc::new(Mutex::new(false)))
         .clone()
 }
 
-fn forget_run(run_id: i64) {
+pub(crate) fn await_answer(run_id: i64, aborted: &Arc<Mutex<bool>>) -> Option<String> {
+    let park = park_for(run_id);
+    let mut guard = park.0.lock().unwrap();
+    guard.answered = None;
+    guard.stopped = false;
+    loop {
+        if guard.stopped || *aborted.lock().unwrap() {
+            return None;
+        }
+        if let Some(a) = guard.answered.take() {
+            return Some(a);
+        }
+        guard = park.1.wait_timeout(guard, std::time::Duration::from_millis(500)).unwrap().0;
+    }
+}
+
+pub(crate) fn forget_run(run_id: i64) {
     parks().lock().unwrap().remove(&run_id);
     aborts().lock().unwrap().remove(&run_id);
 }
 
-fn journal(
+pub(crate) fn journal(
     root: &Path,
     run_id: i64,
     stage: Option<&str>,
@@ -59,7 +75,7 @@ fn journal(
     });
 }
 
-fn set_stage(
+pub(crate) fn set_stage(
     root: &Path,
     run_id: i64,
     name: &str,
@@ -75,7 +91,7 @@ fn set_stage(
     });
 }
 
-fn set_run(
+pub(crate) fn set_run(
     root: &Path,
     run_id: i64,
     state: &str,
@@ -192,8 +208,24 @@ fn execute_run(root: &Path, run_id: i64) {
         .ok()
         .flatten()
         .unwrap_or(Value::Null);
-    let definition = job.get("definition").cloned().unwrap_or(Value::Null);
+    let from_disk = (job.get("sourceKind").and_then(Value::as_str) == Some("path"))
+        .then(|| job.get("sourcePath").and_then(Value::as_str))
+        .flatten()
+        .filter(|p| Path::new(p).is_file())
+        .and_then(|p| match super::jobfile::load_jobfile_path(p) {
+            Ok(loaded) => Some(loaded.definition),
+            Err(e) => {
+                journal(root, run_id, None, "note", "warn", &format!("{p} no longer validates; running the registered copy: {}", e.message), &json!({}));
+                None
+            }
+        });
+    let definition = from_disk.unwrap_or_else(|| job.get("definition").cloned().unwrap_or(Value::Null));
     let run_env = env_of(&run);
+    if let Some(fid) = run.get("factoryId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        execute_factory(root, run_id, run.clone(), fid.to_string());
+        forget_run(run_id);
+        return;
+    }
 
     let repo_path = run_env.get("REPO_PATH").cloned();
     let branch = run_env.get("REPO_BRANCH").cloned().unwrap_or_default();
@@ -255,6 +287,7 @@ fn execute_run(root: &Path, run_id: i64) {
         let Some(current) = graph.node(&node).cloned() else {
             break;
         };
+        let mark = crate::db::with(root, |c| store::last_journal_id(c, run_id)).unwrap_or(0);
         if current.stage.get("parallel").and_then(Value::as_array).is_some() {
             walk_fork(&mut ctx, &current.stage);
         } else {
@@ -263,7 +296,8 @@ fn execute_run(root: &Path, run_id: i64) {
         if ctx.failed {
             break;
         }
-        node = decide_next(root, &graph, &node, &mut ctx);
+        let visit = visit_text(root, run_id, mark, &node);
+        node = decide_next(root, &graph, &node, &mut ctx, &visit);
     }
 
     if *ctx.aborted.lock().unwrap() {
@@ -289,7 +323,7 @@ fn execute_run(root: &Path, run_id: i64) {
     forget_run(run_id);
 }
 
-fn decide_next(root: &Path, graph: &super::graph::Graph, node: &str, ctx: &mut RunContext) -> String {
+fn decide_next(root: &Path, graph: &super::graph::Graph, node: &str, ctx: &mut RunContext, visit: &str) -> String {
     let edges = graph.outgoing(node);
     if edges.is_empty() {
         return String::new();
@@ -311,8 +345,7 @@ fn decide_next(root: &Path, graph: &super::graph::Graph, node: &str, ctx: &mut R
         .iter()
         .map(|e| (e.to.clone(), e.when.clone()))
         .collect();
-    let state = super::store::journal_text(root, run_id_of(&ctx.run), 40);
-    if let Some(target) = super::graph::judge_route(&state, node, &candidates) {
+    if let Some(target) = super::graph::judge_route(visit, node, &candidates) {
         return target;
     }
     let mut question = format!("Transition from '{node}': which path?");
@@ -346,7 +379,430 @@ fn decide_next(root: &Path, graph: &super::graph::Graph, node: &str, ctx: &mut R
     unresolved.first().map(|e| e.to.clone()).unwrap_or_default()
 }
 
-fn finalize_run(root: &Path, run_id: i64, state: &str, error: Option<&str>) {
+fn visit_text(root: &Path, run_id: i64, mark: i64, stage: &str) -> String {
+    crate::db::with(root, |c| store::journal_since(c, run_id, mark, stage))
+        .unwrap_or_default()
+        .iter()
+        .filter(|e| matches!(e["kind"].as_str(), Some("note" | "qa" | "llm" | "error")))
+        .map(|e| e["message"].as_str().unwrap_or_default().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+struct FactoryRun {
+    coordinator: String,
+    factory: crate::factory::defs::Factory,
+    tree: crate::factory::defs::Tree,
+    params: Vec<String>,
+    outputs: Vec<(String, String)>,
+    visits: HashMap<String, i64>,
+}
+
+fn execute_factory(root: &Path, run_id: i64, run: Value, factory_id: String) {
+    let Some(factory) = crate::factory::defs::by_id(root, &factory_id) else {
+        journal(root, run_id, None, "error", "error", "the run's factory no longer exists", &json!({}));
+        finalize_run(root, run_id, "failure", Some("factory not found"));
+        return;
+    };
+    if run["env"].get("RUN_ROUTING").and_then(Value::as_str) == Some("coordinator") {
+        crate::factory::coordinate::execute(root, run_id, run, factory);
+        return;
+    }
+    let sha = run.get("definitionSha").and_then(Value::as_str).unwrap_or_default().to_string();
+    let tree = crate::factory::defs::at(&factory.dir, &sha);
+    let doc = tree.factory();
+    let Some(bp) = crate::factory::plan::blueprint(&doc) else {
+        journal(root, run_id, None, "error", "error", "the factory has no blueprint", &json!({}));
+        finalize_run(root, run_id, "failure", Some("no blueprint"));
+        return;
+    };
+    let run_env = env_of(&run);
+    let params: Vec<String> = doc
+        .pointer("/x-chat/params")
+        .and_then(Value::as_object)
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    crate::db::with(root, |c| {
+        for (i, stage) in bp.leaves().iter().enumerate() {
+            let group = stage.path.rsplit_once('/').map(|(g, _)| g.to_string());
+            let _ = store::insert_stage(c, run_id, &stage.name, i as i64, group.as_deref());
+        }
+        Ok::<(), String>(())
+    })
+    .ok();
+    journal(
+        root,
+        run_id,
+        None,
+        "note",
+        "info",
+        &format!("blueprint of {} at {}", factory.slug, if tree.sha.is_empty() { "working tree".to_string() } else { tree.sha[..7.min(tree.sha.len())].to_string() }),
+        &json!({ "factory": factory.slug, "sha": tree.sha, "params": params }),
+    );
+    let entry = run_env
+        .get("START_STAGE")
+        .and_then(|s| bp.path_to(s))
+        .unwrap_or_default();
+    let mut run_env = run_env;
+    run_env.insert("RUN_COORDINATOR".into(), bp.worker.clone());
+    let decision = super::graph::Decision::of(&doc);
+    run_env.insert("RUN_DECISION_MODEL".into(), decision.model.clone());
+    run_env.insert("RUN_DECISION_VIA".into(), decision.via_name().into());
+    let mut ctx = RunContext {
+        root: root.to_path_buf(),
+        run: run.clone(),
+        run_env,
+        aborted: abort_flag(run_id),
+        deadline: None,
+        sandbox: None,
+        worktree: None,
+        session_ids: HashMap::new(),
+        failed: false,
+    };
+    let mut f = FactoryRun { coordinator: bp.worker.clone(), factory, tree, params, outputs: Vec::new(), visits: HashMap::new() };
+    let ok = walk_scope(&mut ctx, &mut f, &bp, &entry);
+    let last = f.outputs.last().map(|(_, t)| clip(t, 600)).unwrap_or_default();
+    let verdict = if *ctx.aborted.lock().unwrap() {
+        "Run stopped.".to_string()
+    } else if !ok || ctx.failed {
+        format!("Run **failed**.{}", if last.is_empty() { String::new() } else { format!("\n\n{last}") })
+    } else {
+        format!("Run **complete**.{}", if last.is_empty() { String::new() } else { format!("\n\n{last}") })
+    };
+    crate::factory::run::narrate(root, run_id, &f.coordinator, &verdict);
+    if let Some(sandbox) = ctx.sandbox.take() {
+        drivers::sandbox_destroy(root, &sandbox);
+    }
+    if *ctx.aborted.lock().unwrap() {
+        finalize_run(root, run_id, "aborted", Some("stopped"));
+    } else if !ok || ctx.failed {
+        finalize_run(root, run_id, "failure", Some("a stage failed"));
+    } else {
+        finalize_run(root, run_id, "success", None);
+    }
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let t = text.trim();
+    if t.chars().count() <= max {
+        t.to_string()
+    } else {
+        format!("{}…", t.chars().take(max).collect::<String>())
+    }
+}
+
+fn secs(d: std::time::Duration) -> String {
+    let s = d.as_secs_f64();
+    if s < 60.0 { format!("{s:.1}s") } else { format!("{}m {}s", (s / 60.0) as u64, (s % 60.0) as u64) }
+}
+
+fn halted(ctx: &RunContext) -> bool {
+    ctx.failed || *ctx.aborted.lock().unwrap()
+}
+
+fn walk_scope(ctx: &mut RunContext, f: &mut FactoryRun, scope: &crate::factory::plan::Scope, entry: &[String]) -> bool {
+    let root = ctx.root.clone();
+    let run = run_id(ctx);
+    let mut inner: Vec<String> = entry.get(1..).map(<[String]>::to_vec).unwrap_or_default();
+    let mut node = match entry.first() {
+        Some(first) => first.clone(),
+        None => {
+            let label = if scope.path.is_empty() { "start".to_string() } else { format!("{}/start", scope.path) };
+            let request = ctx.run_env.get("RUN_REQUEST").cloned().unwrap_or_default();
+            route(ctx, &label, &scope.start, &request)
+        }
+    };
+    loop {
+        if halted(ctx) {
+            return false;
+        }
+        if node.is_empty() || node == "end" {
+            return true;
+        }
+        let Some(stage) = scope.stages.get(&node) else {
+            journal(&root, run, None, "error", "error", &format!("transition to unknown stage '{node}'"), &json!({ "scope": scope.path }));
+            ctx.failed = true;
+            return false;
+        };
+        let output = if let Some(child) = &stage.scope {
+            journal(&root, run, Some(&stage.name), "stage_start", "info", &format!("scope '{}' entered", stage.path), &json!({ "scope": true }));
+            set_stage(&root, run, &stage.name, "running", None, None, None, true, false);
+            let ok = walk_scope(ctx, f, child, &std::mem::take(&mut inner));
+            let state = if *ctx.aborted.lock().unwrap() { "aborted" } else if ok { "success" } else { "failure" };
+            set_stage(&root, run, &stage.name, state, None, None, None, false, true);
+            journal(&root, run, Some(&stage.name), "stage_end", "info", &format!("scope '{}' {state}", stage.path), &json!({ "state": state }));
+            if !ok {
+                return false;
+            }
+            let last = f.outputs.last().map(|(_, t)| t.clone()).unwrap_or_default();
+            f.outputs.push((stage.name.clone(), last.clone()));
+            last
+        } else {
+            match run_leaf(ctx, f, stage, &scope.worker) {
+                Some(out) => out,
+                None => return false,
+            }
+        };
+        node = if stage.to.is_empty() { "end".to_string() } else { route(ctx, &stage.name, &stage.to, &output) };
+    }
+}
+
+fn route(ctx: &mut RunContext, from: &str, edges: &[crate::factory::plan::Edge], output: &str) -> String {
+    let root = ctx.root.clone();
+    let run = run_id(ctx);
+    if edges.is_empty() {
+        return "end".to_string();
+    }
+    let mut conditional: Vec<&crate::factory::plan::Edge> = Vec::new();
+    let mut fallback: Option<&crate::factory::plan::Edge> = None;
+    for edge in edges {
+        if edge.when.trim().is_empty() {
+            fallback = Some(edge);
+            break;
+        }
+        conditional.push(edge);
+    }
+    if conditional.is_empty() {
+        return fallback.map(|e| e.to.clone()).unwrap_or_else(|| "end".to_string());
+    }
+    let candidates: Vec<(String, String)> = conditional.iter().map(|e| (e.to.clone(), e.when.clone())).collect();
+    let decision = super::graph::Decision::from_env(&ctx.run_env);
+    if let Some(target) = super::graph::judge_route_with(&decision, output, from, &candidates) {
+        journal(&root, run, None, "note", "info", &format!("transition {from} → {target} (decided by the coordinating model)"), &json!({ "from": from, "to": target, "by": "model" }));
+        let why = conditional.iter().find(|e| e.to == target).map(|e| e.when.clone()).unwrap_or_default();
+        crate::factory::run::narrate(&root, run, &ctx.run_env.get("RUN_COORDINATOR").cloned().unwrap_or_default(), &format!("{} {} **{from}** → {} **{target}** — {why}", crate::factory::run::SEND_MARK, crate::factory::run::stage_mark(from), crate::factory::run::stage_mark(&target)));
+        return target;
+    }
+    if let Some(edge) = fallback {
+        journal(&root, run, None, "note", "info", &format!("transition {from} → {} (no condition held; unconditional edge)", edge.to), &json!({ "from": from, "to": edge.to, "by": "fallback" }));
+        return edge.to.clone();
+    }
+    let mut question = format!("Transition from '{from}': which path?");
+    for edge in &conditional {
+        question.push_str(&format!(" [{}] {}", edge.to, edge.when));
+    }
+    let stage_name = from.rsplit('/').next().unwrap_or(from).to_string();
+    let holder = if stage_name == "start" { None } else { Some(stage_name.as_str()) };
+    let Some(answer) = ask(ctx, holder, &question) else {
+        return String::new();
+    };
+    if let Some(name) = holder {
+        set_stage(&root, run, name, "success", None, None, None, false, true);
+    }
+    let lower = answer.to_ascii_lowercase();
+    conditional
+        .iter()
+        .find(|e| lower.contains(&e.to.to_ascii_lowercase()))
+        .or(conditional.first())
+        .map(|e| e.to.clone())
+        .unwrap_or_default()
+}
+
+fn ask(ctx: &mut RunContext, stage: Option<&str>, question: &str) -> Option<String> {
+    let name = stage.unwrap_or("");
+    let coordinator = ctx.run_env.get("RUN_COORDINATOR").cloned().unwrap_or_default();
+    crate::factory::run::narrate(&ctx.root, run_id(ctx), &coordinator, &format!("⏸ **Waiting on you** — {question}\n\nReply here to answer."));
+    let fake = json!({ "env": {}, "steps": [] });
+    let step = json!({ "input": { "question": question } });
+    if !run_step(ctx, &fake, name, &step, "host", None, 99) {
+        return None;
+    }
+    let answer = crate::db::with(&ctx.root, |c| {
+        store::journal_tail(c, run_id_of(&ctx.run), 10)
+            .into_iter()
+            .rev()
+            .find_map(|entry| entry.get("data").and_then(|d| d.get("answer")).and_then(Value::as_str).map(str::to_string))
+    })
+    .ok()
+    .flatten();
+    if let Some(a) = &answer {
+        let session = crate::db::with(&ctx.root, |c| store::run_by_id(c, run_id(ctx)).and_then(|r| r["sessionId"].as_str().map(str::to_string)))
+            .ok()
+            .flatten();
+        if let Some(session) = session {
+            crate::factory::run::post(&session, "user", "operator", a);
+        }
+    }
+    answer
+}
+
+fn run_leaf(ctx: &mut RunContext, f: &mut FactoryRun, stage: &crate::factory::plan::Stage, scope_worker: &str) -> Option<String> {
+    let retries = crate::factory::plan::chat_ext(&stage.raw, "retries").and_then(Value::as_u64).unwrap_or(0).min(10);
+    for attempt in 0..=retries {
+        if attempt > 0 {
+            let wait = 1u64 << (attempt - 1).min(6);
+            journal(&ctx.root, run_id(ctx), Some(&stage.name), "note", "warn", &format!("retry {attempt}/{retries} of '{}' in {wait}s", stage.name), &json!({ "attempt": attempt, "retries": retries }));
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(wait);
+            while std::time::Instant::now() < until {
+                if *ctx.aborted.lock().unwrap() {
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            ctx.failed = false;
+        }
+        if let Some(out) = visit_leaf(ctx, f, stage, scope_worker, attempt) {
+            return Some(out);
+        }
+        if *ctx.aborted.lock().unwrap() {
+            return None;
+        }
+    }
+    ctx.failed = true;
+    None
+}
+
+fn visit_leaf(ctx: &mut RunContext, f: &mut FactoryRun, stage: &crate::factory::plan::Stage, scope_worker: &str, attempt: u64) -> Option<String> {
+    use crate::factory::plan::chat_ext;
+    let root = ctx.root.clone();
+    let run = run_id(ctx);
+    let name = stage.name.clone();
+    let visit = {
+        let n = f.visits.entry(name.clone()).or_insert(0);
+        *n += 1;
+        *n
+    };
+    let worker = if stage.worker.is_empty() { scope_worker.to_string() } else { stage.worker.clone() };
+    let mark = crate::db::with(&root, |c| store::last_journal_id(c, run)).unwrap_or(0);
+    journal(&root, run, Some(&name), "stage_start", "info", &format!("stage '{}' started (visit {visit})", stage.path), &json!({ "visit": visit, "attempt": attempt, "worker": worker, "path": stage.path }));
+    let began = std::time::Instant::now();
+    let mut worker_session: Option<String> = None;
+    let mut worker_reply: Option<String> = None;
+    set_stage(&root, run, &name, "running", None, None, None, true, false);
+    let mut env = serde_json::Map::new();
+    if let Some(m) = chat_ext(&stage.raw, "env").and_then(Value::as_object) {
+        env = m.clone();
+    }
+    let isolation = chat_ext(&stage.raw, "isolation").and_then(Value::as_str).unwrap_or("host").to_string();
+    let synthetic = json!({ "name": name, "env": env });
+    ctx.deadline = chat_ext(&stage.raw, "budget")
+        .and_then(|b| b.get("wallClockMs"))
+        .and_then(Value::as_i64)
+        .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms as u64));
+    let steps = chat_ext(&stage.raw, "steps").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut ok = true;
+    for (i, step) in steps.iter().enumerate() {
+        if halted(ctx) {
+            ok = false;
+            break;
+        }
+        let kind = step.as_object().and_then(|m| m.keys().next()).cloned().unwrap_or_default();
+        journal(&root, run, Some(&name), "step_start", "info", &format!("{kind} step {}", i + 1), &json!({ "index": i, "kind": kind }));
+        let done = run_step(ctx, &synthetic, &name, step, &isolation, None, i);
+        journal(&root, run, Some(&name), "step_end", if done { "info" } else { "error" }, &format!("{kind} step {} {}", i + 1, if done { "succeeded" } else { "failed" }), &json!({ "index": i, "ok": done }));
+        if !done {
+            ok = false;
+            break;
+        }
+    }
+    let prompt = crate::factory::plan::prompt_text(&f.tree, &stage.raw);
+    if ok && steps.is_empty() && !prompt.trim().is_empty() && !halted(ctx) {
+        let agent = crate::factory::run::qualified(&f.factory, &worker);
+        let title = format!("{} · {} #{visit}", ctx.run_env.get("RUN_TITLE").cloned().unwrap_or_default(), stage.path);
+        match drivers::seated_session(&agent, &worker, &title) {
+            Ok(session) => {
+                let _ = crate::db::with(&root, |c| crate::factory::store::attach_session(c, &f.factory.id, &f.factory.team_id, &session));
+                set_stage(&root, run, &name, "running", None, Some(&session), None, false, false);
+                worker_session = Some(session.clone());
+                let text = crate::factory::run::instruction(&prompt, stage, &env_of_ctx(ctx), &f.params, &f.outputs);
+                let mut result = drivers::agent_step(&root, run, &name, &session, Some(&agent), "", &text, None, ctx.deadline, Arc::clone(&ctx.aborted));
+                while result.ok && !halted(ctx) {
+                    let Some(pending) = crate::ask::pending_for(&root, &session) else { break };
+                    let ask_id = pending["id"].as_str().unwrap_or_default().to_string();
+                    let run_session = crate::db::with(&root, |c| store::run_by_id(c, run).and_then(|r| r["sessionId"].as_str().map(str::to_string))).ok().flatten();
+                    if let Some(rs) = run_session.as_deref() {
+                        crate::ask::mirror(&root, &pending, rs);
+                        crate::factory::run::post_tool(rs, &worker, crate::ask::TOOL_ASK, &crate::ask::card_text(&pending, &worker));
+                    }
+                    journal(&root, run, Some(&name), "note", "info", &format!("worker '{worker}' asked: {}", crate::ask::summary(&pending)), &json!({ "ask": ask_id, "session": session }));
+                    let answered = crate::ask::get(&root, &ask_id).filter(|a| a["status"] == "answered");
+                    let reply_text = match answered {
+                        Some(a) => crate::ask::answer_text(&a),
+                        None => match ask(ctx, Some(&name), &format!("`{worker}` asks: {}", crate::ask::summary(&pending))) {
+                            Some(given) => {
+                                if crate::ask::get(&root, &ask_id).is_some_and(|a| a["status"] == "pending") {
+                                    crate::ask::answer_freely(&root, &ask_id, &given, "operator");
+                                }
+                                crate::ask::get(&root, &ask_id).filter(|a| a["status"] == "answered").map(|a| crate::ask::answer_text(&a)).unwrap_or(given)
+                            }
+                            None => {
+                                result.ok = false;
+                                break;
+                            }
+                        },
+                    };
+                    set_stage(&root, run, &name, "running", None, Some(&session), None, false, false);
+                    result = drivers::agent_step(&root, run, &name, &session, Some(&agent), "", &reply_text, None, ctx.deadline, Arc::clone(&ctx.aborted));
+                }
+                let reply = crate::factory::run::last_reply(&root, &session);
+                worker_reply = Some(reply.clone());
+                journal(&root, run, Some(&name), "llm", if reply.is_empty() { "warn" } else { "info" }, if reply.is_empty() { "the worker produced no reply" } else { &reply }, &json!({ "session": session, "worker": worker, "visit": visit, "turns": result.turns }));
+                if !result.ok || reply.is_empty() {
+                    ok = false;
+                }
+            }
+            Err(e) => {
+                journal(&root, run, Some(&name), "error", "error", &e, &json!({ "worker": worker }));
+                ok = false;
+            }
+        }
+    }
+    if ok {
+        if let Some(gates) = stage.raw.get("gates").and_then(Value::as_object) {
+            for (gate, spec) in gates {
+                if halted(ctx) {
+                    ok = false;
+                    break;
+                }
+                let when = spec.get("when").and_then(Value::as_str).unwrap_or_default();
+                if !when.is_empty() {
+                    let so_far = visit_text(&root, run, mark, &name);
+                    let decision = super::graph::Decision::from_env(&ctx.run_env);
+                    if super::graph::judge_route_with(&decision, &so_far, &name, &[("open".to_string(), when.to_string())]).is_none() {
+                        journal(&root, run, Some(&name), "note", "info", &format!("gate '{gate}' not opened: {when}"), &json!({ "gate": gate }));
+                        continue;
+                    }
+                }
+                let question = format!(
+                    "Gate '{gate}': {} Expect: {}",
+                    spec.get("prompt").and_then(Value::as_str).unwrap_or_default(),
+                    spec.get("outputs").map(|o| match o { Value::String(s) => s.clone(), other => other.to_string() }).unwrap_or_default(),
+                );
+                if ask(ctx, Some(&name), &question).is_none() {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+    }
+    let state = if *ctx.aborted.lock().unwrap() { "aborted" } else if ok { "success" } else { "failure" };
+    set_stage(&root, run, &name, state, None, None, None, false, true);
+    journal(&root, run, Some(&name), "stage_end", if ok { "info" } else { "error" }, &format!("stage '{}' {state}", stage.path), &json!({ "state": state, "visit": visit }));
+    let output = worker_reply.clone().filter(|r| !r.trim().is_empty()).unwrap_or_else(|| visit_text(&root, run, mark, &name));
+    let title = stage.raw.get("displayName").and_then(Value::as_str).unwrap_or(&name).to_string();
+    let mark_glyph = match state { "success" => "✓", "aborted" => "■", _ => "✗" };
+    let mut note = match &worker_session {
+        Some(sid) => format!("Launched worker `{worker}` for {} **{title}** — [open its session](/runs/{sid})", crate::factory::run::stage_mark(&stage.path)),
+        None => format!("{} **{title}**", crate::factory::run::stage_mark(&stage.path)),
+    };
+    note.push_str(&format!("\n\n{mark_glyph} {state} in {} · visit {visit}{}", secs(began.elapsed()), if attempt > 0 { format!(" · attempt {}", attempt + 1) } else { String::new() }));
+    let excerpt = clip(&output, 400);
+    if !excerpt.is_empty() {
+        note.push_str(&format!("\n\n```\n{excerpt}\n```"));
+    }
+    crate::factory::run::narrate(&root, run, &f.coordinator, &note);
+    if !ok {
+        return None;
+    }
+    f.outputs.push((name, output.clone()));
+    Some(output)
+}
+
+fn env_of_ctx(ctx: &RunContext) -> BTreeMap<String, String> {
+    ctx.run_env.clone()
+}
+
+pub(crate) fn finalize_run(root: &Path, run_id: i64, state: &str, error: Option<&str>) {
     crate::db::with(root, |c| {
         for stage in store::stage_rows(c, run_id) {
             let sstate = stage.get("state").and_then(Value::as_str).unwrap_or_default();

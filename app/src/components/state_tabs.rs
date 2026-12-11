@@ -3,7 +3,8 @@ use rustex1_kit::h::{lit, m, Node};
 use crate::css;
 
 pub const CSS: &str = r#"
-:is(#sb, #home) .state-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+:is(#sb, #home) .state-tabs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+:is(#sb, #home) .state-tabs .sw { margin-left: auto; }
 :is(#sb, #home) .st-tab {
   border: 1px solid var(--border); border-radius: 999px;
   padding: 2px 10px; background: transparent; color: var(--gray);
@@ -19,8 +20,9 @@ pub const CSS: &str = r#"
 const TABS: &[(&str, &str)] = &[
     ("all", "All"),
     ("running", "Running"),
-    ("ready", "Ready"),
-    ("error", "Error"),
+    ("blocked", "Blocked"),
+    ("complete", "Complete"),
+    ("failed", "Failed"),
 ];
 
 pub fn parts(st: &str) -> Vec<Node> {
@@ -33,6 +35,12 @@ pub fn parts(st: &str) -> Vec<Node> {
             .on("click", &format!("{st}.setTab('{key}')"))
             .child(lit(*label)));
     }
+    kids.push(crate::components::switch::switch(
+        &format!("{st}.showTasks"),
+        &format!("{st}.toggleTasks()"),
+        Some("'Task sessions'"),
+        None,
+    ));
     vec![m("div").class("state-tabs").kids(kids)]
 }
 

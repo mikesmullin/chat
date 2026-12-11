@@ -324,14 +324,14 @@ pub fn panel() -> Node {
             crate::components::switch::switch(
                 &format!("{ST}.enabled"),
                 &format!("{ST}.toggleBool('enabled')"),
-                "'active'",
+                Some("'active'"),
                 None,
             )
             .show(&format!("{ST}.kind === 'automation'")),
             crate::components::switch::switch(
                 &format!("{ST}.catchUp"),
                 &format!("{ST}.toggleBool('catchUp')"),
-                "'catch up missed runs at startup'",
+                Some("'catch up missed runs at startup'"),
                 None,
             )
             .show(&format!("{ST}.kind === 'automation'")),

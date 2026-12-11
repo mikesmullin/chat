@@ -360,7 +360,36 @@ pub fn agent_session_for(
     Ok(session_id)
 }
 
-struct QuietSink;
+pub fn seated_session(agent: &str, handle: &str, title: &str) -> Result<String, String> {
+    let server = crate::api::angela(0);
+    let store = &server.state.store;
+    if store.agents().get(agent).is_none() {
+        return Err(format!("no worker '{agent}' is defined"));
+    }
+    let created = store
+        .create(NewSession {
+            agent: Some(agent.to_string()),
+            title: Some(title.to_string()),
+            ..Default::default()
+        })
+        .map_err(|e| e.to_string())?;
+    let session_id = created.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+    if session_id.is_empty() {
+        return Err("could not create the stage session".to_string());
+    }
+    let req = ARequest {
+        method: "POST".to_string(),
+        path: format!("/api/sessions/{session_id}/participants"),
+        query: String::new(),
+        headers: Default::default(),
+        body: serde_json::to_vec(&json!({ "kind": "agent", "agentName": agent, "handle": handle })).unwrap_or_default(),
+    };
+    let mut sink = QuietSink;
+    server.dispatch(&req, &mut sink);
+    Ok(session_id)
+}
+
+pub(crate) struct QuietSink;
 
 impl ResponseSink for QuietSink {
     fn json(&mut self, _status: u16, _body: &Value) {}
@@ -383,6 +412,22 @@ pub fn agent_step(
     deadline: Option<std::time::Instant>,
     aborted: Arc<Mutex<bool>>,
 ) -> AgentStepResult {
+    agent_step_as(root, run_id, stage_name, session_id, agent_name, model, instruction, max_turns, deadline, aborted, "")
+}
+
+pub fn agent_step_as(
+    root: &Path,
+    run_id: i64,
+    stage_name: &str,
+    session_id: &str,
+    agent_name: Option<&str>,
+    model: &str,
+    instruction: &str,
+    max_turns: Option<i64>,
+    deadline: Option<std::time::Instant>,
+    aborted: Arc<Mutex<bool>>,
+    from: &str,
+) -> AgentStepResult {
     let server = crate::api::angela(0);
     let turns = Arc::new(Mutex::new(0i64));
     let mut sink = JournalSink {
@@ -404,6 +449,7 @@ pub fn agent_step(
             "tabId": format!("run-{run_id}"),
             "agent": agent_name,
             "model": if model.is_empty() { Value::Null } else { json!(model) },
+            "from": if from.is_empty() { Value::Null } else { json!(from) },
         }))
         .unwrap_or_default(),
     };

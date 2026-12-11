@@ -295,6 +295,7 @@ fn ordered_item(line: &str) -> Option<&str> {
 fn inline(text: &str) -> String {
     let escaped = esc_html(text);
     let (masked, spans) = mask_code(&escaped);
+    let masked = marks(&masked);
     let (s, anchors) = links(&masked);
     let s = wrap(&s, "**", "strong");
     let s = s.replace("**", "\u{1}");
@@ -303,6 +304,38 @@ fn inline(text: &str) -> String {
     let s = s.replace('\u{1}', "**");
     let s = unmask(&s, LINK_MARK, &anchors);
     unmask(&s, CODE_MARK, &spans)
+}
+
+pub fn stage_var(path: &str) -> String {
+    let safe: String = path.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    format!("--stage-{safe}")
+}
+
+fn marks(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(at) = rest.find("{{") {
+        let Some(end) = rest[at..].find("}}") else { break };
+        let token = &rest[at + 2..at + end];
+        let html = match token.split_once(':') {
+            Some(("stage", path)) if !path.is_empty() => Some(format!(
+                "<i class=\"ph ph-cube md-mark\" aria-hidden=\"true\" style=\"color: var({}, var(--mjs-accent))\"></i>",
+                stage_var(path)
+            )),
+            Some(("icon", name)) if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {
+                Some(format!("<i class=\"ph ph-{name} md-mark\" aria-hidden=\"true\"></i>"))
+            }
+            _ => None,
+        };
+        out.push_str(&rest[..at]);
+        match html {
+            Some(h) => out.push_str(&h),
+            None => out.push_str(&rest[at..at + end + 2]),
+        }
+        rest = &rest[at + end + 2..];
+    }
+    out.push_str(rest);
+    out
 }
 
 const CODE_MARK: char = '\u{0}';

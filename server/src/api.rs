@@ -46,7 +46,7 @@ pub(crate) fn angela(port: u16) -> &'static AngelaServer {
     })
 }
 
-fn chat_messages(store: &angela::conv_store::ConvStore, id: &str) -> Vec<Value> {
+pub fn chat_messages(store: &angela::conv_store::ConvStore, id: &str) -> Vec<Value> {
     let mut messages = angela::serve::reconstruct_messages(store, id);
     let path = store.path(id);
     let order: std::collections::HashMap<_, _> = path.iter().enumerate().map(|(i, node)| (node.id.as_str(), i)).collect();
@@ -222,8 +222,33 @@ pub(crate) fn sessions(port: u16) -> Value {
         add_latest_events(&mut data, &conn);
         add_token_counts(&mut data, &conn);
         add_seat_counts(&mut data, &conn);
+        add_fsm(&mut data, &conn, port);
     }
     data
+}
+
+fn add_fsm(data: &mut Value, db: &rusqlite::Connection, port: u16) {
+    let Some(rows) = data.get_mut("sessions").and_then(Value::as_array_mut) else { return; };
+    let runs: std::collections::HashMap<String, String> = db
+        .prepare("SELECT session_id, state FROM runs WHERE session_id IS NOT NULL AND session_id <> ''")
+        .and_then(|mut st| st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|it| it.flatten().collect()))
+        .unwrap_or_default();
+    let root = project_root();
+    let approvals = &angela(port).state.approvals;
+    for row in rows {
+        let Some(id) = row.get("id").and_then(Value::as_str).map(str::to_string) else { continue; };
+        let status = row.get("status").and_then(Value::as_str).unwrap_or_default().to_string();
+        let fsm = match runs.get(&id).map(String::as_str) {
+            Some("success") => "success",
+            Some("failure") | Some("aborted") => "fail",
+            Some("blocked") => "blocked",
+            Some("running") | Some("queued") | Some("provisioning") => "running",
+            _ => crate::factory::tasks::fsm(&root, &id, &status, !approvals.pending(&id).is_empty()),
+        };
+        if let Some(row) = row.as_object_mut() {
+            row.insert("fsm".into(), Value::from(fsm));
+        }
+    }
 }
 
 fn add_seat_counts(data: &mut Value, db: &rusqlite::Connection) {
@@ -996,6 +1021,25 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         return;
     }
 
+    if req.path == "/api/asks" && req.method == "GET" {
+        let _ = out.json(200, &serde_json::json!({ "asks": crate::ask::list(&project_root(), &query_str(req, "session")) }));
+        return;
+    }
+    if req.method == "POST" && req.path.starts_with("/api/asks/") && req.path.ends_with("/answer") {
+        let id = req.path.trim_start_matches("/api/asks/").trim_end_matches("/answer").to_string();
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let by = crate::auth::current_user(req).map(|u| u.name.clone()).unwrap_or_else(|| "operator".into());
+        match crate::ask::answer(&project_root(), &id, &body, &by) {
+            Ok(v) => {
+                let _ = out.json(200, &v);
+            }
+            Err(e) => {
+                let _ = out.json(e.status, &e.to_json());
+            }
+        }
+        return;
+    }
+
     if req.path.starts_with("/api/factory/") {
         let root = project_root();
         let action = req
@@ -1022,15 +1066,12 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let mut parts = rest.splitn(2, '/');
         let team = parts.next().unwrap_or_default().to_string();
         let name = parts.next().unwrap_or_default().to_string();
-        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-        match crate::factory::deliver(&root, &team, &name, &req.headers, &req.query, &body, &req.body) {
-            Ok((status, value)) => {
-                let _ = out.json(status, &value);
-            }
-            Err(e) => {
-                let _ = out.json(e.status, &e.to_json());
-            }
-        }
+        let reply = crate::factory::intake::deliver(&root, &team, &name, &req.method, &req.headers, &req.query, &req.body);
+        let mut headers: Vec<(&str, &str)> = vec![("content-type", "application/json")];
+        headers.extend(reply.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        let _ = out.start(reply.status, &headers);
+        let _ = out.chunk(reply.body.to_string().as_bytes());
+        let _ = out.finish();
         return;
     }
 
@@ -1099,6 +1140,27 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                     let _ = out.json(403, &serde_json::json!({
                         "ok": false, "error": "you may not post in this conversation",
                     }));
+                    return;
+                }
+            }
+            if let Some(run) = crate::db::with(&project_root(), |c| crate::jobs::store::run_for_session(c, sid)).ok().flatten() {
+                if run["sessionId"].as_str() == Some(sid) {
+                    let content = body.get("content").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+                    let run_id = run["id"].as_i64().unwrap_or(0);
+                    let from = crate::auth::current_user(req).map(|u| u.name).unwrap_or_else(|| "operator".into());
+                    if run["state"].as_str() == Some("blocked") && !content.is_empty() {
+                        let _ = crate::jobs::orchestrator::answer(&project_root(), run_id, &content);
+                    } else if !content.is_empty() {
+                        crate::factory::run::post(sid, "user", &from, &content);
+                        crate::factory::run::post(sid, "assistant", "factory", &format!(
+                            "This run is **{}** and is not waiting for input.",
+                            run["state"].as_str().unwrap_or("finished")
+                        ));
+                    }
+                    let _ = out.start(200, &[("content-type", "application/x-ndjson")]);
+                    let _ = out.chunk(format!("{}\n", serde_json::json!({ "type": "session", "sessionId": sid })).as_bytes());
+                    let _ = out.chunk(format!("{}\n", serde_json::json!({ "type": "done", "ok": true, "sessionId": sid, "rounds": 0 })).as_bytes());
+                    let _ = out.finish();
                     return;
                 }
             }
@@ -1357,6 +1419,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let action = req.path.trim_start_matches("/api/automations/").trim_matches('/');
         let result: Result<Value, String> = match action {
             "automation-save" => crate::automations::upsert(&root, &body).map(|id| serde_json::json!({ "id": id })),
+            "automation-simulate" => crate::automations::simulate(&root, &body),
             "automation-remove" => crate::automations::remove(&root, &f("id")).map(|_| serde_json::json!({})),
             "automation-toggle" => crate::automations::set_enabled(
                 &root,
@@ -1589,6 +1652,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let rest = &req.path["/api/sessions/".len()..];
         if !rest.is_empty() && !rest.contains('/') {
             crate::hostgit::reap_session_worktree(&project_root(), rest);
+            crate::factory::run::stop_for_session(&project_root(), rest);
         }
     }
     if req.method == "DELETE" && req.path == "/api/sessions" {

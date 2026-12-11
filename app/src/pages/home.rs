@@ -9,7 +9,7 @@ use crate::components::{
     inbox_panel, job_panel,
     jobs_menu, lightbox, mcp_menu, mode_toggle, perf_badge, pipelines_menu, profile_panel,
     pr_panel, prs_menu, repo_panel, repos_menu, run_panel, runs_panel, page_nav, factory,
-    workers_grid, automations_table, automation_form, scorers_table, scorer_detail,
+    workers_grid, automations_table, automation_form, webhooks_table, webhook_form, worker_form, scorers_table, scorer_detail,
     meter_bar, suggestions_table, benchmarks_table, suite_detail, metrics_page, chart_stack, chart_line,
     factory_definition, scope, scope_switcher, runners_list,
     sandboxes_menu, session_editor, session_panel, share_dialog, target_form, worktrees_menu,
@@ -298,20 +298,31 @@ fn main_col() -> Node {
             m("div")
                 .class("home-page")
                 .show("$store.home.primary == 'runs'")
-                .child(runs_panel::page()),
+                .child(runs_panel::page(factory::EXPR)),
             m("div")
                 .class("home-page")
                 .show("$store.home.primary == 'automations'")
-                .kids(automations_table::table(
-                    "$store.live",
-                    "automations",
-                    factory::EXPR,
-                    "webhooks",
-                )),
+                .kids(vec![
+                    m("div")
+                        .class("auto-table")
+                        .show(&format!("!{0}.automationFormOpen && !{0}.webhookFormOpen", factory::EXPR))
+                        .kids({
+                            let mut nodes = automations_table::table(factory::EXPR, "automations");
+                            nodes.extend(webhooks_table::parts(factory::EXPR));
+                            nodes
+                        }),
+                    automation_form::panel(factory::EXPR),
+                    webhook_form::panel(factory::EXPR),
+                ]),
             m("div")
                 .class("home-page")
                 .show("$store.home.primary == 'workers'")
-                .kids(workers_grid::grid("$store.agents")),
+                .kids(vec![
+                    m("div")
+                        .show(&format!("!{}.workerFormOpen", factory::EXPR))
+                        .kids(workers_grid::grid(factory::EXPR)),
+                    worker_form::panel(factory::EXPR),
+                ]),
             m("div")
                 .class("home-page")
                 .show("$store.home.primary == 'scorers'")
@@ -389,7 +400,6 @@ fn aside() -> Node {
                 pr_panel::panel(),
                 repo_panel::panel(),
                 job_panel::panel(),
-                automation_form::panel(LIVE),
                 inbox_panel::panel(inbox::EXPR),
                 share_dialog::panel(),
                 ]),
@@ -398,19 +408,11 @@ fn aside() -> Node {
 }
 
 pub fn shell() -> Node {
-    shell_with("")
-}
-
-pub fn shell_with(route: &str) -> Node {
-    // Loaders first, route last: opening the last session clears
-    // `home.primary`, so the route's section must be applied afterwards.
-    let init = format!(
-        "$store.live.loadProjects(); $store.live.loadSessions(); $store.live.loadTargets(); $store.live.loadAutomations(); $store.live.loadMcps(); $store.vcs.loadRepos(); $store.vcs.loadPrs(); $store.jobs.loadJobs(); $store.jobs.loadRuns(); $store.inbox.loadFolders(); $store.inbox.loadItems(); $store.factory.load(); $store.scope.load(); {route}"
-    );
+    let init = "$store.live.loadProjects(); $store.live.loadSessions(); $store.live.loadTargets(); $store.live.loadAutomations(); $store.live.loadMcps(); $store.vcs.loadRepos(); $store.vcs.loadPrs(); $store.jobs.loadJobs(); $store.jobs.loadRuns(); $store.inbox.loadFolders(); $store.inbox.loadItems(); $store.factory.load(); $store.scope.load(); $store.scope.syncRoute();";
     m("div")
         .attr("id", "home")
         .class("home")
-        .init(&init)
+        .init(init)
         .bind(
             "class",
             &format!(

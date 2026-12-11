@@ -189,7 +189,88 @@ pub fn normalise(definition: &Value) -> Graph {
 /// stage's recent output and returns a probability per option. Returns `None`
 /// when the model is unsure, when it is not reachable, or when no candidate has
 /// a `when`, so the scheduler falls back to asking a human.
+#[derive(Clone, Debug)]
+pub struct Decision {
+    pub model: String,
+    pub via: agl::agent::DecisionVia,
+}
+
+impl Decision {
+    pub fn fallback() -> Self {
+        Decision { model: crate::aigw::scorer_model(), via: agl::agent::DecisionVia::SystemOne }
+    }
+
+    pub fn of(doc: &serde_json::Value) -> Self {
+        let cfg = doc.pointer("/x-chat/decision");
+        let model = cfg.and_then(|c| c.get("model")).and_then(serde_json::Value::as_str).map(str::trim).filter(|m| !m.is_empty());
+        let via = cfg.and_then(|c| c.get("via")).and_then(serde_json::Value::as_str).and_then(agl::agent::DecisionVia::parse);
+        match model {
+            Some(m) => Decision { model: m.to_string(), via: via.unwrap_or_default() },
+            None => Decision::fallback(),
+        }
+    }
+
+    pub fn from_env(env: &std::collections::BTreeMap<String, String>) -> Self {
+        match env.get("RUN_DECISION_MODEL").filter(|m| !m.is_empty()) {
+            Some(m) => Decision {
+                model: m.clone(),
+                via: env.get("RUN_DECISION_VIA").and_then(|v| agl::agent::DecisionVia::parse(v)).unwrap_or_default(),
+            },
+            None => Decision::fallback(),
+        }
+    }
+
+    pub fn via_name(&self) -> &'static str {
+        match self.via {
+            agl::agent::DecisionVia::SystemOne => "systemone",
+            agl::agent::DecisionVia::Llm => "llm",
+        }
+    }
+
+    pub fn ask(&self, state: &str, questions: &serde_json::Value) -> Option<serde_json::Value> {
+        let server = crate::api::angela(0);
+        let gateway = server.state.aigw.as_ref();
+        if self.via == agl::agent::DecisionVia::SystemOne {
+            if gateway.is_some() {
+                let body = serde_json::json!({ "state": state, "questions": questions });
+                return crate::aigw::systemone(&self.model, "decision", "decision-t", &body)
+                    .map_err(|e| eprintln!("decision model {} (systemone) failed: {e}", self.model))
+                    .ok()
+                    .and_then(|v| v.get("answers").cloned());
+            }
+        }
+        let mut factory = agl::agent::Factory {
+            model: Some(self.model.clone()),
+            decision_model: Some(self.model.clone()),
+            decision_via: Some(self.via),
+            ..Default::default()
+        };
+        if let Some(g) = gateway {
+            factory.proxy = Some(g.url().to_string());
+            factory.ca_file = g.ca_file().map(String::from);
+            factory.api_key = g.url().starts_with("https").then(|| g.api_key().to_string());
+            factory.headers = Some(vec![
+                ("x-aigw-session".to_string(), "decision".to_string()),
+                ("x-aigw-turn".to_string(), "decision-t".to_string()),
+                ("x-aigw-agent".to_string(), "decision".to_string()),
+                ("x-aigw-model".to_string(), self.model.clone()),
+            ]);
+        }
+        let agent = agl::agent::Agent::factory(factory)
+            .map_err(|e| eprintln!("decision model {} ({}) could not be built: {e}", self.model, self.via_name()))
+            .ok()?;
+        agent
+            .decide(&serde_json::Value::String(state.to_string()), questions, server.state.rt.handle().clone())
+            .map_err(|e| eprintln!("decision model {} ({}) failed: {e}", self.model, self.via_name()))
+            .ok()
+    }
+}
+
 pub fn judge_route(state: &str, stage: &str, candidates: &[(String, String)]) -> Option<String> {
+    judge_route_with(&Decision::fallback(), state, stage, candidates)
+}
+
+pub fn judge_route_with(decision: &Decision, state: &str, stage: &str, candidates: &[(String, String)]) -> Option<String> {
     let usable: Vec<&(String, String)> = candidates.iter().filter(|(_, w)| !w.trim().is_empty()).collect();
     if usable.is_empty() || state.trim().is_empty() {
         return None;
@@ -207,12 +288,9 @@ pub fn judge_route(state: &str, stage: &str, candidates: &[(String, String)]) ->
                 }
             }
         });
-        let model = crate::aigw::scorer_model();
-        let flight = format!("route-{stage}");
-        let answer =
-            crate::aigw::systemone(&model, &flight, &format!("{flight}-t"), &body).ok()?;
+        let answer = decision.ask(body["state"].as_str().unwrap_or_default(), &body["questions"])?;
         let p = answer
-            .pointer("/answers/fits/noul")
+            .pointer("/fits/noul")
             .and_then(serde_json::Value::as_f64)
             .unwrap_or(0.0);
         return if p >= 0.6 { Some(to.clone()) } else { None };
@@ -236,18 +314,16 @@ pub fn judge_route(state: &str, stage: &str, candidates: &[(String, String)]) ->
             }
         }
     });
-    let model = crate::aigw::scorer_model();
-    let flight = format!("route-{stage}");
-    let answer = crate::aigw::systemone(&model, &flight, &format!("{flight}-t"), &body).ok()?;
+    let answer = decision.ask(body["state"].as_str().unwrap_or_default(), &body["questions"])?;
     let choice = answer
-        .pointer("/answers/route/choice")
+        .pointer("/route/choice")
         .and_then(serde_json::Value::as_str)?;
     let confidence = answer
-        .pointer("/answers/route/confidence")
+        .pointer("/route/confidence")
         .and_then(serde_json::Value::as_f64)
         .unwrap_or(0.0);
     let probability = answer
-        .pointer(&format!("/answers/route/probabilities/{choice}"))
+        .pointer(&format!("/route/probabilities/{choice}"))
         .and_then(serde_json::Value::as_f64)
         .unwrap_or(0.0);
     // An unsure model must not reroute the factory; leave it to a person.

@@ -28,6 +28,7 @@ pub const CSS: &str = r#"
 }
 .mjs-chat .md-body pre code { background: transparent; border: 0; padding: 0; }
 .mjs-chat .md-body a { color: var(--mjs-accent); }
+.mjs-chat .md-body .md-mark { font-size: 1.05em; vertical-align: -0.12em; margin-right: 0.15em; color: var(--mjs-dim); }
 .mjs-chat .md-body a:hover { text-decoration: underline; }
 .mjs-chat .md-body .md-table-wrap { max-width: 100%; overflow-x: auto; margin: 0.65em 0; }
 .mjs-chat .md-body table { border-collapse: collapse; width: 100%; }

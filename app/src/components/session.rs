@@ -3,6 +3,7 @@ use rustex1_kit::js;
 use wasm_bindgen::JsValue;
 
 use crate::components::{
+    ask_card, stage_event_card, task_card,
     approval_card, assistant_card, decision_card, error_card, prompt_card, queued_card,
     reasoning_card, system_card,
     thinking, thread, tool_call_card, tool_response_card, user_card,
@@ -98,7 +99,16 @@ fn card_kids(st: &str, v: &str) -> Vec<Node> {
     out.extend(tool_call_card::parts(st, v));
     out.extend(tool_response_card::parts(st, v));
     out.extend(approval_card::parts(st, v));
+    out.extend(ask_card::parts(st, v));
+    out.extend(task_card::parts(st, v));
+    out.extend(stage_event_card::parts(st, v));
     out
+}
+
+pub fn prepare_row(row: &wasm_bindgen::JsValue) {
+    ask_card::prepare(row);
+    task_card::prepare(row);
+    stage_event_card::prepare(row);
 }
 
 const SIMPLE_HIDDEN: &[&str] = &["system", "system_prompt", "agent_prompt", "reasoning", "tool_call", "tool_result"];

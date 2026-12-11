@@ -227,5 +227,10 @@ app/src/
   **Alice**; the databases may keep real names (they are gitignored), git
   may not. cover ALL-CAPS variants too (`\bBob\b` misses `BOB`).
 - please do not commit code comments or unit tests in this repo (ie. we treat these as temporary and seek to avoid maintaining them)
+- **Create/edit forms have no Close button** — no `form_toolbar::tool("'Close'", "x", …)`,
+  no `close<Thing>()` method behind one. A form's toolbar holds Save (and
+  Delete when editing). The way out is the surrounding navigation: a column-2
+  form is left through its page's nav item (`scope.go` closes the factory
+  forms), an aside form through the aside toggle.
 - Say so when a request seems off, and propose the correction instead of
   building it — a wrong premise caught early is cheaper than a wrong build.

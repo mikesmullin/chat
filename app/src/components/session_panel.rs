@@ -1,6 +1,6 @@
 use rustex1_kit::h::{m, Node};
 
-use crate::components::{composer, history_tree, roster, session};
+use crate::components::{composer, history_tree, roster, run_details, run_timeline, session};
 use crate::css;
 
 pub const LIVE_STORE: &str = "$store.live";
@@ -58,6 +58,7 @@ pub const CSS: &str = r#"
 }
 .mjs-chat.mode-sidebar .bubble-error { font-size: 13px; }
 
+.mjs-chat .sp-run { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .session-panel-demo { width: min(640px, 100%); height: 640px; }
 .session-panel-demo .mjs-chat.mode-sidebar { border-left: 0; }
 .session-panel-demo .mjs-chat { height: 100%; }
@@ -67,9 +68,11 @@ pub fn panel(st: &str) -> Node {
     m("div")
         .class("mjs-chat mode-sidebar")
         .attr("aria-label", "Session panel")
-        .child(
-            m("section").class("main").kids(vec![
-                roster::roster(st),
+        .child(m("div").class("sp-run").kids(vec![
+            m("section").class("main").bind("style", &format!("{st}.stageVars")).kids({
+                let mut kids = vec![roster::roster(st)];
+                kids.extend(run_timeline::parts(st));
+                kids.extend(vec![
                 m("div")
                     .show(&format!("!{st}.treeOpen && !{st}.compacted"))
                     .child(session::messages(st)),
@@ -78,8 +81,11 @@ pub fn panel(st: &str) -> Node {
                     .child(session::messages_threaded(st)),
                 m("div").show(&format!("{st}.treeOpen")).class("history-tree-wrap").child(history_tree::tree(st)),
                 composer::panel(st),
-            ]),
-        )
+                ]);
+                kids
+            }),
+            run_details::panel(st),
+        ]))
 }
 
 pub fn session_panel() -> Node {

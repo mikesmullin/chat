@@ -1,4 +1,5 @@
 mod api;
+mod ask;
 mod assistant_text;
 mod aigw;
 mod auth;
@@ -24,6 +25,7 @@ fn main() {
 
     angela::chat_tools::set_extra_tools(std::sync::Arc::new(
         |agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate| {
+            crate::factory::tasks::register(agent, gate);
             crate::vcs::agent_tool::register(agent, gate);
             crate::inbox::agent_tool::register(agent, gate);
             crate::factory::agent_tool::register(agent, gate);
@@ -55,6 +57,12 @@ fn main() {
         .on_start(|state| {
             events::start(state);
             automations::start();
+            factory::run::install_agent_resolver();
+            std::thread::spawn(|| {
+                factory::run::prune_orphans(&api::project_root());
+                factory::run::backfill_sessions(&api::project_root());
+            });
+            factory::intake::start(&api::project_root());
         });
     if rebuild {
         server = server.rebuild_on_start();

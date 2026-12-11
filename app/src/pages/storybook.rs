@@ -4,17 +4,23 @@ use rustex1_kit::{js, lifecycle, Runtime};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use crate::components::{
-    agents_menu, approval_card, assistant_card, browser_pane, composer, confirm_delete,
+    agents_menu, approval_card, ask_card, stage_event_card, task_card, assistant_card, browser_pane, composer, confirm_delete,
     automations_table,
     automation_form,
     workers_grid,
+    commit_box,
+    webhooks_table,
+    webhook_form,
+    worker_form,
+    run_timeline,
+    run_details,
     decision_card, samples, mode_toggle,
     dropdown, error_card, fold_card, identity_switcher, picker, project_tree, prompt_card, queued_card, rail_head,
     search_input,
     share_dialog,
     target_form,
     diff_card, diff_view, color_field, cron_field, field, hint_text, history_tree, input_prompt, item_group, job_card, job_panel, job_row,
-    inbox_menu, inbox_panel, job_run_chip, jobs_menu, journal_tail, label, mcp_menu, md_diff_preview, merge_panel, nav_rail, notification_toggle,
+    inbox_menu, inbox_panel, job_run_chip, automation_chip, jobs_menu, journal_tail, label, mcp_menu, md_diff_preview, merge_panel, nav_rail, notification_toggle,
     perf_badge, pipeline_graph, pipelines_menu, pr_avatar, pr_card, pr_panel, pr_state_badge, pr_state_pill,
     pr_thread, prs_menu, radio_input, range_input, repo_card, repo_panel, repos_menu, review_form,
     presence, profile_panel, reasoning_card, relative_timestamp, sandboxes_menu, session, session_editor, session_panel,
@@ -180,6 +186,24 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/storybook/automation-form", "Automation Form", |_| {
         route_def("route /storybook/automation-form", "Automation Form", automation_form::demo())
+    });
+    rt.route("/storybook/webhooks-table", "Webhooks Table", |_| {
+        route_def("route /storybook/webhooks-table", "Webhooks Table", webhooks_table::demo())
+    });
+    rt.route("/storybook/webhook-form", "Webhook Form", |_| {
+        route_def("route /storybook/webhook-form", "Webhook Form", webhook_form::demo())
+    });
+    rt.route("/storybook/worker-form", "Worker Form", |_| {
+        route_def("route /storybook/worker-form", "Worker Form", worker_form::demo())
+    });
+    rt.route("/storybook/run-timeline", "Run Timeline", |_| {
+        route_def("route /storybook/run-timeline", "Run Timeline", run_timeline::demo())
+    });
+    rt.route("/storybook/run-details", "Run Details", |_| {
+        route_def("route /storybook/run-details", "Run Details", run_details::demo())
+    });
+    rt.route("/storybook/commit-box", "Commit Box", |_| {
+        route_def("route /storybook/commit-box", "Commit Box", commit_box::demo())
     });
 
     rt.route("/storybook/scorers-table", "Scorers Table", |_| {
@@ -469,6 +493,9 @@ pub fn register(rt: &mut Runtime) {
     rt.route("/storybook/run-state-badge", "Run State Badge", |_| {
         route_def("route /storybook/run-state-badge", "Run State Badge", run_state_badge::demo())
     });
+    rt.route("/storybook/automation-chip", "Automation Chip", |_| {
+        route_def("route /storybook/automation-chip", "Automation Chip", automation_chip::demo())
+    });
     rt.route("/storybook/job-run-chip", "Job Run Chip", |_| {
         route_def("route /storybook/job-run-chip", "Job Run Chip", job_run_chip::demo())
     });
@@ -596,6 +623,15 @@ pub fn register(rt: &mut Runtime) {
             approval_card::demo(),
         )
     });
+    rt.route("/storybook/task-card", "Task Card", |_| {
+        route_def("route /storybook/task-card", "Task Card", task_card::demo())
+    });
+    rt.route("/storybook/stage-event-card", "Stage Event Card", |_| {
+        route_def("route /storybook/stage-event-card", "Stage Event Card", stage_event_card::demo())
+    });
+    rt.route("/storybook/ask-card", "Ask Card", |_| {
+        route_def("route /storybook/ask-card", "Ask Card", ask_card::demo())
+    });
     rt.route("/storybook/confirm-delete", "Confirm Delete", |_| {
         route_def(
             "route /storybook/confirm-delete",
@@ -614,37 +650,16 @@ pub fn register(rt: &mut Runtime) {
         route_def(
             "route /storybook/session-state",
             "Session State",
-            m("div")
-                .class("state-demo")
-                .kids(vec![
-                    Node::host("uiSessionState", &[])
-                        .bind(
-                            "tone",
-                            &session_state::tone_of("$store.samples.sessions[2]"),
-                        )
-                        .bind(
-                            "title",
-                            &session_state::tone_of("$store.samples.sessions[2]"),
-                        ),
-                    Node::host("uiSessionState", &[])
-                        .bind(
-                            "tone",
-                            &session_state::tone_of("$store.samples.sessions[1]"),
-                        )
-                        .bind(
-                            "title",
-                            &session_state::tone_of("$store.samples.sessions[1]"),
-                        ),
-                    Node::host("uiSessionState", &[])
-                        .bind(
-                            "tone",
-                            &session_state::tone_of("$store.samples.sessions[3]"),
-                        )
-                        .bind(
-                            "title",
-                            &session_state::tone_of("$store.samples.sessions[3]"),
-                        ),
-                ]),
+            m("div").class("state-demo").kids(
+                (0..5)
+                    .map(|i| {
+                        let row = format!("$store.samples.sessions[{i}]");
+                        Node::host("uiSessionState", &[])
+                            .bind("tone", &session_state::tone_of(&row))
+                            .bind("title", &session_state::label_of(&row))
+                    })
+                    .collect(),
+            ),
         )
     });
     rt.route("/storybook/notification-toggle", "Notification Toggle", |_| {

@@ -73,6 +73,7 @@ fn session_in_store(s: &JsValue, id: &str) -> bool {
 
 fn open_session_by_id(id: &str) {
     SESSION_LOADING.with(|v| *v.borrow_mut() = id.to_string());
+    clear_run_detail(id);
     apply_cached_approvals();
     let want = id.to_string();
     api::session(id, move |v| {
@@ -124,6 +125,7 @@ fn open_session_by_id(id: &str) {
         refresh_browser_sandbox(JsValue::UNDEFINED, js_sys::Array::new());
         SESSION_LOADING.with(|v| v.borrow_mut().clear());
         crate::permalink::restore_deferred_aside();
+        load_run_detail(&want, RUN_POLL.with(|n| { n.set(n.get() + 1); n.get() }));
         let turn_done = replay_active_turn(&want);
         mjs::redraw();
         if turn_done {
@@ -243,7 +245,7 @@ fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     // column and the URL; boot-time session restore goes through
     // `open_session_by_id` instead and leaves the routed page alone.
     js::set_str(&mjs::store_ref("home"), "primary", "");
-    mjs::router_set(&format!("/runs/{id}"));
+    mjs::router_set(&crate::components::scope::session_path(&id));
     let s = mjs::store_ref(STORE);
     if js::get_str(&s, "activeId") != id { crate::components::composer::reset_history(&s); }
     js::set_bool(&s, "treeOpen", false);
@@ -340,7 +342,15 @@ fn new_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
             clear_stream(&s);
             clear_roster(&s);
             js::set_bool(&mjs::store_ref("sessionDraft"), "open", false);
+            js::set_str(&mjs::store_ref("home"), "primary", "");
+            mjs::router_set(&crate::components::scope::session_path(&id));
             open_session_by_id(&id);
+            let factory = mjs::store_ref("factory");
+            let team = js::get_str(&factory, "team");
+            let slug = js::get_str(&factory, "slug");
+            if !team.is_empty() && !slug.is_empty() {
+                js::call(&factory, "attach", &[JsValue::from_str(&id)]);
+            }
         }
         mjs::redraw();
         if !id.is_empty() {
@@ -1041,8 +1051,16 @@ pub fn register() {
         .val("repoBranches", &js_sys::Array::new().into())
         .val("repos", &js_sys::Array::new().into())
         .val("automations", &js_sys::Array::new().into())
-        .val("automationDraft", &js::obj().into())
-        .bool("automationFormOpen", false)
+        .val("runDetail", &js::obj().into())
+        .val("runInfo", &js::obj().into())
+        .str("runDetailFor", "")
+        .str("stageVars", "")
+        .val("asks", &js::obj().into())
+        .val("askDrafts", &js::obj().into())
+        .str("stageVarsFor", "")
+        .bool("runTimeline", false)
+        .str("runTab", "")
+        .str("runTabLast", "artifacts")
         .val("mcps", &js_sys::Array::new().into())
         .str("mcpBusy", "")
         .str("mcpError", "")
@@ -1098,6 +1116,10 @@ pub fn register() {
         .val("treeRows", &js_sys::Array::new().into())
         .method("loadSessions", load_sessions)
         .method("openSession", open_session)
+        .method("toggleRunTimeline", toggle_run_timeline)
+        .method("toggleRunDetails", toggle_run_details)
+        .method("setRunTab", set_run_tab)
+        .method("runTimelineLayout", run_timeline_layout)
         .method("toggleNotifications", crate::components::notification_toggle::toggle)
         .method("markSessionRead", crate::components::notification_toggle::mark_read)
         .method("previewSession", preview_session)
@@ -1119,17 +1141,19 @@ pub fn register() {
         .method("refreshStream", refresh_stream)
         .method("virt", virt_now)
         .method("relAgo", rel_ago)
+        .method("askView", ask_view)
+        .method("taskState", task_state)
+        .method("taskLabel", task_label)
+        .method("askChoose", ask_choose)
+        .method("askType", ask_type)
+        .method("askSubmit", ask_submit)
+        .method("loadAsks", load_asks)
         .method("onScroll", on_scroll)
         .method("deleteSession", delete_session)
         .method("deleteSessions", delete_sessions)
         .method("loadProjects", load_projects)
         .method("loadTargets", load_targets)
         .method("loadAutomations", load_automations)
-        .method("toggleAutomation", toggle_automation)
-        .method("newAutomation", new_automation)
-        .method("editAutomation", edit_automation)
-        .method("saveAutomation", save_automation)
-        .method("closeAutomation", close_automation)
         .method("loadMcps", load_mcps)
         .method("toggleMcp", toggle_mcp)
         .method("saveTarget", save_target)
@@ -1174,6 +1198,7 @@ pub fn register() {
 
 
 fn add_html(msg: &JsValue) {
+    crate::components::session::prepare_row(msg);
     let kind = js::get_str(msg, "kind");
     if kind != "user" && kind != "assistant" && kind != "reasoning" {
         return;
@@ -1234,6 +1259,7 @@ fn delete_session(_this: JsValue, args: js_sys::Array) -> JsValue {
         let s = mjs::store_ref(STORE);
         crate::components::notification_toggle::finish_delete(&s, &id, js::get_bool(&v, "ok"));
         load_sessions(JsValue::UNDEFINED, js_sys::Array::new());
+        js::call(&mjs::store_ref("factory"), "refresh", &[]);
     });
     JsValue::UNDEFINED
 }
@@ -1286,6 +1312,7 @@ fn delete_sessions(_this: JsValue, args: js_sys::Array) -> JsValue {
             }
             if pending == 1 {
                 load_sessions(JsValue::UNDEFINED, js_sys::Array::new());
+                js::call(&mjs::store_ref("factory"), "refresh", &[]);
             }
         });
     }
@@ -2033,125 +2060,6 @@ fn load_automations(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-fn new_automation(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let draft = js::obj();
-    js::set_str(&draft, "id", "");
-    js::set_str(&draft, "name", "");
-    js::set_str(&draft, "cron", "");
-    js::set_str(&draft, "webhook", "");
-    js::set_str(&draft, "job", "");
-    js::set_str(&draft, "stage", "");
-    js::set_str(&draft, "agent", "");
-    js::set_str(&draft, "prompt", "");
-    js::set(&s, "automationDraft", &draft.into());
-    js::set_bool(&s, "automationFormOpen", true);
-    crate::components::aside_panels::close();
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn edit_automation(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let id = js::arg_str(&args, 0);
-    let s = mjs::store_ref(STORE);
-    let rows = js_sys::Array::try_from(js::get(&s, "automations")).unwrap_or_default();
-    let mut found = js::obj().into();
-    for row in rows.iter() {
-        if js::get_str(&row, "id") == id {
-            found = row;
-            break;
-        }
-    }
-    if found.is_undefined() {
-        return JsValue::UNDEFINED;
-    }
-    let draft = js::obj();
-    js::set_str(&draft, "id", &id);
-    for key in ["name", "cron", "webhook", "job", "stage", "agent", "prompt"] {
-        js::set_str(&draft, key, &js::get_str(&found, key));
-    }
-    js::set(&s, "automationDraft", &draft.into());
-    js::set_bool(&s, "automationFormOpen", true);
-    crate::components::aside_panels::close();
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
-    mjs::redraw();
-    fill_automation_inputs(&id);
-    JsValue::UNDEFINED
-}
-
-fn fill_automation_inputs(id: &str) {
-    let keys = ["name", "cron", "webhook", "job", "stage", "agent", "prompt"];
-    let s = mjs::store_ref(STORE);
-    let rows = js_sys::Array::try_from(js::get(&s, "automations")).unwrap_or_default();
-    let mut row = js::obj().into();
-    for r in rows.iter() {
-        if js::get_str(&r, "id") == id {
-            row = r;
-            break;
-        }
-    }
-    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
-        return;
-    };
-    let Ok(list) = doc.query_selector_all(".automation-form input") else {
-        return;
-    };
-    let count = list.length().min(keys.len() as u32);
-    for i in 0..count {
-        if let Some(el) = list.item(i) {
-            if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-                input.set_value(&js::get_str(&row, keys[i as usize]));
-            }
-        }
-    }
-}
-
-fn save_automation(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let keys = ["name", "cron", "webhook", "job", "stage", "agent", "prompt"];
-    let payload = js::obj();
-    let s = mjs::store_ref(STORE);
-    let draft = js::get(&s, "automationDraft");
-    js::set_str(&payload, "id", &js::get_str(&draft, "id"));
-    let doc = web_sys::window().and_then(|w| w.document());
-    if let Some(doc) = doc {
-        if let Ok(list) = doc.query_selector_all(".automation-form input") {
-            let count = list.length().min(keys.len() as u32);
-            for i in 0..count {
-                if let Some(el) = list.item(i) {
-                    if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-                        js::set_str(&payload, keys[i as usize], &input.value());
-                    }
-                }
-            }
-        }
-    }
-    api::automation_action("automation-save", &payload, |v| {
-        apply_automations(&v);
-        let s = mjs::store_ref(STORE);
-        js::set_bool(&s, "automationFormOpen", false);
-        mjs::redraw();
-    });
-    JsValue::UNDEFINED
-}
-
-fn close_automation(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    js::set_bool(&s, "automationFormOpen", false);
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn toggle_automation(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let id = js::arg_str(&args, 0);
-    let enabled = js::arg_str(&args, 1) == "true";
-    let payload = js::obj();
-    js::set_str(&payload, "id", &id);
-    js::set_bool(&payload, "enabled", enabled);
-    api::automation_action("automation-toggle", &payload, |v| apply_automations(&v));
-    JsValue::UNDEFINED
-}
-
 fn apply_automations(v: &JsValue) {
     let s = mjs::store_ref(STORE);
     let list = js::get(v, "automations");
@@ -2689,12 +2597,112 @@ fn thread_row(part: &JsValue, depth: f64) -> JsValue {
     row.into()
 }
 
+pub(crate) fn task_state(this: JsValue, args: js_sys::Array) -> JsValue {
+    let id = js::arg(&args, 0).as_f64();
+    let tasks = js::get(&js::get(&this, "runDetail"), "tasks");
+    if !js_sys::Array::is_array(&tasks) {
+        return JsValue::from_str("");
+    }
+    js_sys::Array::from(&tasks)
+        .iter()
+        .find(|t| js::get(t, "id").as_f64() == id)
+        .map(|t| js::get(&t, "state"))
+        .unwrap_or_else(|| JsValue::from_str(""))
+}
+
+pub(crate) fn task_label(this: JsValue, args: js_sys::Array) -> JsValue {
+    let state = task_state(this, args).as_string().unwrap_or_default();
+    JsValue::from_str(crate::components::task_card::state_label(&state))
+}
+
+fn ask_view(this: JsValue, args: js_sys::Array) -> JsValue {
+    crate::components::ask_card::view(&js::arg(&args, 0), &js::get(&this, "asks"), &js::get(&this, "askDrafts"))
+}
+
+fn ask_choose(this: JsValue, args: js_sys::Array) -> JsValue {
+    let next = crate::components::ask_card::choose(&js::get(&this, "askDrafts"), &js::arg_str(&args, 0), js::arg(&args, 1).as_f64().unwrap_or(0.0) as u32, js::arg(&args, 2).as_f64().unwrap_or(0.0));
+    js::set(&mjs::store_ref(STORE), "askDrafts", &next);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn ask_type(this: JsValue, args: js_sys::Array) -> JsValue {
+    let next = crate::components::ask_card::typed(&js::get(&this, "askDrafts"), &js::arg_str(&args, 0), js::arg(&args, 1).as_f64().unwrap_or(0.0) as u32, &js::arg_str(&args, 2));
+    js::set(&mjs::store_ref(STORE), "askDrafts", &next);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn ask_row(s: &JsValue, id: &str) -> JsValue {
+    js_sys::Array::from(&js::get(s, "messages"))
+        .iter()
+        .find(|m| js::get_str(m, "kind") == "ask" && js::get_str(m, "askId") == id)
+        .unwrap_or(JsValue::UNDEFINED)
+}
+
+fn ask_submit(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let id = js::arg_str(&args, 0);
+    let s = mjs::store_ref(STORE);
+    let drafts = js::get(&s, "askDrafts");
+    let view = crate::components::ask_card::view(&ask_row(&s, &id), &js::get(&s, "asks"), &drafts);
+    if !js::get_bool(&view, "complete") || js::get_bool(&view, "answered") {
+        return JsValue::UNDEFINED;
+    }
+    js::set(&s, "askDrafts", &crate::components::ask_card::set_busy(&drafts, &id, true, ""));
+    mjs::redraw();
+    let session = js::get_str(&s, "activeId");
+    let path = format!("/api/asks/{}/answer", js_sys::encode_uri_component(&id));
+    rustex1_kit::api::post_json(&path, &crate::components::ask_card::payload(&view), move |v| {
+        let s = mjs::store_ref(STORE);
+        let drafts = js::get(&s, "askDrafts");
+        let record = js::get(&v, "ask");
+        if js::is_missing(&record) {
+            let msg = js::get_str(&js::get(&v, "error"), "message");
+            js::set(&s, "askDrafts", &crate::components::ask_card::set_busy(&drafts, &id, false, if msg.is_empty() { "Could not submit the answers." } else { &msg }));
+            mjs::redraw();
+            return;
+        }
+        js::set(&s, "askDrafts", &crate::components::ask_card::set_busy(&drafts, &id, false, ""));
+        let asks = js_sys::JSON::parse(&js_sys::JSON::stringify(&js::get(&s, "asks")).ok().and_then(|t| t.as_string()).unwrap_or_else(|| "{}".into())).unwrap_or_else(|_| js::obj().into());
+        js::set(&asks, &id, &record);
+        js::set(&s, "asks", &asks);
+        if js::get_str(&v, "resume") == "chat" && js::get_str(&s, "activeId") == session {
+            js::set_str(&s, "draft", &js::get_str(&v, "text"));
+            send(JsValue::UNDEFINED, js_sys::Array::new());
+        }
+        mjs::redraw();
+    });
+    JsValue::UNDEFINED
+}
+
+fn load_asks(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let id = js::get_str(&mjs::store_ref(STORE), "activeId");
+    if id.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let want = id.clone();
+    rustex1_kit::api::get(&format!("/api/asks?session={}", js_sys::encode_uri_component(&id)), None, move |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get_str(&s, "activeId") != want {
+            return;
+        }
+        let map = js::obj();
+        for a in js_sys::Array::try_from(js::get(&v, "asks")).unwrap_or_default().iter() {
+            js::set(&map, &js::get_str(&a, "id"), &a);
+        }
+        js::set(&s, "asks", &map.into());
+        mjs::redraw();
+    });
+    JsValue::UNDEFINED
+}
+
 fn load_view(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let id = js::get_str(&s, "activeId");
     if id.is_empty() {
         return JsValue::UNDEFINED;
     }
+    load_asks(JsValue::UNDEFINED, js_sys::Array::new());
     let want = id.clone();
     api::memory_view(&id, move |v| {
         let s = mjs::store_ref(STORE);
@@ -3428,4 +3436,126 @@ pub fn top_wait(_this: JsValue, args: js_sys::Array) -> JsValue {
         return JsValue::from_str("");
     }
     JsValue::from_str(&format!("{best}: {best_n}"))
+}
+
+thread_local! {
+    static RUN_POLL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn clear_run_detail(id: &str) {
+    let s = mjs::store_ref(STORE);
+    if js::get_str(&s, "runDetailFor") != id {
+        js::set(&s, "runDetail", &js::obj().into());
+        js::set(&s, "runInfo", &js::obj().into());
+        js::set_str(&s, "runDetailFor", id);
+    }
+}
+
+pub fn reload_run_detail() {
+    let id = js::get_str(&mjs::store_ref(STORE), "activeId");
+    load_run_detail(&id, RUN_POLL.with(|n| { n.set(n.get() + 1); n.get() }));
+}
+
+fn load_stage_vars(team: &str, slug: &str) {
+    let key = format!("{team}/{slug}");
+    if js::get_str(&mjs::store_ref(STORE), "stageVarsFor") == key {
+        return;
+    }
+    js::set_str(&mjs::store_ref(STORE), "stageVarsFor", &key);
+    let q = format!("team={}&slug={}", js_sys::encode_uri_component(team), js_sys::encode_uri_component(slug));
+    api::factory_get("blueprint", &q, move |bp| {
+        let s = mjs::store_ref(STORE);
+        if js::get_str(&s, "stageVarsFor") != key {
+            return;
+        }
+        js::set_str(&s, "stageVars", &stage_vars(&bp));
+        mjs::redraw();
+    });
+}
+
+pub fn stage_vars(bp: &JsValue) -> String {
+    let mut out = String::new();
+    for n in js_sys::Array::try_from(js::get(bp, "nodes")).unwrap_or_default().iter() {
+        if js::get_bool(&n, "reserved") {
+            continue;
+        }
+        let path = crate::components::blueprint_model::node_path(&n);
+        let look = crate::components::blueprint_model::stage_appearance(bp, &path);
+        let color = js::get_str(&look, "color");
+        out.push_str(&format!("{}: {color}; ", crate::helpers::stage_var(&path)));
+        if let Some(leaf) = path.rsplit_once('/').map(|(_, l)| l) {
+            out.push_str(&format!("{}: {color}; ", crate::helpers::stage_var(leaf)));
+        }
+    }
+    out
+}
+
+fn load_run_detail(id: &str, seq: u32) {
+    clear_run_detail(id);
+    if id.is_empty() {
+        return;
+    }
+    let q = format!("session={}", js_sys::encode_uri_component(id));
+    let want = id.to_string();
+    api::factory_get("run-detail", &q, move |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get_str(&s, "activeId") != want || RUN_POLL.with(|n| n.get()) != seq {
+            return;
+        }
+        let owner = js::get(&v, "factory");
+        if !js::is_missing(&owner) {
+            crate::components::scope::adopt(&js::get_str(&owner, "team"), &js::get_str(&owner, "slug"), &want);
+            load_stage_vars(&js::get_str(&owner, "team"), &js::get_str(&owner, "slug"));
+        }
+        let run = js::get(&v, "run");
+        if js::is_missing(&run) {
+            js::set(&s, "runDetail", &js::obj().into());
+            js::set(&s, "runInfo", &js::obj().into());
+            mjs::redraw();
+            return;
+        }
+        js::set(&s, "runInfo", &crate::components::run_details::view(&v));
+        js::set(&s, "runDetail", &v);
+        mjs::redraw();
+        if js::is_missing(&js::get(&run, "endedAt")) {
+            let again = want.clone();
+            let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
+                if RUN_POLL.with(|n| n.get()) == seq {
+                    load_run_detail(&again, seq);
+                }
+            });
+            js::call_global("setTimeout", &[cb, JsValue::from_f64(4000.0)]);
+        }
+    });
+}
+
+fn toggle_run_timeline(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_bool(&s, "runTimeline", !js::get_bool(&s, "runTimeline"));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn toggle_run_details(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let tab = js::get_str(&s, "runTab");
+    if tab.is_empty() {
+        let last = js::get_str(&s, "runTabLast");
+        js::set_str(&s, "runTab", if last.is_empty() { "artifacts" } else { &last });
+    } else {
+        js::set_str(&s, "runTabLast", &tab);
+        js::set_str(&s, "runTab", "");
+    }
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn set_run_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
+    js::set_str(&mjs::store_ref(STORE), "runTab", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn run_timeline_layout(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    crate::components::run_timeline::layout(&js::get(&mjs::store_ref(STORE), "runDetail"))
 }

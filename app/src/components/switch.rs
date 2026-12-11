@@ -36,10 +36,21 @@ pub const CSS: &str = r#"
 .sw-demo { display: flex; flex-direction: column; gap: 12px; }
 "#;
 
-pub fn switch(checked: &str, on: &str, label: &str, glyph: Option<Node>) -> Node {
+pub fn switch(checked: &str, on: &str, label: Option<&str>, glyph: Option<Node>) -> Node {
     let mut kids = Vec::new();
     if let Some(g) = glyph { kids.push(g); }
-    kids.push(m("span").text(label));
+    if let Some(label) = label { kids.push(m("span").text(label)); }
+    let mut parts = vec![
+        m("span").class("sw-track").child(
+            m("span").class("sw-knob").child(m("i").bind(
+                "class",
+                &format!("({checked} ? 'ph ph-fill ph-check-fat sw-icon' : 'ph ph-bold ph-x sw-icon')"),
+            )),
+        ),
+    ];
+    if !kids.is_empty() {
+        parts.push(m("span").class("sw-label").kids(kids));
+    }
     m("button")
         .attr("type", "button")
         .bind(
@@ -47,22 +58,14 @@ pub fn switch(checked: &str, on: &str, label: &str, glyph: Option<Node>) -> Node
             &format!("({checked} ? 'sw' : 'sw is-off')"),
         )
         .on("click", on)
-        .kids(vec![
-            m("span").class("sw-track").child(
-                m("span").class("sw-knob").child(m("i").bind(
-                    "class",
-                    &format!("({checked} ? 'ph ph-fill ph-check-fat sw-icon' : 'ph ph-bold ph-x sw-icon')"),
-                )),
-            ),
-            m("span").class("sw-label").kids(kids),
-        ])
+        .kids(parts)
 }
 
 pub fn demo() -> Node {
     let st = "$store.demo";
     m("div").class("sw-demo").kids(vec![
-        switch(&format!("{st}.switchOn"), &format!("{st}.toggleBool('switchOn')"), "'Automation active'", None),
-        switch(&format!("{st}.switchOff"), &format!("{st}.toggleBool('switchOff')"), "'Catch up missed runs at startup'", None),
+        switch(&format!("{st}.switchOn"), &format!("{st}.toggleBool('switchOn')"), Some("'Automation active'"), None),
+        switch(&format!("{st}.switchOff"), &format!("{st}.toggleBool('switchOff')"), Some("'Catch up missed runs at startup'"), None),
     ])
 }
 

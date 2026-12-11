@@ -1,6 +1,6 @@
 use rustex1_kit::h::{m, Node};
 
-use crate::components::{name_tag, samples, session};
+use crate::components::{automation_chip, name_tag, samples, session};
 use crate::css;
 
 pub const CSS: &str = r#"
@@ -36,16 +36,20 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
             .child(m("div").class("md-body").inner_html(&format!("{v}.html"))),
         name_tag::user_byline_as(
             st,
-            &format!("({v}.from ? {v}.from : {})", crate::components::presence::user_name(st)),
+            &format!("(({v}.from ? {v}.from : {}) + ({st}.runInfo.requestNote && {v}.from === {st}.runInfo.requester ? ' ' + {st}.runInfo.requestNote : ''))", crate::components::presence::user_name(st)),
             &format!("{v}.ts"),
             &format!("{v}.kind === 'user'"),
-            m("button")
+            vec![m("button")
                 .class("bubble-fork")
                 .attr("type", "button")
                 .attr("title", "Edit this prompt on a new branch")
                 .attr("aria-label", "Edit this prompt on a new branch")
                 .on("click", &format!("{st}.forkPrompt({v}.eventId, {v}.text)"))
                 .child(Node::icon("git-branch").class("ph ph-git-branch")),
+            automation_chip::chip(
+                &format!("{st}.runInfo.automation"),
+                &format!("{st}.runInfo.automation && ({v}.from === {st}.runInfo.requestFrom || {v}.from === {st}.runInfo.createdBy || ({st}.runInfo.requester && {v}.from === {st}.runInfo.requester))"),
+            )],
         ),
     ]
 }

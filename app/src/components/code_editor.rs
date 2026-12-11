@@ -10,12 +10,10 @@ pub const CSS: &str = r#"
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 :is(#sb, #home) .ce-state { font-size: 10.5px; color: var(--gray-dim); }
-:is(#sb, #home) .ce-btn {
-  padding: 4px 12px; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--panel-2); color: var(--gray); font: inherit; font-size: 11.5px; cursor: pointer;
+:is(#sb, #home) .ce-mod {
+  font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
+  color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
 }
-:is(#sb, #home) .ce-btn:hover { color: var(--fg); border-color: var(--accent); }
-:is(#sb, #home) .ce-btn.primary { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
 :is(#sb, #home) .ce-body { display: flex; gap: 6px; min-height: 0; }
 :is(#sb, #home) .ce-gutter {
   flex: 0 0 auto; margin: 0; padding: 8px 6px 8px 0; text-align: right;
@@ -37,32 +35,24 @@ pub const CSS: &str = r#"
   background: color-mix(in srgb, var(--danger, #d9534f) 8%, transparent);
   border-radius: 8px; padding: 4px 8px;
 }
+:is(#sb, #home) .ce-others { margin: 0; font-size: 11px; color: var(--gray-dim); }
 :is(#sb, #home) .ce-empty { font-size: 12px; color: var(--gray-dim); padding: 8px; }
 "#;
 
-/// A plain textarea (no editor library) with a line-number gutter. Diagnostics
-/// come from the server validator on save — they are not guessed here.
 pub fn parts(st: &str, field: &str) -> Vec<Node> {
     let f = format!("{st}.{field}");
     vec![m("div").class("ce").kids(vec![
         m("div").class("ce-head").kids(vec![
             m("span").class("ce-path").text(&format!("{f}.path || 'no file selected'")),
             m("span")
-                .class("ce-state")
+                .class("ce-mod")
                 .show(&format!("{f}.dirty"))
-                .child(lit("unsaved")),
-            m("button")
-                .class("ce-btn")
-                .attr("type", "button")
-                .show(&format!("{f}.path"))
-                .on("click", &format!("{st}.reloadFile()"))
-                .child(lit("revert")),
-            m("button")
-                .class("ce-btn primary")
-                .attr("type", "button")
-                .show(&format!("{f}.path"))
-                .on("click", &format!("{st}.saveFile()"))
-                .child(lit("save")),
+                .attr("title", "changed since the last commit")
+                .child(lit("modified")),
+            m("span")
+                .class("ce-state")
+                .show(&format!("{f}.status"))
+                .text(&format!("{f}.status")),
         ]),
         m("p")
             .class("ce-empty")
@@ -74,13 +64,18 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
                 .class("ce-area")
                 .attr("spellcheck", "false")
                 .attr("wrap", "off")
-                .on("input", &format!("{st}.onEditorInput($el.value)"))
+                .on("input", &format!("{st}.onEditorInput($event.target.value)"))
                 .bind("value", &format!("{f}.content")),
         ]),
         m("div").class("ce-problems").kids(vec![m("div")
-            .for_each(&format!("p in {f}.problems"))
+            .class("ce-problem")
+            .for_each(&format!("p in ({f}.problems || [])"))
             .key("p.key")
-            .kids(vec![m("div").class("ce-problem").text("p.message")])]),
+            .text("p.message")]),
+        m("p")
+            .class("ce-others")
+            .show(&format!("{f}.others > 0"))
+            .text(&format!("{f}.others + ({f}.others === 1 ? ' problem' : ' problems') + ' in other files'")),
     ])]
 }
 

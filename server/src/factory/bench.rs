@@ -42,154 +42,55 @@ fn slug_from(path: &str, kind: &str) -> Option<String> {
     }
 }
 
-pub fn sync(c: &Connection, factory_id: &str) -> Result<(), String> {
-    let mut stmt = c
-        .prepare("SELECT path, content FROM factory_files WHERE factory_id = ?1 AND path LIKE 'benchmarks/%'")
-        .map_err(|e| e.to_string())?;
-    let files: Vec<(String, String)> = stmt
-        .query_map([factory_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .collect();
-    for (path, text) in files {
-        if let Some(slug) = slug_from(&path, "suite") {
-            let doc = crate::jobs::yaml::parse(&text).unwrap_or(Value::Null);
-            let name = doc
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(&slug)
-                .to_string();
-            let description = doc
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let scope_mode = doc
-                .get("scope_mode")
-                .and_then(Value::as_str)
-                .unwrap_or("task")
-                .to_string();
-            let scope_ref = doc
-                .get("worker")
-                .and_then(Value::as_str)
-                .or_else(|| doc.get("agent").and_then(Value::as_str))
-                .unwrap_or_default()
-                .to_string();
-            let correctness = doc
-                .get("correctnessScorer")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let now = crate::db::now_iso();
-            c.execute(
-                "INSERT INTO benchmark_suites (id, factory_id, slug, name, description, scope_mode,
-                                               scope_ref, correctness_scorer, enabled, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?9)
-                 ON CONFLICT (factory_id, slug) DO UPDATE SET
-                   name = excluded.name, description = excluded.description,
-                   scope_mode = excluded.scope_mode, scope_ref = excluded.scope_ref,
-                   correctness_scorer = excluded.correctness_scorer,
-                   updated_at = excluded.updated_at",
-                rusqlite::params![
-                    format!("bs-{factory_id}-{slug}"),
-                    factory_id,
-                    slug,
-                    name,
-                    description,
-                    scope_mode,
-                    scope_ref,
-                    correctness,
-                    now
-                ],
-            )
-            .map_err(|e| e.to_string())?;
+fn tree_of(c: &Connection, factory_id: &str) -> Option<super::defs::Tree> {
+    let f = super::store::factory_by_id(c, factory_id)?;
+    let dir = std::path::PathBuf::from(f["sourcePath"].as_str().unwrap_or_default());
+    dir.join("factory.yaml").is_file().then(|| super::defs::committed(&dir))
+}
+
+fn suites(tree: &super::defs::Tree) -> Vec<(Value, Vec<Value>, Value)> {
+    let mut out = Vec::new();
+    for (path, text) in tree.files.iter() {
+        let Some(slug) = slug_from(path, "suite") else { continue };
+        let doc = crate::jobs::yaml::parse(text).unwrap_or(Value::Null);
+        let worker = doc.get("worker").or_else(|| doc.get("agent")).and_then(Value::as_str).unwrap_or_default();
+        let stage = doc.get("stage").and_then(Value::as_str).unwrap_or_default();
+        let declared = doc.get("scopeMode").or_else(|| doc.get("scope_mode")).and_then(Value::as_str).unwrap_or_default();
+        let (scope_mode, scope_ref) = if declared == "task" {
+            ("task", worker)
+        } else if !stage.is_empty() {
+            ("stage", stage)
+        } else {
+            ("worker", worker)
+        };
+        let mut tasks: Vec<Value> = Vec::new();
+        for (tpath, ttext) in tree.files.iter() {
+            if slug_from(tpath, "task").as_deref() != Some(slug.as_str()) {
+                continue;
+            }
+            let t = crate::jobs::yaml::parse(ttext).unwrap_or(Value::Null);
+            let tslug = tpath.rsplit('/').next().unwrap_or_default().trim_end_matches(".yaml").to_string();
+            tasks.push(json!({
+                "slug": tslug,
+                "title": t.get("title").and_then(Value::as_str).unwrap_or(&tslug),
+                "prompt": t.get("prompt").and_then(Value::as_str).unwrap_or_default(),
+                "successCriteria": t.get("successCriteria").and_then(Value::as_str).unwrap_or_default(),
+                "tags": t.get("tags").cloned().unwrap_or(json!([])),
+            }));
         }
-        if let Some(suite) = slug_from(&path, "task") {
-            let task_slug = path
-                .rsplit('/')
-                .next()
-                .unwrap_or_default()
-                .trim_end_matches(".yaml")
-                .to_string();
-            let doc = crate::jobs::yaml::parse(&text).unwrap_or(Value::Null);
-            let suite_id = format!("bs-{factory_id}-{suite}");
-            let title = doc
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or(&task_slug)
-                .to_string();
-            let prompt = doc
-                .get("prompt")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let criteria = doc
-                .get("successCriteria")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let tags = doc
-                .get("tags")
-                .cloned()
-                .unwrap_or_else(|| json!([]))
-                .to_string();
-            c.execute(
-                "INSERT INTO benchmark_tasks (id, suite_id, slug, title, prompt, success_criteria, tags, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT (suite_id, slug) DO UPDATE SET
-                   title = excluded.title, prompt = excluded.prompt,
-                   success_criteria = excluded.success_criteria, tags = excluded.tags",
-                rusqlite::params![
-                    format!("bt-{factory_id}-{suite}-{task_slug}"),
-                    suite_id,
-                    task_slug,
-                    title,
-                    prompt,
-                    criteria,
-                    tags,
-                    crate::db::now_iso()
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        }
+        let row = json!({
+            "slug": slug,
+            "name": doc.get("name").and_then(Value::as_str).unwrap_or(&slug),
+            "description": doc.get("description").and_then(Value::as_str).unwrap_or_default(),
+            "scopeMode": scope_mode,
+            "scopeRef": scope_ref,
+            "correctnessScorer": doc.get("correctnessScorer").and_then(Value::as_str).unwrap_or_default(),
+            "id": slug,
+        });
+        out.push((row, tasks, doc));
     }
-    Ok(())
-}
-
-fn suite_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
-    Ok(json!({
-        "slug": r.get::<_, String>(0)?,
-        "name": r.get::<_, String>(1)?,
-        "description": r.get::<_, String>(2)?,
-        "scopeMode": r.get::<_, String>(3)?,
-        "scopeRef": r.get::<_, String>(4)?,
-        "correctnessScorer": r.get::<_, String>(5)?,
-        "id": r.get::<_, String>(6)?,
-    }))
-}
-
-fn tasks_of(c: &Connection, suite_id: &str) -> Vec<Value> {
-    let Ok(mut stmt) = c.prepare(
-        "SELECT slug, title, prompt, success_criteria, tags FROM benchmark_tasks
-         WHERE suite_id = ?1 ORDER BY slug",
-    ) else {
-        return Vec::new();
-    };
-    let Ok(iter) = stmt.query_map([suite_id], |r| {
-        let tags: String = r.get::<_, String>(4)?;
-        Ok(json!({
-            "slug": r.get::<_, String>(0)?,
-            "title": r.get::<_, String>(1)?,
-            "prompt": r.get::<_, String>(2)?,
-            "successCriteria": r.get::<_, String>(3)?,
-            "tags": crate::db::parse_json(&tags),
-        }))
-    }) else {
-        return Vec::new();
-    };
-    iter.flatten().collect()
+    out.sort_by(|a, b| a.0["name"].as_str().cmp(&b.0["name"].as_str()));
+    out
 }
 
 fn results_of(c: &Connection, run_id: &str) -> Vec<Value> {
@@ -214,14 +115,14 @@ fn results_of(c: &Connection, run_id: &str) -> Vec<Value> {
     iter.flatten().collect()
 }
 
-fn runs_of(c: &Connection, suite_id: &str) -> Vec<Value> {
+fn runs_of(c: &Connection, factory_id: &str, suite: &str) -> Vec<Value> {
     let Ok(mut stmt) = c.prepare(
         "SELECT id, state, configs, tasks_count, summary, started_at, finished_at
-         FROM benchmark_runs WHERE suite_id = ?1 ORDER BY started_at DESC",
+         FROM benchmark_runs WHERE factory_id = ?1 AND suite_slug = ?2 ORDER BY started_at DESC",
     ) else {
         return Vec::new();
     };
-    let Ok(iter) = stmt.query_map([suite_id], |r| {
+    let Ok(iter) = stmt.query_map([factory_id, suite], |r| {
         let configs: String = r.get::<_, String>(2)?;
         Ok(json!({
             "id": r.get::<_, String>(0)?,
@@ -251,31 +152,17 @@ pub fn list(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
         let factory_id = super::store::factory_id(c, team, slug).ok_or_else(|| {
             ApiError::not_found("factory_not_found", format!("factory '{slug}' not found"))
         })?;
-        let _ = sync(c, &factory_id);
-        let mut stmt = c
-            .prepare(
-                "SELECT slug, name, description, scope_mode, scope_ref, correctness_scorer, id
-                 FROM benchmark_suites s WHERE factory_id = ?1
-                   AND EXISTS (SELECT 1 FROM factory_files f
-                               WHERE f.factory_id = s.factory_id
-                                 AND f.path = 'benchmarks/' || s.slug || '/suite.yaml')
-                 ORDER BY name",
-            )
-            .map_err(|e| ApiError::new(500, "db", e.to_string()))?;
-        let suites: Vec<Value> = stmt
-            .query_map([&factory_id], suite_row)
-            .map_err(|e| ApiError::new(500, "db", e.to_string()))?
-            .flatten()
-            .map(|mut s| {
-                let id = s["id"].as_str().unwrap_or_default().to_string();
-                let tasks = tasks_of(c, &id);
-                let runs = runs_of(c, &id);
+        let tree = tree_of(c, &factory_id);
+        let suites: Vec<Value> = tree
+            .as_ref()
+            .map(suites)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(mut s, tasks, _)| {
+                let runs = runs_of(c, &factory_id, s["slug"].as_str().unwrap_or_default());
                 if let Some(obj) = s.as_object_mut() {
                     obj.insert("tasks".into(), json!(tasks.len()));
-                    obj.insert(
-                        "lastRun".into(),
-                        runs.first().cloned().unwrap_or(Value::Null),
-                    );
+                    obj.insert("lastRun".into(), runs.first().cloned().unwrap_or(Value::Null));
                     obj.insert("runs".into(), json!(runs.len()));
                 }
                 s
@@ -290,25 +177,19 @@ pub fn detail(root: &Path, team: &str, slug: &str, suite: &str) -> Result<Value,
         let factory_id = super::store::factory_id(c, team, slug).ok_or_else(|| {
             ApiError::not_found("factory_not_found", format!("factory '{slug}' not found"))
         })?;
-        let _ = sync(c, &factory_id);
-        let row = c
-            .query_row(
-                "SELECT slug, name, description, scope_mode, scope_ref, correctness_scorer, id
-                 FROM benchmark_suites WHERE factory_id = ?1 AND slug = ?2",
-                rusqlite::params![factory_id, suite],
-                suite_row,
-            )
-            .map_err(|_| {
-                ApiError::not_found("suite_not_found", format!("suite '{suite}' not found"))
-            })?;
-        let suite_id = row["id"].as_str().unwrap_or_default().to_string();
-        let tasks = tasks_of(c, &suite_id);
-        let runs = runs_of(c, &suite_id);
+        let (row, tasks, doc) = tree_of(c, &factory_id)
+            .as_ref()
+            .map(suites)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|(s, ..)| s["slug"].as_str() == Some(suite))
+            .ok_or_else(|| ApiError::not_found("suite_not_found", format!("suite '{suite}' not found")))?;
+        let runs = runs_of(c, &factory_id, suite);
         Ok(json!({
             "suite": row,
             "tasks": tasks,
             "runs": runs,
-            "configs": DEFAULT_CONFIGS,
+            "configs": configs_of(&doc),
         }))
     })?
 }
@@ -325,38 +206,16 @@ fn new_run_id() -> String {
 }
 
 pub fn start(root: &Path, team: &str, slug: &str, suite: &str) -> Result<Value, ApiError> {
-    let (factory_id, suite_id, configs, tasks, _worker) = crate::db::with(root, |c| -> Result<(String, String, Vec<String>, Vec<Value>, String), ApiError> {
+    let (factory_id, suite_id, configs, tasks, sha) = crate::db::with(root, |c| -> Result<(String, String, Vec<String>, Vec<Value>, String), ApiError> {
         let factory_id = super::store::factory_id(c, team, slug).ok_or_else(|| {
             ApiError::not_found("factory_not_found", format!("factory '{slug}' not found"))
         })?;
-        let _ = sync(c, &factory_id);
-        let (suite_id, scope_mode) = c
-            .query_row(
-                "SELECT id, scope_mode FROM benchmark_suites WHERE factory_id = ?1 AND slug = ?2",
-                rusqlite::params![factory_id, suite],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
-            .map_err(|_| {
-                ApiError::not_found("suite_not_found", format!("suite '{suite}' not found"))
-            })?;
-        let _ = scope_mode;
-        let text: String = c
-            .query_row(
-                "SELECT content FROM factory_files WHERE factory_id = ?1 AND path = ?2",
-                rusqlite::params![factory_id, format!("benchmarks/{suite}/suite.yaml")],
-                |r| r.get(0),
-            )
-            .unwrap_or_default();
-        let doc = crate::jobs::yaml::parse(&text).unwrap_or(Value::Null);
-        let configs = configs_of(&doc);
-        let worker = doc
-            .get("worker")
-            .and_then(Value::as_str)
-            .or_else(|| doc.get("agent").and_then(Value::as_str))
-            .unwrap_or_default()
-            .to_string();
-        let tasks = tasks_of(c, &suite_id);
-        Ok((factory_id, suite_id, configs, tasks, worker))
+        let tree = tree_of(c, &factory_id).ok_or_else(|| ApiError::not_found("factory_not_found", "factory has no definition"))?;
+        let (_, tasks, doc) = suites(&tree)
+            .into_iter()
+            .find(|(s, ..)| s["slug"].as_str() == Some(suite))
+            .ok_or_else(|| ApiError::not_found("suite_not_found", format!("suite '{suite}' not found")))?;
+        Ok((factory_id, suite.to_string(), configs_of(&doc), tasks, tree.sha.clone()))
     })??;
     if tasks.is_empty() {
         return Err(ApiError::validation(
@@ -371,14 +230,15 @@ pub fn start(root: &Path, team: &str, slug: &str, suite: &str) -> Result<Value, 
     let id = new_run_id();
     crate::db::with(root, |c| {
         c.execute(
-            "INSERT INTO benchmark_runs (id, suite_id, factory_id, state, configs, tasks_count, summary, started_at)
-             VALUES (?1, ?2, ?3, 'running', ?4, ?5, '', ?6)",
+            "INSERT INTO benchmark_runs (id, suite_slug, factory_id, state, configs, tasks_count, summary, definition_sha, started_at)
+             VALUES (?1, ?2, ?3, 'running', ?4, ?5, '', ?6, ?7)",
             rusqlite::params![
                 id,
                 suite_id,
                 factory_id,
                 json!(configs).to_string(),
                 tasks.len() as i64,
+                sha,
                 crate::db::now_iso()
             ],
         )

@@ -17,6 +17,10 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .ft-file:hover { background: var(--panel-2); }
 :is(#sb, #home) .ft-file.is-on { background: var(--panel-2); color: var(--accent); }
 :is(#sb, #home) .ft-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#sb, #home) .ft-dirty {
+  flex: 0 0 auto; width: 7px; height: 7px; margin-left: auto; border-radius: 50%;
+  background: var(--accent);
+}
 :is(#sb, #home) .ft-empty { font-size: 12px; color: var(--gray-dim); padding: 4px 8px; }
 "#;
 
@@ -45,6 +49,10 @@ pub fn parts(st: &str, files: &str, selected: &str) -> Vec<Node> {
                         .kids(vec![
                             Node::icon("file-text"),
                             m("span").class("ft-name").text("f.name"),
+                            m("span")
+                                .class("ft-dirty")
+                                .show("f.dirty")
+                                .attr("title", "uncommitted change"),
                         ])]),
             ])]),
         m("p")

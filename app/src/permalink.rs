@@ -17,6 +17,8 @@ pub struct AsideSpec {
 pub struct View {
     pub session: String,
     pub aside: Option<AsideSpec>,
+    pub details: String,
+    pub timeline: bool,
 }
 
 impl View {
@@ -29,7 +31,6 @@ thread_local! {
     static PENDING: std::cell::RefCell<Option<View>> = const { std::cell::RefCell::new(None) };
     static DEFERRED: std::cell::RefCell<Option<AsideSpec>> = const { std::cell::RefCell::new(None) };
     static ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static SCHEDULED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static OBSERVER: std::cell::RefCell<Option<JsValue>> = const { std::cell::RefCell::new(None) };
 }
@@ -45,6 +46,11 @@ fn decode(value: &str) -> Option<String> {
 fn parse_current_url() -> View {
     let global = js::global();
     let search = js::get_str(&js::get(&global, "location"), "search");
+    let boot = js::get_str(&global, "__bootSearch");
+    if !boot.is_empty() {
+        js::set_str(&global, "__bootSearch", "");
+    }
+    let search = if search.is_empty() { boot } else { search };
     let search = search.strip_prefix('?').unwrap_or(&search);
     let mut params: Vec<(String, String)> = Vec::new();
     for pair in search.split('&') {
@@ -57,14 +63,13 @@ fn parse_current_url() -> View {
     let get = |k: &str| params.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap_or_default();
 
     let path = js::get_str(&js::get(&global, "location"), "pathname");
-    let session = path
-        .strip_prefix("/runs/")
-        .map(|rest| rest.trim_end_matches('/').to_string())
-        .and_then(|rest| if rest.is_empty() || rest.contains('/') { None } else { decode(&rest) })
+    let session = crate::components::scope::session_in_path(&path)
         // Old `/?s=<id>` links keep working; the path form is canonical now.
         .unwrap_or_else(|| get("s"));
     let mut view = View {
         session,
+        details: get("details"),
+        timeline: get("timeline") == "1",
         ..Default::default()
     };
     let panel = get("a");
@@ -165,7 +170,12 @@ fn read_aside() -> Option<AsideSpec> {
 fn read_view() -> View {
     let mut view = View::default();
     if mjs::has_store("live") {
-        view.session = js::get_str(&mjs::store_ref("live"), "activeId");
+        let live = mjs::store_ref("live");
+        view.session = js::get_str(&live, "activeId");
+        if !js::is_missing(&js::get(&js::get(&live, "runDetail"), "run")) {
+            view.details = js::get_str(&live, "runTab");
+            view.timeline = js::get_bool(&live, "runTimeline");
+        }
     }
     view.aside = read_aside();
     view
@@ -183,6 +193,8 @@ fn serialize(view: &View) -> String {
         if a.form { parts.push("form=1".to_string()); }
         if a.new_agent { parts.push("new=1".to_string()); }
     }
+    if !view.details.is_empty() { parts.push(format!("details={}", enc(&view.details))); }
+    if view.timeline { parts.push("timeline=1".to_string()); }
     parts.join("&")
 }
 
@@ -202,25 +214,31 @@ pub fn capture() {
     let uri = mjs::router_uri();
     // `/runs/job/<id>` is a pipeline run page, not a session — it must not be
     // rewritten to the active session's permalink.
-    let chat = uri == "/" || (uri.starts_with("/runs/") && !uri.starts_with("/runs/job/"));
+    let chat = uri == "/" || crate::components::scope::session_in_path(&uri).is_some();
     if !chat && !uri.starts_with("/factory/") {
         return;
     }
     let view = read_view();
-    let qs = serialize(&view);
+    let mut qs = serialize(&view);
+    let file = if chat { String::new() } else { query_param("file") };
+    if !file.is_empty() {
+        let kept = format!("file={}", enc(&file).replace("%2F", "/"));
+        qs = if qs.is_empty() { kept } else { format!("{kept}&{qs}") };
+    }
     let global = js::global();
     let path = if chat {
         if view.session.is_empty() {
             "/".to_string()
         } else {
-            format!("/runs/{}", enc(&view.session))
+            crate::components::scope::session_path(&view.session)
         }
     } else {
         js::get_str(&js::get(&global, "location"), "pathname")
     };
     let url = if qs.is_empty() { path } else { format!("{path}?{qs}") };
-    if url == LAST.with(|l| l.borrow().clone()) { return; }
-    LAST.with(|l| *l.borrow_mut() = url.clone());
+    let location = js::get(&global, "location");
+    let current = format!("{}{}", js::get_str(&location, "pathname"), js::get_str(&location, "search"));
+    if url == current { return; }
     let history = js::get(&global, "history");
     js::call(
         &history,
@@ -270,6 +288,15 @@ fn arm_observer() {
 
 pub fn start() {
     let view = parse_current_url();
+    if mjs::has_store("live") {
+        let live = mjs::store_ref("live");
+        if !view.details.is_empty() {
+            js::set_str(&live, "runTab", &view.details);
+        }
+        if view.timeline {
+            js::set_bool(&live, "runTimeline", true);
+        }
+    }
     if view.empty() {
         arm_capture();
     } else {
@@ -286,6 +313,24 @@ pub fn start() {
         js::call(&js::global(), "setTimeout", &[cb.into(), JsValue::from_f64(6_000.0)]);
     }
     arm_observer();
+}
+
+pub fn query_param(key: &str) -> String {
+    let search = js::get_str(&js::get(&js::global(), "location"), "search");
+    search
+        .trim_start_matches('?')
+        .split('&')
+        .filter_map(|pair| {
+            let mut it = pair.splitn(2, '=');
+            let k = decode(it.next()?)?;
+            (k == key).then(|| it.next().and_then(decode).unwrap_or_default())
+        })
+        .next()
+        .unwrap_or_default()
+}
+
+pub fn current_aside() -> Option<AsideSpec> {
+    parse_current_url().aside
 }
 
 pub fn take_pending() -> Option<View> {

@@ -1,12 +1,20 @@
+pub mod coordinate;
+pub mod tasks;
 pub mod agent_tool;
 pub mod bench;
+pub mod defs;
 pub mod grammar;
 pub mod improve;
+pub mod intake;
+pub mod invariants;
 pub mod metrics;
+pub mod plan;
+pub mod run;
 pub mod registry;
 pub mod scorers;
 pub mod store;
 pub mod suggestions;
+pub mod workers;
 
 use serde_json::{json, Value};
 use std::path::Path;
@@ -35,6 +43,41 @@ pub fn handle(
     // Everything except creating a team and listing your teams is scoped to a
     // team you belong to — reads included, so a guessed slug is refused at the
     // handler rather than merely hidden in the UI.
+    if method == "POST" && action == "validate" {
+        let files: Vec<(String, String)> = body
+            .get("files")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|f| Some((f.get("path")?.as_str()?.to_string(), f.get("content")?.as_str()?.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if files.is_empty() {
+            return Err(ApiError::validation("validate needs files: [{path, content}]"));
+        }
+        let problems = invariants::check(&files);
+        let checked: Vec<Value> = files.iter().map(|(p, _)| json!({ "path": p, "kind": grammar::classify(p).0 })).collect();
+        return Ok((200, json!({ "valid": problems.is_empty(), "problems": store::problems_json(&problems), "files": checked })));
+    }
+    if method == "GET" && action == "run-detail" {
+        let session = crate::vcs::query_value(query, "session");
+        let factory = crate::db::with(root, |c| {
+            c.query_row(
+                "SELECT t.slug, f.slug FROM session_factory sf JOIN factories f ON f.id = sf.factory_id JOIN teams t ON t.id = f.team_id WHERE sf.session_id = ?1",
+                [&session],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .ok()
+        })?;
+        let Some((team, slug)) = factory else {
+            return Ok((200, json!({ "run": null, "factory": null })));
+        };
+        require_member(root, actor, &team)?;
+        let mut detail = registry::run_detail(root, &team, &session)?;
+        detail["factory"] = json!({ "team": team, "slug": slug });
+        return Ok((200, detail));
+    }
     if !matches!(action, "team-create" | "teams") {
         if team.is_empty() {
             // Only the unscoped factory listing may omit the team; it filters
@@ -76,7 +119,10 @@ pub fn handle(
                 })?;
                 json!({ "teams": teams, "count": teams.len() })
             }
-            "factories" => registry::list(root, &team, actor)?,
+            "factories" => registry::list_matching(root, &team, actor, &crate::vcs::query_value(query, "search"))?,
+            "automations" => intake::list_automations(root, &defs::resolve(root, &team, &slug)?),
+            "workers" => workers::list(&defs::resolve(root, &team, &slug)?),
+            "webhook-deliveries" => intake::deliveries(root, &defs::resolve(root, &team, &slug)?, &crate::vcs::query_value(query, "name")),
             "factory" => registry::get(root, &team, &slug)?,
             "factory-files" => registry::files(root, &team, &slug)?,
             "factory-file" => registry::read_file(root, &team, &slug, &path)?,
@@ -196,9 +242,31 @@ pub fn handle(
             let actor_of = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
             scorers::score(root, &team, &slug, &actor_of("scorer"), &actor_of("session"))?
         }
-        "webhook-add" => registry::add_webhook(root, body)?,
-        "webhook-enable" => registry::set_webhook_enabled(root, body)?,
-        "webhook-delete" => registry::delete_webhook(root, body)?,
+        "run-start" => run::dispatch(root, &defs::resolve(root, &team, &slug)?, &run::Request::from_body(body, "manual", actor))?,
+        "factory-commit" => registry::commit(root, body, actor.unwrap_or("chat"))?,
+        "factory-discard" => registry::discard(root, body)?,
+        "factory-file-delete" => registry::delete_file(root, body)?,
+        "webhook-add" => intake::add_webhook(&defs::resolve(root, &team, &slug)?, body, actor.unwrap_or("chat"))?,
+        "webhook-save" => intake::save_webhook(&defs::resolve(root, &team, &slug)?, body, actor.unwrap_or("chat"))?,
+        "webhook-enable" => intake::set_webhook_enabled(
+            &defs::resolve(root, &team, &slug)?,
+            body.get("name").and_then(Value::as_str).unwrap_or_default(),
+            body.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            actor.unwrap_or("chat"),
+        )?,
+        "webhook-delete" => intake::delete_webhook(&defs::resolve(root, &team, &slug)?, body.get("name").and_then(Value::as_str).unwrap_or_default(), actor.unwrap_or("chat"))?,
+        "automation-save" => intake::save_automation(root, &defs::resolve(root, &team, &slug)?, body, actor.unwrap_or("chat"))?,
+        "automation-delete" => intake::remove_automation(root, &defs::resolve(root, &team, &slug)?, body.get("name").or_else(|| body.get("id")).and_then(Value::as_str).unwrap_or_default(), actor.unwrap_or("chat"))?,
+        "automation-toggle" => intake::toggle_automation(
+            root,
+            &defs::resolve(root, &team, &slug)?,
+            body.get("name").or_else(|| body.get("id")).and_then(Value::as_str).unwrap_or_default(),
+            body.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            actor.unwrap_or("chat"),
+        )?,
+        "automation-simulate" => intake::simulate(root, &defs::resolve(root, &team, &slug)?, body.get("name").or_else(|| body.get("id")).and_then(Value::as_str).unwrap_or_default(), body, actor.unwrap_or("chat"))?,
+        "worker-save" => workers::save(&defs::resolve(root, &team, &slug)?, body, actor.unwrap_or("chat"))?,
+        "worker-delete" => workers::delete(&defs::resolve(root, &team, &slug)?, body.get("name").and_then(Value::as_str).unwrap_or_default(), actor.unwrap_or("chat"))?,
         _ => {
             return Err(ApiError::not_found(
                 "not_found",
@@ -226,127 +294,6 @@ pub fn suggests(
         })?;
         suggestions::insert(c, &factory_id, scorer, title, body, target, run_session, fails)
             .map_err(ApiError::validation)
-    })?
-}
-
-fn hmac_sha256_hex(key: &str, msg: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut k = key.as_bytes().to_vec();
-    if k.len() > 64 {
-        k = Sha256::digest(&k).to_vec();
-    }
-    k.resize(64, 0);
-    let ipad: Vec<u8> = k.iter().map(|b| b ^ 0x36).collect();
-    let opad: Vec<u8> = k.iter().map(|b| b ^ 0x5c).collect();
-    let mut inner = Sha256::new();
-    inner.update(&ipad);
-    inner.update(msg);
-    let inner_d = inner.finalize();
-    let mut outer = Sha256::new();
-    outer.update(&opad);
-    outer.update(&inner_d);
-    format!("{:x}", outer.finalize())
-}
-
-fn signature_matches(expected: &str, provided: &str) -> bool {
-    let e = expected.as_bytes();
-    let p = provided.as_bytes();
-    if e.len() != p.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (a, b) in e.iter().zip(p.iter()) {
-        diff |= a ^ b;
-    }
-    diff == 0
-}
-
-pub fn deliver(
-    root: &Path,
-    team_slug: &str,
-    name: &str,
-    headers: &[(String, String)],
-    query: &str,
-    body: &Value,
-    raw: &[u8],
-) -> Result<(u16, Value), ApiError> {
-    crate::db::with(root, |c| -> Result<(u16, Value), ApiError> {
-        let mut found = None;
-        for factory in store::list_factories(c, Some(team_slug)) {
-            let fid = factory["id"].as_str().unwrap_or_default().to_string();
-            if let Some(hook) = store::webhook_by_name(c, &fid, name) {
-                found = Some(hook);
-                break;
-            }
-        }
-        let hook =
-            found.ok_or_else(|| ApiError::not_found("webhook_not_found", format!("webhook '{name}'")))?;
-        if !hook["enabled"].as_bool().unwrap_or(false) {
-            return Err(ApiError::not_found("webhook_disabled", format!("webhook '{name}' is disabled")));
-        }
-        let mode = hook["authMode"].as_str().unwrap_or("token");
-        let secret = hook["secretValue"].as_str().unwrap_or_default();
-        let bearer = headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
-            .map(|(_, v)| v.trim().trim_start_matches("Bearer ").trim_start_matches("bearer ").to_string())
-            .unwrap_or_default();
-        let qtoken = crate::vcs::query_value(query, "token");
-        let ok = match mode {
-            "token" => (!bearer.is_empty() && bearer == secret) || (!qtoken.is_empty() && qtoken == secret),
-            "url_token" => !qtoken.is_empty() && qtoken == secret,
-            "signature" => {
-                let provided = headers
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case("x-webhook-signature"))
-                    .map(|(_, v)| v.trim().to_string())
-                    .unwrap_or_default();
-                !provided.is_empty()
-                    && signature_matches(&hmac_sha256_hex(secret, raw), &provided)
-            }
-            _ => false,
-        };
-        if !ok {
-            return Err(ApiError::new(
-                401,
-                "unauthorized",
-                format!("webhook '{name}' rejected the delivery (authMode {mode})"),
-            ));
-        }
-        let id = hook["id"].as_str().unwrap_or_default().to_string();
-        store::touch_webhook_delivery(c, &id)?;
-        let _ = c;
-        let registry = crate::automations::list(root);
-        let bound = registry
-            .get("automations")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .find(|a| {
-                a.get("enabled").and_then(Value::as_bool).unwrap_or(false)
-                    && a.get("webhook").and_then(Value::as_str) == Some(name)
-            });
-        let mut enqueued = Value::Null;
-        if let Some(a) = bound {
-            if let Some(job) = a.get("job").and_then(Value::as_str) {
-                let mut payload = json!({ "webhook": name, "delivery": body });
-                if let Some(stage) = a.get("stage").and_then(Value::as_str) {
-                    payload["params"] = json!({ "START_STAGE": stage });
-                }
-                enqueued = crate::jobs::queue::enqueue(root, job, "webhook", &payload, None, None, None, None)
-                    .map_err(|e| e.to_json().to_string())?;
-            }
-        }
-        Ok((
-            200,
-            json!({
-                "delivered": true,
-                "factory": team_slug,
-                "webhook": name,
-                "bytes": body.to_string().len(),
-                "enqueued": enqueued,
-            }),
-        ))
     })?
 }
 

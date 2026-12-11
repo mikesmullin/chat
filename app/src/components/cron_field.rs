@@ -51,6 +51,16 @@ pub const CSS: &str = r#"
 "#;
 
 pub fn field(label_text: &str, model: &str, wide: bool) -> Node {
+    field_expr(
+        label_text,
+        model,
+        &format!("{model}.cronDescription()"),
+        &format!("{model}.cronNext()"),
+        wide,
+    )
+}
+
+pub fn field_expr(label_text: &str, model: &str, description: &str, next: &str, wide: bool) -> Node {
     m("div")
         .class(if wide { "field cron-field wide" } else { "field cron-field" })
         .kids(vec![
@@ -64,12 +74,8 @@ pub fn field(label_text: &str, model: &str, wide: bool) -> Node {
                     text_input::input("cron", model, "m h d M W"),
                 ]),
             m("span").class("field-hint cron-field-hint").kids(vec![
-                m("span")
-                    .class("cron-field-line")
-                    .text(&format!("{model}.cronDescription()")),
-                m("span")
-                    .class("cron-field-line cron-field-epoch")
-                    .text(&format!("{model}.cronNext()")),
+                m("span").class("cron-field-line").text(description),
+                m("span").class("cron-field-line cron-field-epoch").text(next),
             ]),
         ])
 }

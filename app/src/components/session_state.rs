@@ -17,10 +17,12 @@ const CSS: &str = r#"
   border-radius: 1px; background: currentColor; opacity: .32;
 }
 .ui-state-root.working::after { content: none; }
-.ui-state-root.done { color: var(--accent); }
+.ui-state-root.done { color: var(--pastel-green, #22c55e); }
 .ui-state-root.working { color: var(--pastel-amber); }
 .ui-state-root.idle { color: var(--gray-dim); }
 .ui-state-root.error { color: var(--danger, #d9534f); }
+.ui-state-root.blocked { color: var(--pastel-amber, #f5d8a6); }
+.ui-state-root.blocked .state-ball { background: transparent; box-shadow: inset 0 0 0 2px currentColor; }
 .state-ball {
   position: relative; z-index: 1;
   width: 9px; height: 9px; border-radius: 50%;
@@ -62,8 +64,13 @@ fn token_hint(value: &str) -> String {
 
 pub fn tone_of(row: &str) -> String {
     format!(
-        "({row}.status === 'running' ? 'working' : {row}.turns === 0 ? 'idle' : 'done')"
+        "(({row}.fsm === 'running' || {row}.status === 'running') ? 'working' : {row}.fsm === 'blocked' ? 'blocked' \
+         : {row}.fsm === 'success' ? 'done' : ({row}.fsm === 'fail' || {row}.status === 'error') ? 'error' : 'idle')"
     )
+}
+
+pub fn label_of(row: &str) -> String {
+    format!("({{working: 'running', blocked: 'blocked', done: 'success', error: 'fail', idle: 'idle'}}[{}])", tone_of(row))
 }
 
 pub fn register() {
@@ -77,7 +84,7 @@ fn def() -> Def {
         .prop_str("title", "")
         .tree(
             m("span")
-                .bind("class", "(tone === 'working' ? 'ui-state-root working' : tone === 'idle' ? 'ui-state-root idle' : tone === 'error' ? 'ui-state-root error' : 'ui-state-root done')")
+                .bind("class", "(tone === 'working' ? 'ui-state-root working' : tone === 'idle' ? 'ui-state-root idle' : tone === 'error' ? 'ui-state-root error' : tone === 'blocked' ? 'ui-state-root blocked' : 'ui-state-root done')")
                 .bind("title", "title")
                 .child(m("span").class("state-ball")),
         );

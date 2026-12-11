@@ -1,6 +1,6 @@
 use rustex1_kit::h::{lit, m, Node};
 
-use crate::components::{code_editor, file_tree};
+use crate::components::{code_editor, commit_box, file_tree};
 use crate::css;
 
 pub const CSS: &str = r#"
@@ -18,6 +18,11 @@ pub const CSS: &str = r#"
   background: var(--panel-2); color: var(--gray); font: inherit; font-size: 11.5px; cursor: pointer;
 }
 :is(#sb, #home) .fd-btn:hover { color: var(--fg); border-color: var(--accent); }
+:is(#sb, #home) .fd-btn.primary { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+:is(#sb, #home) .fd-btn.danger { color: var(--danger, #d9534f); border-color: color-mix(in srgb, var(--danger, #d9534f) 50%, transparent); }
+:is(#sb, #home) .fd-btn[disabled] { opacity: .5; cursor: default; }
+:is(#sb, #home) .fd-pending { margin-left: auto; font-size: 11px; color: var(--gray-dim); white-space: nowrap; }
+:is(#sb, #home) .fd-commit { grid-column: 1 / -1; }
 :is(#sb, #home) .fd-note { font-size: 10.5px; color: var(--gray-dim); }
 :is(#sb, #home) .fd-side {
   border-right: 1px solid var(--border); padding-right: 8px;
@@ -27,8 +32,6 @@ pub const CSS: &str = r#"
 .fd-demo { width: min(900px, 100%); }
 "#;
 
-/// The Factory page: the definition tree beside the editor. Both halves are
-/// their own brick; this only places them and loads the file list.
 pub fn parts(st: &str) -> Vec<Node> {
     vec![m("div").class("fd-page").kids(vec![
         m("div").class("fd-head").kids(vec![
@@ -49,7 +52,35 @@ pub fn parts(st: &str) -> Vec<Node> {
                 .class("fd-note")
                 .show(&format!("{st}.pathError"))
                 .text(&format!("{st}.pathError")),
+            m("span")
+                .class("fd-pending")
+                .bind("title", &format!("'HEAD ' + {st}.definitionHead"))
+                .text(&format!(
+                    "({st}.definitionPending ? {st}.definitionPending + ' uncommitted' : 'clean at ' + {st}.definitionHead)"
+                )),
+            m("button")
+                .attr("type", "button")
+                .attr("title", "reset the working tree to the last commit")
+                .bind("class", &format!("({st}.discardConfirm ? 'fd-btn danger' : 'fd-btn')"))
+                .bind("disabled", &format!("!{st}.definitionPending"))
+                .on("click", &format!("{st}.discardDefinition()"))
+                .on("blur", &format!("{st}.cancelDiscard()"))
+                .text(&format!("({st}.discardConfirm ? 'Really discard?' : 'Discard')")),
+            m("button")
+                .class("fd-btn primary")
+                .attr("type", "button")
+                .attr("title", "commit every pending edit of this factory")
+                .bind(
+                    "disabled",
+                    &format!("!({st}.definitionPending || {st}.definitionFile.status === 'saving…')"),
+                )
+                .on("click", &format!("{st}.openCommit()"))
+                .child(lit("Save")),
         ]),
+        m("div")
+            .class("fd-commit")
+            .show(&format!("{st}.commitOpen || {st}.commitResult || {st}.commitProblems.length"))
+            .kids(commit_box::parts(st)),
         m("div").class("fd-side").init(&format!("{st}.loadFiles()")).kids({
             file_tree::parts(st, "definitionFiles", "definitionFilePath")
         }),

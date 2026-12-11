@@ -5,42 +5,12 @@ use sha2::{Digest, Sha256};
 
 use crate::err::ApiError;
 
-use super::{grammar, store};
+use super::{defs, grammar, store};
 
 pub fn sha256(text: &str) -> String {
     let mut h = Sha256::new();
     h.update(text.as_bytes());
     format!("{:x}", h.finalize())
-}
-
-fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut names: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    names.sort();
-    for path in names {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-        if name.starts_with('.') || name == "target" || name == "node_modules" {
-            continue;
-        }
-        let rel = if prefix.is_empty() {
-            name.clone()
-        } else {
-            format!("{prefix}/{name}")
-        };
-        if path.is_dir() {
-            walk(&path, &rel, out);
-        } else {
-            let (kind, _) = grammar::classify(&rel);
-            if kind == "unrelated" {
-                continue;
-            }
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                out.push((rel, text));
-            }
-        }
-    }
 }
 
 fn team_for(root: &Path, body: &Value) -> Result<(String, String), ApiError> {
@@ -60,177 +30,135 @@ fn team_for(root: &Path, body: &Value) -> Result<(String, String), ApiError> {
     })?
 }
 
-fn validate_all(files: &[(String, String)]) -> Vec<grammar::Problem> {
-    let mut problems = Vec::new();
-    for (path, text) in files {
-        problems.extend(grammar::validate_file(path, text));
+fn problems_error(message: &str, problems: &[grammar::Problem]) -> ApiError {
+    ApiError::validation(message.to_string()).detail(json!({ "problems": store::problems_json(problems) }))
+}
+
+fn alias_of(doc: &Value) -> String {
+    doc.get("alias").and_then(Value::as_str).unwrap_or_default().trim().to_string()
+}
+
+fn alias_taken(root: &Path, team_slug: &str, alias: &str, except_slug: &str) -> Option<String> {
+    if alias.is_empty() {
+        return None;
     }
-    problems
+    defs::all(root)
+        .into_iter()
+        .filter(|f| f.team == team_slug && f.slug != except_slug)
+        .find(|f| alias_of(&defs::committed(&f.dir).factory()) == alias)
+        .map(|f| f.slug)
+}
+
+fn checked_tree(root: &Path, team_slug: &str, dir: &Path, except_slug: &str) -> Result<(defs::Tree, Value), ApiError> {
+    if !dir.join("factory.yaml").is_file() {
+        return Err(ApiError::validation(format!("'{}' has no factory.yaml", dir.display())));
+    }
+    let tree = defs::working(dir);
+    let problems = defs::validate(&tree);
+    if !problems.is_empty() {
+        return Err(problems_error("factory definition does not validate", &problems));
+    }
+    let doc = tree.factory();
+    let alias = alias_of(&doc);
+    if let Some(other) = alias_taken(root, team_slug, &alias, except_slug) {
+        return Err(problems_error(
+            "factory definition does not validate",
+            &[grammar::Problem::new("factory.yaml", format!("alias '{alias}' is already used by factory '{other}' in this team"))],
+        ));
+    }
+    Ok((tree, doc))
 }
 
 pub fn register(root: &Path, body: &Value) -> Result<Value, ApiError> {
     let (team_id, team_slug) = team_for(root, body)?;
-    let source_kind = body
-        .get("sourceKind")
-        .and_then(Value::as_str)
-        .unwrap_or(if body.get("path").is_some() { "path" } else { "inline" });
-    let files: Vec<(String, String)> = if source_kind == "path" {
-        let path = body
-            .get("path")
-            .and_then(Value::as_str)
-            .ok_or_else(|| ApiError::validation("path sources need a 'path'"))?;
-        let dir = Path::new(path);
-        if !dir.join("factory.yaml").is_file() {
-            return Err(ApiError::validation(format!(
-                "'{path}' has no factory.yaml"
-            )));
+    let dir = match body.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) {
+        Some(p) => std::path::PathBuf::from(p.trim()),
+        None => {
+            let text = body
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ApiError::validation("a factory needs a 'path' to its definition folder, or 'text' for a new factory.yaml"))?;
+            let doc = grammar::parse_factory_yaml(text)?;
+            let name = doc.get("name").and_then(Value::as_str).unwrap_or_default();
+            let dir = defs::factories_root(root).join(&team_slug).join(store::slugify(name));
+            std::fs::create_dir_all(&dir).map_err(|e| ApiError::internal(e.to_string()))?;
+            std::fs::write(dir.join("factory.yaml"), text).map_err(|e| ApiError::internal(e.to_string()))?;
+            dir
         }
-        let mut out = Vec::new();
-        walk(dir, "", &mut out);
-        out
-    } else {
-        let text = body
-            .get("text")
-            .and_then(Value::as_str)
-            .ok_or_else(|| ApiError::validation("inline sources need 'text'"))?;
-        vec![("factory.yaml".to_string(), text.to_string())]
     };
-
-    let problems = validate_all(&files);
-    if !problems.is_empty() {
-        return Err(ApiError::validation("factory definition does not validate").detail(json!({
-            "problems": store::problems_json(&problems),
-        })));
-    }
-
-    let factory_yaml = files
-        .iter()
-        .find(|(p, _)| p == "factory.yaml")
-        .map(|(_, t)| t.clone())
-        .unwrap_or_default();
-    let doc = grammar::parse_factory_yaml(&factory_yaml)?;
-    let name = doc
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+    let name_doc = grammar::parse_factory_yaml(&std::fs::read_to_string(dir.join("factory.yaml")).unwrap_or_default())?;
+    let name = name_doc.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
     if name.is_empty() {
         return Err(ApiError::validation("factory.yaml has no name"));
     }
-    let slug = doc
-        .get("slug")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| store::slugify(&name));
-    let description = doc
-        .get("description")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let schema_version = doc
-        .get("schemaVersion")
-        .and_then(Value::as_str)
-        .unwrap_or("v1alpha2")
-        .to_string();
-    let source_path = if source_kind == "path" {
-        body.get("path").and_then(Value::as_str).map(str::to_string)
-    } else {
-        None
-    };
-    let sha = sha256(&factory_yaml);
-
-    crate::db::with(root, |c| {
+    let slug = store::slugify(&name);
+    let (_tree, doc) = checked_tree(root, &team_slug, &dir, &slug)?;
+    defs::ensure_repo(&dir).map_err(ApiError::internal)?;
+    let description = doc.get("description").and_then(Value::as_str).unwrap_or_default().to_string();
+    let schema_version = doc.get("schemaVersion").and_then(Value::as_str).unwrap_or("v1alpha2").to_string();
+    let path = dir.to_string_lossy().to_string();
+    let sha = defs::head(&dir).unwrap_or_default();
+    let factory = crate::db::with(root, |c| -> Result<Value, ApiError> {
         if let Some(existing) = store::factory_by_slug(c, &team_slug, &slug) {
             let id = existing["id"].as_str().unwrap_or_default().to_string();
-            store::update_factory_source(c, &id, &source_kind, source_path.as_deref())?;
+            store::update_factory_source(c, &id, "path", Some(&path))?;
             store::update_factory_sha(c, &id, &sha)?;
-            let rows: Vec<(String, String, String)> = files
-                .iter()
-                .map(|(p, t)| (p.clone(), sha256(t), t.clone()))
-                .collect();
-            store::set_files(c, &id, &rows)?;
-            return Ok(json!({ "factory": store::factory_by_slug(c, &team_slug, &slug) }));
+        } else {
+            store::insert_factory(c, &team_id, &name, &slug, &description, "path", Some(&path), &sha, &schema_version)?;
         }
-        let id = store::insert_factory(c, &team_id, &name, &slug, &description, source_kind, source_path.as_deref(), &sha, &schema_version)?;
-        let rows: Vec<(String, String, String)> = files
-            .iter()
-            .map(|(p, t)| (p.clone(), sha256(t), t.clone()))
-            .collect();
-        store::set_files(c, &id, &rows)?;
-        Ok(json!({ "factory": store::factory_by_slug(c, &team_slug, &slug) }))
-    })?
+        Ok(store::factory_by_slug(c, &team_slug, &slug).unwrap_or(Value::Null))
+    })??;
+    crate::factory::intake::schedule_all(root);
+    Ok(json!({ "factory": factory }))
 }
 
-/// Point an existing factory at a definition directory. The slug is kept (the
-/// path is the factory's storage, not its identity), the tree is re-walked and
-/// re-validated, and the files table is replaced with what is on disk.
 pub fn set_path(root: &Path, body: &Value) -> Result<Value, ApiError> {
-    let (team_id, team_slug) = team_for(root, body)?;
-    let slug = body
-        .get("slug")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let path = body
-        .get("path")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    let (_team_id, team_slug) = team_for(root, body)?;
+    let slug = body.get("slug").and_then(Value::as_str).unwrap_or_default().to_string();
+    let path = body.get("path").and_then(Value::as_str).unwrap_or_default().trim().to_string();
     if path.is_empty() {
         return Err(ApiError::validation("a factory path is required"));
     }
     let dir = Path::new(&path);
-    if !dir.join("factory.yaml").is_file() {
-        return Err(ApiError::validation(format!("'{path}' has no factory.yaml")));
-    }
-    let mut files: Vec<(String, String)> = Vec::new();
-    walk(dir, "", &mut files);
-    let problems = validate_all(&files);
-    if !problems.is_empty() {
-        return Err(ApiError::validation("that directory's definition does not validate")
-            .detail(json!({ "problems": store::problems_json(&problems) })));
-    }
-    let factory_yaml = files
-        .iter()
-        .find(|(p, _)| p == "factory.yaml")
-        .map(|(_, t)| t.clone())
-        .unwrap_or_default();
-    let sha = sha256(&factory_yaml);
-    crate::db::with(root, |c| -> Result<Value, ApiError> {
+    checked_tree(root, &team_slug, dir, &slug)?;
+    defs::ensure_repo(dir).map_err(ApiError::internal)?;
+    let sha = defs::head(dir).unwrap_or_default();
+    let factory = crate::db::with(root, |c| -> Result<Value, ApiError> {
         let existing = store::factory_by_slug(c, &team_slug, &slug)
             .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
         let id = existing["id"].as_str().unwrap_or_default().to_string();
-        let _ = team_id;
-        store::update_factory_source(c, &id, "path", Some(&path))
-            .map_err(|e| ApiError::new(500, "db", e))?;
-        store::update_factory_sha(c, &id, &sha).map_err(|e| ApiError::new(500, "db", e))?;
-        let rows: Vec<(String, String, String)> = files
-            .iter()
-            .map(|(p, t)| (p.clone(), sha256(t), t.clone()))
-            .collect();
-        store::set_files(c, &id, &rows).map_err(|e| ApiError::new(500, "db", e))?;
-        Ok(json!({ "factory": store::factory_by_slug(c, &team_slug, &slug) }))
-    })?
+        store::update_factory_source(c, &id, "path", Some(&path)).map_err(ApiError::internal)?;
+        store::update_factory_sha(c, &id, &sha).map_err(ApiError::internal)?;
+        Ok(store::factory_by_slug(c, &team_slug, &slug).unwrap_or(Value::Null))
+    })??;
+    crate::factory::intake::schedule_all(root);
+    Ok(json!({ "factory": factory }))
 }
 
-pub fn list(root: &Path, team: &str, actor: Option<&str>) -> Result<Value, ApiError> {
+pub fn list_matching(root: &Path, team: &str, actor: Option<&str>, search: &str) -> Result<Value, ApiError> {
+    let needle = search.trim().to_ascii_lowercase();
     crate::db::with(root, |c| {
         let team_slug = if team.is_empty() { None } else { Some(team) };
         let factories: Vec<Value> = store::list_factories(c, team_slug)
             .into_iter()
             .filter(|f| match actor {
-                // Unscoped listings only ever show teams the caller belongs to.
-                Some(user) if team.is_empty() => store::team_by_slug(
-                    c,
-                    f["teamSlug"].as_str().unwrap_or_default(),
-                )
-                .map(|t| {
-                    let id = t["id"].as_str().unwrap_or_default();
-                    store::members(c, id).iter().any(|m| m["user"].as_str() == Some(user))
-                })
-                .unwrap_or(false),
+                Some(user) if team.is_empty() => store::team_by_slug(c, f["teamSlug"].as_str().unwrap_or_default())
+                    .map(|t| store::members(c, t["id"].as_str().unwrap_or_default()).iter().any(|m| m["user"].as_str() == Some(user)))
+                    .unwrap_or(false),
                 _ => true,
+            })
+            .map(|mut f| {
+                let dir = std::path::PathBuf::from(f["sourcePath"].as_str().unwrap_or_default());
+                let alias = alias_of(&defs::committed(&dir).factory());
+                f["alias"] = json!(alias);
+                f
+            })
+            .filter(|f| {
+                needle.is_empty()
+                    || [f["name"].as_str(), f["slug"].as_str(), f["alias"].as_str()]
+                        .iter()
+                        .flatten()
+                        .any(|v| v.to_ascii_lowercase().contains(&needle))
             })
             .collect();
         Ok(json!({ "factories": factories, "count": factories.len() }))
@@ -238,25 +166,19 @@ pub fn list(root: &Path, team: &str, actor: Option<&str>) -> Result<Value, ApiEr
 }
 
 pub fn get(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
-    crate::db::with(root, |c| {
-        let factory = store::factory_by_slug(c, team, slug)
-            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let id = factory["id"].as_str().unwrap_or_default().to_string();
-        Ok(json!({ "factory": factory, "files": store::file_list(c, &id) }))
-    })?
+    let f = defs::resolve(root, team, slug)?;
+    let tree = defs::committed(&f.dir);
+    let factory = crate::db::with(root, |c| store::factory_by_slug(c, team, slug))?.unwrap_or(Value::Null);
+    let files: Vec<Value> = tree.files.keys().map(|p| json!({ "path": p, "kind": grammar::classify(p).0 })).collect();
+    Ok(json!({ "factory": factory, "sha": tree.sha, "files": files, "alias": alias_of(&tree.factory()) }))
 }
 
 pub fn remove(root: &Path, body: &Value) -> Result<Value, ApiError> {
-    let (team_id, team_slug) = team_for(root, body)?;
-    let slug = body
-        .get("slug")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+    let (_team_id, team_slug) = team_for(root, body)?;
+    let slug = body.get("slug").and_then(Value::as_str).unwrap_or_default().to_string();
     crate::db::with(root, |c| {
         let id = store::factory_id(c, &team_slug, &slug)
             .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let _ = team_id;
         store::delete_factory(c, &id)?;
         Ok(json!({ "deleted": slug }))
     })?
@@ -264,15 +186,8 @@ pub fn remove(root: &Path, body: &Value) -> Result<Value, ApiError> {
 
 pub fn set_enabled(root: &Path, body: &Value) -> Result<Value, ApiError> {
     let (_team_id, team_slug) = team_for(root, body)?;
-    let slug = body
-        .get("slug")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let enabled = body
-        .get("enabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
+    let slug = body.get("slug").and_then(Value::as_str).unwrap_or_default().to_string();
+    let enabled = body.get("enabled").and_then(Value::as_bool).unwrap_or(true);
     crate::db::with(root, |c| {
         let id = store::factory_id(c, &team_slug, &slug)
             .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
@@ -282,200 +197,200 @@ pub fn set_enabled(root: &Path, body: &Value) -> Result<Value, ApiError> {
 }
 
 pub fn files(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
-    crate::db::with(root, |c| {
-        let factory = store::factory_by_slug(c, team, slug)
-            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let id = factory["id"].as_str().unwrap_or_default().to_string();
-        let kind = factory["sourceKind"].as_str().unwrap_or("inline");
-        let mut out: Vec<Value> = Vec::new();
-        if kind == "path" {
-            let dir = factory["sourcePath"].as_str().unwrap_or_default();
-            let mut disk: Vec<(String, String)> = Vec::new();
-            if !dir.is_empty() {
-                walk(Path::new(dir), "", &mut disk);
-            }
-            for (path, text) in disk {
-                out.push(json!({ "path": path, "sha": sha256(&text), "content": text }));
-            }
-        } else {
-            out = store::file_list(c, &id);
-        }
-        Ok(json!({ "factory": factory, "files": out }))
-    })?
+    let f = defs::resolve(root, team, slug)?;
+    let tree = defs::working(&f.dir);
+    let dirty = defs::dirty(&f.dir);
+    let problems = defs::validate(&tree);
+    let factory = crate::db::with(root, |c| store::factory_by_slug(c, team, slug))?.unwrap_or(Value::Null);
+    let out: Vec<Value> = tree
+        .files
+        .iter()
+        .map(|(path, text)| {
+            json!({
+                "path": path,
+                "sha": sha256(text),
+                "content": text,
+                "kind": grammar::classify(path).0,
+                "dirty": dirty.iter().any(|d| d == path),
+                "problems": problems.iter().filter(|p| p.path == *path).map(|p| p.message.clone()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let deleted: Vec<&String> = dirty.iter().filter(|d| !tree.files.contains_key(*d)).collect();
+    Ok(json!({
+        "factory": factory,
+        "files": out,
+        "head": defs::head(&f.dir),
+        "dirty": dirty,
+        "deleted": deleted,
+        "problems": store::problems_json(&problems),
+    }))
 }
 
 pub fn read_file(root: &Path, team: &str, slug: &str, path: &str) -> Result<Value, ApiError> {
-    crate::db::with(root, |c| {
-        let factory = store::factory_by_slug(c, team, slug)
-            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let id = factory["id"].as_str().unwrap_or_default().to_string();
-        let kind = factory["sourceKind"].as_str().unwrap_or("inline");
-        if kind == "path" {
-            let dir = factory["sourcePath"].as_str().unwrap_or_default();
-            let full = Path::new(dir).join(path);
-            if let Ok(text) = std::fs::read_to_string(&full) {
-                return Ok(json!({ "path": path, "sha": sha256(&text), "content": text }));
-            }
-        }
-        store::get_file(c, &id, path)
-            .ok_or_else(|| ApiError::not_found("file_not_found", format!("'{path}' not found")))
-    })?
+    let f = defs::resolve(root, team, slug)?;
+    let rel = defs::safe_rel(path)?;
+    let text = std::fs::read_to_string(f.dir.join(&rel))
+        .map_err(|_| ApiError::not_found("file_not_found", format!("'{path}' not found")))?;
+    Ok(json!({ "path": rel, "sha": sha256(&text), "content": text }))
 }
 
 pub fn write_file(root: &Path, body: &Value) -> Result<Value, ApiError> {
     let (_team_id, team_slug) = team_for(root, body)?;
-    let slug = body
-        .get("slug")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let path = body
-        .get("path")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let content = body
-        .get("content")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let problems = grammar::validate_file(&path, &content);
-    if !problems.is_empty() {
-        return Err(ApiError::validation("file does not validate").detail(json!({
-            "problems": store::problems_json(&problems),
-        })));
+    let slug = body.get("slug").and_then(Value::as_str).unwrap_or_default().to_string();
+    let path = body.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
+    let content = body.get("content").and_then(Value::as_str).unwrap_or_default().to_string();
+    let f = defs::resolve(root, &team_slug, &slug)?;
+    if grammar::classify(&path).0 == "unrelated" {
+        return Err(ApiError::validation(format!("'{path}' is not a definition file path")));
     }
-    crate::db::with(root, |c| {
-        let factory = store::factory_by_slug(c, &team_slug, &slug)
-            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let id = factory["id"].as_str().unwrap_or_default().to_string();
-        let kind = factory["sourceKind"].as_str().unwrap_or("inline");
-        if kind == "path" {
-            let dir = factory["sourcePath"].as_str().unwrap_or_default();
-            let full = Path::new(dir).join(&path);
-            if let Some(parent) = full.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            std::fs::write(&full, &content).map_err(|e| ApiError::internal(e.to_string()))?;
-        }
-        let sha = sha256(&content);
-        if kind == "path" {
-            let mut disk: Vec<(String, String)> = Vec::new();
-            let dir = factory["sourcePath"].as_str().unwrap_or_default();
-            if !dir.is_empty() {
-                walk(Path::new(dir), "", &mut disk);
-            }
-            let all: Vec<(String, String, String)> = disk
-                .iter()
-                .map(|(p, t)| (p.clone(), sha256(t), t.clone()))
-                .collect();
-            store::set_files(c, &id, &all)?;
-        } else {
-            store::set_file(c, &id, &path, &sha, &content)?;
-        }
-        Ok(json!({ "path": path, "sha": sha }))
-    })?
+    defs::write(&f.dir, &path, &content)?;
+    let tree = defs::working(&f.dir);
+    let problems = defs::validate(&tree);
+    Ok(json!({
+        "path": path,
+        "sha": sha256(&content),
+        "saved": true,
+        "committed": false,
+        "problems": store::problems_json(&problems),
+    }))
 }
 
-pub fn add_webhook(root: &Path, body: &Value) -> Result<Value, ApiError> {
-    let (_team_id, team_slug) = team_for(root, body)?;
-    let slug = body
-        .get("slug")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let name = body
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    if name.is_empty() {
-        return Err(ApiError::validation("webhook needs a name"));
-    }
-    let auth_mode = body
-        .get("authMode")
-        .and_then(Value::as_str)
-        .unwrap_or("token")
-        .to_string();
-    let secret_value = body
-        .get("secretValue")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("wh-{}", sha256(&format!("{team_slug}/{name}")).get(..24).unwrap_or_default().to_string()));
-    crate::db::with(root, |c| {
-        let factory_id = store::factory_id(c, &team_slug, &slug)
-            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let hook = store::insert_webhook(
-            c,
-            &factory_id,
-            &name,
-            &auth_mode,
-            body.get("signatureScheme").and_then(Value::as_str).unwrap_or_default(),
-            body.get("secretName").and_then(Value::as_str).unwrap_or_default(),
-            body.get("deliveryIdHeader").and_then(Value::as_str).unwrap_or_default(),
-            &secret_value,
-        )?;
-        Ok(json!({ "webhook": hook }))
-    })?
-}
-
-pub fn set_webhook_enabled(root: &Path, body: &Value) -> Result<Value, ApiError> {
+pub fn delete_file(root: &Path, body: &Value) -> Result<Value, ApiError> {
     let (_team_id, team_slug) = team_for(root, body)?;
     let slug = body.get("slug").and_then(Value::as_str).unwrap_or_default().to_string();
-    let name = body.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-    let enabled = body.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-    crate::db::with(root, |c| {
-        let factory_id = store::factory_id(c, &team_slug, &slug)
-            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let hook = store::webhook_by_name(c, &factory_id, &name)
-            .ok_or_else(|| ApiError::not_found("webhook_not_found", format!("webhook '{name}' not found")))?;
-        let id = hook["id"].as_str().unwrap_or_default().to_string();
-        c.execute(
-            "UPDATE webhooks SET enabled = ?2, updated_at = ?3 WHERE id = ?1",
-            rusqlite::params![id, enabled as i64, crate::db::now_iso()],
-        )
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-        Ok(json!({ "enabled": enabled }))
-    })?
+    let path = body.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
+    let f = defs::resolve(root, &team_slug, &slug)?;
+    defs::remove(&f.dir, &path)?;
+    Ok(json!({ "deleted": path }))
 }
 
-pub fn delete_webhook(root: &Path, body: &Value) -> Result<Value, ApiError> {
+pub fn commit(root: &Path, body: &Value, actor: &str) -> Result<Value, ApiError> {
     let (_team_id, team_slug) = team_for(root, body)?;
     let slug = body.get("slug").and_then(Value::as_str).unwrap_or_default().to_string();
-    let name = body.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-    crate::db::with(root, |c| {
-        let factory_id = store::factory_id(c, &team_slug, &slug)
-            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let hook = store::webhook_by_name(c, &factory_id, &name)
-            .ok_or_else(|| ApiError::not_found("webhook_not_found", format!("webhook '{name}' not found")))?;
-        let id = hook["id"].as_str().unwrap_or_default().to_string();
-        store::delete_webhook(c, &id)?;
-        Ok(json!({ "deleted": name }))
-    })?
+    let message = body.get("message").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    if message.is_empty() {
+        return Err(ApiError::validation("a commit message is required"));
+    }
+    let push = body.get("push").and_then(Value::as_bool).unwrap_or(false);
+    let f = defs::resolve(root, &team_slug, &slug)?;
+    checked_tree(root, &team_slug, &f.dir, &slug)?;
+    defs::ensure_repo(&f.dir).map_err(ApiError::internal)?;
+    let out = defs::commit(&f.dir, &message, actor, push).map_err(ApiError::validation)?;
+    let sha = defs::head(&f.dir).unwrap_or_default();
+    let _ = crate::db::with(root, |c| store::update_factory_sha(c, &f.id, &sha));
+    crate::factory::intake::schedule_all(root);
+    Ok(out)
+}
+
+pub fn discard(root: &Path, body: &Value) -> Result<Value, ApiError> {
+    let (_team_id, team_slug) = team_for(root, body)?;
+    let slug = body.get("slug").and_then(Value::as_str).unwrap_or_default().to_string();
+    let f = defs::resolve(root, &team_slug, &slug)?;
+    let committed = defs::committed(&f.dir);
+    let working = defs::working(&f.dir);
+    for p in working.files.keys() {
+        if !committed.files.contains_key(p) {
+            defs::remove(&f.dir, p)?;
+        }
+    }
+    for (p, t) in committed.files.iter() {
+        if working.get(p) != Some(t.as_str()) {
+            defs::write(&f.dir, p, t)?;
+        }
+    }
+    Ok(json!({ "discarded": true, "head": defs::head(&f.dir) }))
 }
 
 pub fn runs(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
+    super::run::prune_orphans(root);
     crate::db::with(root, |c| {
         let factory = store::factory_by_slug(c, team, slug)
             .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
         let id = factory["id"].as_str().unwrap_or_default().to_string();
-        let runs = store::runs_for_factory(c, &id);
-        Ok(json!({ "runs": runs, "count": runs.len() }))
+        let mut rows: Vec<Value> = crate::jobs::store::factory_runs(c, &id, 200)
+            .into_iter()
+            .map(|r| {
+                let stages = crate::jobs::store::stage_rows(c, r["id"].as_i64().unwrap_or(0));
+                let current = stages
+                    .iter()
+                    .filter(|s| matches!(s["state"].as_str(), Some("running" | "blocked" | "provisioning")))
+                    .map(|s| s["name"].as_str().unwrap_or_default().to_string())
+                    .next()
+                    .unwrap_or_default();
+                let mut sessions: Vec<String> = stages.iter().filter_map(|s| s["sessionId"].as_str().map(str::to_string)).collect();
+                let run_session = r["sessionId"].as_str().unwrap_or_default().to_string();
+                if !run_session.is_empty() {
+                    sessions.push(run_session.clone());
+                }
+                let phase = match r["state"].as_str().unwrap_or_default() {
+                    "blocked" => "blocked",
+                    "success" => "complete",
+                    "failure" | "aborted" => "failed",
+                    _ => "running",
+                };
+                json!({
+                    "kind": "run",
+                    "key": format!("run:{}", r["id"]),
+                    "phase": phase,
+                    "runId": r["id"],
+                    "number": r["number"],
+                    "title": r["title"].as_str().filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Run #{}", r["number"])),
+                    "status": r["state"],
+                    "runState": r["state"],
+                    "source": r["triggerSource"],
+                    "createdBy": r["createdBy"],
+                    "definitionSha": r["definitionSha"],
+                    "currentStage": current,
+                    "sessionId": run_session,
+                    "sessions": sessions,
+                    "createdAt": r["createdAt"],
+                    "updatedAt": r["updatedAt"],
+                    "jobName": r["jobName"],
+                    "runNumber": r["number"],
+                })
+            })
+            .collect();
+        let owned: std::collections::HashSet<String> = rows
+            .iter()
+            .filter_map(|r| r["sessionId"].as_str().map(str::to_string))
+            .collect();
+        let mut tasks: std::collections::HashSet<String> = rows
+            .iter()
+            .flat_map(|r| r["sessions"].as_array().cloned().unwrap_or_default())
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect();
+        if let Ok(mut st) = c.prepare("SELECT session_id FROM run_tasks WHERE session_id IS NOT NULL") {
+            if let Ok(it) = st.query_map([], |r| r.get::<_, String>(0)) {
+                tasks.extend(it.flatten());
+            }
+        }
+        rows.extend(
+            store::runs_for_factory(c, &id)
+                .into_iter()
+                .filter(|s| !owned.contains(s["sessionId"].as_str().unwrap_or_default()))
+                .map(|mut s| {
+                    let phase = match s["status"].as_str().unwrap_or_default() {
+                        "running" | "tool_call" | "queued" => "running",
+                        "error" => "failed",
+                        _ => "complete",
+                    };
+                    s["kind"] = json!("session");
+                    s["task"] = json!(tasks.contains(s["sessionId"].as_str().unwrap_or_default()));
+                    s["key"] = json!(format!("session:{}", s["sessionId"].as_str().unwrap_or_default()));
+                    s["phase"] = json!(phase);
+                    s
+                }),
+        );
+        rows.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
+        Ok(json!({ "runs": rows, "count": rows.len() }))
     })?
 }
 
 pub fn attach(root: &Path, body: &Value) -> Result<Value, ApiError> {
     let (team_id, team_slug) = team_for(root, body)?;
-    let slug = body
-        .get("slug")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let session = body
-        .get("session")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+    let slug = body.get("slug").and_then(Value::as_str).unwrap_or_default().to_string();
+    let session = body.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
     if session.is_empty() {
         return Err(ApiError::validation("session-attach needs a session"));
     }
@@ -495,6 +410,7 @@ struct StageNode {
     title: String,
     worker: String,
     prompt: String,
+    prompt_text: String,
     gates: Vec<Value>,
     scope: bool,
     nested: i64,
@@ -512,6 +428,7 @@ fn reserved_node(prefix: &str, kind: &str, worker: &str) -> StageNode {
         title: if kind == "start" { "Start" } else { "End" }.to_string(),
         worker: worker.to_string(),
         prompt: String::new(),
+        prompt_text: String::new(),
         gates: Vec::new(),
         scope: false,
         nested: 0,
@@ -564,7 +481,7 @@ fn push_targets(entry: &Value, from: &str, known: &[StageNode], out: &mut Vec<Va
 
 /// Walk every scope: it contributes its reserved `Start`/`End`, its stages, and
 /// then recurses into inline scopes.
-fn collect_stages(stages: &Value, prefix: &str, worker: &str, out: &mut Vec<StageNode>) {
+fn collect_stages(tree: &defs::Tree, stages: &Value, prefix: &str, worker: &str, out: &mut Vec<StageNode>) {
     out.push(reserved_node(prefix, "start", worker));
     out.push(reserved_node(prefix, "end", worker));
     let Some(map) = stages.as_object() else { return };
@@ -597,18 +514,19 @@ fn collect_stages(stages: &Value, prefix: &str, worker: &str, out: &mut Vec<Stag
                 .unwrap_or(name)
                 .to_string(),
             worker: stage_worker.clone(),
-            prompt: stage
-                .get("prompt")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
+            prompt: match stage.get("prompt") {
+                Some(Value::String(p)) => p.clone(),
+                Some(Value::Object(m)) => m.get("file").and_then(Value::as_str).unwrap_or_default().to_string(),
+                _ => String::new(),
+            },
+            prompt_text: super::plan::prompt_text(tree, stage),
             gates,
             scope: nested.is_some(),
             nested: nested.map(|m| m.len() as i64).unwrap_or(0),
             reserved: false,
         });
         if let Some(nested) = nested {
-            collect_stages(&Value::Object(nested.clone()), &path, &stage_worker, out);
+            collect_stages(tree, &Value::Object(nested.clone()), &path, &stage_worker, out);
         }
     }
 }
@@ -678,55 +596,35 @@ fn scope_edges(
 
 /// Runs that passed through a stage. `run_stages` keys stages by their leaf
 /// name (the scheduler flattens scopes), so the join is on the leaf.
-fn stage_runs(root: &Path, factory_id: &str, factory_dir: &str, stage: &str) -> (i64, Vec<Value>) {
-    // Only runs of jobs whose jobfile lives inside this factory's directory:
-    // a stage name alone is not ownership, and showing another factory's runs
-    // here would be a lie.
+fn stage_runs(root: &Path, factory_id: &str, stage: &str) -> (i64, Vec<Value>) {
     crate::db::with(root, |c| {
-        let prefix = if factory_dir.is_empty() {
-            String::new()
-        } else {
-            format!("{}/", factory_dir.trim_end_matches('/'))
-        };
-        let mut stmt = match c.prepare(
-            "SELECT rs.state, COALESCE(rs.started_at, ''), r.id, r.number, r.job_name,
-                    COALESCE(cv.id, ''), COALESCE(cv.title, '')
+        let Ok(mut stmt) = c.prepare(
+            "SELECT rs.state, COALESCE(rs.started_at, ''), r.id, r.number, COALESCE(r.title, r.job_name),
+                    COALESCE(NULLIF(r.session_id, ''), cv.id, ''), COALESCE(cv.title, '')
              FROM run_stages rs
              JOIN runs r ON r.id = rs.run_id
              LEFT JOIN conversation cv ON cv.id = rs.session_id
-             WHERE rs.name = ?1
-               AND (?2 = '' OR EXISTS (SELECT 1 FROM jobs j
-                                       WHERE j.name = r.job_name
-                                         AND j.source_path LIKE ?2 || '%'))
+             WHERE rs.name = ?1 AND r.factory_id = ?2
              ORDER BY COALESCE(rs.started_at, '') DESC",
-        ) {
-            Ok(stmt) => stmt,
-            Err(_) => return (0, Vec::new()),
+        ) else {
+            return (0, Vec::new());
         };
         let rows: Vec<Value> = stmt
-            .query_map(rusqlite::params![stage, prefix], |row| {
-                let job: String = row.get(4)?;
+            .query_map(rusqlite::params![stage, factory_id], |row| {
                 let number: Option<i64> = row.get(3)?;
-                let session: String = row.get(5)?;
-                let title: String = row.get(6)?;
-                let title = if title.trim().is_empty() {
-                    format!("{job} #{}", number.unwrap_or(0))
-                } else {
-                    title
-                };
+                let run_title: String = row.get(4)?;
                 Ok(json!({
                     "state": row.get::<_, String>(0)?,
                     "startedAt": row.get::<_, String>(1)?,
                     "runId": row.get::<_, i64>(2)?,
                     "number": number,
-                    "job": job,
-                    "sessionId": session,
-                    "title": title,
+                    "job": run_title,
+                    "sessionId": row.get::<_, String>(5)?,
+                    "title": format!("{run_title} #{}", number.unwrap_or(0)),
                 }))
             })
             .map(|it| it.flatten().collect::<Vec<Value>>())
             .unwrap_or_default();
-        let _ = factory_id;
         let total = rows.len() as i64;
         (total, rows.into_iter().take(6).collect())
     })
@@ -734,75 +632,24 @@ fn stage_runs(root: &Path, factory_id: &str, factory_dir: &str, stage: &str) -> 
 }
 
 pub fn graph_state(root: &Path, team: &str, slug: &str, state: Option<&Value>) -> Result<Value, ApiError> {
-    crate::db::with(root, |c| -> Result<Value, ApiError> {
-        let factory = store::factory_by_slug(c, team, slug)
-            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let id = factory["id"].as_str().unwrap_or_default();
-        let dir = factory["sourcePath"].as_str().unwrap_or_default();
-        let path_backed = factory["sourceKind"].as_str() == Some("path") && !dir.is_empty();
-        if let Some(value) = state {
-            if !value.is_object() { return Err(ApiError::validation("graph state must be an object")); }
-            let content = serde_json::to_string_pretty(value).map_err(|e| ApiError::internal(e.to_string()))?;
-            if path_backed {
-                std::fs::write(Path::new(dir).join("state.json"), &content).map_err(|e| ApiError::internal(e.to_string()))?;
-            } else {
-                store::set_file(c, id, "state.json", &sha256(&content), &content).map_err(ApiError::internal)?;
-            }
-            return Ok(value.clone());
+    let f = defs::resolve(root, team, slug)?;
+    let file = f.dir.join("state.json");
+    if let Some(value) = state {
+        if !value.is_object() {
+            return Err(ApiError::validation("graph state must be an object"));
         }
-        let content = if path_backed {
-            std::fs::read_to_string(Path::new(dir).join("state.json")).ok()
-        } else {
-            store::get_file(c, id, "state.json").and_then(|f| f["content"].as_str().map(str::to_string))
-        };
-        Ok(content.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({})))
-    })?
-}
-
-fn prompt_text(root: &Path, factory_id: &str, factory_dir: &str, prompt: &str) -> String {
-    if prompt.is_empty() { return String::new(); }
-    let is_file = !prompt.chars().any(char::is_whitespace)
-        && (prompt.ends_with(".md") || prompt.ends_with(".txt"));
-    if !is_file { return prompt.to_string(); }
-    let path = Path::new(prompt);
-    let safe = path.components().all(|part| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir));
-    if safe {
-        let content = if factory_dir.is_empty() {
-            crate::db::with(root, |c| store::get_file(c, factory_id, prompt)).ok().flatten()
-                .and_then(|v| v["content"].as_str().map(str::to_string))
-        } else {
-            let dir = Path::new(factory_dir).canonicalize();
-            let file = Path::new(factory_dir).join(path).canonicalize();
-            match (dir, file) {
-                (Ok(dir), Ok(file)) if file.starts_with(&dir) => std::fs::read_to_string(file).ok(),
-                _ => None,
-            }
-        };
-        if let Some(text) = content { return text; }
+        let content = serde_json::to_string_pretty(value).map_err(|e| ApiError::internal(e.to_string()))?;
+        std::fs::write(&file, &content).map_err(|e| ApiError::internal(e.to_string()))?;
+        return Ok(value.clone());
     }
-    format!("Unable to read prompt file: {prompt}")
+    Ok(std::fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({})))
 }
 
 pub fn blueprint(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
-    let file = crate::db::with(root, |c| -> Result<Option<(String, String, String)>, ApiError> {
-        let factory = store::factory_by_slug(c, team, slug)
-            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let id = factory["id"].as_str().unwrap_or_default().to_string();
-        let kind = factory["sourceKind"].as_str().unwrap_or("inline").to_string();
-        let text = if kind == "path" {
-            let dir = factory["sourcePath"].as_str().unwrap_or_default().to_string();
-            std::fs::read_to_string(Path::new(&dir).join("factory.yaml")).ok()
-        } else {
-            store::get_file(c, &id, "factory.yaml")
-                .map(|f| f["content"].as_str().unwrap_or_default().to_string())
-        };
-        let dir = factory["sourcePath"].as_str().unwrap_or_default().to_string();
-        Ok(text.map(|t| (id, dir, t)))
-    })??;
-    let Some((factory_id, factory_dir, text)) = file else {
-        return Ok(json!({ "nodes": [], "edges": [], "start": "", "runs": 0 }));
-    };
-    let doc = crate::jobs::yaml::parse(&text).map_err(ApiError::validation)?;
+    let f = defs::resolve(root, team, slug)?;
+    let tree = defs::committed(&f.dir);
+    let factory_id = f.id.clone();
+    let doc = tree.factory();
     let blueprint = doc.get("blueprint").cloned().unwrap_or(Value::Null);
     let stages = blueprint.get("stages").cloned().unwrap_or(Value::Null);
 
@@ -812,7 +659,7 @@ pub fn blueprint(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError>
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    collect_stages(&stages, "", &root_worker, &mut known);
+    collect_stages(&tree, &stages, "", &root_worker, &mut known);
     let mut edges: Vec<Value> = Vec::new();
     let root_start = blueprint.get("start").cloned();
     scope_edges(&stages, "", root_start.as_ref(), None, &known, &mut edges);
@@ -824,7 +671,7 @@ pub fn blueprint(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError>
             let (run_count, runs) = if n.scope || n.reserved {
                 (0, Vec::new())
             } else {
-                stage_runs(root, &factory_id, &factory_dir, &n.id)
+                stage_runs(root, &factory_id, &n.id)
             };
             json!({
                 "id": n.id,
@@ -832,7 +679,7 @@ pub fn blueprint(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError>
                 "title": n.title,
                 "worker": n.worker,
                 "prompt": n.prompt,
-                "promptText": prompt_text(root, &factory_id, &factory_dir, &n.prompt),
+                "promptText": n.prompt_text.clone(),
                 "gates": n.gates,
                 "scope": n.scope,
                 "reserved": n.reserved,
@@ -882,13 +729,7 @@ pub fn blueprint(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError>
     for worker in &workers {
         let Some(worker) = worker.as_str() else { continue };
         if worker.is_empty() || !worker.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { continue; }
-        let path = format!("agents/{worker}/agent.md");
-        let content = if factory_dir.is_empty() {
-            crate::db::with(root, |c| store::get_file(c, &factory_id, &path))?
-                .and_then(|v| v["content"].as_str().map(str::to_string))
-        } else {
-            std::fs::read_to_string(Path::new(&factory_dir).join(&path)).ok()
-        };
+        let content = super::plan::worker_file(&tree, worker).map(|(_, t)| t.to_string());
         if let Some(doc) = content.as_deref().and_then(grammar::parse_frontmatter) {
             let mut style = serde_json::Map::new();
             for field in ["accentColor", "icon"] {
@@ -919,97 +760,202 @@ pub fn blueprint(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError>
 /// Runners are the definition's sandbox classes: a runner names the container
 /// image (and shape) a stage's run is instantiated from.
 pub fn runners(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
-    crate::db::with(root, |c| {
-        let factory = store::factory_by_slug(c, team, slug)
-            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let id = factory["id"].as_str().unwrap_or_default().to_string();
-        let kind = factory["sourceKind"].as_str().unwrap_or("inline");
-        let mut files: Vec<(String, String)> = Vec::new();
-        if kind == "path" {
-            let dir = factory["sourcePath"].as_str().unwrap_or_default();
-            if !dir.is_empty() {
-                walk(Path::new(dir), "", &mut files);
-            }
-        } else {
-            for f in store::file_list(c, &id) {
-                let path = f["path"].as_str().unwrap_or_default().to_string();
-                if let Some(content) = store::get_file(c, &id, &path) {
-                    files.push((path, content["content"].as_str().unwrap_or_default().to_string()));
-                }
-            }
-        }
+    let f = defs::resolve(root, team, slug)?;
+    let files = defs::committed(&f.dir).list();
         let mut out: Vec<Value> = Vec::new();
-        for (path, text) in files {
-            let name = match path.strip_prefix("runners/") {
-                Some(rest) if rest.ends_with(".yaml") && !rest.contains('/') => {
-                    rest.trim_end_matches(".yaml").to_string()
-                }
-                _ => continue,
-            };
-            let doc = crate::jobs::yaml::parse(&text).unwrap_or(Value::Null);
-            let image = doc
-                .pointer("/platform/linux/dockerImage")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let os = doc
-                .pointer("/platform/os")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let arch = doc
-                .pointer("/platform/arch")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            out.push(json!({
-                "name": name,
-                "path": path,
-                "description": doc.get("description").and_then(Value::as_str).unwrap_or_default(),
-                "image": image,
-                "os": os,
-                "arch": arch,
-                "shape": doc.get("instanceShape").cloned().unwrap_or(Value::Null),
-            }));
-        }
-        out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-        Ok(json!({ "runners": out, "count": out.len() }))
-    })?
+    for (path, text) in files {
+        let name = match path.strip_prefix("runners/") {
+            Some(rest) if rest.ends_with(".yaml") && !rest.contains('/') => {
+                rest.trim_end_matches(".yaml").to_string()
+            }
+            _ => continue,
+        };
+        let doc = crate::jobs::yaml::parse(&text).unwrap_or(Value::Null);
+        let image = doc
+            .pointer("/platform/linux/dockerImage")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let os = doc
+            .pointer("/platform/os")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let arch = doc
+            .pointer("/platform/arch")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        out.push(json!({
+            "name": name,
+            "path": path,
+            "description": doc.get("description").and_then(Value::as_str).unwrap_or_default(),
+            "image": image,
+            "os": os,
+            "arch": arch,
+            "shape": doc.get("instanceShape").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    Ok(json!({ "runners": out, "count": out.len() }))
 }
 
 pub fn list_webhooks(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
-    crate::db::with(root, |c| {
-        let factory_id = store::factory_id(c, team, slug)
-            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
-        let bound: Vec<(String, String)> = crate::automations::list(root)
-            .get("automations")
-            .and_then(Value::as_array)
-            .map(|rows| {
-                rows.iter()
-                    .filter_map(|a| {
-                        let hook = a.get("webhook").and_then(Value::as_str)?.to_string();
-                        if hook.is_empty() {
-                            return None;
-                        }
-                        let name = a.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-                        Some((hook, name))
-                    })
-                    .collect()
+    let f = defs::resolve(root, team, slug)?;
+    Ok(super::intake::list_webhooks(root, &f))
+}
+
+pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiError> {
+    let (run, stages, journal) = crate::db::with(root, |c| -> Result<(Value, Vec<Value>, Vec<(String, String, String, Value)>), ApiError> {
+        let Some(run) = crate::jobs::store::run_for_session(c, session) else {
+            return Ok((Value::Null, Vec::new(), Vec::new()));
+        };
+        let id = run["id"].as_i64().unwrap_or(0);
+        let stages = crate::jobs::store::stage_rows(c, id);
+        let mut stmt = c
+            .prepare(
+                "SELECT COALESCE(stage_name, ''), kind, created_at, data FROM journal_entries
+                 WHERE run_id = ?1 AND kind IN ('stage_start', 'stage_end', 'llm') ORDER BY id",
+            )
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let journal = stmt
+            .query_map([id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, crate::db::parse_json(&r.get::<_, String>(3)?)))
             })
+            .map(|it| it.flatten().collect())
             .unwrap_or_default();
-        let hooks: Vec<Value> = store::webhooks(c, &factory_id)
-            .into_iter()
-            .map(|mut h| {
-                let name = h.get("name").and_then(Value::as_str).unwrap_or_default();
-                let automation = bound
-                    .iter()
-                    .find(|(hook, _)| hook == &name)
-                    .map(|(_, a)| a.clone())
-                    .unwrap_or_default();
-                if let Some(obj) = h.as_object_mut() {
-                    obj.insert("boundTo".into(), json!(automation));
+        Ok((run, stages, journal))
+    })??;
+    if run.is_null() {
+        return Ok(json!({ "run": null }));
+    }
+    let mut open: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    let mut visits: Vec<Value> = Vec::new();
+    for (stage, kind, at, data) in journal {
+        match kind.as_str() {
+            "stage_start" => {
+                open.insert(stage.clone(), json!({
+                    "stage": stage,
+                    "path": data.get("path").cloned().unwrap_or_else(|| json!(stage)),
+                    "worker": data.get("worker").cloned().unwrap_or(Value::Null),
+                    "visit": data.get("visit").cloned().unwrap_or(json!(1)),
+                    "scope": data.get("scope").and_then(Value::as_bool).unwrap_or(false),
+                    "start": at,
+                    "end": Value::Null,
+                    "state": "running",
+                    "session": Value::Null,
+                }));
+            }
+            "llm" => {
+                if let (Some(v), Some(s)) = (open.get_mut(&stage), data.get("session")) {
+                    v["session"] = s.clone();
                 }
-                h
+            }
+            _ => {
+                if let Some(mut v) = open.remove(&stage) {
+                    v["end"] = json!(at);
+                    v["state"] = data.get("state").cloned().unwrap_or(json!("success"));
+                    visits.push(v);
+                }
+            }
+        }
+    }
+    visits.extend(open.into_values());
+    visits.sort_by(|a, b| a["start"].as_str().cmp(&b["start"].as_str()));
+    let run_session = run["sessionId"].as_str().unwrap_or_default().to_string();
+    let mut sessions: Vec<String> = visits.iter().filter_map(|v| v["session"].as_str().map(str::to_string)).collect();
+    if !run_session.is_empty() {
+        sessions.insert(0, run_session.clone());
+    }
+    let usage: Vec<Value> = crate::db::with(root, |c| {
+        let mut rows = Vec::new();
+        for sid in &sessions {
+            let mut stmt = match c.prepare(
+                "SELECT COALESCE(json_extract(payload, '$.model'), ''), COALESCE(SUM(gen_prompt_tokens), 0), COALESCE(SUM(gen_completion_tokens), 0)
+                 FROM nodes WHERE conversation_id = ?1 AND (gen_prompt_tokens IS NOT NULL OR gen_completion_tokens IS NOT NULL)
+                 GROUP BY 1",
+            ) {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let it = stmt
+                .query_map([sid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
+                .map(|it| it.flatten().collect::<Vec<_>>())
+                .unwrap_or_default();
+            rows.extend(it);
+        }
+        let mut by_model: std::collections::BTreeMap<String, (i64, i64)> = std::collections::BTreeMap::new();
+        for (m, i, o) in rows {
+            let e = by_model.entry(m).or_default();
+            e.0 += i;
+            e.1 += o;
+        }
+        by_model
+            .into_iter()
+            .map(|(model, (i, o))| {
+                let cost = crate::aigw::price_of(&model).cost(i as u64, o as u64, 0);
+                json!({ "model": model, "inputTokens": i, "outputTokens": o, "cost": cost })
             })
-            .collect();
-        Ok(json!({ "webhooks": hooks, "count": hooks.len() }))
-    })?
+            .collect()
+    })
+    .unwrap_or_default();
+    let cost: f64 = usage.iter().filter_map(|u| u["cost"].as_f64()).sum();
+    let prs: Vec<Value> = stages
+        .iter()
+        .flat_map(|s| s["artifacts"].as_array().cloned().unwrap_or_default())
+        .collect();
+    let factory = run["factoryId"].as_str().and_then(|id| super::defs::by_id(root, id));
+    if factory.as_ref().map(|f| f.team.as_str()) != Some(team) {
+        return Err(ApiError::new(403, "forbidden", format!("that run does not belong to team '{team}'")));
+    }
+    let tree = factory.as_ref().map(|f| super::defs::at(&f.dir, run["definitionSha"].as_str().unwrap_or_default()));
+    let doc = tree.as_ref().map(|t| t.factory()).unwrap_or(Value::Null);
+    let defaults = doc.get("workerDefaults").or_else(|| doc.get("agentDefaults")).cloned().unwrap_or(Value::Null);
+    let runner_name = defaults.get("runner").and_then(Value::as_str).unwrap_or_default().to_string();
+    let runner = tree
+        .as_ref()
+        .and_then(|t| t.get(&format!("runners/{runner_name}.yaml")))
+        .and_then(|text| crate::jobs::yaml::parse(text).ok())
+        .unwrap_or(Value::Null);
+    let declared: Vec<String> = doc.pointer("/x-chat/params").and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    let env = run["env"].clone();
+    let params: serde_json::Map<String, Value> = declared.iter().filter_map(|k| env.get(k).map(|v| (k.clone(), v.clone()))).collect();
+    let ms = |a: &Value| a.as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp_millis());
+    let runtime_ms = match (ms(&run["startedAt"]), ms(&run["endedAt"])) {
+        (Some(a), Some(b)) => Some(b - a),
+        (Some(a), None) => Some(chrono::Utc::now().timestamp_millis() - a),
+        _ => None,
+    };
+    Ok(json!({
+        "run": {
+            "id": run["id"], "number": run["number"], "title": run["title"], "state": run["state"],
+            "sessionId": run_session, "error": run["error"],
+            "createdAt": run["createdAt"], "startedAt": run["startedAt"], "endedAt": run["endedAt"],
+        },
+        "viewing": if session == run_session { "run" } else { "worker" },
+        "tasks": super::tasks::tasks(root, run["id"].as_i64().unwrap_or(0)),
+        "timeline": visits,
+        "artifacts": { "prs": prs, "sessions": sessions.iter().skip(if run_session.is_empty() { 0 } else { 1 }).collect::<Vec<_>>() },
+        "metadata": {
+            "id": run["id"],
+            "factory": factory.as_ref().map(|f| f.slug.clone()),
+            "team": factory.as_ref().map(|f| f.team.clone()),
+            "definitionSha": run["definitionSha"],
+            "source": run["triggerSource"],
+            "createdBy": run["createdBy"],
+            "requester": env.get("RUN_REQUESTER").cloned().unwrap_or(Value::Null),
+            "requestNote": env.get("RUN_REQUEST_NOTE").cloned().unwrap_or(Value::Null),
+            "routing": env.get("RUN_ROUTING").cloned().unwrap_or(Value::Null),
+            "coordinator": doc.pointer("/blueprint/worker").cloned().unwrap_or(Value::Null),
+            "params": params,
+            "runner": {
+                "name": runner_name,
+                "image": runner.pointer("/platform/linux/dockerImage").cloned().unwrap_or(Value::Null),
+                "shape": runner.get("instanceShape").cloned().unwrap_or(Value::Null),
+            },
+            "harness": "angela",
+            "models": usage,
+            "cost": cost,
+            "runtimeMs": runtime_ms,
+            "createdAt": run["createdAt"],
+        },
+    }))
 }

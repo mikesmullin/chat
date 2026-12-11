@@ -119,6 +119,33 @@ fn rows() -> Vec<Row> {
             ..BLANK
         },
         Row {
+            id: "task1",
+            kind: "tool_result",
+            handle: "fish",
+            turn: true,
+            name: "chat__transit_blueprint",
+            text: r#"{"task":{"id":1,"sessionId":"samples","stage":"delivery/triage","stageTitle":"Triage","worker":"triage","prompt":"Add Klarna as a payment method"}}"#,
+            ..BLANK
+        },
+        Row {
+            id: "ev1",
+            kind: "user",
+            handle: "fish",
+            from: "blueprint",
+            turn: true,
+            text: r#"Stage **Triage** completed. <!-- blueprint {"task":1,"stage":"delivery/triage","stageTitle":"Triage","worker":"triage","session":"samples","state":"success","error":"","ms":540000,"messages":[{"summary":"Triage findings","detail":"Klarna availability and terms differ by market; the plan needs a launch scope."}]} -->"#,
+            ..BLANK
+        },
+        Row {
+            id: "ask1",
+            kind: "tool_result",
+            handle: "fish",
+            turn: true,
+            name: "chat__ask",
+            text: r#"{"ask":"ask-sample","status":"pending","questions":[{"question":"Which markets should the first release support?","options":["US only","US and UK","All EU markets"],"recommended":0,"allowOther":true},{"question":"Should the default model change for existing sessions too?","options":["Only new sessions","Every session"],"recommended":0,"allowOther":true}]}"#,
+            ..BLANK
+        },
+        Row {
             id: "ap1",
             kind: "approval",
             handle: "fish",
@@ -247,6 +274,7 @@ fn messages() -> JsValue {
         if matches!(r.kind, "user" | "assistant" | "reasoning") {
             js::set_str(&o, "html", &crate::helpers::markdown_to_html(r.text));
         }
+        crate::components::session::prepare_row(&o);
         out.push(&o);
     }
     out.into()
@@ -297,6 +325,17 @@ const SESSIONS: &[(f64, &str, &str, &str, &str, f64, f64, f64, f64)] = &[
         200000.0,
         0.0,
     ),
+    (
+        5.0,
+        "s-5",
+        "Deploy check · Review",
+        "error",
+        "psicom/chat",
+        2.0,
+        200.0,
+        200000.0,
+        5400.0,
+    ),
 ];
 
 fn models() -> JsValue {
@@ -317,6 +356,7 @@ fn sessions() -> JsValue {
         js::set_str(&o, "id", id);
         js::set_str(&o, "title", title);
         js::set_str(&o, "status", status);
+        js::set_str(&o, "fsm", match *id { "s-2" => "running", "s-3" => "blocked", "s-4" => "idle", "s-5" => "fail", _ => "success" });
         js::set_str(&o, "project", project);
         js::set_str(&o, "agent", "fish");
         js::set_str(&o, "model", "muse:opus");
@@ -371,49 +411,43 @@ fn sandbox_rows() -> JsValue {
     out.into()
 }
 
-const AUTOMATIONS: &[(&str, &str, &str, &str, &str, &str, f64, bool, &str, &str, &str)] = &[
-    ("a-triage", "issue-triage", "0 9 * * 1-5", "Triage new issues", "scout", "", 60.0, true, "", "", ""),
-    ("a-sweep", "nightly-sweep", "0 2 * * *", "Sweep stale branches", "", "", 30.0, false, "", "", ""),
-    ("a-ci", "ci webhook intake", "", "", "", "", 30.0, true, "ci", "sdlc", "review"),
+const SAMPLE_AUTOMATIONS: &[(&str, &str, &str, &str, &str, &str, &str, f64, bool)] = &[
+    ("ci-failure", "CI failure intake", "test", "", "", "ci-builds", "Webhook: ci-builds", 25.0, true),
+    ("issue-intake", "Labelled issue intake", "", "planner", "", "", "github: issue_labeled", 60.0, true),
+    ("weekly-recap", "Weekly engineering recap", "", "implementer", "0 8 * * MON", "", "Schedule: 0 8 * * MON", 7200.0, false),
 ];
+
+fn sample_automation(row: &(&str, &str, &str, &str, &str, &str, &str, f64, bool)) -> JsValue {
+    let (name, display, stage, worker, cron, webhook, label, last_min, enabled) = *row;
+    let o = js::obj();
+    js::set_str(&o, "id", name);
+    js::set_str(&o, "name", name);
+    js::set_str(&o, "displayName", display);
+    js::set_str(&o, "prompt", "Take the event through the blueprint.");
+    js::set_str(&o, "stage", stage);
+    js::set_str(&o, "worker", worker);
+    js::set_str(&o, "cron", cron);
+    js::set_str(&o, "webhook", webhook);
+    js::set_str(&o, "trigger", label);
+    js::set_str(&o, "triggerDetail", label);
+    js::set(&o, "triggerLabels", &crate::helpers::str_array(&[label]));
+    js::set(&o, "triggers", &js_sys::Array::new().into());
+    let params = js::obj();
+    if !webhook.is_empty() {
+        js::set_str(&params, "BRANCH", "${payload.branch}");
+    }
+    js::set(&o, "params", &params.into());
+    js::set_bool(&o, "enabled", enabled);
+    let at = js_sys::Date::now() - last_min * 60_000.0;
+    let iso = js_sys::Date::new(&JsValue::from_f64(at)).to_iso_string().as_string().unwrap_or_default();
+    js::set_str(&o, "lastRunIso", &iso);
+    o.into()
+}
 
 fn sample_automations() -> JsValue {
     let out = js_sys::Array::new();
-    for (id, name, cron, prompt, agent, model, timeout, enabled, webhook, job, stage) in AUTOMATIONS {
-        let o = js::obj();
-        js::set_str(&o, "id", id);
-        js::set_str(&o, "name", name);
-        js::set_str(&o, "cron", cron);
-        js::set_str(&o, "prompt", prompt);
-        js::set_str(&o, "agent", agent);
-        js::set_str(&o, "model", model);
-        js::set_str(&o, "webhook", webhook);
-        js::set_str(&o, "job", job);
-        js::set_str(&o, "stage", stage);
-        js::set(&o, "timeoutMin", &JsValue::from_f64(*timeout));
-        js::set(&o, "enabled", &JsValue::from_bool(*enabled));
-        js::set(&o, "nextRun", &JsValue::from_f64(0.0));
-        out.push(&o);
-    }
-    out.into()
-}
-
-const WEBHOOKS: &[(&str, &str, &str, &str, bool, &str)] = &[
-    ("w-ci", "ci", "token", "CI_TOKEN", true, "ci webhook intake"),
-    ("w-slack", "slack-events", "signature", "SLACK_SIGNING", true, ""),
-];
-
-fn webhooks_sample() -> JsValue {
-    let out = js_sys::Array::new();
-    for (id, name, auth_mode, secret, enabled, bound) in WEBHOOKS {
-        let o = js::obj();
-        js::set_str(&o, "id", id);
-        js::set_str(&o, "name", name);
-        js::set_str(&o, "authMode", auth_mode);
-        js::set_str(&o, "secretName", secret);
-        js::set_str(&o, "boundTo", bound);
-        js::set_bool(&o, "enabled", *enabled);
-        out.push(&o);
+    for row in SAMPLE_AUTOMATIONS {
+        out.push(&sample_automation(row));
     }
     out.into()
 }
@@ -640,6 +674,7 @@ fn definition_files_groups() -> JsValue {
         let o = js::obj();
         js::set_str(&o, "path", &path);
         js::set_str(&o, "name", &name);
+        js::set_bool(&o, "dirty", path.starts_with("automations/") || path == "factory.yaml");
         list.push(&o.into());
         js::set(&g, "files", &list);
     }
@@ -651,8 +686,16 @@ fn definition_file_sample() -> JsValue {
     let o = js::obj();
     js::set_str(&o, "path", "factory.yaml");
     js::set_str(&o, "content", content);
-    js::set_bool(&o, "dirty", false);
-    js::set(&o, "problems", &js_sys::Array::new().into());
+    js::set_bool(&o, "dirty", true);
+    js::set_str(&o, "status", "saved to disk");
+    let problems = js_sys::Array::new();
+    let p = js::obj();
+    js::set_str(&p, "key", "p0");
+    js::set_str(&p, "path", "factory.yaml");
+    js::set_str(&p, "message", "workerDefaults: unknown key (did you mean agentDefaults?)");
+    problems.push(&p.into());
+    js::set(&o, "problems", &problems.into());
+    js::set_num(&o, "others", 1.0);
     o.into()
 }
 
@@ -676,7 +719,7 @@ fn definition_input_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let file = js::get(&s, "definitionFile");
     js::set_str(&file, "content", &js::arg_str(&args, 0));
-    js::set_bool(&file, "dirty", true);
+    js::set_str(&file, "status", "saved to disk");
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -1192,51 +1235,176 @@ fn suggestion_set_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn automation_draft_of(row: &JsValue) -> JsValue {
+    let d = js::obj();
+    for key in ["name", "displayName", "prompt", "stage", "worker", "cron", "webhook"] {
+        js::set_str(&d, key, &js::get_str(row, key));
+    }
+    js::set_str(&d, "id", &js::get_str(row, "name"));
+    js::set_bool(&d, "enabled", js::flag(row, "enabled", true));
+    js::set_str(&d, "target", if js::get_str(row, "stage").is_empty() { "worker" } else { "stage" });
+    js::set_str(&d, "origCron", &js::get_str(row, "cron"));
+    js::set_str(&d, "origWebhook", &js::get_str(row, "webhook"));
+    js::set(&d, "triggers", &js_sys::Array::new().into());
+    let labels = js::get(row, "triggerLabels");
+    js::set(&d, "triggerLabels", &if js::is_missing(&labels) { js_sys::Array::new().into() } else { labels });
+    let params = js_sys::Array::new();
+    let given = js::get(row, "params");
+    if given.is_object() {
+        for entry in js_sys::Object::entries(&js_sys::Object::from(given)).iter() {
+            let pair = js_sys::Array::from(&entry);
+            let p = js::obj();
+            let name = pair.get(0).as_string().unwrap_or_default();
+            js::set_str(&p, "key", &format!("param-{name}"));
+            js::set_str(&p, "name", &name);
+            js::set_str(&p, "value", &pair.get(1).as_string().unwrap_or_default());
+            params.push(&p.into());
+        }
+    }
+    js::set(&d, "params", &params.into());
+    d.into()
+}
+
 fn automation_draft() -> JsValue {
-    let draft = js::obj();
-    js::set_str(&draft, "id", "a-ci");
-    js::set_str(&draft, "name", "ci webhook intake");
-    js::set_str(&draft, "cron", "");
-    js::set_str(&draft, "webhook", "ci");
-    js::set_str(&draft, "job", "sdlc");
-    js::set_str(&draft, "stage", "review");
-    js::set_str(&draft, "agent", "");
-    js::set_str(&draft, "prompt", "");
-    draft.into()
+    automation_draft_of(&sample_automation(&SAMPLE_AUTOMATIONS[0]))
 }
 
 fn automation_edit_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let id = js::arg_str(&args, 0);
-    let draft = js::obj();
-    js::set_str(&draft, "id", &id);
-    for key in ["name", "cron", "webhook", "job", "stage", "agent", "prompt"] {
-        js::set_str(&draft, key, "");
-    }
     for row in js_sys::Array::from(&js::get(&s, "automations")).iter() {
-        if js::get_str(&row, "id") == id {
-            for key in ["name", "cron", "webhook", "job", "stage", "agent", "prompt"] {
-                js::set_str(&draft, key, &js::get_str(&row, key));
-            }
+        if js::get_str(&row, "name") == id {
+            js::set(&s, "automationDraft", &automation_draft_of(&row));
         }
     }
-    js::set(&s, "automationDraft", &draft.into());
     js::set_bool(&s, "automationFormOpen", true);
+    js::set_bool(&s, "automationConfirmDelete", false);
     mjs::redraw();
     JsValue::UNDEFINED
 }
 
 fn automation_new_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    js::set(&s, "automationDraft", &js::obj().into());
+    let blank = js::obj();
+    js::set_bool(&blank, "enabled", true);
+    js::set(&s, "automationDraft", &automation_draft_of(&blank));
     js::set_bool(&s, "automationFormOpen", true);
+    js::set_bool(&s, "automationConfirmDelete", false);
     mjs::redraw();
     JsValue::UNDEFINED
 }
 
-fn automation_close_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+fn automation_save_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    crate::components::form_toolbar::saved_flash("automationDraft");
+    JsValue::UNDEFINED
+}
+
+fn delete_automation_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    flip("automationConfirmDelete")
+}
+
+fn cron_description_of_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    JsValue::from_str(&crate::cron::description_of(&js::arg_str(&args, 0)))
+}
+
+fn cron_next_of_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    JsValue::from_str(&crate::cron::next_line_of(&js::arg_str(&args, 0)))
+}
+
+fn picker_items(rows: &[(&str, &str, &str)], icon: &str) -> JsValue {
+    let out = js_sys::Array::new();
+    for (id, name, hint) in rows {
+        let o = js::obj();
+        js::set_str(&o, "id", id);
+        js::set_str(&o, "name", name);
+        js::set_str(&o, "hint", hint);
+        js::set_str(&o, "icon", icon);
+        out.push(&o);
+    }
+    out.into()
+}
+
+fn automation_stage_items_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    picker_items(
+        &[
+            ("triage", "Triage", "delivery/triage"),
+            ("plan", "Plan", "delivery/plan"),
+            ("implement", "Implement", "delivery/implement"),
+            ("test", "Test", "delivery/test"),
+            ("review", "Review", "delivery/review"),
+        ],
+        "tree-structure",
+    )
+}
+
+fn automation_worker_items_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    picker_items(
+        &[
+            ("planner", "planner", "writes the plan"),
+            ("implementer", "implementer", "implements and opens the PR"),
+            ("reviewer", "reviewer", "reviews the change"),
+        ],
+        "robot",
+    )
+}
+
+fn automation_webhook_items_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    picker_items(&[("ci-builds", "ci-builds", "token"), ("deploys", "deploys", "signature")], "webhooks-logo")
+}
+
+fn pick_automation_field_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let field = js::arg_str(&args, 0);
+    let draft = js::get(&mjs::store_ref(STORE), "automationDraft");
+    js::set_str(&draft, &field, &js::arg_str(&args, 1));
+    js::call(
+        &mjs::store_ref("dropdown"),
+        "closeIf",
+        &[JsValue::from_str(&format!("automation-{field}"))],
+    );
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn toggle_draft_enabled_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let draft = js::get(&mjs::store_ref(STORE), "automationDraft");
+    js::set_bool(&draft, "enabled", !js::get_bool(&draft, "enabled"));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn add_param_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let draft = js::get(&mjs::store_ref(STORE), "automationDraft");
+    let rows = js_sys::Array::from(&js::get(&draft, "params"));
+    let p = js::obj();
+    js::set_str(&p, "key", &format!("param-new-{}", rows.length()));
+    js::set_str(&p, "name", "");
+    js::set_str(&p, "value", "");
+    rows.push(&p.into());
+    js::set(&draft, "params", &rows.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn remove_param_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let key = js::arg_str(&args, 0);
+    let draft = js::get(&mjs::store_ref(STORE), "automationDraft");
+    let next = js_sys::Array::new();
+    for p in js_sys::Array::from(&js::get(&draft, "params")).iter() {
+        if js::get_str(&p, "key") != key {
+            next.push(&p);
+        }
+    }
+    js::set(&draft, "params", &next.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn run_automation_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    js::set_bool(&s, "automationFormOpen", false);
+    let name = js::arg_str(&args, 0);
+    let name = if name.is_empty() { js::get_str(&js::get(&s, "automationDraft"), "id") } else { name };
+    js::set_str(&s, "automationRunStatus", &format!("{name} started run 42"));
+    js::set_str(&s, "automationRunId", "42");
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -1247,7 +1415,7 @@ fn toggle_automation_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     let on = js::arg_str(&args, 1) == "true";
     let next = js_sys::Array::new();
     for row in js_sys::Array::from(&js::get(&s, "automations")).iter() {
-        if js::get_str(&row, "id") == id {
+        if js::get_str(&row, "name") == id {
             js::set_bool(&row, "enabled", on);
         }
         next.push(&row);
@@ -1257,20 +1425,280 @@ fn toggle_automation_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-fn toggle_webhook_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+fn flip(field: &str) -> JsValue {
     let s = mjs::store_ref(STORE);
-    let name = js::arg_str(&args, 0);
-    let on = js::arg_str(&args, 1) == "true";
-    let next = js_sys::Array::new();
-    for row in js_sys::Array::from(&js::get(&s, "webhooksSample")).iter() {
-        if js::get_str(&row, "name") == name {
-            js::set_bool(&row, "enabled", on);
-        }
-        next.push(&row);
-    }
-    js::set(&s, "webhooksSample", &next.into());
+    js::set_bool(&s, field, !js::get_bool(&s, field));
     mjs::redraw();
     JsValue::UNDEFINED
+}
+
+fn set_from_arg(field: &str, args: &js_sys::Array) -> JsValue {
+    js::set(&mjs::store_ref(STORE), field, &js::arg(args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+const SAMPLE_WEBHOOKS: &[(&str, &str, &str, f64, &str, bool)] = &[
+    ("ci-builds", "token", "CI_BUILDS_SECRET", 3.0, "ci-failure", true),
+    ("deploys", "signature", "DEPLOYS_SECRET", 0.0, "", false),
+];
+
+fn sample_webhooks() -> JsValue {
+    let out = js_sys::Array::new();
+    for (name, mode, secret, deliveries, bound, enabled) in SAMPLE_WEBHOOKS {
+        let o = js::obj();
+        js::set_str(&o, "name", name);
+        js::set_str(&o, "authMode", mode);
+        js::set_str(&o, "secretName", secret);
+        js::set_str(&o, "url", &format!("/wh/acme-engineering/{name}"));
+        js::set_num(&o, "deliveries", *deliveries);
+        js::set_str(&o, "boundTo", bound);
+        js::set_bool(&o, "enabled", *enabled);
+        out.push(&o.into());
+    }
+    out.into()
+}
+
+fn sample_deliveries() -> JsValue {
+    let out = js_sys::Array::new();
+    for (i, (status, outcome, run)) in [("202", "run_started", 41.0), ("202", "duplicate", 0.0), ("401", "rejected", 0.0)].iter().enumerate() {
+        let o = js::obj();
+        js::set_str(&o, "deliveryId", &format!("dlv-{}", 3 - i));
+        js::set_str(&o, "status", status);
+        js::set_str(&o, "outcome", outcome);
+        if *run > 0.0 {
+            js::set_num(&o, "runId", *run);
+        }
+        js::set_num(&o, "bytes", 412.0);
+        let at = js_sys::Date::now() - (i as f64 + 1.0) * 600_000.0;
+        js::set_str(&o, "createdAt", &js_sys::Date::new(&JsValue::from_f64(at)).to_iso_string().as_string().unwrap_or_default());
+        out.push(&o.into());
+    }
+    out.into()
+}
+
+fn webhook_secret_sample() -> JsValue {
+    let o = js::obj();
+    js::set_str(&o, "name", "ci-builds");
+    js::set_str(&o, "secretName", "CI_BUILDS_SECRET");
+    js::set_str(&o, "url", "/wh/acme-engineering/ci-builds");
+    js::set_str(&o, "secret", "whsec_3f9c1a7e5b2d48c6a0e1f7d2b9c4a6e8");
+    o.into()
+}
+
+fn webhook_draft_sample() -> JsValue {
+    let o = js::obj();
+    js::set_str(&o, "original", "ci-builds");
+    js::set_str(&o, "name", "ci-builds");
+    js::set_str(&o, "path", "webhooks/ci-builds.yaml");
+    js::set_str(&o, "url", "/wh/acme-engineering/ci-builds");
+    js::set_str(&o, "authMode", "token");
+    js::set_str(&o, "signatureScheme", "");
+    js::set_str(&o, "deliveryIdHeader", "X-Delivery-Id");
+    js::set_bool(&o, "enabled", true);
+    o.into()
+}
+
+fn webhook_enabled_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let d = js::get(&mjs::store_ref(STORE), "webhookDraft");
+    js::set_bool(&d, "enabled", !js::get_bool(&d, "enabled"));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn webhook_automations_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::get_str(&js::get(&s, "webhookDraft"), "original");
+    let out = js_sys::Array::new();
+    for a in js_sys::Array::from(&js::get(&s, "automations")).iter() {
+        if js::get_str(&a, "webhook") == name {
+            out.push(&a);
+        }
+    }
+    out.into()
+}
+
+fn webhook_mode_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    js::set_str(&js::get(&mjs::store_ref(STORE), "webhookDraft"), "authMode", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn webhook_toggle_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let name = js::arg_str(&args, 0);
+    for w in js_sys::Array::from(&js::get(&mjs::store_ref(STORE), "webhooks")).iter() {
+        if js::get_str(&w, "name") == name {
+            js::set_bool(&w, "enabled", js::arg_str(&args, 1) == "true");
+        }
+    }
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn webhook_delete_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::arg_str(&args, 0);
+    let next = if js::get_str(&s, "webhookConfirmDelete") == name { String::new() } else { name };
+    js::set_str(&s, "webhookConfirmDelete", &next);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn webhook_dismiss_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::set(&mjs::store_ref(STORE), "webhookSecret", &js::obj().into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+const SAMPLE_WORKERS: &[(&str, &str, &str, &str, &str, &str, bool)] = &[
+    ("planner", "Writes the plan for a change.", "muse:opus", "lab", "map-trifold", "#60a5fa", true),
+    ("implementer", "Implements the plan and opens the PR.", "muse:sonnet", "lab", "hammer", "#a78bfa", true),
+    ("reviewer", "Reviews the change before merge.", "muse:opus", "", "", "", false),
+];
+
+fn sample_worker(row: &(&str, &str, &str, &str, &str, &str, bool)) -> JsValue {
+    let (name, description, model, runner, icon, accent, used) = *row;
+    let o = js::obj();
+    js::set_str(&o, "name", name);
+    js::set_str(&o, "description", description);
+    js::set_str(&o, "model", model);
+    js::set_bool(&o, "modelInherited", name == "reviewer");
+    js::set_str(&o, "runner", runner);
+    js::set_str(&o, "icon", icon);
+    js::set_str(&o, "accentColor", accent);
+    js::set_bool(&o, "inBlueprint", used);
+    js::set_str(&o, "path", &format!("agents/{name}/agent.md"));
+    js::set_str(&o, "prompt", "You do one stage of the blueprint at a time.");
+    o.into()
+}
+
+fn sample_workers() -> JsValue {
+    let out = js_sys::Array::new();
+    for row in SAMPLE_WORKERS {
+        out.push(&sample_worker(row));
+    }
+    out.into()
+}
+
+fn worker_draft_of(row: &JsValue) -> JsValue {
+    let d = js::obj();
+    for key in ["name", "description", "runner", "icon", "accentColor", "prompt", "path"] {
+        js::set_str(&d, key, &js::get_str(row, key));
+    }
+    js::set_str(&d, "original", &js::get_str(row, "name"));
+    let inherited = js::get_bool(row, "modelInherited");
+    js::set_str(&d, "model", &if inherited { String::new() } else { js::get_str(row, "model") });
+    js::set_str(&d, "inheritedModel", &if inherited { js::get_str(row, "model") } else { String::new() });
+    d.into()
+}
+
+fn worker_edit_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::arg_str(&args, 0);
+    for row in js_sys::Array::from(&js::get(&s, "workerDefs")).iter() {
+        if js::get_str(&row, "name") == name {
+            js::set(&s, "workerDraft", &worker_draft_of(&row));
+        }
+    }
+    js::set_bool(&s, "workerFormOpen", true);
+    js::set_bool(&s, "workerConfirmDelete", false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn worker_new_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set(&s, "workerDraft", &worker_draft_of(&js::obj().into()));
+    js::set_bool(&s, "workerFormOpen", true);
+    js::set_bool(&s, "workerConfirmDelete", false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn worker_save_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    crate::components::form_toolbar::saved_flash("workerDraft");
+    JsValue::UNDEFINED
+}
+
+fn run_detail_sample() -> JsValue {
+    let base = js_sys::Date::now() - 95_000.0;
+    let iso = |offset: f64| js_sys::Date::new(&JsValue::from_f64(base + offset)).to_iso_string().as_string().unwrap_or_default();
+    let timeline = js_sys::Array::new();
+    let visits: &[(&str, &str, &str, f64, f64, f64, &str, &str)] = &[
+        ("triage", "triage", "foreman", 1.0, 0.0, 6_000.0, "success", ""),
+        ("plan", "delivery/plan", "planner", 1.0, 7_000.0, 21_000.0, "success", "s-plan"),
+        ("implement", "delivery/implement", "implementer", 1.0, 22_000.0, 48_000.0, "failure", "s-impl-1"),
+        ("implement", "delivery/implement", "implementer", 2.0, 50_000.0, 78_000.0, "success", "s-impl-2"),
+        ("review", "delivery/review", "reviewer", 1.0, 80_000.0, -1.0, "running", "s-review"),
+    ];
+    for (stage, path, worker, visit, start, end, state, session) in visits {
+        let v = js::obj();
+        js::set_str(&v, "stage", stage);
+        js::set_str(&v, "path", path);
+        js::set_str(&v, "worker", worker);
+        js::set_num(&v, "visit", *visit);
+        js::set_bool(&v, "scope", false);
+        js::set_str(&v, "start", &iso(*start));
+        js::set(&v, "end", &if *end < 0.0 { JsValue::NULL } else { JsValue::from_str(&iso(*end)) });
+        js::set_str(&v, "state", state);
+        js::set(&v, "session", &if session.is_empty() { JsValue::NULL } else { JsValue::from_str(session) });
+        timeline.push(&v.into());
+    }
+    let tasks = js_sys::Array::new();
+    for (id, state) in [(1.0, "success"), (2.0, "blocked")] {
+        let t = js::obj();
+        js::set_num(&t, "id", id);
+        js::set_str(&t, "state", state);
+        tasks.push(&t);
+    }
+    let run = js::obj();
+    js::set_num(&run, "id", 61.0);
+    js::set_num(&run, "number", 22.0);
+    js::set_str(&run, "title", "Ship the run-session view");
+    js::set_str(&run, "state", "running");
+    js::set_str(&run, "sessionId", "samples");
+    js::set(&run, "endedAt", &JsValue::NULL);
+    let pr = js::obj();
+    js::set_str(&pr, "repo", "acme/api-service");
+    js::set_num(&pr, "number", 412.0);
+    js::set_str(&pr, "title", "Run-session view");
+    js::set_str(&pr, "state", "open");
+    let prs = js_sys::Array::new();
+    prs.push(&pr.into());
+    let artifacts = js::obj();
+    js::set(&artifacts, "prs", &prs.into());
+    js::set(&artifacts, "sessions", &crate::helpers::str_array(&["s-plan", "s-impl-1", "s-impl-2", "s-review"]));
+    let meta = js_sys::JSON::parse(
+        r#"{"id":61,"factory":"smoke-factory","team":"acme-engineering","definitionSha":"3d768f08f6cc5cce4e327484fb2e23c796e6b509","source":"manual","createdBy":"Alice","coordinator":"foreman","params":{"BRANCH":"feature-rs","MODE":"normal"},"runner":{"name":"lab","image":"alpine-desktop:spacesd","shape":{"vcpus":2,"memoryGb":4}},"harness":"angela","models":[{"model":"muse:opus","inputTokens":21550,"outputTokens":2110,"cost":0.4123},{"model":"muse:sonnet","inputTokens":8800,"outputTokens":930,"cost":0.0412}],"cost":0.4535,"runtimeMs":95000}"#,
+    )
+    .unwrap_or_else(|_| js::obj().into());
+    js::set_str(&meta, "createdAt", &iso(-2_000.0));
+    let d = js::obj();
+    js::set(&d, "run", &run.into());
+    js::set_str(&d, "viewing", "worker");
+    js::set(&d, "timeline", &timeline.into());
+    js::set(&d, "artifacts", &artifacts.into());
+    js::set(&d, "metadata", &meta);
+    js::set(&d, "tasks", &tasks.into());
+    d.into()
+}
+
+fn toggle_run_details_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let tab = js::get_str(&s, "runTab");
+    js::set_str(&s, "runTab", if tab.is_empty() { "artifacts" } else { "" });
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn commit_problems_sample() -> JsValue {
+    let out = js_sys::Array::new();
+    let p = js::obj();
+    js::set_str(&p, "key", "p0");
+    js::set_str(&p, "path", "automations/linear-intake/automation.md");
+    js::set_str(&p, "message", "stage 'triage' is not in the blueprint");
+    out.push(&p.into());
+    out.into()
 }
 
 const MCPS: &[(&str, &str, bool, bool)] = &[
@@ -1899,7 +2327,6 @@ pub fn register() {
         .str("sboxConfirmId", "")
         .str("sboxError", "")
         .val("automations", &sample_automations())
-        .val("webhooksSample", &webhooks_sample())
         .val("scorersSample", &scorers_sample())
         .val("scorerSample", &scorer_sample())
         .val("suggestionsSample", &suggestions_sample())
@@ -1925,11 +2352,29 @@ pub fn register() {
         .val("definitionFilesGroups", &definition_files_groups())
         .val("definitionFile", &definition_file_sample())
         .str("definitionFilePath", "factory.yaml")
+        .num("definitionPending", 2.0)
+        .str("definitionHead", "5216063")
+        .str("pathDraft", "/srv/factories/smoke-factory")
+        .str("pathError", "")
+        .bool("commitOpen", true)
+        .str("commitMessage", "")
+        .bool("commitPush", false)
+        .bool("commitBusy", false)
+        .str("commitResult", "Not committed: the definition has 1 problem")
+        .val("commitProblems", &commit_problems_sample())
+        .bool("discardConfirm", false)
+        .method("loadFiles", inert)
+        .method("setPath", inert)
         .method("openFile", definition_open_sample)
-        .method("reloadFile", inert)
         .method("onEditorInput", definition_input_sample)
-        .method("saveFile", inert)
         .method("lineNumbers", definition_line_numbers)
+        .method("openCommit", |_, _| { js::set_bool(&mjs::store_ref(STORE), "commitOpen", true); mjs::redraw(); JsValue::UNDEFINED })
+        .method("closeCommit", |_, _| { js::set_bool(&mjs::store_ref(STORE), "commitOpen", false); mjs::redraw(); JsValue::UNDEFINED })
+        .method("setCommitMessage", |_, a| set_from_arg("commitMessage", &a))
+        .method("setCommitPush", |_, a| set_from_arg("commitPush", &a))
+        .method("commitDefinition", inert)
+        .method("discardDefinition", |_, _| flip("discardConfirm"))
+        .method("cancelDiscard", |_, _| { js::set_bool(&mjs::store_ref(STORE), "discardConfirm", false); mjs::redraw(); JsValue::UNDEFINED })
         .str("metricTab", "spend")
         .str("metricRange", "90d")
         .method("setMetricTab", metrics_tab_sample)
@@ -1952,12 +2397,75 @@ pub fn register() {
         .method("scorerSampleChart", scorer_sample_chart)
         .val("automationDraft", &automation_draft())
         .bool("automationFormOpen", true)
+        .bool("automationConfirmDelete", false)
+        .bool("automationBusy", false)
+        .str("automationError", "")
+        .str("automationEvent", "")
+        .str("automationRunStatus", "ci-failure started run 42")
+        .str("automationRunId", "42")
+        .method("loadAutomations", inert)
         .method("editAutomation", automation_edit_sample)
         .method("newAutomation", automation_new_sample)
-        .method("saveAutomation", automation_close_sample)
-        .method("closeAutomation", automation_close_sample)
+        .method("saveAutomation", automation_save_sample)
+        .method("deleteAutomation", delete_automation_sample)
         .method("toggleAutomation", toggle_automation_sample)
-        .method("toggleWebhook", toggle_webhook_sample)
+        .method("toggleDraftEnabled", toggle_draft_enabled_sample)
+        .method("runAutomation", run_automation_sample)
+        .method("runDraftAutomation", run_automation_sample)
+        .method("cronDescriptionOf", cron_description_of_sample)
+        .method("cronNextOf", cron_next_of_sample)
+        .method("automationStageItems", automation_stage_items_sample)
+        .method("automationWorkerItems", automation_worker_items_sample)
+        .method("automationWebhookItems", automation_webhook_items_sample)
+        .method("pickAutomationField", pick_automation_field_sample)
+        .method("addAutomationParam", add_param_sample)
+        .method("removeAutomationParam", remove_param_sample)
+        .val("webhooks", &sample_webhooks())
+        .val("webhookDraft", &webhook_draft_sample())
+        .bool("webhookFormOpen", true)
+        .str("webhookError", "")
+        .val("webhookSecret", &webhook_secret_sample())
+        .str("webhookConfirmDelete", "")
+        .val("webhookDeliveries", &sample_deliveries())
+        .method("loadWebhooks", inert)
+        .method("newWebhook", |_, _| flip("webhookFormOpen"))
+        .method("setWebhookMode", webhook_mode_sample)
+        .method("editWebhook", inert)
+        .method("saveWebhook", inert)
+        .method("flipWebhookEnabled", webhook_enabled_sample)
+        .method("webhookAutomations", webhook_automations_sample)
+        .method("newAutomationForWebhook", inert)
+        .method("copySecret", inert)
+        .method("dismissSecret", webhook_dismiss_sample)
+        .method("toggleWebhook", webhook_toggle_sample)
+        .method("deleteWebhook", webhook_delete_sample)
+        .val("workerDefs", &sample_workers())
+        .val("workerDraft", &worker_draft_of(&sample_worker(&SAMPLE_WORKERS[1])))
+        .bool("workerFormOpen", true)
+        .bool("workerConfirmDelete", false)
+        .str("workerError", "")
+        .method("loadWorkers", inert)
+        .method("newWorker", worker_new_sample)
+        .method("editWorker", worker_edit_sample)
+        .method("saveWorker", worker_save_sample)
+        .method("deleteWorker", |_, _| flip("workerConfirmDelete"))
+        .val("runDetail", &run_detail_sample())
+        .val("runInfo", &crate::components::run_details::view(&run_detail_sample()))
+        .str("stageVars", &crate::components::live::stage_vars(&blueprint_sample()))
+        .bool("runTimeline", true)
+        .str("runTab", "metadata")
+        .method("toggleRunTimeline", |_, _| flip("runTimeline"))
+        .method("toggleRunDetails", toggle_run_details_sample)
+        .method("setRunTab", |_, a| set_from_arg("runTab", &a))
+        .method("runTimelineLayout", |_, _| crate::components::run_timeline::layout(&js::get(&mjs::store_ref(STORE), "runDetail")))
+        .bool("runPromptOpen", true)
+        .str("runPrompt", "")
+        .bool("runBusy", false)
+        .str("runError", "")
+        .method("toggleRunPrompt", |_, _| flip("runPromptOpen"))
+        .method("setRunPrompt", |_, a| set_from_arg("runPrompt", &a))
+        .method("startRun", inert)
+        .method("newChat", inert)
         .val("mcps", &sample_mcps())
         .str("mcpBusy", "computer-use")
         .str("activeProject", "")
@@ -2057,7 +2565,7 @@ pub fn register() {
         .method("wheel", inert)
         .method("panStart", inert)
         .method("panMove", inert)
-        .method("panEnd", inert)
+        .method("panEnd", bp_background_sample)
         .method("bpKey", inert)
         .method("stageNode", bp_stage_node_sample)
         .method("stageRuns", bp_stage_runs_sample)
@@ -2071,8 +2579,12 @@ pub fn register() {
         .method("stageAppearance", stage_appearance)
         .method("workers", workers)
         .str("tab", "all")
-        .method("rows", runs_rows)
+        .method("runRows", runs_rows)
+        .method("openRunRow", inert)
+        .method("openSessionEditor", inert)
         .method("setTab", runs_set_tab)
+        .bool("showTasks", false)
+        .method("toggleTasks", |_, _| flip("showTasks"))
         .method("runningRun", runs_running)
         .method("sample", sample_of)
         .method("row", row_of)
@@ -2088,6 +2600,7 @@ pub fn register() {
         .method("closeTab", close_tab)
         .method("newSession", inert)
         .method("newSessionProject", inert)
+        .method("refresh", inert)
         .method("toggleCard", toggle_card)
         .method("accentOf", accent_of)
         .method("iconOf", icon_of)
@@ -2097,6 +2610,14 @@ pub fn register() {
         .method("streamEdges", crate::components::session::stream_edges)
         .method("refreshStream", refresh_stream)
         .method("relAgo", crate::components::live::rel_ago)
+        .val("asks", &js::obj().into())
+        .val("askDrafts", &js::obj().into())
+        .method("askView", ask_view_sample)
+        .method("taskState", crate::components::live::task_state)
+        .method("taskLabel", crate::components::live::task_label)
+        .method("askChoose", ask_choose_sample)
+        .method("askType", ask_type_sample)
+        .method("askSubmit", ask_submit_sample)
         .method("topWait", crate::components::live::top_wait)
         .method("onScroll", inert)
         .method("forkPrompt", inert)
@@ -2624,6 +3145,60 @@ fn bp_outgoing_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
     crate::components::blueprint_model::edges_of(&js::get(&s, "blueprintSample"), "from", &path)
 }
 
+fn ask_view_sample(this: JsValue, args: js_sys::Array) -> JsValue {
+    crate::components::ask_card::view(&js::arg(&args, 0), &js::get(&this, "asks"), &js::get(&this, "askDrafts"))
+}
+
+fn ask_choose_sample(this: JsValue, args: js_sys::Array) -> JsValue {
+    let next = crate::components::ask_card::choose(&js::get(&this, "askDrafts"), &js::arg_str(&args, 0), js::arg(&args, 1).as_f64().unwrap_or(0.0) as u32, js::arg(&args, 2).as_f64().unwrap_or(0.0));
+    js::set(&mjs::store_ref(STORE), "askDrafts", &next);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn ask_type_sample(this: JsValue, args: js_sys::Array) -> JsValue {
+    let next = crate::components::ask_card::typed(&js::get(&this, "askDrafts"), &js::arg_str(&args, 0), js::arg(&args, 1).as_f64().unwrap_or(0.0) as u32, &js::arg_str(&args, 2));
+    js::set(&mjs::store_ref(STORE), "askDrafts", &next);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn ask_submit_sample(this: JsValue, args: js_sys::Array) -> JsValue {
+    let id = js::arg_str(&args, 0);
+    let row = js_sys::Array::from(&js::get(&this, "messages")).iter().find(|m| js::get_str(m, "askId") == id).unwrap_or(JsValue::UNDEFINED);
+    let view = crate::components::ask_card::view(&row, &js::get(&this, "asks"), &js::get(&this, "askDrafts"));
+    if !js::get_bool(&view, "complete") {
+        return JsValue::UNDEFINED;
+    }
+    let answers = js_sys::Array::new();
+    for (q, a) in js_sys::Array::try_from(js::get(&view, "questions")).unwrap_or_default().iter().zip(js_sys::Array::from(&js::get(&crate::components::ask_card::payload(&view), "answers")).iter()) {
+        let entry = js::obj();
+        if js::get_bool(&q, "otherPicked") {
+            js::set_bool(&entry, "other", true);
+            js::set_str(&entry, "text", &js::get_str(&q, "otherText"));
+        } else {
+            js::set(&entry, "choice", &js::get(&a, "choice"));
+        }
+        answers.push(&entry);
+    }
+    let record = js::obj();
+    js::set_str(&record, "status", "answered");
+    js::set(&record, "answers", &answers.into());
+    js::set_str(&record, "answeredBy", "Alice");
+    let asks = js::obj();
+    js::set(&asks, &id, &record.into());
+    js::set(&mjs::store_ref(STORE), "asks", &asks.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn bp_background_sample(this: JsValue, args: js_sys::Array) -> JsValue {
+    if crate::components::blueprint_graph::is_background(&js::get(&js::arg(&args, 0), "target")) {
+        return bp_clear_sample(this, args);
+    }
+    JsValue::UNDEFINED
+}
+
 fn bp_clear_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_str(&s, "selectedStage", "");
@@ -2742,6 +3317,15 @@ fn runs_sample() -> JsValue {
         js::set_str(&row, "agent", agent);
         js::set_str(&row, "updatedAt", updated);
         js::set_str(&row, "stageStarted", updated);
+        js::set_str(&row, "kind", "session");
+        js::set_str(&row, "key", &format!("session:{id}"));
+        let phase = match status {
+            "running" => "running",
+            "error" => "failed",
+            _ => "complete",
+        };
+        js::set_str(&row, "phase", phase);
+        js::set_bool(&row, "task", agent == "implementer");
         rows.push(&row);
     }
     rows.into()
@@ -2752,8 +3336,12 @@ fn runs_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let tab = js::get_str(&s, "tab");
     let runs = js_sys::Array::try_from(js::get(&s, "runsSample")).unwrap_or_default();
     let out = js_sys::Array::new();
+    let tasks = js::get_bool(&s, "showTasks");
     for row in runs.iter() {
-        if tab.is_empty() || tab == "all" || js::get_str(&row, "status") == tab {
+        if !tasks && js::get_bool(&row, "task") {
+            continue;
+        }
+        if tab.is_empty() || tab == "all" || js::get_str(&row, "phase") == tab {
             out.push(&row);
         }
     }
@@ -2771,7 +3359,7 @@ fn runs_running(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref("samples");
     let runs = js_sys::Array::try_from(js::get(&s, "runsSample")).unwrap_or_default();
     for row in runs.iter() {
-        if js::get_str(&row, "status") == "running" {
+        if js::get_str(&row, "phase") == "running" {
             return row;
         }
     }

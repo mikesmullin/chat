@@ -166,6 +166,19 @@ pub fn factory_by_slug(c: &Connection, team_slug: &str, slug: &str) -> Option<Va
     .ok()
 }
 
+pub fn factory_by_id(c: &Connection, id: &str) -> Option<Value> {
+    c.query_row(
+        "SELECT f.id, f.team_id, t.slug, f.name, f.slug, f.description, f.source_kind,
+                COALESCE(f.source_path,''), f.source_sha, f.schema_version, f.enabled,
+                f.created_at, f.updated_at
+         FROM factories f JOIN teams t ON t.id = f.team_id
+         WHERE f.id = ?1",
+        [id],
+        row_factory,
+    )
+    .ok()
+}
+
 pub fn factory_id(c: &Connection, team_slug: &str, slug: &str) -> Option<String> {
     c.query_row(
         "SELECT f.id FROM factories f JOIN teams t ON t.id = f.team_id WHERE t.slug = ?1 AND f.slug = ?2",
@@ -247,56 +260,6 @@ pub fn delete_factory(c: &Connection, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn set_files(c: &Connection, factory_id: &str, files: &[(String, String, String)]) -> Result<(), String> {
-    c.execute("DELETE FROM factory_files WHERE factory_id = ?1", [factory_id])
-        .map_err(|e| e.to_string())?;
-    for (path, sha, content) in files {
-        c.execute(
-            "INSERT INTO factory_files (factory_id, path, sha, content) VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![factory_id, path, sha, content],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-pub fn set_file(c: &Connection, factory_id: &str, path: &str, sha: &str, content: &str) -> Result<(), String> {
-    c.execute(
-        "INSERT INTO factory_files (factory_id, path, sha, content) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (factory_id, path) DO UPDATE SET sha = excluded.sha, content = excluded.content",
-        rusqlite::params![factory_id, path, sha, content],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-pub fn get_file(c: &Connection, factory_id: &str, path: &str) -> Option<Value> {
-    c.query_row(
-        "SELECT path, sha, content FROM factory_files WHERE factory_id = ?1 AND path = ?2",
-        rusqlite::params![factory_id, path],
-        |r| {
-            Ok(json!({
-                "path": r.get::<_, String>(0)?,
-                "sha": r.get::<_, String>(1)?,
-                "content": r.get::<_, String>(2)?,
-            }))
-        },
-    )
-    .ok()
-}
-
-pub fn file_list(c: &Connection, factory_id: &str) -> Vec<Value> {
-    let mut stmt = c
-        .prepare("SELECT path, sha FROM factory_files WHERE factory_id = ?1 ORDER BY path")
-        .unwrap();
-    let rows = stmt
-        .query_map([factory_id], |r| {
-            Ok(json!({ "path": r.get::<_, String>(0)?, "sha": r.get::<_, String>(1)? }))
-        })
-        .unwrap();
-    rows.flatten().collect()
-}
-
 pub fn attach_session(c: &Connection, factory_id: &str, team_id: &str, session_id: &str) -> Result<(), String> {
     c.execute(
         "INSERT INTO session_factory (session_id, factory_id, team_id, created_at)
@@ -311,7 +274,7 @@ pub fn attach_session(c: &Connection, factory_id: &str, team_id: &str, session_i
 pub fn runs_for_factory(c: &Connection, factory_id: &str) -> Vec<Value> {
     let mut stmt = c
         .prepare(
-            "SELECT c.id, c.title, c.status, c.created_at, c.updated_at, COALESCE(c.agent, ''),
+            "SELECT c.id, COALESCE(c.title, ''), c.status, c.created_at, c.updated_at, COALESCE(c.agent, ''),
                     r.id, r.state, r.job_name, r.number, rs.started_at,
                     COALESCE((SELECT n.content FROM nodes n
                               WHERE n.conversation_id = c.id AND n.role = 'user'
@@ -330,6 +293,12 @@ pub fn runs_for_factory(c: &Connection, factory_id: &str) -> Vec<Value> {
             let excerpt = r.get::<_, String>(11)?;
             let shown = if title.ends_with('\u{2026}') && !excerpt.is_empty() {
                 excerpt.split_whitespace().collect::<Vec<_>>().join(" ")
+            } else if title.is_empty() {
+                if excerpt.is_empty() {
+                    "New run".to_string()
+                } else {
+                    excerpt.split_whitespace().collect::<Vec<_>>().join(" ")
+                }
             } else {
                 title.clone()
             };
@@ -351,97 +320,6 @@ pub fn runs_for_factory(c: &Connection, factory_id: &str) -> Vec<Value> {
         })
         .unwrap();
     rows.flatten().collect()
-}
-
-pub fn webhooks(c: &Connection, factory_id: &str) -> Vec<Value> {
-    let mut stmt = c
-        .prepare("SELECT id, name, auth_mode, signature_scheme, secret_name, delivery_id_header, enabled, last_delivery_at
-                  FROM webhooks WHERE factory_id = ?1 ORDER BY name")
-        .unwrap();
-    let rows = stmt
-        .query_map([factory_id], |r| {
-            Ok(json!({
-                "id": r.get::<_, String>(0)?,
-                "name": r.get::<_, String>(1)?,
-                "authMode": r.get::<_, String>(2)?,
-                "signatureScheme": r.get::<_, String>(3)?,
-                "secretName": r.get::<_, String>(4)?,
-                "deliveryIdHeader": r.get::<_, String>(5)?,
-                "enabled": r.get::<_, i64>(6)? != 0,
-                "lastDeliveryAt": r.get::<_, Option<String>>(7)?,
-            }))
-        })
-        .unwrap();
-    rows.flatten().collect()
-}
-
-pub fn webhook_by_name(c: &Connection, factory_id: &str, name: &str) -> Option<Value> {
-    c.query_row(
-        "SELECT id, name, auth_mode, signature_scheme, secret_name, delivery_id_header, enabled, last_delivery_at, secret_value
-         FROM webhooks WHERE factory_id = ?1 AND name = ?2",
-        rusqlite::params![factory_id, name],
-        |r| {
-            Ok(json!({
-                "id": r.get::<_, String>(0)?,
-                "name": r.get::<_, String>(1)?,
-                "authMode": r.get::<_, String>(2)?,
-                "signatureScheme": r.get::<_, String>(3)?,
-                "secretName": r.get::<_, String>(4)?,
-                "deliveryIdHeader": r.get::<_, String>(5)?,
-                "enabled": r.get::<_, i64>(6)? != 0,
-                "lastDeliveryAt": r.get::<_, Option<String>>(7)?,
-                "secretValue": r.get::<_, String>(8)?,
-            }))
-        },
-    )
-    .ok()
-}
-
-pub fn insert_webhook(
-    c: &Connection,
-    factory_id: &str,
-    name: &str,
-    auth_mode: &str,
-    signature_scheme: &str,
-    secret_name: &str,
-    delivery_id_header: &str,
-    secret_value: &str,
-) -> Result<Value, String> {
-    let now = crate::db::now_iso();
-    let id = new_id();
-    c.execute(
-        "INSERT INTO webhooks (id, factory_id, name, auth_mode, signature_scheme, secret_name,
-                               delivery_id_header, secret_value, enabled, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?9)",
-        rusqlite::params![
-            id,
-            factory_id,
-            name,
-            auth_mode,
-            signature_scheme,
-            secret_name,
-            delivery_id_header,
-            secret_value,
-            now
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    webhook_by_name(c, factory_id, name).ok_or_else(|| "webhook insert failed".to_string())
-}
-
-pub fn touch_webhook_delivery(c: &Connection, id: &str) -> Result<(), String> {
-    c.execute(
-        "UPDATE webhooks SET last_delivery_at = ?2, updated_at = ?2 WHERE id = ?1",
-        rusqlite::params![id, crate::db::now_iso()],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-pub fn delete_webhook(c: &Connection, id: &str) -> Result<(), String> {
-    c.execute("DELETE FROM webhooks WHERE id = ?1", [id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 pub fn problems_json(problems: &[Problem]) -> Vec<Value> {

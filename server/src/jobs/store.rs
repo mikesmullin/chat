@@ -218,11 +218,77 @@ fn run_row(row: &rusqlite::Row) -> rusqlite::Result<Value> {
         "startedAt": row.get::<_, Option<String>>(11)?,
         "endedAt": row.get::<_, Option<String>>(12)?,
         "updatedAt": row.get::<_, String>(13)?,
+        "factoryId": row.get::<_, Option<String>>(14)?,
+        "definitionSha": row.get::<_, Option<String>>(15)?,
+        "createdBy": row.get::<_, Option<String>>(16)?,
+        "title": row.get::<_, Option<String>>(17)?,
+        "sessionId": row.get::<_, Option<String>>(18)?,
     }))
 }
 
 const RUN_COLS: &str =
-    "id, job_id, job_name, number, trigger_source, state, env, error, repo_id, pr_id, created_at, started_at, ended_at, updated_at";
+    "id, job_id, job_name, number, trigger_source, state, env, error, repo_id, pr_id, created_at, started_at, ended_at, updated_at, factory_id, definition_sha, created_by, title, session_id";
+
+pub fn set_run_session(c: &Connection, run_id: i64, session: &str) -> Result<(), String> {
+    c.execute("UPDATE runs SET session_id = ?2 WHERE id = ?1", params![run_id, session])
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub fn run_for_session(c: &Connection, session: &str) -> Option<Value> {
+    c.query_row(&format!("SELECT {RUN_COLS} FROM runs WHERE session_id = ?1"), [session], run_row)
+        .optional()
+        .ok()
+        .flatten()
+        .or_else(|| {
+            c.query_row(
+                &format!("SELECT {RUN_COLS} FROM runs WHERE id = (SELECT run_id FROM run_stages WHERE session_id = ?1 LIMIT 1)"),
+                [session],
+                run_row,
+            )
+            .optional()
+            .ok()
+            .flatten()
+        })
+}
+
+pub fn set_run_factory(c: &Connection, run_id: i64, factory_id: &str, sha: &str, created_by: &str, title: &str) -> Result<(), String> {
+    c.execute(
+        "UPDATE runs SET factory_id = ?2, definition_sha = ?3, created_by = ?4, title = ?5 WHERE id = ?1",
+        params![run_id, factory_id, sha, created_by, title],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+pub fn factory_runs(c: &Connection, factory_id: &str, limit: i64) -> Vec<Value> {
+    c.prepare(&format!("SELECT {RUN_COLS} FROM runs WHERE factory_id = ?1 ORDER BY id DESC LIMIT ?2"))
+        .and_then(|mut st| st.query_map(params![factory_id, limit], run_row).map(|it| it.flatten().collect()))
+        .unwrap_or_default()
+}
+
+pub fn journal_since(c: &Connection, run_id: i64, after: i64, stage: &str) -> Vec<Value> {
+    c.prepare(
+        "SELECT id, kind, message, data FROM journal_entries WHERE run_id = ?1 AND id > ?2 AND stage_name = ?3 ORDER BY id",
+    )
+    .and_then(|mut st| {
+        st.query_map(params![run_id, after, stage], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "kind": r.get::<_, String>(1)?,
+                "message": r.get::<_, String>(2)?,
+                "data": crate::db::parse_json(&r.get::<_, String>(3)?),
+            }))
+        })
+        .map(|it| it.flatten().collect())
+    })
+    .unwrap_or_default()
+}
+
+pub fn last_journal_id(c: &Connection, run_id: i64) -> i64 {
+    c.query_row("SELECT COALESCE(MAX(id), 0) FROM journal_entries WHERE run_id = ?1", [run_id], |r| r.get(0))
+        .unwrap_or(0)
+}
 
 pub fn run_by_id(c: &Connection, id: i64) -> Option<Value> {
     c.query_row(
@@ -429,24 +495,6 @@ pub fn journal(
 
 /// The recent journal as plain text — the "output" a routing decision is made
 /// from.
-pub fn journal_text(root: &std::path::Path, run_id: i64, limit: i64) -> String {
-    let rows = crate::db::with(root, |c| journal_tail(c, run_id, limit)).unwrap_or_default();
-    let mut lines: Vec<String> = rows
-        .iter()
-        .map(|r| {
-            let stage = r["stage"].as_str().unwrap_or("");
-            let message = r["message"].as_str().unwrap_or("");
-            if stage.is_empty() {
-                message.to_string()
-            } else {
-                format!("[{stage}] {message}")
-            }
-        })
-        .collect();
-    lines.reverse();
-    lines.join("\n")
-}
-
 pub fn journal_tail(c: &Connection, run_id: i64, limit: i64) -> Vec<Value> {
     c.prepare(
         "SELECT id, stage_name, kind, level, message, data, created_at FROM journal_entries

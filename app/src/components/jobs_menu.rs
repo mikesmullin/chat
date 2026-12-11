@@ -66,7 +66,7 @@ pub fn page(st: &str) -> Node {
                                 .key("j.id")
                                 .kids(job_row::parts(js, "j"))]),
                     ]),
-                    m("div").class("jobs-group").show(&format!("{st}.automations.length > 0")).child(lit("prompt automations")),
+                    m("div").class("jobs-group").show(&format!("{st}.automations.length > 0")).child(lit("automations")),
                     m("button")
                         .class("jobs-prompt-row")
                         .for_each(&format!("a in {st}.automations"))
@@ -78,7 +78,7 @@ pub fn page(st: &str) -> Node {
                               && $store.tform.original === a.id ? ' is-selected' : ''))",
                         )
                         .on("click", &format!("{st}.toggleTarget('automation', a.id)"))
-                        .bind("title", "(a.prompt || a.cron || a.name)")
+                        .bind("title", "(a.prompt || a.trigger || a.cron || a.name)")
                         .kids(vec![
                             Node::icon("timer"),
                             m("span").class("jobs-prompt-name").text("a.name"),

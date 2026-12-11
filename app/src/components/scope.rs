@@ -109,8 +109,54 @@ fn pick(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     pick_impl(&s, &team, &factory);
     js::set_bool(&s, "open", false);
-    mjs::redraw();
+    let on_factory_page = js::get_str(&js::get(&js::global(), "location"), "pathname").starts_with("/factory/");
+    let section = js::get_str(&s, "section");
+    let section = if on_factory_page && !section.is_empty() { section } else { "runs".to_string() };
+    go(JsValue::UNDEFINED, js_sys::Array::of1(&JsValue::from_str(&section)));
     JsValue::UNDEFINED
+}
+
+pub fn adopt(team: &str, factory: &str, session: &str) {
+    let s = mjs::store_ref(STORE);
+    let location = js::get(&js::global(), "location");
+    let on_its_page = session_in_path(&js::get_str(&location, "pathname")).as_deref() == Some(session);
+    if !on_its_page || team.is_empty() || factory.is_empty() || (js::get_str(&s, "team") == team && js::get_str(&s, "slug") == factory) {
+        return;
+    }
+    pick_impl(&s, team, factory);
+    let target = format!("{}{}", session_path(session), js::get_str(&location, "search"));
+    js::call(&js::get(&js::global(), "history"), "replaceState", &[JsValue::NULL, JsValue::from_str(""), JsValue::from_str(&target)]);
+    mjs::redraw();
+}
+
+pub fn session_path(id: &str) -> String {
+    factory_path("runs", id).unwrap_or_else(|| {
+        format!("/runs/{}", js_sys::encode_uri_component(id).as_string().unwrap_or_default())
+    })
+}
+
+pub fn session_in_path(path: &str) -> Option<String> {
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let raw = match parts.as_slice() {
+        ["runs", id] if *id != "job" => *id,
+        ["factory", _, _, "runs", id] => *id,
+        _ => return None,
+    };
+    js_sys::decode_uri_component(raw).ok().and_then(|v| v.as_string()).filter(|v| !v.is_empty())
+}
+
+pub fn factory_path(section: &str, item: &str) -> Option<String> {
+    let s = mjs::store_ref(STORE);
+    let (team, factory) = (js::get_str(&s, "team"), js::get_str(&s, "slug"));
+    if team.is_empty() || factory.is_empty() {
+        return None;
+    }
+    let enc = |v: &str| js_sys::encode_uri_component(v).as_string().unwrap_or_default();
+    Some(if item.is_empty() {
+        format!("/factory/{}/{}/{section}", enc(&team), enc(&factory))
+    } else {
+        format!("/factory/{}/{}/{section}/{}", enc(&team), enc(&factory), enc(item))
+    })
 }
 
 fn toggle(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -133,6 +179,15 @@ fn set_filter(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 /// Navigate to a section of the current factory: the rail's nav items and the
 /// switcher both go through here, so there is one place that knows the URL.
+fn open_item(_this: JsValue, args: js_sys::Array) -> JsValue {
+    if let Some(path) = factory_path(&js::arg_str(&args, 0), &js::arg_str(&args, 1)) {
+        mjs::router_set(&path);
+        apply_uri(&path, true);
+        mjs::redraw();
+    }
+    JsValue::UNDEFINED
+}
+
 fn go(_this: JsValue, args: js_sys::Array) -> JsValue {
     let section = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
@@ -141,9 +196,11 @@ fn go(_this: JsValue, args: js_sys::Array) -> JsValue {
     let home = mjs::store_ref("home");
     js::set_str(&home, "primary", primary_of(&section));
     js::set_str(&s, "section", &section);
-    if !team.is_empty() {
-        let _ = slug;
-        mjs::router_set(&format!("/factory/{team}/{section}"));
+    crate::components::factory_defs::close_forms();
+    crate::components::factory_defs::reset_section(&section);
+    let _ = (team, slug);
+    if let Some(path) = factory_path(&section, "") {
+        mjs::router_set(&path);
     }
     mjs::redraw();
     JsValue::UNDEFINED
@@ -154,22 +211,33 @@ fn go(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn route(_this: JsValue, args: js_sys::Array) -> JsValue {
     let team = js::arg_str(&args, 0);
     let section = js::arg_str(&args, 1);
+    let factory = js::arg_str(&args, 2);
     let s = mjs::store_ref(STORE);
-    if !team.is_empty() && js::get_str(&s, "team") != team {
-        js::set_str(&s, "team", &team);
-        remember("chat.scope.team", &team);
-        let f = mjs::store_ref("factory");
-        js::set_str(&f, "team", &team);
-    }
     js::set_str(&s, "section", &section);
     let home = mjs::store_ref("home");
     let primary = primary_of(&section);
     if !primary.is_empty() {
         js::set_str(&home, "primary", primary);
     }
-    crate::components::factory::reload_scope();
+    let same_team = js::get_str(&s, "team") == team;
+    if !factory.is_empty() && (!same_team || js::get_str(&s, "slug") != factory) {
+        pick_impl(&s, &team, &factory);
+    } else if !team.is_empty() && !same_team {
+        js::set_str(&s, "team", &team);
+        js::set_str(&s, "slug", "");
+        remember("chat.scope.team", &team);
+        let f = mjs::store_ref("factory");
+        js::set_str(&f, "team", &team);
+        load(JsValue::UNDEFINED, js_sys::Array::new());
+    } else {
+        crate::components::factory::reload_scope();
+    }
     mjs::redraw();
     JsValue::UNDEFINED
+}
+
+fn is_section(segment: &str) -> bool {
+    !primary_of(segment).is_empty()
 }
 
 fn rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -202,6 +270,105 @@ fn rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
     out.into()
 }
 
+fn segments(uri: &str) -> Vec<String> {
+    uri.split('?')
+        .next()
+        .unwrap_or_default()
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .map(|p| js_sys::decode_uri_component(p).ok().and_then(|v| v.as_string()).unwrap_or_else(|| p.to_string()))
+        .collect()
+}
+
+fn call(store: &str, method: &str, args: &[&str]) {
+    let values: Vec<JsValue> = args.iter().map(|a| JsValue::from_str(a)).collect();
+    js::call(&mjs::store_ref(store), method, &values);
+}
+
+pub fn apply_uri(uri: &str, navigated: bool) {
+    let parts = segments(uri);
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    match parts.as_slice() {
+        ["factory", team, rest @ ..] if !rest.is_empty() => {
+            let (factory, section, item, legacy) = match rest {
+                [section] => ("", *section, "", true),
+                [a, b] if is_section(a) => ("", *a, *b, true),
+                [factory, section] => (*factory, *section, "", false),
+                [factory, section, item, ..] => (*factory, *section, *item, false),
+                [] => ("", "", "", true),
+            };
+            let args = js_sys::Array::new();
+            args.push(&JsValue::from_str(team));
+            args.push(&JsValue::from_str(section));
+            args.push(&JsValue::from_str(factory));
+            route(JsValue::UNDEFINED, args);
+            crate::components::factory_defs::clear_pending();
+            let file = crate::permalink::query_param("file");
+            if section == "runs" && !item.is_empty() {
+                call("home", "setPrimary", &[""]);
+                let live = mjs::store_ref("live");
+                if navigated && js::get_str(&live, "activeId") != *item {
+                    crate::components::live::open_session_public(js_sys::Array::of1(&JsValue::from_str(item)));
+                }
+            } else if !item.is_empty() {
+                crate::components::factory_defs::open_from_route(section, item);
+            } else {
+                crate::components::factory_defs::close_forms();
+                if section == "definition" && !file.is_empty() {
+                    crate::components::factory_defs::open_from_route(section, &file);
+                } else {
+                    crate::components::factory_defs::reset_section(section);
+                }
+            }
+            if legacy {
+                if let Some(path) = factory_path(section, item) {
+                    let search = js::get_str(&js::get(&js::global(), "location"), "search");
+                    js::call(&js::get(&js::global(), "history"), "replaceState", &[JsValue::NULL, JsValue::from_str(""), JsValue::from_str(&format!("{path}{search}"))]);
+                }
+            }
+        }
+        ["runs", "job", id] => call("jobs", "openRun", &[id]),
+        ["runs"] => call("home", "setPrimary", &["runs"]),
+        ["runs", session] => {
+            call("home", "setPrimary", &[""]);
+            let live = mjs::store_ref("live");
+            if navigated && js::get_str(&live, "activeId") != *session {
+                let args = js_sys::Array::new();
+                args.push(&JsValue::from_str(session));
+                crate::components::live::open_session_public(args);
+            }
+        }
+        ["settings"] => call("settings", "openPanel", &[]),
+        _ => call("home", "setPrimary", &[""]),
+    }
+    if navigated {
+        if let Some(spec) = crate::permalink::current_aside() {
+            crate::permalink::restore_aside(spec);
+        }
+    }
+    mjs::redraw();
+}
+
+fn sync_route(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    apply_uri(&current_path(), false);
+    JsValue::UNDEFINED
+}
+
+fn current_path() -> String {
+    js::get_str(&js::get(&js::global(), "location"), "pathname")
+}
+
+pub fn follow_history() {
+    let on_pop = wasm_bindgen::closure::Closure::wrap(Box::new(move |_ev: JsValue| {
+        if !rustex1_kit::lifecycle::am_current() {
+            return;
+        }
+        apply_uri(&current_path(), true);
+    }) as Box<dyn FnMut(JsValue)>)
+    .into_js_value();
+    js::call(&js::global(), "addEventListener", &[JsValue::from_str("popstate"), on_pop]);
+}
+
 pub fn register() {
     let mut d = Def::new().named("scope store");
     d.str("team", &saved("chat.scope.team", ""))
@@ -215,7 +382,9 @@ pub fn register() {
         .method("toggle", toggle)
         .method("search", set_filter)
         .method("go", go)
+        .method("openItem", open_item)
         .method("route", route)
+        .method("syncRoute", sync_route)
         .method("scopeRows", rows);
     mjs::store(STORE, &d.finish());
 }

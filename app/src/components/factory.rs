@@ -50,12 +50,6 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
                 apply_blueprint(&s, &v);
                 mjs::redraw();
             });
-            api::factory_get("webhooks", &q, |v| {
-                let s = mjs::store_ref(STORE);
-                let list = js::get(&v, "webhooks");
-                js::set(&s, "webhooks", &list);
-                mjs::redraw();
-            });
             reload_scope();
         }
         mjs::redraw();
@@ -79,41 +73,6 @@ fn set_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_str(&s, "tab", &js::arg_str(&args, 0));
     mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn load_webhooks(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let team = js::get_str(&s, "team");
-    let slug = js::get_str(&s, "slug");
-    if team.is_empty() || slug.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    let q = format!("team={team}&slug={slug}");
-    api::factory_get("webhooks", &q, |v| {
-        let s = mjs::store_ref(STORE);
-        let list = js::get(&v, "webhooks");
-        js::set(&s, "webhooks", &list);
-        mjs::redraw();
-    });
-    JsValue::UNDEFINED
-}
-
-fn toggle_webhook(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let name = js::arg_str(&args, 0);
-    let enabled = js::arg_str(&args, 1) == "true";
-    let s = mjs::store_ref(STORE);
-    let team = js::get_str(&s, "team");
-    let slug = js::get_str(&s, "slug");
-    let payload = js::obj();
-    js::set_str(&payload, "team", &team);
-    js::set_str(&payload, "slug", &slug);
-    js::set_str(&payload, "name", &name);
-    js::set_bool(&payload, "enabled", enabled);
-    api::factory_post("webhook-enable", &payload, |v| {
-        let _ = v;
-        load_webhooks(JsValue::UNDEFINED, js_sys::Array::new());
-    });
     JsValue::UNDEFINED
 }
 
@@ -142,6 +101,7 @@ fn open_scorer(_this: JsValue, args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     js::set_str(&s, "scorerSlug", &slug);
+    crate::components::factory_defs::push_route("scorers", &slug);
     let q = format!("team={team}&slug={factory}&scorer={slug}");
     api::factory_get("scorer", &q, |v| {
         let s = mjs::store_ref(STORE);
@@ -153,6 +113,7 @@ fn open_scorer(_this: JsValue, args: js_sys::Array) -> JsValue {
 }
 
 fn close_scorer(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    crate::components::factory_defs::push_route("scorers", "");
     js::set_str(&mjs::store_ref("home"), "primary", "scorers");
     mjs::redraw();
     JsValue::UNDEFINED
@@ -207,7 +168,9 @@ fn load_suggestions(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
 fn suggestion_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    js::set_str(&s, "suggestionTab", &js::arg_str(&args, 0));
+    let tab = js::arg_str(&args, 0);
+    js::set_str(&s, "suggestionTab", &tab);
+    crate::components::factory_defs::push_route("self-improvement", &tab);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -294,16 +257,14 @@ pub fn reload_scope() {
         let s = mjs::store_ref(STORE);
         apply_blueprint(&s, &v);
     });
-    api::factory_get("webhooks", &q, |v| {
-        let s = mjs::store_ref(STORE);
-        js::set(&s, "webhooks", &js::get(&v, "webhooks"));
-    });
+    crate::components::live::reload_run_detail();
     load_scorers(JsValue::UNDEFINED, js_sys::Array::new());
     load_suggestions(JsValue::UNDEFINED, js_sys::Array::new());
     load_suites(JsValue::UNDEFINED, js_sys::Array::new());
     load_metrics(JsValue::UNDEFINED, js_sys::Array::new());
-    load_files(JsValue::UNDEFINED, js_sys::Array::new());
+    crate::components::factory_defs::reload_defs();
     load_runners(JsValue::UNDEFINED, js_sys::Array::new());
+    crate::components::factory_defs::try_pending();
     mjs::redraw();
 }
 
@@ -347,6 +308,7 @@ fn open_suite(_this: JsValue, args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     js::set_str(&s, "suiteSlug", &suite);
+    crate::components::factory_defs::push_route("benchmarks", &suite);
     let q = format!("team={team}&slug={factory}&suite={suite}");
     api::factory_get("benchmark", &q, |v| {
         let s = mjs::store_ref(STORE);
@@ -358,6 +320,7 @@ fn open_suite(_this: JsValue, args: js_sys::Array) -> JsValue {
 }
 
 fn close_suite(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    crate::components::factory_defs::push_route("benchmarks", "");
     js::set_str(&mjs::store_ref("home"), "primary", "benchmarks");
     mjs::redraw();
     JsValue::UNDEFINED
@@ -439,7 +402,9 @@ fn load_metrics(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
 fn set_metric_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    js::set_str(&s, "metricTab", &js::arg_str(&args, 0));
+    let tab = js::arg_str(&args, 0);
+    js::set_str(&s, "metricTab", &tab);
+    crate::components::factory_defs::push_route("dashboard", &tab);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -462,188 +427,6 @@ fn metrics_chart(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let m = js::get(&s, "metrics");
     crate::components::chart_line::layout(js::get(&m, "series"))
-}
-
-fn group_files(paths: &[String]) -> JsValue {
-    let mut groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
-    for path in paths {
-        let dir = match path.rsplit_once('/') {
-            Some((d, _)) => d.to_string(),
-            None => ".".to_string(),
-        };
-        let name = path.rsplit('/').next().unwrap_or(path).to_string();
-        match groups.iter_mut().find(|(d, _)| d == &dir) {
-            Some((_, files)) => files.push((path.clone(), name)),
-            None => groups.push((dir, vec![(path.clone(), name)])),
-        }
-    }
-    let out = js_sys::Array::new();
-    for (dir, files) in groups {
-        let g = js::obj();
-        js::set_str(&g, "dir", &dir);
-        let list = js_sys::Array::new();
-        for (path, name) in files {
-            let f = js::obj();
-            js::set_str(&f, "path", &path);
-            js::set_str(&f, "name", &name);
-            list.push(&f.into());
-        }
-        js::set(&g, "files", &list);
-        out.push(&g.into());
-    }
-    out.into()
-}
-
-fn load_files(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let team = js::get_str(&s, "team");
-    let slug = js::get_str(&s, "slug");
-    if team.is_empty() || slug.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    let q = format!("team={team}&slug={slug}");
-    api::factory_get("factory-files", &q, move |v| {
-        let s = mjs::store_ref(STORE);
-        let files = js_sys::Array::try_from(js::get(&v, "files")).unwrap_or_default();
-        let mut paths: Vec<String> = Vec::new();
-        for f in files.iter() {
-            paths.push(js::get_str(&f, "path"));
-        }
-        paths.sort();
-        let flat = js_sys::Array::new();
-        for p in &paths {
-            flat.push(&p.as_str().into());
-        }
-        js::set(&s, "definitionFiles", &flat.into());
-        js::set(&s, "definitionFilesGroups", &group_files(&paths));
-        mjs::redraw();
-    });
-    JsValue::UNDEFINED
-}
-
-fn open_file(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let path = js::arg_str(&args, 0);
-    let s = mjs::store_ref(STORE);
-    let team = js::get_str(&s, "team");
-    let slug = js::get_str(&s, "slug");
-    if path.is_empty() || team.is_empty() || slug.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    js::set_str(&s, "definitionFilePath", &path);
-    let q = format!("team={team}&slug={slug}&path={path}");
-    api::factory_get("factory-file", &q, |v| {
-        let s = mjs::store_ref(STORE);
-        let file = js::obj();
-        js::set_str(&file, "path", &js::get_str(&v, "path"));
-        js::set_str(&file, "content", &js::get_str(&v, "content"));
-        js::set_bool(&file, "dirty", false);
-        js::set(&file, "problems", &js_sys::Array::new().into());
-        js::set(&s, "definitionFile", &file.into());
-        mjs::redraw();
-    });
-    JsValue::UNDEFINED
-}
-
-fn reload_file(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let path = js::get_str(&s, "definitionFilePath");
-    let args = js_sys::Array::new();
-    args.push(&path.into());
-    open_file(JsValue::UNDEFINED, args)
-}
-
-fn on_editor_input(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let value = js::arg_str(&args, 0);
-    let s = mjs::store_ref(STORE);
-    let file = js::get(&s, "definitionFile");
-    js::set_str(&file, "content", &value);
-    js::set_bool(&file, "dirty", true);
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn save_file(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let team = js::get_str(&s, "team");
-    let slug = js::get_str(&s, "slug");
-    let file = js::get(&s, "definitionFile");
-    let path = js::get_str(&file, "path");
-    let content = js::get_str(&file, "content");
-    if path.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    let payload = js::obj();
-    js::set_str(&payload, "team", &team);
-    js::set_str(&payload, "slug", &slug);
-    js::set_str(&payload, "path", &path);
-    js::set_str(&payload, "content", &content);
-    api::factory_post("factory-file-write", &payload, |v| {
-        let s = mjs::store_ref(STORE);
-        let file = js::get(&s, "definitionFile");
-        let ok = js::get(&v, "ok").as_bool().unwrap_or(true);
-        if ok {
-            js::set_bool(&file, "dirty", false);
-            js::set(&file, "problems", &js_sys::Array::new().into());
-        } else {
-            let problems = js_sys::Array::new();
-            let detail = js::get(&js::get(&v, "error"), "detail");
-            let list = js_sys::Array::try_from(js::get(&detail, "problems")).unwrap_or_default();
-            let list = if js::is_missing(&js::get(&detail, "problems")) {
-                js_sys::Array::new()
-            } else {
-                list
-            };
-            let mut i = 0;
-            for p in list.iter() {
-                let o = js::obj();
-                js::set_str(&o, "message", &js::get_str(&p, "message"));
-                js::set_str(&o, "key", &format!("p{i}"));
-                i += 1;
-                problems.push(&o.into());
-            }
-            js::set(&file, "problems", &problems.into());
-        }
-        mjs::redraw();
-    });
-    JsValue::UNDEFINED
-}
-
-fn set_path(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let path = js::arg_str(&args, 0).trim().to_string();
-    let s = mjs::store_ref(STORE);
-    let team = js::get_str(&s, "team");
-    let slug = js::get_str(&s, "slug");
-    if path.is_empty() || team.is_empty() || slug.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    let payload = js::obj();
-    js::set_str(&payload, "team", &team);
-    js::set_str(&payload, "slug", &slug);
-    js::set_str(&payload, "path", &path);
-    api::factory_post("factory-path", &payload, |v| {
-        let s = mjs::store_ref(STORE);
-        let ok = js::get(&v, "ok").as_bool().unwrap_or(true);
-        if ok {
-            js::set_str(&s, "pathError", "");
-            js::set(&s, "definitionFile", &js::obj().into());
-            js::set_str(&s, "definitionFilePath", "");
-            load_files(JsValue::UNDEFINED, js_sys::Array::new());
-        } else {
-            let message = js::get_str(&js::get(&v, "error"), "message");
-            js::set_str(&s, "pathError", &message);
-        }
-        mjs::redraw();
-    });
-    JsValue::UNDEFINED
-}
-
-fn line_numbers(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let file = js::get(&s, "definitionFile");
-    let content = js::get_str(&file, "content");
-    let n = content.lines().count().max(1).clamp(1, 400);
-    let out: Vec<String> = (1..=n).map(|i| i.to_string()).collect();
-    out.join("\n").into()
 }
 
 fn apply_blueprint(s: &JsValue, bp: &JsValue) {
@@ -703,6 +486,7 @@ thread_local! {
     static SAVE_SEQ: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static DRAG: std::cell::RefCell<Option<(String, f64, f64, f64, f64)>> = const { std::cell::RefCell::new(None) };
     static MOVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PAN: std::cell::RefCell<(f64, f64, f64, f64)> = const { std::cell::RefCell::new((0.0, 0.0, 0.0, 0.0)) };
 }
 
@@ -859,6 +643,7 @@ fn pan_start(_this: JsValue, args: js_sys::Array) -> JsValue {
     let x = js::get_num(&ev, "clientX");
     let y = js::get_num(&ev, "clientY");
     MOVED.with(|m| m.set(false));
+    BACKGROUND.with(|b| b.set(crate::components::blueprint_graph::is_background(&target)));
     if !js::is_missing(&node) {
         let path = js::call(&node, "getAttribute", &[JsValue::from_str("data-path")]).as_string().unwrap_or_default();
         let graph = layout_cache();
@@ -909,6 +694,9 @@ fn pan_move(_this: JsValue, args: js_sys::Array) -> JsValue {
     let ev = js::arg(&args, 0);
     let dx = js::get_num(&ev, "clientX") - x0;
     let dy = js::get_num(&ev, "clientY") - y0;
+    if dx.abs() + dy.abs() >= 3.0 {
+        BACKGROUND.with(|b| b.set(false));
+    }
     let s = mjs::store_ref(STORE);
     js::set_num(&s, "bpPanX", px + dx);
     js::set_num(&s, "bpPanY", py + dy);
@@ -917,9 +705,12 @@ fn pan_move(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-fn pan_end(_this: JsValue, _args: js_sys::Array) -> JsValue {
+fn pan_end(_this: JsValue, args: js_sys::Array) -> JsValue {
     PAN.with(|p| *p.borrow_mut() = (0.0, 0.0, 0.0, 0.0));
     DRAG.with(|d| *d.borrow_mut() = None);
+    if BACKGROUND.with(|b| b.replace(false)) && js::get_str(&js::arg(&args, 0), "type") == "pointerup" {
+        clear_stage(JsValue::UNDEFINED, js_sys::Array::new());
+    }
     JsValue::UNDEFINED
 }
 
@@ -1041,14 +832,16 @@ fn rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let tab = js::get_str(&s, "tab");
     let runs = js_sys::Array::try_from(js::get(&s, "runs")).unwrap_or_default();
     let out = js_sys::Array::new();
+    let tasks = js::get_bool(&s, "showTasks");
     for run in runs.iter() {
+        if !tasks && js::get_bool(&run, "task") {
+            continue;
+        }
         if tab.is_empty() || tab == "all" {
             out.push(&run);
             continue;
         }
-        let status = js::get_str(&run, "status");
-        let run_state = js::get_str(&run, "runState");
-        if status == tab || run_state == tab {
+        if js::get_str(&run, "phase") == tab {
             out.push(&run);
         }
     }
@@ -1058,10 +851,12 @@ fn rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn running_run(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let runs = js_sys::Array::try_from(js::get(&s, "runs")).unwrap_or_default();
+    let tasks = js::get_bool(&s, "showTasks");
     for run in runs.iter() {
-        let status = js::get_str(&run, "status");
-        let run_state = js::get_str(&run, "runState");
-        if status == "running" || run_state == "running" {
+        if !tasks && js::get_bool(&run, "task") {
+            continue;
+        }
+        if js::get_str(&run, "phase") == "running" {
             return run;
         }
     }
@@ -1089,8 +884,8 @@ pub fn register() {
         .str("team", "")
         .str("slug", "")
         .str("tab", "all")
+        .bool("showTasks", false)
         .val("blueprint", &js::obj().into())
-        .val("webhooks", &js_sys::Array::new().into())
         .val("runs", &js_sys::Array::new().into())
         .val("scorers", &js_sys::Array::new().into())
         .val("scorer", &js::obj().into())
@@ -1118,24 +913,23 @@ pub fn register() {
         .num("bpZoom", 1.0)
         .num("bpPanX", 10.0)
         .num("bpPanY", 10.0)
-        .val("definitionFiles", &js_sys::Array::new().into())
-        .val("definitionFilesGroups", &js_sys::Array::new().into())
-        .str("definitionFilePath", "")
-        .str("pathDraft", "")
-        .str("pathError", "")
-        .val("definitionFile", &js::obj().into())
         .str("metricTab", "spend")
         .str("metricRange", "90d")
         .method("load", load)
         .method("refresh", refresh)
         .method("setTab", set_tab)
-        .method("rows", rows)
+        .method("toggleTasks", |_, _| {
+            let s = mjs::store_ref(STORE);
+            js::set_bool(&s, "showTasks", !js::get_bool(&s, "showTasks"));
+            mjs::redraw();
+            JsValue::UNDEFINED
+        })
+        .method("runRows", rows)
         .method("blueprintGraph", bp_graph)
         .method("stageAppearance", stage_appearance)
         .method("iconOf", worker_icon)
         .method("accentOf", worker_accent)
         .method("workers", workers)
-        .method("loadWebhooks", load_webhooks)
         .method("loadScorers", load_scorers)
         .method("loadSuggestions", load_suggestions)
         .method("loadSuites", load_suites)
@@ -1162,13 +956,6 @@ pub fn register() {
         .method("workerList", bp_workers)
         .method("runAge", bp_run_age)
         .method("openRunRow", open_run_row)
-        .method("loadFiles", load_files)
-        .method("setPath", set_path)
-        .method("openFile", open_file)
-        .method("reloadFile", reload_file)
-        .method("onEditorInput", on_editor_input)
-        .method("saveFile", save_file)
-        .method("lineNumbers", line_numbers)
         .method("setMetricTab", set_metric_tab)
         .method("setMetricRange", set_metric_range)
         .method("metricsStack", metrics_stack)
@@ -1186,8 +973,8 @@ pub fn register() {
         .method("closeScorer", close_scorer)
         .method("scoreRun", score_run)
         .method("scorerChart", scorer_chart)
-        .method("toggleWebhook", toggle_webhook)
         .method("runningRun", running_run)
         .method("attach", attach);
+    crate::components::factory_defs::extend(d);
     mjs::store(STORE, &d.finish());
 }

@@ -505,7 +505,7 @@ pub fn settings_panel() -> Node {
                 crate::components::switch::switch(
                     "($store.ident.shields !== 'down')",
                     "$store.ident.setShields($store.ident.shields !== 'down')",
-                    "($store.ident.shields === 'down' ? 'Down' : 'Up')",
+                    Some("($store.ident.shields === 'down' ? 'Down' : 'Up')"),
                     Some(m("i").bind(
                         "class",
                         "($store.ident.shields === 'down' ? 'ph ph-bold ph-shield sw-glyph' : 'ph ph-bold ph-shield-check sw-glyph')",

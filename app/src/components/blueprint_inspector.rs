@@ -7,12 +7,6 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .bp-insp-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 :is(#sb, #home) .bp-insp-crumb { font-size: 10.5px; color: var(--gray-dim); }
 :is(#sb, #home) .bp-insp-title { font-size: 13px; font-weight: 700; color: var(--fg); }
-:is(#sb, #home) .bp-insp-back {
-  margin-left: auto; border: 1px solid var(--border); border-radius: 7px;
-  background: var(--panel-2); color: var(--gray-dim); font: inherit; font-size: 10.5px;
-  padding: 2px 8px; cursor: pointer;
-}
-:is(#sb, #home) .bp-insp-back:hover { color: var(--fg); border-color: var(--accent); }
 :is(#sb, #home) .bp-insp-tabs { display: flex; gap: 4px; }
 :is(#sb, #home) .bp-tab {
   padding: 3px 10px; border-radius: 999px; border: 1px solid transparent;
@@ -37,6 +31,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .bp-insp-meta { font-size: 10.5px; color: var(--gray-dim); }
 :is(#sb, #home) .bp-insp-when { font-size: 10.5px; color: var(--gray-dim); font-style: italic; }
 :is(#sb, #home) .bp-insp-node { font-weight: 600; }
+:is(#sb, #home) .bp-insp-stage { display: inline-flex; flex: none; align-items: center; gap: 5px; }
 :is(#sb, #home) .bp-insp-empty { font-size: 11px; color: var(--gray-dim); padding: 2px 6px; }
 :is(#sb, #home) .bp-insp-prompt {
   margin: 0; padding: 6px 8px; border-radius: 8px; background: var(--panel-2);
@@ -112,8 +107,7 @@ fn overview_body(st: &str, bp: &str) -> Node {
                 .on("mouseleave", &format!("{st}.bpHoverStage = ''"))
                 .on("click", &format!("{st}.selectStage(s.path)"))
                 .kids(vec![
-                    crate::components::blueprint_graph::stage_icon(st, "s.path"),
-                    m("span").class("bp-insp-node").text("s.title"),
+                    stage_label(st, "s.path", "s.title"),
                     m("span")
                         .class("bp-insp-meta")
                         .show("s.scope")
@@ -139,9 +133,9 @@ fn overview_body(st: &str, bp: &str) -> Node {
                 .on("mouseleave", &format!("{st}.bpHoverEdge = ''"))
                 .kids(vec![
                     m("span").class("bp-transition-icon").attr("aria-hidden", "true").child(Node::icon("paper-plane-tilt")),
-                    m("span").class("bp-insp-node").text("e.fromTitle"),
+                    stage_label(st, "e.from", "e.fromTitle"),
                     m("span").class("bp-insp-meta").child(lit("→")),
-                    m("span").class("bp-insp-node").text("e.toTitle"),
+                    stage_label(st, "e.to", "e.toTitle"),
                     m("span").class("bp-insp-when").show("e.when").text("e.when"),
                 ]),
             m("p")
@@ -230,13 +224,20 @@ fn stage_overview(st: &str) -> Node {
                 .kids(vec![
                     m("span").class("bp-transition-icon").attr("aria-hidden", "true").child(Node::icon("paper-plane-tilt")),
                     m("span").class("bp-insp-meta").child(lit("→")),
-                    m("span").class("bp-insp-node").text("e.toTitle"),
+                    stage_label(st, "e.to", "e.toTitle"),
                 ]),
             m("p")
                 .class("bp-insp-empty")
                 .show(&format!("{st}.stageOutgoing().length === 0"))
                 .child(lit("Terminal stage.")),
         ]),
+    ])
+}
+
+fn stage_label(st: &str, path: &str, title: &str) -> Node {
+    m("span").class("bp-insp-stage").kids(vec![
+        crate::components::blueprint_graph::stage_icon(st, path),
+        m("span").class("bp-insp-node").text(title),
     ])
 }
 
@@ -261,7 +262,7 @@ fn stage_config(st: &str) -> Node {
                 .kids(vec![
                     m("span").class("bp-insp-when").show("e.when").text("e.when"),
                     m("span").class("bp-insp-meta").child(lit("from")),
-                    m("span").class("bp-insp-node").text("e.fromTitle"),
+                    stage_label(st, "e.from", "e.fromTitle"),
                 ]),
             m("p")
                 .class("bp-insp-empty")
@@ -287,7 +288,7 @@ fn stage_config(st: &str) -> Node {
                     m("span").class("bp-insp-when").show("e.when").text("e.when"),
                     m("span").class("bp-transition-icon").attr("aria-hidden", "true").child(Node::icon("paper-plane-tilt")),
                     m("span").class("bp-insp-meta").child(lit("→")),
-                    m("span").class("bp-insp-node").text("e.toTitle"),
+                    stage_label(st, "e.to", "e.toTitle"),
                 ]),
         ]),
         m("div").class("bp-insp-section").show(&format!("!{node}.reserved")).kids(vec![
@@ -329,12 +330,6 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
             m("span")
                 .class("bp-insp-title")
                 .text(&format!("{st}.selectedStage !== '' ? {node}.title : 'Blueprint'")),
-            m("button")
-                .class("bp-insp-back")
-                .attr("type", "button")
-                .show(&format!("{st}.selectedStage !== ''"))
-                .on("click", &format!("{st}.clearStage()"))
-                .child(lit("back to graph")),
         ]),
         m("div").class("bp-insp-tabs").kids(vec![
             m("button")

@@ -496,6 +496,10 @@ pub fn layout_of(store: &str, field: &str) -> JsValue {
     layout(&js::get(&s, field))
 }
 
+pub fn is_background(target: &JsValue) -> bool {
+    js::is_missing(&js::call(target, "closest", &[JsValue::from_str("[data-bp-node], [data-edge], .bp-controls, .bp-hint")]))
+}
+
 pub fn stage_icon(st: &str, path: &str) -> Node {
     let visual = format!("{st}.stageAppearance({path})");
     m("span")

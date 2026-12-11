@@ -30,6 +30,7 @@ impl App for Chat {
 
     fn started(&self, _rt: &mut Runtime) {
         permalink::start();
+        components::scope::follow_history();
         shortcuts::start();
         components::notification_toggle::start();
         components::live::load_models();

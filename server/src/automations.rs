@@ -73,23 +73,101 @@ fn new_id() -> String {
     format!("a-{:x}-{:x}", now_ms(), n)
 }
 
+fn trigger_name(t: &Value) -> String {
+    if let Some(label) = t.get("label").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        return label.to_string();
+    }
+    let provider = t.get("provider").and_then(Value::as_str).unwrap_or_default();
+    let event = t.get("event").and_then(Value::as_str).unwrap_or_default();
+    if !provider.is_empty() && !event.is_empty() {
+        format!("{provider}: {event}")
+    } else {
+        "trigger".to_string()
+    }
+}
+
+fn trigger_filters(t: &Value) -> Vec<String> {
+    t.get("filters")
+        .and_then(Value::as_array)
+        .map(|filters| {
+            filters
+                .iter()
+                .filter_map(|f| {
+                    let field = f.get("field").and_then(Value::as_str)?;
+                    let op = f.get("op").and_then(Value::as_str).unwrap_or("in");
+                    let values = f
+                        .get("values")
+                        .and_then(Value::as_array)
+                        .map(|vs| vs.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+                        .unwrap_or_default();
+                    Some(if values.is_empty() {
+                        field.to_string()
+                    } else {
+                        format!("{field} {op} {values}")
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn normalize_triggers(a: &mut Value) -> (Vec<String>, Vec<String>, String) {
+    let mut labels = Vec::new();
+    let mut filters = Vec::new();
+    if let Some(triggers) = a.get_mut("triggers").and_then(Value::as_array_mut) {
+        for t in triggers.iter_mut() {
+            let label = trigger_name(t);
+            let fl = trigger_filters(t);
+            if let Some(obj) = t.as_object_mut() {
+                obj.insert("label".into(), json!(label));
+                obj.insert("filterLabels".into(), json!(fl));
+            }
+            labels.push(label);
+            filters.extend(fl);
+        }
+    }
+    if a.get("triggers").is_none() {
+        if let Some(obj) = a.as_object_mut() {
+            obj.insert("triggers".into(), json!([]));
+        }
+    }
+    if labels.is_empty() {
+        if let Some(cron) = a.get("cron").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+            labels.push(cron.to_string());
+        }
+    }
+    let mut detail = labels.clone();
+    detail.extend(filters.clone());
+    (labels, filters, detail.join(" \u{00b7} "))
+}
+
 pub fn list(root: &Path) -> Value {
     let now = now_ms();
     let rows: Vec<Value> = rows_of(&load(root))
         .into_iter()
         .map(|mut a| {
+            let (trigger_labels, filter_labels, trigger_detail) = normalize_triggers(&mut a);
+            let trigger = trigger_labels.first().cloned().unwrap_or_default();
+            let last_run = a.get("lastRunAt").and_then(Value::as_u64).unwrap_or(0);
+            let last_run_iso = if last_run > 0 {
+                chrono::DateTime::from_timestamp_millis(last_run as i64)
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             let next = if a.get("enabled").and_then(Value::as_bool).unwrap_or(false) {
                 let cron = a.get("cron").and_then(Value::as_str).unwrap_or_default();
-                let from = a
-                    .get("nextRunAt")
-                    .and_then(Value::as_u64)
-                    .filter(|n| *n > now)
-                    .unwrap_or(now);
-                next_after(cron, from).unwrap_or(0)
+                next_after(cron, now).unwrap_or(0)
             } else {
                 0
             };
             if let Some(obj) = a.as_object_mut() {
+                obj.insert("trigger".into(), json!(trigger));
+                obj.insert("triggerLabels".into(), json!(trigger_labels));
+                obj.insert("filterLabels".into(), json!(filter_labels));
+                obj.insert("triggerDetail".into(), json!(trigger_detail));
+                obj.insert("lastRunIso".into(), json!(last_run_iso));
                 obj.insert("nextRun".into(), json!(next));
             }
             a
@@ -111,8 +189,13 @@ pub fn upsert(root: &Path, body: &Value) -> Result<String, String> {
     let job = body.get("job").and_then(Value::as_str).unwrap_or_default().trim().to_string();
     let stage = body.get("stage").and_then(Value::as_str).unwrap_or_default().trim().to_string();
     let prompt = body.get("prompt").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-    if prompt.is_empty() && webhook.is_empty() {
-        return Err("an automation needs a prompt or a webhook trigger".into());
+    let triggers = body
+        .get("triggers")
+        .and_then(Value::as_array)
+        .filter(|t| !t.is_empty())
+        .cloned();
+    if prompt.is_empty() && webhook.is_empty() && triggers.is_none() {
+        return Err("an automation needs a prompt, a webhook trigger, or event triggers".into());
     }
     let timeout = body.get("timeoutMin").and_then(Value::as_f64).filter(|t| *t > 0.0).unwrap_or(60.0);
     let id = body.get("id").and_then(Value::as_str).map(str::to_string).filter(|s| !s.trim().is_empty());
@@ -140,6 +223,9 @@ pub fn upsert(root: &Path, body: &Value) -> Result<String, String> {
                     obj.insert("webhook".into(), json!(webhook));
                     obj.insert("job".into(), json!(job));
                     obj.insert("stage".into(), json!(stage));
+                    if let Some(triggers) = triggers.clone() {
+                        obj.insert("triggers".into(), Value::Array(triggers));
+                    }
                     let next = if cron.is_empty() { 0 } else { next_after(&cron, now).unwrap_or(0) };
                     obj.insert("nextRunAt".into(), json!(next));
                 }
@@ -165,6 +251,9 @@ pub fn upsert(root: &Path, body: &Value) -> Result<String, String> {
         m.insert("webhook".into(), json!(webhook));
         m.insert("job".into(), json!(job));
         m.insert("stage".into(), json!(stage));
+        if let Some(triggers) = triggers {
+            m.insert("triggers".into(), Value::Array(triggers));
+        }
         m.insert("createdAt".into(), json!(now));
         m.insert("lastRunAt".into(), json!(0));
         m.insert("nextRunAt".into(), json!(if cron.is_empty() { 0 } else { next_after(&cron, now).unwrap_or(0) }));
@@ -191,6 +280,88 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     }
     reg["automations"] = Value::Array(rows);
     save(root, &reg)
+}
+
+pub fn simulate(root: &Path, body: &Value) -> Result<Value, String> {
+    let id = body
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if id.is_empty() {
+        return Err("which automation?".into());
+    }
+    let automation = rows_of(&load(root))
+        .into_iter()
+        .find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        .ok_or("no such automation")?;
+    let job = automation
+        .get("job")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if job.is_empty() {
+        return Err("this automation has no job to run; set its job first".into());
+    }
+    let user = body.get("user").and_then(Value::as_str).unwrap_or_default();
+    let text = body.get("text").and_then(Value::as_str).unwrap_or_default();
+    let trigger = automation
+        .get("triggers")
+        .and_then(Value::as_array)
+        .and_then(|t| t.first());
+    let provider = trigger
+        .and_then(|t| t.get("provider"))
+        .and_then(Value::as_str)
+        .unwrap_or("event");
+    let event = trigger
+        .and_then(|t| t.get("event"))
+        .and_then(Value::as_str)
+        .unwrap_or("message");
+    let stage = automation
+        .get("stage")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let mut params = Map::new();
+    params.insert("EVENT_PROVIDER".into(), json!(provider));
+    params.insert("EVENT_NAME".into(), json!(event));
+    params.insert("EVENT_USER".into(), json!(user));
+    params.insert("EVENT_TEXT".into(), json!(text));
+    if !stage.is_empty() {
+        params.insert("START_STAGE".into(), json!(stage));
+    }
+    let payload = json!({
+        "simulated": true,
+        "automation": automation.get("name").cloned().unwrap_or(Value::Null),
+        "trigger": { "provider": provider, "event": event },
+        "event": { "user": user, "text": text },
+        "params": params,
+    });
+    let enqueued = crate::jobs::queue::enqueue(
+        root,
+        &job,
+        "webhook",
+        &payload,
+        None,
+        None,
+        None,
+        None,
+    )
+    .map_err(|e| e.to_json().to_string())?;
+    let mut reg = load(root);
+    let mut rows = rows_of(&reg);
+    for a in rows.iter_mut() {
+        if a.get("id").and_then(Value::as_str) == Some(id.as_str()) {
+            if let Some(obj) = a.as_object_mut() {
+                obj.insert("lastRunAt".into(), json!(now_ms()));
+            }
+            break;
+        }
+    }
+    reg["automations"] = Value::Array(rows);
+    let _ = save(root, &reg);
+    Ok(json!({ "enqueued": enqueued, "payload": payload }))
 }
 
 pub fn set_enabled(root: &Path, id: &str, enabled: bool) -> Result<(), String> {
@@ -423,6 +594,7 @@ fn tick(server: &'static AngelaServer) {
         .into_iter()
         .filter(|a| {
             a.get("enabled").and_then(Value::as_bool).unwrap_or(false)
+                && !a.get("cron").and_then(Value::as_str).unwrap_or_default().is_empty()
                 && a.get("nextRunAt").and_then(Value::as_u64).is_some_and(|n| n <= now)
         })
         .collect();

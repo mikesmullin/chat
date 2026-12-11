@@ -94,7 +94,7 @@ pub fn user_byline_as(
     name_expr: &str,
     ts_expr: &str,
     when: &str,
-    action: Node,
+    actions: Vec<Node>,
 ) -> Node {
     m("div")
         .class("name-tag name-tag-user")
@@ -106,8 +106,8 @@ pub fn user_byline_as(
                 .class("name-tag-when")
                 .show(ts_expr)
                 .text(&format!("'· ' + {st}.relAgo({ts_expr})")),
-            action,
         ])
+        .kids(actions)
 }
 
 pub fn register() {
