@@ -866,6 +866,7 @@ stages:
         <p>Turn the release note exercise into a repeatable handoff. A coordinator gives the source facts to a writer, sends the draft to a reviewer, and returns a checked sentence. You need a model that can call tools. This example needs no source repository.</p>
         <h2 id="definitions">Create the definition directory</h2>
         <p>A factory is a team-scoped collection of versioned files. Its <strong>blueprint</strong> sets the allowed sequence. A <strong>worker</strong> supplies a reusable role and instructions. A <strong>stage</strong> says what that role should do at a particular point. A <strong>run</strong> is one request against a definition.</p>
+        <p>The factory file syntax is based on Warp's <a href="https://github.com/warpdotdev/open-factory-spec">Open Factory Spec</a>, an open standard for factory definitions as code. See the <a href="https://github.com/warpdotdev/docs">docs</a> and the <a href="https://github.com/warpdotdev/warp">client code</a>.</p>
         <p>Make a fresh directory outside existing repositories on the Chat server. Use its printed path for the files below. Registration can initialize Git and make the first commit in this directory. Keep unrelated files and credentials out of it.</p>
         <pre data-label="Shell · create a new directory">mkdir -p "$HOME/chat-examples" &amp;&amp; \
   mkdir "$HOME/chat-examples/release-notes" &amp;&amp; \
