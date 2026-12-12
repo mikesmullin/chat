@@ -463,7 +463,17 @@ Use at most 20 words. Work from this message alone.</pre>
         <p>A session stores a tree of messages. Its cursor selects the history you see and the point where your next message will land. You can revisit an earlier answer without losing a later one.</p>
         <h2 id="rounds">Start a conversation</h2>
         <p>In <strong>Chat</strong>, select a project group and choose <strong>New chat</strong>. Check who is seated in the roster. Invite an available agent with <code>/invite @writer</code>. For a first prompt, try the <a href="#first-message">release note exercise</a>.</p>
+        <figure id="fig-chats">
+          <img class="shot" src="shots/chats.png" width="1641" height="1066" alt="The Chat page: a project tree with groups and session rows, each with an age.">
+          <figcaption>Chat lists sessions by project group; the tree keeps every conversation one click away.</figcaption>
+        </figure>
+        <figure id="fig-session-view">
+          <img class="shot" src="shots/session-view.png" width="1641" height="1066" alt="A session transcript: message bubbles with bylines and the composer at the bottom.">
+          <figcaption>A session transcript: turns, bylines and the composer that continues the selected path.</figcaption>
+        </figure>
         <p>Each send can start a group round. An agent’s turn may include several calls to the model and tools. A second agent can see earlier contributions and respond. Use <a href="#routing">Reply</a> on a byline to direct follow-ups to one participant.</p>
+        <h2 id="reply">Replying to one participant</h2>
+        <p><strong>Reply</strong> on a byline directs the next message to a single agent: the engine seats that agent as the only responder and tells it the user sent a direct reply. Other agents get no turn on that message, whatever their engagement. Clear the reply target to return to group routing, where mentions and engagement decide the responders.</p>
         <h2 id="branch-history">Compare two drafts</h2>
         <ol>
           <li>After the release note arrives, send <strong>“Make it a headline for the changelog.”</strong> Wait for the response.</li>
@@ -484,9 +494,21 @@ Use at most 20 words. Work from this message alone.</pre>
         <p>If another turn is active, a follow-up can appear as a queued message. Dequeue it to bring the text back for editing. <strong>Stop</strong> requests cancellation of the active turn. Check for a stopped row and review any queued follow-ups separately. Partial output and completed actions may remain.</p>
         <h2 id="memory">What the next turn remembers</h2>
         <p>The selected path supplies conversation context. The memory budget in <strong>Edit session</strong> is measured in bytes. As threads grow, compaction summarizes older material. Open a folded thread to read its original messages. Expanding a thread changes the display and does not guarantee that every original message reaches the next model call.</p>
+        <figure id="fig-session-edit">
+          <img class="shot" src="shots/session-edit.png" width="1641" height="1066" alt="The Edit session form: session id, title, purpose, notes, soul appendage, routing and memory budget.">
+          <figcaption>Edit session: purpose, notes, soul appendage, routing and the memory budget.</figcaption>
+        </figure>
+        <figure id="fig-session-edit-2">
+          <img class="shot" src="shots/session-edit-2.png" width="1641" height="1066" alt="The lower half of the Edit session form: routing, memory budget, project, workspace root, worktree and participants.">
+          <figcaption>The rest of the form: routing, memory budget, project, workspace root, worktree and participants.</figcaption>
+        </figure>
         <p>For a long investigation, keep the exact acceptance criteria in the session’s Purpose or Notes and repeat critical details in the current prompt. A summary can omit a number or filename. The agent’s own <a href="#agent-profile">Memory</a> is a separate setting.</p>
-        <h2 id="unread">Return to work</h2>
-        <p>The bell controls completion notifications. Watch for a chime, the unread count in the browser title and bold session names. Scroll to the latest message or focus the composer to mark a session read. Read state is synchronized across clients. Closing a tab leaves a populated session in the project tree.</p>
+        <h2 id="compaction">How compaction works</h2>
+        <p>The memory view is a tree over the session’s messages. Each leaf is one message; each parent node is a summary of the span beneath it, written by the compactor model and held to a small fixed size. When the view grows past the session’s memory budget, the engine merges the oldest sibling spans into their parent summaries first and keeps merging until the view fits, aiming for half the budget so the next messages do not overflow it again.</p>
+        <p>Compacted spans stay in the tree: the thread view shows them folded and zooming a thread restores the original messages for reading. Expanding a thread changes the display only — the next model call still receives the folded view, summaries included. That is why critical facts belong in the current prompt or the session’s purpose, not only in an old message.</p>
+        <h2 id="unread">Juggle sessions with the bell</h2>
+        <p>A turn can run for several minutes, and your attention is worth more elsewhere while it does. Without a signal, a session that finishes — or stops with a question for you — waits idly until you happen to look, and the wait costs real time. The bell closes that gap: it tells you the moment a session needs you again, so you can leave one running and work on another.</p>
+        <p>That is what makes parallel work safe: start several sessions, move on, and return exactly when attention is required. Watch for the chime, the unread count in the browser title and bold session names; the chime repeats while sessions remain unread. Scroll to the latest message or focus the composer to mark a session read. Read state is synchronized across clients. Closing a tab leaves a populated session in the project tree.</p>
       </article>
 
       <article id="agents" data-group="Conversations" data-title="Agents &amp; routing" data-symbol="bot">
@@ -502,11 +524,31 @@ Use at most 20 words. Work from this message alone.</pre>
           </tbody>
         </table>
         <p><strong>Description</strong> makes a role recognizable in the picker. <strong>Soul</strong> defines identity and conventions. <strong>Goals</strong> spell out the result. <strong>Memory</strong> holds durable agent notes that the agent may update. Keep task-specific facts in the session. An optional accent and Phosphor icon make bylines easier to distinguish.</p>
+        <figure id="fig-agents">
+          <img class="shot" src="shots/agents.png" width="1641" height="1066" alt="A grid of agent cards, each with a name, description, model chip and engagement chip.">
+          <figcaption>Agents are the harness roster: model, engagement and description per profile.</figcaption>
+        </figure>
+        <figure id="fig-agent-edit">
+          <img class="shot" src="shots/agent-edit.png" width="1641" height="1066" alt="The agent editor panel: name, description, engagement options, soul, goals and memory fields.">
+          <figcaption>The agent editor: soul, goals, memory, engagement and model dependencies.</figcaption>
+        </figure>
+        <figure id="fig-agent-edit-2">
+          <img class="shot" src="shots/agent-edit-2.png" width="1641" height="1066" alt="The middle of the agent editor: icon, accent colour, model, model deps, reasoning, max turns and isolation.">
+          <figcaption>The middle of the editor: icon, accent colour, model, model deps, reasoning, max turns and isolation.</figcaption>
+        </figure>
+        <figure id="fig-agent-edit-3">
+          <img class="shot" src="shots/agent-edit-3.png" width="1641" height="1066" alt="The bottom of the agent editor: Containerfile, MCP servers, allowlist and aliases.">
+          <figcaption>The bottom of the editor: Containerfile, MCP servers, allowlist and aliases.</figcaption>
+        </figure>
         <h2 id="roster">Seat both profiles</h2>
         <p>In <strong>Edit session → Participants</strong>, invite the two handles, or send each command below separately. Skip anyone already seated. Unseating an agent leaves their earlier messages in the tree.</p>
         <pre data-label="Composer · one command at a time">/invite @writer
 /invite @reviewer</pre>
         <p>Set Routing to <strong>Everyone</strong>. Ask for a draft without mentioning either agent. The writer should take the first turn. Now send <code>@reviewer Is “exports are faster” supported by the facts?</code> The reviewer should flag that only filter behavior changed. The writer can participate too.</p>
+        <h2 id="agent-model">Choose a model and limits</h2>
+        <p>The model belongs to the agent. <strong>Model deps</strong> lists additional models the turn needs to start. Put fallbacks in preference order within a dependency. Mark a dependency optional only when the agent can work without it.</p>
+        <p><strong>Reasoning</strong> sets the requested effort. <strong>Max turns</strong> limits model round trips per reply, including follow-ups after tool results. It is separate from the number of people who may speak. A low cap can leave too little room to inspect a result and explain it.</p>
+        <p>Use <a href="#tools">MCP servers and the allowlist</a> to configure tools. Set <a href="#isolation">Isolation</a> to choose where they operate. For the versioned equivalent of an agent inside a factory, see <a href="#worker-files">worker files</a>.</p>
         <h2 id="routing">Predict who answers</h2>
         <table>
           <thead><tr><th>Control</th><th>Effect on the next message</th></tr></thead>
@@ -518,10 +560,11 @@ Use at most 20 words. Work from this message alone.</pre>
           </tbody>
         </table>
         <p>Under Everyone, <strong>Engaged</strong> joins by default. <strong>Invoked</strong> waits for a mention in a group and can respond without one as the only active agent. <strong>Relevant</strong> asks a decision model whether to participate. That decision uses its own <a href="#providers">endpoint</a>.</p>
-        <h2 id="agent-model">Choose a model and limits</h2>
-        <p>The model belongs to the agent. <strong>Model deps</strong> lists additional models the turn needs to start. Put fallbacks in preference order within a dependency. Mark a dependency optional only when the agent can work without it.</p>
-        <p><strong>Reasoning</strong> sets the requested effort. <strong>Max turns</strong> limits model round trips per reply, including follow-ups after tool results. It is separate from the number of people who may speak. A low cap can leave too little room to inspect a result and explain it.</p>
-        <p>Use <a href="#tools">MCP servers and the allowlist</a> to configure tools. Set <a href="#isolation">Isolation</a> to choose where they operate. For the versioned equivalent of an agent inside a factory, see <a href="#worker-files">worker files</a>.</p>
+        <h2 id="group-rounds">How a group round works</h2>
+        <p>The roster seats agents and people. Each message you send is queued and opens a round, and the engine decides which seated agents answer it. A mention wins: <code>@writer</code> in the text invites exactly that agent. Without a mention, routing decides. <strong>Lead</strong> lets the lead pick the responders; <strong>Everyone</strong> classifies each active agent by engagement — Engaged agents always answer, Invoked agents answer only when mentioned or when they are the only active agent, and Relevant agents ask a decision model whether the message concerns them.</p>
+        <p>Each invited agent takes one turn. A turn is not a single model call: the agent may call the model and its tools several times before publishing its reply. Published replies join the tree, so the next responder sees earlier contributions and can build on them. After the first round the engine keeps the round going while an agent mentions another in its reply; when nobody mentions anybody, the round settles.</p>
+        <h2 id="context-window">The context window</h2>
+        <p>Every model call in a turn receives the selected path’s history — the branch the cursor sits on — folded through the memory view: compacted spans arrive as their summary line and recent messages arrive whole. On top of that the call carries the agent’s own system prompt (soul and goals) plus the session’s soul appendage. The folded history is capped by the session’s memory budget, so a long branch costs less context than its message count suggests.</p>
       </article>
 
       <article id="tools" data-group="Conversations" data-title="Tools &amp; approvals" data-symbol="shield">
@@ -552,6 +595,10 @@ term_local__bash:git status --short</pre>
           <li>Add its preset name in the agent’s <strong>MCP servers</strong> field. Use the actual tool names shown in the editor for allowlist rules. Aliases use one <code>tool: alias</code> pair per line.</li>
           <li>Save and try a read-only request. Inspect the call and response. A matching rule cannot make a missing tool available.</li>
         </ol>
+        <figure id="fig-mcps">
+          <img class="shot" src="shots/mcps.png" width="1641" height="1066" alt="The MCPs page: one row per preset with a connection dot and a reconnect button.">
+          <figcaption>MCP presets and their connection state.</figcaption>
+        </figure>
         <h2 id="questions">Answer a question</h2>
         <p>When an agent calls <code>chat__ask</code>, it ends the current turn. Select an answer for every question, or use Other if offered. Submit the set together. A recommended option is a suggestion. Your submitted answers become the next input.</p>
         <p>For example, “Who is the release note for?” changes the wording the agent should produce. It grants no tool permissions. In a factory, the <a href="#run-lifecycle">coordinator</a> brings these questions to you. A pipeline’s <a href="#job-input">input step</a> appears on its run panel instead.</p>
@@ -595,6 +642,14 @@ term_local__bash:git status --short</pre>
           <li>Save and check the provisioned path in the editor and the branch in <strong>Worktrees</strong>. For an inherited configuration, provisioning happens when the session is checked for work. Wait for that check before assuming a directory exists.</li>
           <li>Ask the agent to run the read-only checks below in its workspace. Verify the output against the expected branch. Stop and resolve any mismatch before asking for edits.</li>
         </ol>
+        <figure id="fig-repo-new">
+          <img class="shot" src="shots/repo-new.png" width="1641" height="1066" alt="The new-repo form: a single path input with a hint that it must be absolute.">
+          <figcaption>Registering a repo is one absolute path.</figcaption>
+        </figure>
+        <figure id="fig-repo-detail">
+          <img class="shot" src="shots/repo-detail.png" width="1641" height="1066" alt="The Repos page with an edit-repo panel on the right showing name, path, default branch and created date.">
+          <figcaption>A registered repo: path, default branch and the untracking note.</figcaption>
+        </figure>
         <pre data-label="Shell · verify the checkout">pwd
 git branch --show-current
 git status --short</pre>
@@ -609,12 +664,32 @@ git status --short</pre>
           </tbody>
         </table>
         <p>For sandbox isolation, set <strong>Sandbox</strong> and an absolute host path to the <strong>Containerfile</strong> on the agent. Check <a href="#start-services">sbox-b</a>, then start a turn.</p>
+        <figure id="fig-sandboxes">
+          <img class="shot" src="shots/sandboxes.png" width="1641" height="1066" alt="The Sandboxes page: runner classes with image chips at the top and a tree of running sandboxes below.">
+          <figcaption>Sandboxes and runner classes: which image each stage instantiates and what is running now.</figcaption>
+        </figure>
+        <figure id="fig-sandbox-detail">
+          <img class="shot" src="shots/sandbox-detail.png" width="1641" height="1066" alt="The sandbox list with an edit-sandbox panel on the right showing container, image, status and owning agent.">
+          <figcaption>A sandbox's detail: container, image, status and the agent that owns it.</figcaption>
+        </figure>
         <h2 id="sandbox-desktop">Watch a session in the sandbox</h2>
         <p>Click the monitor above the transcript to <strong>Show sandbox desktop</strong>. The panel displays the sandbox ID. If the session has several sandboxes, use the picker beside the ID to choose the one running your app.</p>
+        <figure id="fig-session-sandbox">
+          <img class="shot" src="shots/run-detail.png" width="1668" height="1676" alt="A session transcript with the sandbox desktop panel open on the right showing a live browser view.">
+          <figcaption>A session with the sandbox desktop open beside the transcript.</figcaption>
+        </figure>
         <p>In the <a href="#sandbox-shot">sandbox screenshot</a>, the agent’s test report sits beside the game running in the sandbox browser. The desktop shows what’s happening now. To let a reviewer see the same behavior later, ask the agent to record a short demo and <a href="#pr-demo">attach it to the pull request</a>.</p>
         <h2 id="patterns">Understand the patterns</h2>
         <p>The branch pattern accepts <code>{{hex}}</code>, eight random hexadecimal characters. The path pattern additionally accepts <code>{{parent}}</code> (the project’s <code>.angela/worktrees</code> directory), <code>{{repo}}</code>, <code>{{branch}}</code>, <code>{{prefix}}</code> (short branch text with slashes converted to hyphens) and <code>{{hash}}</code> (a stable digest of the common Git directory and branch).</p>
         <p>A path like <code>.angela/worktrees/exports/chat-83b31f20-…</code> names a particular checkout. Avoid colons and commas in mount paths. Use the <strong>Worktrees</strong> page if you want to manage a branch separately from a session.</p>
+        <figure id="fig-worktrees">
+          <img class="shot" src="shots/worktrees.png" width="1641" height="1066" alt="The Worktrees page: a repo group with one row per session branch.">
+          <figcaption>Worktrees: one checkout per session branch, named by pattern.</figcaption>
+        </figure>
+        <figure id="fig-worktree-detail">
+          <img class="shot" src="shots/worktree-detail.png" width="1641" height="1066" alt="The worktree list with an edit-worktree panel on the right showing branch, repo and path on disk.">
+          <figcaption>A worktree's detail: branch, repo and the path on disk.</figcaption>
+        </figure>
         <h2 id="preserve-work">Remove a sandbox or checkout</h2>
         <div class="note warn"><strong>Inspect uncommitted work first.</strong> Copy out files stored only in a container before destroying it. Save untracked files and commit or otherwise preserve edits in a checkout before removing a worktree or deleting its owning session. Cleanup can force-remove the directory.</div>
         <p>A sandbox with mismatched or unknown mounts cannot be reused for a configured checkout. Confirm the intended branch and path, preserve any needed files, then remove that container in <strong>Sandboxes</strong> and retry the turn. Verify <code>/work</code> again in the new container.</p>
@@ -631,6 +706,14 @@ git status --short</pre>
           <li>Give the PR a title, describe the behavior and list the verification performed. Attach a report or recording separately if it helps the reviewer. Open the PR and note its number.</li>
           <li>Open <strong>Files changed</strong>. For Markdown, compare the rendered preview with the source. Verify that only the intended file appears and that no demo or report was accidentally committed.</li>
         </ol>
+        <figure id="fig-pr-new">
+          <img class="shot" src="shots/pr-new.png" width="1641" height="1066" alt="The open-pull-request form: repo, source branch, target branch, title, description and attachment paths.">
+          <figcaption>Opening a PR: source, target, title, description and attachments.</figcaption>
+        </figure>
+        <figure id="fig-prs">
+          <img class="shot" src="shots/prs.png" width="1641" height="1066" alt="The Pull Requests page: a repo group with one PR row showing number, title and state.">
+          <figcaption>Pull requests per repo, with state filters.</figcaption>
+        </figure>
         <h2 id="pr-demo">Watch a narrated PR attachment</h2>
         <p>In <a href="#chat-shot">PR #14</a>, a Chat session added a new ability to Darkmarch, tested it in the <a href="#sandbox-shot">sandbox browser</a> and attached this recording. Compare the PR description with the blue mana meter at 0:14 and the cooldown message at 0:24.</p>
         <figure>
@@ -660,6 +743,10 @@ git status --short</pre>
           <li><strong>Git.</strong> Resolve conflicts on the source branch and review the result. A target that advanced may warrant bringing its changes into the source and checking again. If mergeability is unknown, verify that both local branches still exist.</li>
           <li><strong>Merge.</strong> Choose <strong>Merge pull request</strong> and verify the recorded merge commit on the local target. Publishing that branch to a remote is a separate operation.</li>
         </ol>
+        <figure id="fig-pr-detail">
+          <img class="shot" src="shots/pr-detail.png" width="1641" height="1066" alt="A pull request panel: source and target branches, attachments, a merge gate message, a merge button and the diff.">
+          <figcaption>A PR: branches, attachments, the merge gate and the diff.</figcaption>
+        </figure>
         <div class="note warn"><strong>Cleanup can discard work.</strong> Delete Worktree can remove the checkout and source branch. Check for uncommitted work and later commits first. The merged path checks ancestry before deleting a branch. Cleanup of a rejected PR can discard unmerged changes. Keep a separate copy of anything you need.</div>
       </article>
 
@@ -691,9 +778,29 @@ stages:
           <li>Start a run. Open the numbered run from the job or <strong>Pipelines</strong>. In the journal look for <code>Preparing a note for customers</code>.</li>
           <li>Watch <code>acknowledge</code> enter <strong>blocked</strong>. Submit a name in the input prompt. The journal should record the answer and then <code>Review recorded</code>.</li>
         </ol>
+        <figure id="fig-jobs-new">
+          <img class="shot" src="shots/jobs-new.png" width="1641" height="1066" alt="The track-a-Jobfile form: a single path input and a track-it button.">
+          <figcaption>Tracking a Jobfile is one absolute path.</figcaption>
+        </figure>
+        <figure id="fig-jobs">
+          <img class="shot" src="shots/jobs.png" width="1641" height="1066" alt="The Jobs page: registered Jobfiles grouped by directory, each row a job name.">
+          <figcaption>Jobs are registered Jobfiles, grouped by directory.</figcaption>
+        </figure>
+        <figure id="fig-job-detail">
+          <img class="shot" src="shots/job-detail.png" width="1641" height="1066" alt="A job panel: name, description, Jobfile path and revision, run-now and disable buttons, and its run history.">
+          <figcaption>A job's detail: path, revision, runs and the controls to run, disable or unregister it.</figcaption>
+        </figure>
         <div class="note check"><strong>Verify the sequence.</strong> Preview finishes before acknowledge starts. The run ends in success once the last shell step and any post steps finish. The next launch has its own number and journal.</div>
         <h2 id="job-input">Interpret run states</h2>
         <p>Queued work waits for dispatch. A provisioning stage is getting its sandbox. Running stages append events to the journal. A blocked run needs an answer in the run panel. Only blocked runs accept input. The example records whatever you enter and continues, so typing “no” would also resume it. Use Stop to cancel.</p>
+        <figure id="fig-pipelines">
+          <img class="shot" src="shots/pipelines.png" width="1641" height="1066" alt="The Pipelines page: job groups with one row per run, each with a state chip and age.">
+          <figcaption>Pipeline runs per job, newest first, with their states.</figcaption>
+        </figure>
+        <figure id="fig-pipeline-run">
+          <img class="shot" src="shots/pipeline-run.png" width="1641" height="1066" alt="A job run: header with state, an interrupted banner, a waiting-on-you input card, a stage timeline and journal entries.">
+          <figcaption>A job run: stage timeline, journal and any input it waits on.</figcaption>
+        </figure>
         <p>A failed stage can leave later stages skipped. Start at the first error and check its command, working directory, exit code and any linked agent session. A restart can leave an interrupted run marked aborted. Before launching another run, check whether earlier steps already created artifacts or opened a PR.</p>
         <h2 id="job-steps">Design a pipeline</h2>
         <table>
@@ -817,6 +924,14 @@ Compare the draft with the original facts. Remove unsupported
 claims. Report the final sentence and any correction to your
 supervisor, then finish the task.</pre>
         <div class="note"><strong>One coordinator per factory.</strong> Exactly one worker must declare <code>workerRole: foreman</code>. Its directory name must match <code>blueprint.worker</code>. The blueprint controls delegation, so omit <code>spawnableBy</code> here.</div>
+        <figure id="fig-workers">
+          <img class="shot" src="shots/workers.png" width="1641" height="1066" alt="A grid of worker cards, each with a name, description, model chip and engagement chip.">
+          <figcaption>Workers are the versioned roles of a factory; each card shows its model and engagement.</figcaption>
+        </figure>
+        <figure id="fig-worker-editor">
+          <img class="shot" src="shots/worker-editor.png" width="1641" height="1066" alt="The worker editor: name, description, engagement, model, prompt textarea and a file tree on the left.">
+          <figcaption>A worker file: frontmatter role plus the Markdown instructions the worker runs under.</figcaption>
+        </figure>
         <h2 id="register-factory">Register with a team</h2>
         <p>For a new factory, use the factory API on the running Chat instance. The following helper is for the browser console <strong>on the signed-in Chat tab</strong>. It sends requests to that tab’s own server with your current identity. Check your selected account and use a fresh factory name. Registering the same slug again changes the existing factory’s source path.</p>
         <pre data-label="Browser console · define the helper">async function factoryRequest(action, body) {
@@ -842,11 +957,19 @@ supervisor, then finish the task.</pre>
           <li>Open <strong>Blueprint</strong>. Look for Start → draft → verify → End. If the graph differs, check the factory path and committed revision.</li>
           <li>Choose <strong>Runs → New run</strong>, enter the request below and select <strong>Start</strong>.</li>
         </ol>
+        <figure id="fig-run-new">
+          <img class="shot" src="shots/run-new.png" width="1641" height="1066" alt="The Runs page with an open prompt input reading What should this run do? and a Start button.">
+          <figcaption>New run opens a one-line prompt: describe the request and start the blueprint.</figcaption>
+        </figure>
         <pre data-label="Run request">Write a release note. CSV exports now respect the filters
 currently applied in the table. No other behavior changed.</pre>
         <div class="note check"><strong>Inspect the handoff.</strong> The writer’s task should contain the original fact. The reviewer’s task should contain both that fact and the draft. The coordinator should return a sentence without making claims about speed or new file formats. <a href="#run-lifecycle">Trace a missing step</a> if the result is incomplete.</div>
         <h2 id="save-definition">Change a published definition</h2>
         <p>In <strong>Factory</strong>, the path field points the selected factory at a directory. Changing it affects other people using that factory. File edits autosave to its working tree. The pending count tells you how much remains uncommitted.</p>
+        <figure id="fig-factory-definition">
+          <img class="shot" src="shots/factory-definition.png" width="1641" height="1066" alt="The Factory page: a file tree of the definition directory on the left and an open worker file with line numbers on the right.">
+          <figcaption>The Factory page edits the definition files in place; Save commits them as one revision.</figcaption>
+        </figure>
         <p>Review all pending files, resolve validation problems and use <strong>Save</strong> to commit them together. Confirm that the page reports a clean revision. New runs read the committed definition and record its SHA. <strong>Discard</strong> resets pending edits to the last commit. Check for another editor’s work before confirming.</p>
         <p>Try changing the writer’s limit to 12 words, committing, then starting a second run with the same request. Compare the two drafts and their definition revisions. Use a <a href="#evaluation">scorer</a> to make the comparison repeatable.</p>
       </article>
@@ -855,6 +978,10 @@ currently applied in the table. No other behavior changed.</pre>
         <h1>Blueprints and runs</h1>
         <p>The blueprint shows the paths a run can follow. The session and task records show the path it actually took. Start by tracing a single request from its coordinator to a worker and back.</p>
         <h2 id="run-lifecycle">Trace a coordinated run</h2>
+        <figure id="fig-runs-list">
+          <img class="shot" src="shots/runs-list.png" width="1641" height="1066" alt="The Runs page: status and kind filter tabs above a list of run sessions, each with a state dot, title and age.">
+          <figcaption>Runs lists the sessions a factory produced, with status filters and a kind switch.</figcaption>
+        </figure>
         <ol>
           <li><strong>Dispatch.</strong> Chat reads the committed definition, validates parameters, assigns a run number and creates a coordinator session. The run records the request and definition SHA.</li>
           <li><strong>Transition.</strong> The foreman calls <code>chat__transit_blueprint</code> with an allowed stage and a brief. The call ends its turn and launches the task in a separate worker session. Only one transition can be pending.</li>
@@ -863,6 +990,42 @@ currently applied in the table. No other behavior changed.</pre>
           <li><strong>Finish.</strong> At the outer end, the coordinator summarizes the result and transits to <code>end</code>. Inspect the result itself even when the run reports success.</li>
         </ol>
         <p>If the final sentence invents a detail, open the tasks in order. Was it in the original request? In the brief? In the writer’s report? Did the reviewer receive the original facts? Fix the first place that lost or introduced information.</p>
+        <figure id="fig-run-1">
+          <img class="shot" src="shots/run-session-1.png" width="1641" height="1066" alt="Top of a run conversation: the request bubble, the foreman routing message, a launched triage worker and its findings, then a launched planner.">
+          <figcaption>The request, the foreman routing it, and the first workers launched.</figcaption>
+        </figure>
+        <figure id="fig-run-2">
+          <img class="shot" src="shots/run-session-2.png" width="1641" height="1066" alt="Worker findings followed by a foreman question card with recommended options.">
+          <figcaption>Worker findings arrive as evidence cards; the foreman can ask you questions mid-run.</figcaption>
+        </figure>
+        <figure id="fig-run-3">
+          <img class="shot" src="shots/run-session-3.png" width="1641" height="1066" alt="The remaining question options, then a card with the operator answers, then the foreman applying them.">
+          <figcaption>Your submitted answers become the next brief; the run continues with the decision applied.</figcaption>
+        </figure>
+        <figure id="fig-run-4">
+          <img class="shot" src="shots/run-session-4.png" width="1641" height="1066" alt="An implementer report, a launched reviewer, a changes-requested verdict and the foreman looping back.">
+          <figcaption>Worker reports and review verdicts stack in order; a request-changes review loops the work back.</figcaption>
+        </figure>
+        <figure id="fig-run-5">
+          <img class="shot" src="shots/run-session-5.png" width="1641" height="1066" alt="The implementer relaunched with the reviewer notes, its report, and the reviewer launched again.">
+          <figcaption>Each pass relaunches the worker with the reviewer's notes attached.</figcaption>
+        </figure>
+        <figure id="fig-run-6">
+          <img class="shot" src="shots/run-session-6.png" width="1641" height="1066" alt="A review verdict naming remaining gaps, a third implementation pass launched and its report.">
+          <figcaption>Reviews keep tightening: named gaps, evidence requirements, another implementation pass.</figcaption>
+        </figure>
+        <figure id="fig-run-7">
+          <img class="shot" src="shots/run-session-7.png" width="1641" height="1066" alt="The foreman noting two narrow gaps left, launching the implementer once more and its report.">
+          <figcaption>Narrow gaps get one more pass; the foreman tracks what is left before closing.</figcaption>
+        </figure>
+        <figure id="fig-run-8">
+          <img class="shot" src="shots/run-session-8.png" width="1641" height="1066" alt="The final review verdict of approved, the foreman closing out and a recap worker launched.">
+          <figcaption>The final review approves; the foreman closes out and launches a recap.</figcaption>
+        </figure>
+        <figure id="fig-run-9">
+          <img class="shot" src="shots/run-session-9.png" width="1641" height="1066" alt="The recap report delivered to the requester, summarising the change and the decisions taken.">
+          <figcaption>The recap reports the delivered change and the decisions back to the requester.</figcaption>
+        </figure>
         <h2 id="edges">Add a revision loop</h2>
         <p>In the <a href="#definitions">release-notes blueprint</a>, replace only the <code>verify</code> entry with the following. Keep it inside <code>blueprint.stages</code>. Give every exit a distinct condition and make the stopping rule explicit.</p>
         <pre data-label="factory.yaml · verify stage" data-fragment="verify">verify:
@@ -881,6 +1044,10 @@ currently applied in the table. No other behavior changed.</pre>
           <li>Stage names are unique across the whole blueprint. Avoid slashes and the reserved names <code>start</code>, <code>end</code> and <code>foreman</code>.</li>
           <li>A stage prompt can be inline text or a relative file such as <code>stages/verify.md</code>. Include that file in the definition. A path that escapes the factory is invalid.</li>
         </ul>
+        <figure id="fig-blueprint">
+          <img class="shot" src="shots/blueprint.png" width="1641" height="1066" alt="The blueprint graph: stage nodes and arrows inside a nested Delivery scope, fitted to the canvas.">
+          <figcaption>The blueprint graph: allowed paths and nested scopes, fitted to the canvas.</figcaption>
+        </figure>
         <h2 id="run-inputs">Parameters and routing</h2>
         <p>Declare inputs under <code>x-chat.params</code> in <code>factory.yaml</code>. The <a href="#definitions">sample</a> accepts <code>AUDIENCE</code> with two choices. An omitted value uses the default. Unknown keys, invalid choices and missing required values without defaults fail before dispatch.</p>
         <p>The default coordinator uses tool calls to route tasks. With <code>x-chat.routing</code> set to <code>deterministic</code>, the orchestrator walks the graph itself. Conditional routes can still use a decision model and ask the operator when the choice is unresolved. Use a <a href="#jobs">linear job</a> for a fixed sequence of shell commands.</p>
@@ -893,6 +1060,18 @@ currently applied in the table. No other behavior changed.</pre>
         <p>An automation turns an event into a request. A webhook receives an HTTP delivery. One delivery can match zero, one or several enabled automations, each with its own result.</p>
         <h2 id="add-trigger">Schedule the release note factory</h2>
         <p>Choose the <a href="#factories">release-notes factory</a>. In <strong>Automations → New automation</strong>, enter a name, a schedule and a prompt. Target the draft stage. The equivalent file below starts disabled so you can review the definition before allowing scheduled work.</p>
+        <figure id="fig-automations">
+          <img class="shot" src="shots/automations.png" width="1641" height="1066" alt="The Automations page: a list of automations with trigger chips and run-now buttons, and a webhooks section below.">
+          <figcaption>Automations turn schedules and webhooks into run requests; each can be run now or disabled.</figcaption>
+        </figure>
+        <figure id="fig-automation-editor">
+          <img class="shot" src="shots/automation-editor.png" width="1641" height="1066" alt="The automation editor: name, display name, target stage, worker, trigger, parameters and prompt.">
+          <figcaption>The automation editor: trigger, target stage, worker, parameters and payload templates.</figcaption>
+        </figure>
+        <figure id="fig-automation-editor-2">
+          <img class="shot" src="shots/automation-editor-2.png" width="1641" height="1066" alt="The lower half of the automation editor: schedule, webhook, current trigger, params, prompt and the Run now section.">
+          <figcaption>The rest of the editor: schedule, webhook, trigger, params, prompt and Run now.</figcaption>
+        </figure>
         <pre data-label="automations/morning-note/automation.md" data-file="automations/morning-note/automation.md">---
 displayName: Morning note
 enabled: false
@@ -966,6 +1145,14 @@ Otherwise choose supported.</pre>
           <li>Compare the classification, score and result. “CSV exports now preserve active filters” earns supported under this rubric. “CSV exports are faster” invents a performance claim.</li>
           <li>Inspect borderline results manually. At the example threshold, 1 passes and 0.5 fails. The judge also estimates quality. The configured label score determines the verdict when a label matches.</li>
         </ol>
+        <figure id="fig-scorers">
+          <img class="shot" src="shots/scorers.png" width="1641" height="1066" alt="The Scorers page: configured scorers with classification counts and pass rates.">
+          <figcaption>Scorers judge blueprint runs; the list shows classifications and pass rates.</figcaption>
+        </figure>
+        <figure id="fig-scorer-detail">
+          <img class="shot" src="shots/scorer-detail.png" width="1641" height="1066" alt="A scorer detail: rubric, pass-rate and cost chart and a table of classifications.">
+          <figcaption>A scorer's detail: rubric, pass-rate chart and every verdict it produced against blueprint runs.</figcaption>
+        </figure>
         <p>Choose exactly one scope in a scorer file — <code>workers</code>, <code>stages</code> or <code>scopeMode: task</code>. At least two unique labels must bracket the threshold. <code>samplingRate: 0</code> leaves scoring manual. For background sampling, use a value like <code>25</code> for 25%. The sampler looks for an unscored finished session and checks that its model is running.</p>
         <h2 id="benchmarks">Compare two models</h2>
         <p>Add a suite and a task to the same factory. Replace both sample model IDs with available models before running. Keep the prompts and criteria fixed while changing the configurations.</p>
@@ -979,15 +1166,35 @@ prompt: Write a release note. CSV exports now respect active filters.
 successCriteria: Mention filters and CSV. Make no speed claims.</pre>
         <p>Commit the files, open <strong>Benchmarks</strong> and select the suite. Run it and compare correctness with cost. Each configuration receives the task prompt. The judge receives the response and the success criteria. Check the logs for failed model calls before interpreting a low score.</p>
         <p>One task verifies the setup. For a meaningful comparison, add examples with missing details, multiple changes and tempting but unsupported claims. A model that wins on average may still fail the case that matters most.</p>
+        <figure id="fig-benchmarks">
+          <img class="shot" src="shots/benchmarks.png" width="1641" height="1066" alt="The Benchmarks page: one suite row with task count, success chip and per-configuration scores.">
+          <figcaption>Benchmark suites compare model configurations on fixed tasks.</figcaption>
+        </figure>
+        <figure id="fig-benchmark-suite">
+          <img class="shot" src="shots/benchmark-suite.png" width="1641" height="1066" alt="A suite detail: task list, correctness bars per configuration and a table of runs with cost.">
+          <figcaption>A suite's detail: correctness per configuration and the runs behind it.</figcaption>
+        </figure>
         <h2 id="improvement">Review suggestions</h2>
         <p>Open <strong>Self-improvement → Run now</strong> after collecting failures. Read each proposal against the original run and rubric. A repeated omission may call for a clearer worker prompt. A false failure may call for a clearer rubric. Approve or reject the suggestion, inspect the actual change and rerun the same benchmark before drawing conclusions.</p>
+        <figure id="fig-self-improvement">
+          <img class="shot" src="shots/self-improvement.png" width="1641" height="1066" alt="The Self-improvement page: approval statistics, review tabs and a suggestion card with evidence.">
+          <figcaption>Self-improvement collects suggestions from failures; approve or reject each with its evidence.</figcaption>
+        </figure>
         <h2 id="metrics">Read the metrics</h2>
         <p>Choose the factory and a 7, 30 or 90 day window. Compare the number of verdicts alongside pass rate. Four passes out of five and eighty out of a hundred both show 80%, with very different sample sizes. Check token usage, daily spend by model and background costs alongside the results. Record the definition revision when comparing two periods.</p>
+        <figure id="fig-metrics">
+          <img class="shot" src="shots/metrics.png" width="1641" height="1066" alt="The Metrics dashboard: spend and token stat cards, a spend-per-day chart, a verdict pass-rate chart and a per-model table.">
+          <figcaption>Metrics: spend, tokens, verdicts and pass rate over a window, per model.</figcaption>
+        </figure>
       </article>
 
       <article id="inbox" data-group="Administration" data-title="Inbox queues" data-symbol="inbox">
         <h1>Inbox queues</h1>
         <p>Use <strong>Harness → Inbox</strong> for independent items that each deserve a session. A folder sets the project, the launch policy and how many items can be running at once.</p>
+        <figure id="fig-inbox">
+          <img class="shot" src="shots/inbox.png" width="1641" height="1066" alt="The Inbox page: state filter tabs above a list of folders.">
+          <figcaption>Inbox folders queue independent requests with a concurrency limit.</figcaption>
+        </figure>
         <h2 id="inbox-first">Process two items in order</h2>
         <ol>
           <li>Choose a valid <a href="#group-setup">project with default agents</a>. Confirm that a new chat in it can get a reply.</li>
@@ -995,6 +1202,10 @@ successCriteria: Mention filters and CSV. Make no speed claims.</pre>
           <li>Add two short requests. Press Play on both. Play queues an idle item. The dispatcher starts one session and leaves the other waiting for the slot.</li>
           <li>Open the running item’s session, named like <code>inbox:notes#12</code>. Verify its output and final state before expecting the second item to start.</li>
         </ol>
+        <figure id="fig-inbox-create">
+          <img class="shot" src="shots/inbox-create.png" width="1641" height="1066" alt="The new-inbox-folder form: name, project, manual or automatic launch and a concurrency number.">
+          <figcaption>A new folder: project, manual or automatic launch, concurrency.</figcaption>
+        </figure>
         <h2 id="item-states">Understand state and retry</h2>
         <table>
           <thead><tr><th>State</th><th>Next step</th></tr></thead>
@@ -1150,6 +1361,10 @@ chat-server · :3020
       <article id="storybook" data-group="Reference" data-title="Storybook &amp; UI" data-symbol="blocks">
         <h1>Storybook and UI components</h1>
         <p>Open <a href="http://127.0.0.1:3020/storybook">Storybook</a> on a running Chat server to explore individual UI parts. This documentation page explains how to use Chat. Storybook mounts the app’s actual components on sample data.</p>
+        <figure id="fig-storybook">
+          <img class="shot" src="shots/storybook.png" width="1641" height="1066" alt="The Storybook Design Guide: a component list on the left and the Approval Card rendered on sample data in the pane beside it.">
+          <figcaption>The Design Guide: pick a component in the list and its real builder renders beside it, on sample data.</figcaption>
+        </figure>
         <h2 id="shared-builder">Trace an approval card</h2>
         <ol>
           <li>Open <a href="http://127.0.0.1:3020/storybook/approval-card">Approval Card</a>. Compare it with the card inside <a href="http://127.0.0.1:3020/storybook/session">Session</a> and a live conversation in the same state.</li>
