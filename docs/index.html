@@ -1,0 +1,1054 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>chat — user guide</title>
+<meta name="description" content="A user guide for the chat agentic app: sessions, agents, workspaces, review, jobs, factories, automation and access." />
+<style>
+  /* Tokens mirror the app's authoritative look (:is(#sb, #home) in web/storybook.css). */
+  :root {
+    --bg: #080808;
+    --panel: #161616;
+    --panel-2: #242424;
+    --line: #1e1e1e;
+    --line-2: #2e2e2e;
+    --border: #272727;
+    --text: #f1f3f6;
+    --muted: #8e94a2;
+    --dim: #6e717a;
+    --accent: #7c7ef8;
+    --accent-soft: #a9accf;
+    --accent-tint: color-mix(in srgb, var(--accent) 10%, transparent);
+    --accent-glow: color-mix(in srgb, var(--accent) 6%, transparent);
+    --green: #a8e4b4;
+    --amber: #f5d8a6;
+    --red: #f2adab;
+    --teal: #7dcfc1;
+    --cyan: #aecbe3;
+    --violet: #c9bde0;
+    --pink: #f0b8ce;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --sidebar-w: 268px;
+  }
+  * { box-sizing: border-box; }
+  html { font-size: 16px; scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: var(--sans); line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent-soft); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+
+  /* Scrollbars — house style, mirroring web/storybook.css: thin on Firefox,
+     8px rounded muted thumb on WebKit, transparent track and corner. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--muted) 32%, transparent) transparent;
+  }
+  @supports selector(::-webkit-scrollbar) {
+    * { scrollbar-width: auto; scrollbar-color: auto; }
+  }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--muted) 32%, transparent);
+    border-radius: 8px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in srgb, var(--muted) 55%, transparent);
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-button { display: none; }
+
+  /* ---------- layout ---------- */
+  .layout { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); min-height: 100vh; }
+
+  .sidebar {
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    background: var(--panel); border-right: 1px solid var(--border);
+    padding: 18px 14px 30px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 2px 6px; }
+  .brand .mark {
+    width: 30px; height: 30px; border-radius: 9px; flex: none;
+    background: linear-gradient(135deg, var(--accent), #5a5cd6);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 800; color: #fff; font-size: 15px;
+  }
+  .brand .name { font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
+  .brand .sub { display: block; font-size: 11px; color: var(--dim); font-weight: 400; }
+
+  .search { position: relative; }
+  .search input {
+    width: 100%; padding: 8px 10px 8px 32px; border-radius: 9px;
+    background: var(--panel-2); border: 1px solid var(--border);
+    color: var(--text); font: inherit; font-size: 13px; outline: none;
+  }
+  .search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .search input::placeholder { color: var(--dim); }
+  .search .glyph {
+    position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+    color: var(--dim); font-size: 13px; pointer-events: none;
+  }
+
+  nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav-group { margin-top: 12px; }
+  .nav-group .kicker {
+    font-family: var(--mono); font-size: 10px; letter-spacing: .16em;
+    text-transform: uppercase; color: var(--dim); padding: 6px 8px 4px;
+  }
+  .nav-link {
+    display: flex; align-items: center; gap: 9px; padding: 7px 9px;
+    border-radius: 8px; color: var(--muted); font-size: 13.5px; cursor: pointer;
+    border-left: 3px solid transparent; transition: color .12s, background .12s;
+  }
+  .nav-link:hover { color: var(--text); background: var(--accent-glow); text-decoration: none; }
+  .nav-link.on { color: var(--accent-soft); background: var(--accent-tint); border-left-color: var(--accent); }
+  .nav-link .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-2); flex: none; }
+  .nav-link.on .dot { background: var(--accent); }
+  .nav-link.hide { display: none; }
+
+  .sidebar .foot { margin-top: auto; padding: 10px 8px 0; font-size: 11px; color: var(--dim); border-top: 1px solid var(--line); }
+  .sidebar .foot a { color: var(--muted); }
+
+  main { min-width: 0; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 40px 28px 90px; }
+
+  /* ---------- sections ---------- */
+  #content > section { display: none; }
+  #content > section.active { display: block; animation: rise .28s ease both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    #content > section.active { animation: none; }
+    html { scroll-behavior: auto; }
+  }
+
+  .kicker {
+    font-family: var(--mono); font-size: 11px; letter-spacing: .16em;
+    text-transform: uppercase; color: var(--accent-soft); margin-bottom: 8px;
+  }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; letter-spacing: -.02em; }
+  .lead { font-size: 16px; color: var(--muted); margin: 0 0 26px; max-width: 62ch; }
+  h2 { font-size: 19px; margin: 34px 0 10px; letter-spacing: -.01em; }
+  h3 { font-size: 15px; margin: 22px 0 8px; color: var(--text); }
+  p { margin: 0 0 12px; }
+  ul, ol { margin: 0 0 14px; padding-left: 22px; }
+  li { margin: 4px 0; }
+  strong { color: var(--text); }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+
+  code {
+    font-family: var(--mono); font-size: .86em; background: var(--panel-2);
+    border: 1px solid var(--line-2); border-radius: 5px; padding: .1em .38em;
+  }
+  pre {
+    margin: 0 0 16px; padding: 14px 16px; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 12px; overflow-x: auto;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.6;
+  }
+  pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+  pre .c { color: var(--dim); }
+  pre .k { color: var(--accent-soft); }
+  pre .s { color: var(--green); }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 14px; padding: 16px 18px; margin: 0 0 16px;
+  }
+  .grid { display: grid; gap: 12px; margin: 0 0 16px; }
+  .grid.two { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+
+  table { width: 100%; border-collapse: collapse; margin: 0 0 16px; font-size: 13.5px; }
+  th, td { text-align: left; padding: 7px 10px; border: 1px solid var(--line-2); vertical-align: top; }
+  th { background: var(--panel-2); color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  td code { white-space: nowrap; }
+  tr:hover td { background: var(--accent-glow); }
+
+  .callout {
+    display: flex; gap: 10px; padding: 12px 14px; border-radius: 12px;
+    margin: 0 0 16px; font-size: 13.5px; border: 1px solid;
+  }
+  .callout .ico { flex: none; font-size: 15px; line-height: 1.5; }
+  .callout.note { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: var(--accent-tint); color: var(--accent-soft); }
+  .callout.warn { border-color: color-mix(in srgb, var(--amber) 40%, var(--border)); background: color-mix(in srgb, var(--amber) 7%, transparent); color: var(--amber); }
+  .callout.good { border-color: color-mix(in srgb, var(--green) 40%, var(--border)); background: color-mix(in srgb, var(--green) 7%, transparent); color: var(--green); }
+  .callout a { color: inherit; text-decoration: underline; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px;
+    border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+    white-space: nowrap;
+  }
+  .pill.ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 40%, transparent); }
+  .pill.wait { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 40%, transparent); }
+  .pill.bad { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, transparent); }
+
+  kbd {
+    font-family: var(--mono); font-size: 11.5px; padding: 2px 7px;
+    border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line-2);
+    border-bottom-width: 2px; color: var(--text); white-space: nowrap;
+  }
+
+  .shot { margin: 18px 0; }
+  .shot img {
+    width: 100%; border-radius: 14px; border: 1px solid var(--border);
+    cursor: zoom-in; display: block;
+  }
+  .shot figcaption { font-size: 12px; color: var(--dim); margin-top: 8px; }
+
+  .lightbox {
+    position: fixed; inset: 0; z-index: 200; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(0,0,0,.85); cursor: zoom-out;
+  }
+  .lightbox.open { display: flex; }
+  .lightbox img { max-width: 94vw; max-height: 94vh; border-radius: 8px; }
+
+  .pager { display: flex; justify-content: space-between; gap: 12px; margin-top: 44px; }
+  .pager a {
+    flex: 1; max-width: 46%; padding: 12px 14px; border-radius: 12px;
+    border: 1px solid var(--border); background: var(--panel); color: var(--muted);
+    font-size: 13px; text-decoration: none; transition: border-color .12s, color .12s;
+  }
+  .pager a:hover { border-color: var(--accent); color: var(--text); text-decoration: none; }
+  .pager .dir { display: block; font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); margin-bottom: 3px; }
+  .pager .next { text-align: right; margin-left: auto; }
+
+  .menubtn {
+    display: none; position: fixed; top: 12px; left: 12px; z-index: 120;
+    width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--panel); color: var(--text); font-size: 17px; cursor: pointer;
+  }
+
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    .menubtn { display: block; }
+    .sidebar {
+      position: fixed; inset: 0 auto 0 0; width: min(300px, 86vw); z-index: 110;
+      transform: translateX(-105%); transition: transform .22s ease;
+      box-shadow: 0 18px 60px rgba(0,0,0,.5);
+    }
+    .sidebar.open { transform: none; }
+    .wrap { padding: 64px 18px 80px; }
+  }
+</style>
+</head>
+<body>
+<button class="menubtn" id="menubtn" aria-label="Toggle navigation">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <span class="mark">💬</span>
+      <span>
+        <span class="name">chat</span>
+        <span class="sub">user guide</span>
+      </span>
+    </div>
+    <div class="search">
+      <span class="glyph">⌕</span>
+      <input id="filter" type="text" placeholder="Filter sections…" aria-label="Filter sections" spellcheck="false" />
+    </div>
+    <nav id="nav" aria-label="Guide sections"></nav>
+    <div class="foot">
+      Open <a href="/storybook" target="_blank" rel="noopener">/storybook</a> in the app for the component guide.<br />
+      This page is self-contained — open it directly or serve <code>docs/</code>.
+    </div>
+  </aside>
+
+  <main>
+    <div class="wrap" id="content">
+
+      <!-- ================= OVERVIEW ================= -->
+      <section id="overview" data-group="Start" data-title="What chat is">
+        <div class="kicker">Start</div>
+        <h1>What chat is</h1>
+        <p class="lead">
+          A fullscreen agentic chat app: multi-agent conversations with a branching history,
+          written in Rust and compiled to wasm, served by a single process. One binary, one set
+          of logs, no proxy hop between the model and the browser.
+        </p>
+
+        <p>
+          You talk to <strong>agents</strong> in <strong>sessions</strong>. Sessions are conversations
+          stored as a <strong>tree</strong> — every reply can branch, you can move a cursor back to any
+          point and fork a new line. Agents can be seated together in one conversation, each with its
+          own model, tools and personality. When an agent needs something from you, it asks; when it
+          wants to run a command outside its rules, it asks for approval.
+        </p>
+
+        <h2>How it fits together</h2>
+        <pre><span class="c">Browser — Rust → wasm, rendered by m-js (no hand-written JavaScript)</span>
+   │  fetch /api/*   ·   SSE /api/events (live turns, approvals, jobs…)
+   ▼
+<span class="k">chat-server</span> — one process on :3020
+   ├── static files + hot reload (rustex1 devserver)
+   ├── <span class="k">angela</span> — sessions, turns, participants, tools, approvals, allowlists
+   │      └── <span class="k">agl</span> — model providers (OpenAI-compatible, copilot, aigw)
+   └── <span class="s">.angela/conversations.db</span> — the branching tree, agents, settings, memory</pre>
+
+        <p>
+          Everything the project knows lives beside it in <code>.angela/</code> (gitignored): the SQLite
+          conversation tree, uploaded media, factory definitions and provisioned worktrees. Nothing is
+          stored in the browser except your view preferences.
+        </p>
+
+        <div class="callout note">
+          <span class="ico">◆</span>
+          <span>
+            The UI is a hierarchy of reusable parts: every component is defined exactly once and shown
+            in the <a href="#storybook">storybook</a> by mounting the same builder against sample data.
+            Change a component and both pages follow — there is no second copy to rot.
+          </span>
+        </div>
+
+        <h2>What you can do</h2>
+        <ul>
+          <li>Hold branching conversations with one or several agents, fork and rewind history.</li>
+          <li>Define agents (soul, goals, model, tools, look) and seat them in a session.</li>
+          <li>Approve or deny tool calls; answer the questions agents ask mid-turn.</li>
+          <li>Give a session a git worktree and a sandbox; watch the desktop in the aside.</li>
+          <li>Open, review and merge pull requests with checks and approvals.</li>
+          <li>Schedule jobs and pipelines; answer a run when it blocks on you.</li>
+          <li>Run <strong>factories</strong>: blueprints of worker stages, scored and benchmarked, that improve themselves.</li>
+          <li>Trigger work from webhooks, cron, or an inbox of items; share sessions with others.</li>
+        </ul>
+      </section>
+
+      <!-- ================= QUICKSTART ================= -->
+      <section id="quickstart" data-group="Start" data-title="Get it running">
+        <div class="kicker">Start</div>
+        <h1>Get it running</h1>
+        <p class="lead">One command starts everything. Nothing is required to chat — the defaults are the project directory and the model config.</p>
+
+        <h2>Start the server</h2>
+        <pre><span class="k">cd</span> /workspace/psicom/chat
+<span class="k">./dev.sh</span>                 <span class="c"># → http://127.0.0.1:3020</span>
+<span class="k">./dev.sh</span> 4000            <span class="c"># another port</span>
+<span class="k">./dev.sh</span> --rebuild       <span class="c"># force a fresh wasm build on start</span></pre>
+
+        <p><code>dev.sh</code> sets <code>AIGW_URL</code>, reads <code>MUSE_API_KEY</code> from
+          <code>.angela/.env</code> if it isn't already set, adds the wasm32 target, installs the pinned
+          <code>wasm-bindgen</code> CLI, builds with <strong>blaze</strong> when it's on <code>PATH</code>
+          (otherwise cargo), and hands the process to the dev server.</p>
+
+        <div class="callout warn">
+          <span class="ico">▲</span>
+          <span>These are long-running foreground servers. Always background them
+          (<code>nohup ./dev.sh &gt; /tmp/chat-server.log 2&gt;&amp;1 &amp;</code>) — never block on them.</span>
+        </div>
+
+        <h2>Check it's up</h2>
+        <pre>curl -s 127.0.0.1:3020/api/health   <span class="c"># {"ok":true,"port":3020,…}</span></pre>
+
+        <h2>Sign in</h2>
+        <p>Open <code>http://127.0.0.1:3020</code> and type a name. <strong>The first name on this server
+          becomes the admin.</strong> After that, any name signs in; the admin can switch users and manage access.</p>
+
+        <h2>Environment</h2>
+        <table>
+          <tr><th>var</th><th>default</th><th>meaning</th></tr>
+          <tr><td><code>AIGW_URL</code></td><td><code>https://127.0.0.1:1234</code> (set by dev.sh)</td><td>model catalog + queue status; empty ⇒ use agl's config</td></tr>
+          <tr><td><code>MUSE_API_KEY</code></td><td>from <code>.angela/.env</code></td><td>the provider credential</td></tr>
+          <tr><td><code>ANGELA_ROOT</code></td><td>server's working dir</td><td>where <code>.angela/</code> lives</td></tr>
+          <tr><td><code>ANGELA_MCP_ROOT</code></td><td><code>/workspace/mcp</code></td><td>where MCP servers are looked up</td></tr>
+          <tr><td><code>ANGELA_COMPACTOR</code></td><td>the session's model</td><td>model that writes memory summaries</td></tr>
+          <tr><td><code>ANGELA_DECISIONS_URL</code></td><td><code>http://127.0.0.1:1237/v1</code></td><td>the decision endpoint for "relevant" agents — deliberately a different, smaller server</td></tr>
+          <tr><td><code>CHAT_BUILD</code></td><td>blaze if present, else cargo</td><td>which build command dev.sh uses</td></tr>
+          <tr><td><code>AIGW_CA_FILE</code></td><td><code>~/.config/aigw/ca.pem</code></td><td>PEM CA for aigw's self-signed TLS</td></tr>
+        </table>
+
+        <h2>Restarting</h2>
+        <p>Restart when the binary is stale — the <code>angela</code>, <code>agl</code> and
+          <code>rustex1</code> path dependencies are <em>not</em> in the watch set, so a change to one
+          needs a manual restart:</p>
+        <pre>pkill -x chat-server &amp;&amp; nohup ./dev.sh &gt; /tmp/chat-server.log 2&gt;&amp;1 &amp;</pre>
+      </section>
+
+      <!-- ================= INTERFACE ================= -->
+      <section id="interface" data-group="Start" data-title="The three columns">
+        <div class="kicker">Start</div>
+        <h1>The three columns</h1>
+        <p class="lead">A rail on the left, the conversation in the middle, an inspector on the right. Both side columns collapse and resize.</p>
+
+        <figure class="shot">
+          <img src="screenshot1.png" alt="Projects and agents on the left, a conversation in the middle, the agent inspector on the right" />
+          <figcaption>Projects and agents on the left, a conversation in the middle, the agent inspector on the right. Click to zoom.</figcaption>
+        </figure>
+
+        <h2>Left rail</h2>
+        <ul>
+          <li><strong>Scope switcher</strong> (top) — pick the team and factory you're working in.</li>
+          <li><strong>Page nav</strong> — Runs, Blueprint, Workers, Automations, Scorers, Self-improvement, Benchmarks, Metrics, Factory definition (Factory group); Chat, Agents, Sandboxes, Repos, Worktrees, Pull Requests, Pipelines, Jobs, Inbox, MCPs (Harness group).</li>
+          <li><strong>Project tree</strong> — sessions filed under slash-named projects (<code>psicom/chat</code>); drag sessions between folders; double-click to rename.</li>
+          <li><strong>Settings</strong>, identity switcher, and the simple/advanced mode toggle at the bottom.</li>
+        </ul>
+
+        <h2>Middle column</h2>
+        <ul>
+          <li><strong>Tab bar</strong> — one tab per open session; toggle the rail and inspector from here.</li>
+          <li><strong>Transcript</strong> — the message list with a turn rail on the left and a roster strip on top (participants, notifications, context ring, edit-session button).</li>
+          <li><strong>Composer</strong> — draft, image attach, stop, send (see <a href="#chatting">chatting</a>).</li>
+        </ul>
+
+        <h2>Right aside</h2>
+        <p>An inspector that hosts one panel at a time: the agent editor, settings, profile, the target
+          form (project/repo/worktree/branch/sandbox/automation), the PR panel, repo panel, job panel,
+          inbox panel, the share dialog, and the <strong>sandbox desktop</strong> (a live browser viewer
+          of the session's container).</p>
+
+        <div class="callout note">
+          <span class="ico">◆</span>
+          <span>Drag the gutters to resize the columns; the toggles collapse them. Below 900px the aside
+          becomes an overlay. Your widths and open/closed state are remembered.</span>
+        </div>
+      </section>
+
+      <!-- ================= CHATTING ================= -->
+      <section id="chatting" data-group="Using chat" data-title="Sessions, turns, branching">
+        <div class="kicker">Using chat</div>
+        <h1>Sessions, turns, branching</h1>
+        <p class="lead">A session is a conversation stored as a tree. You can branch, rewind and fork; memory is compacted when it grows.</p>
+
+        <h2>Composing</h2>
+        <ul>
+          <li><kbd>Enter</kbd> sends, <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a newline.</li>
+          <li><kbd>↑</kbd>/<kbd>↓</kbd> at the start/end of the text walks your prompt history.</li>
+          <li><strong>Attach</strong> adds an image (png/jpg/gif/webp); it rides with your next message.</li>
+          <li><strong>Stop</strong> cancels the provider requests in flight — not just the browser's stream. What was generated is kept, followed by a "Stopped." row.</li>
+          <li>If a turn is waiting, your message is <strong>queued</strong> and shown in a queue card; dequeue it to put it back in the composer.</li>
+          <li><strong>Reply</strong> (on an assistant byline) directs your next messages to that agent only until you exit.</li>
+        </ul>
+
+        <h2>Slash commands</h2>
+        <table>
+          <tr><td><code>/invite @name</code></td><td>add an agent or person to the conversation</td></tr>
+          <tr><td><code>/kick @name</code></td><td>remove one (<code>/uninvite</code> also works)</td></tr>
+          <tr><td><code>/help</code></td><td>the list</td></tr>
+        </table>
+
+        <h2>Branching and the history tree</h2>
+        <p>Press <kbd>Esc</kbd> twice (within ~0.75s) to open the <strong>history tree</strong>: every node
+          of the conversation with forks drawn. Move with <kbd>↑</kbd>/<kbd>↓</kbd>, choose a node to move
+          the cursor there and continue from it. The <strong>fork</strong> button on a user message puts its
+          text back in the composer so you can edit and re-send from that point.</p>
+
+        <h2>Memory</h2>
+        <p>When a conversation grows past its <strong>memory budget</strong> (per session or project, in
+          bytes), older parts are summarised into <strong>threads</strong>. The transcript switches to a
+          threaded view; click a thread to expand the messages it summarised. Compaction is on demand from
+          the session panel.</p>
+
+        <h2>Notifications</h2>
+        <p>The bell toggles completion notifications: a chime, the unread count in the tab title, and bold
+          session names in the tree. Turns that finish while you're away are marked unread; scrolling to the
+          bottom or focusing the composer clears them. Read receipts are sent back to the server.</p>
+
+        <div class="callout good">
+          <span class="ico">✓</span>
+          <span>Simple vs advanced mode: the toggle in the rail hides system prompts, reasoning and tool
+          cards in simple mode. The transcript is virtualized, so long conversations stay fast.</span>
+        </div>
+      </section>
+
+      <!-- ================= AGENTS ================= -->
+      <section id="agents" data-group="Using chat" data-title="Agents and the roster">
+        <div class="kicker">Using chat</div>
+        <h1>Agents and the roster</h1>
+        <p class="lead">Agents are rows in the database, edited in the right-hand column — not files. Their appearance is honoured everywhere they appear.</p>
+
+        <h2>The editor</h2>
+        <table>
+          <tr><th>field</th><th>what it does</th></tr>
+          <tr><td><code>name</code>, <code>description</code></td><td>the @handle it's mentioned by, and what it's for</td></tr>
+          <tr><td><code>soul</code>, <code>goals</code>, <code>memory</code></td><td>the system prompt's three parts; <code>memory</code> is the one the agent may rewrite itself</td></tr>
+          <tr><td><code>engagement</code></td><td><span class="pill">engaged</span> takes part · <span class="pill">invoked</span> only when @mentioned · <span class="pill">relevant</span> a decision model judges each turn</td></tr>
+          <tr><td><code>model</code> + deps</td><td>the model, plus ordered dependencies with fallbacks (an optional dep lets the turn continue if it can't start)</td></tr>
+          <tr><td><code>reasoningEffort</code>, <code>maxTurns</code></td><td>per-agent overrides; blank means the project default (different from <code>0</code>)</td></tr>
+          <tr><td><code>allowlist</code></td><td>which tools it may call — see <a href="#tools">tools</a></td></tr>
+          <tr><td><code>isolation</code></td><td><span class="pill">host</span> runs on this machine · <span class="pill">sandbox</span> runs in a container (needs a Containerfile)</td></tr>
+          <tr><td><code>mcp</code></td><td>MCP server presets it may use</td></tr>
+          <tr><td><code>accentColor</code>, <code>icon</code></td><td>a hex accent and a bare Phosphor name; blank falls back to the app's look</td></tr>
+        </table>
+
+        <h2>The roster</h2>
+        <p>Seat agents in a session from the session editor or with <code>/invite @name</code>. The roster
+          strip shows who's present; unseating keeps their messages. <strong>Routing</strong> decides who
+          takes a turn in a group round: <em>Inherit</em>, <em>Everyone</em> (every seated agent speaks) or
+          <em>Lead</em> (one agent decides who speaks). Mention an agent with <code>@handle</code> to address
+          it directly.</p>
+
+        <div class="callout note">
+          <span class="ico">◆</span>
+          <span>"Relevant" agents are judged by a <em>separate, smaller</em> decision model at
+          <code>ANGELA_DECISIONS_URL</code> — deciding and generating want different models.</span>
+        </div>
+      </section>
+
+      <!-- ================= TOOLS ================= -->
+      <section id="tools" data-group="Using chat" data-title="Tools, approvals, questions">
+        <div class="kicker">Using chat</div>
+        <h1>Tools, approvals, questions</h1>
+        <p class="lead">Agents act through tools. Some need your approval; some need your decision. Both arrive as cards in the transcript.</p>
+
+        <h2>The allowlist</h2>
+        <p>Each agent has an allowlist: one rule per line, <code>tool</code> or <code>tool:command-pattern</code>,
+          where <code>*</code> matches any run of characters (not a regex). It is <strong>always enforced</strong> —
+          a call not covered by a rule asks for approval, or is denied.</p>
+        <pre>file_io__read_file
+term_local__bash:ls.*
+term_local__exec:pwd</pre>
+
+        <h2>Approval cards</h2>
+        <p>When an agent wants a tool call outside its rules, an <strong>approval card</strong> appears with
+          the command. Choose <span class="pill ok">Allow once</span>, <span class="pill ok">Always</span>
+          (added to the session's rules) or <span class="pill bad">Deny</span>. The card keeps its verdict, so
+          you can see what was allowed after the fact.</p>
+
+        <h2>Question cards</h2>
+        <p>An agent that cannot proceed without a decision calls <code>chat__ask</code>: its turn ends, the
+          session sleeps, and a <strong>question card</strong> appears with 2–6 short options (the recommended
+          one marked) plus a free-text "Other". Answer every question and submit; the answers arrive as the
+          next message and the agent continues.</p>
+
+        <h2>MCP servers</h2>
+        <p>The <strong>MCPs</strong> page lists the configured server presets with their connection state.
+          Toggle a server to disconnect or reconnect it. Tool presets resolve against these definitions.</p>
+      </section>
+
+      <!-- ================= WORKSPACES ================= -->
+      <section id="workspaces" data-group="Making work" data-title="Projects, worktrees, sandboxes">
+        <div class="kicker">Making work</div>
+        <h1>Projects, worktrees, sandboxes</h1>
+        <p class="lead">Projects group sessions; worktrees give a session its own checkout; sandboxes run it in a container.</p>
+
+        <h2>Projects</h2>
+        <p>Projects are slash-named groups (<code>psicom/chat</code>) shown in the rail's tree. Sessions
+          inherit a project's settings — purpose, notes, routing, memory budget, workspace root and worktree
+          configuration — and the session's own non-empty values win. Edit a group's properties from the
+          group editor (requires <code>project.create</code> for groups, plus edit access to affected sessions).</p>
+
+        <h2>Worktrees</h2>
+        <p>A worktree is a git checkout of a repo at a branch, provisioned under
+          <code>.angela/worktrees/</code>. Branch and path patterns use placeholders:
+          <code>{{hex}}</code> (random), <code>{{repo}}</code>, <code>{{prefix}}</code>,
+          <code>{{hash}}</code>, <code>{{parent}}</code>, <code>{{branch}}</code> — for example branch
+          <code>chat/{{hex}}</code> at <code>{{parent}}/{{repo}}/{{prefix}}-{{hash}}</code>. A session's
+          worktree is provisioned when you save it in the session editor; the checkout is mounted
+          read-write at <code>/work</code> inside its sandbox, together with the repo's git directory.</p>
+
+        <h2>Sandboxes</h2>
+        <p>The <strong>Sandboxes</strong> page lists containers grouped by image, with a destroy button
+          (press twice to confirm). Sandboxes are created by the <code>sbox</code> service; GPU devices and
+          driver libraries are passed through when available. The <strong>sandbox desktop</strong> panel in
+          the aside embeds a live viewer of the session's container — open it from the roster's monitor button.</p>
+
+        <div class="callout warn">
+          <span class="ico">▲</span>
+          <span>If a session has a worktree configured but its sandbox was created without the matching
+          mounts, the turn reports that the sandbox must be removed before the checkout can be used.</span>
+        </div>
+      </section>
+
+      <!-- ================= REVIEW ================= -->
+      <section id="review" data-group="Making work" data-title="Repos and pull requests">
+        <div class="kicker">Making work</div>
+        <h1>Repos and pull requests</h1>
+        <p class="lead">Track local git repos, open pull requests against them, review, and merge — with checks and an approval policy.</p>
+
+        <h2>Repos</h2>
+        <p>Register a repo by its absolute path (it must be a git repository). Set a description and default
+          branch. <strong>Untracking</strong> removes the row from the registry — the repo, its branches and
+          its history on disk are never touched.</p>
+
+        <h2>Pull requests</h2>
+        <p>The <strong>Pull Requests</strong> page groups PRs by repo with state filters
+          (<span class="pill ok">open</span> <span class="pill wait">review</span>
+          <span class="pill">approved</span> <span class="pill">merged</span>
+          <span class="pill bad">rejected</span>). Open one from the form (repo, source/target branch, title,
+          description, attachment paths). If a PR is already open for the same source branch, it's reused and
+          the files attach to it instead.</p>
+
+        <p>The PR panel shows the description (markdown), attachments, the diff (code or rendered preview),
+          the review thread, and the merge panel:</p>
+        <ul>
+          <li><strong>Review</strong> — comment, approve, request changes, or reject.</li>
+          <li><strong>Checks</strong> — attached job runs must be green (or aborted) to merge.</li>
+          <li><strong>Approval policy</strong> — at least one approval <em>and</em> the latest decisive review
+              being an approval moves the PR to approved.</li>
+          <li><strong>Mergeability</strong> — conflicts with the target block the merge; a stale target warns
+              you to merge main in first.</li>
+          <li><strong>Cleanup</strong> — after merge, delete the source branch (only if fully merged) and reap
+              its worktree.</li>
+        </ul>
+
+        <div class="callout note">
+          <span class="ico">◆</span>
+          <span>Attachments ride the PR <em>description</em>, never the merge — demo videos, reports and logs
+          travel with the PR without entering the branch. Agents can open and detach PRs with
+          <code>chat__vcs_open_pr</code> / <code>chat__vcs_pr_detach</code>.</span>
+        </div>
+      </section>
+
+      <!-- ================= JOBS ================= -->
+      <section id="jobs" data-group="Making work" data-title="Jobs and pipelines">
+        <div class="kicker">Making work</div>
+        <h1>Jobs and pipelines</h1>
+        <p class="lead">A Jobfile is a YAML pipeline of stages. Jobs run on a cron schedule, on demand, or when a PR is opened.</p>
+
+        <h2>Registering a job</h2>
+        <p>From the <strong>Jobs</strong> page, track a Jobfile by its path on disk. Jobs are grouped by their
+          directory; you can enable/disable the schedule, run now, and unregister. A run gets a number per job
+          (<code>vibe-arcade:verify#3</code>).</p>
+
+        <h2>Anatomy</h2>
+        <pre>apiVersion: psicom/v0
+kind: Job
+job:
+  name: verify
+  description: syntax-check the game scripts
+  schedule:
+    cron: <span class="s">"0 9 * * 1-5"</span>   <span class="c"># 5-field crontab</span>
+env:
+  WINDOW_HOURS: <span class="s">"6"</span>
+params:
+  BRANCH:
+    default: main
+stages:
+  - name: build
+    isolation: sandbox        <span class="c"># or host</span>
+    budget:
+      max_turns: 20
+    steps:
+      - shell: node --check game.js
+  - name: decide
+    steps:
+      - input:
+          question: ship this run?
+      - pr:
+          repo: <span class="s">&lt;repo&gt;</span>
+          branch: <span class="s">&lt;branch&gt;</span>
+          title: verify run
+post:
+  always:
+    - shell: echo <span class="s">"done"</span>
+on:
+  pull_request:
+    repos: [vibe-arcade]
+    actions: [opened]</pre>
+
+        <ul>
+          <li><strong>steps</strong> — <code>shell</code>, <code>agent</code> (binds an Agentfile via
+              <code>stage.agent:</code>), <code>input</code> (asks the operator and blocks the run),
+              <code>pr</code> (opens a PR artifact), <code>parallel</code> (fork branches, one level deep).</li>
+          <li><strong>tokens</strong> — <code>&lt;repo&gt;</code>, <code>&lt;branch&gt;</code>,
+              <code>&lt;job&gt;</code>, <code>&lt;run_id&gt;</code>, <code>&lt;run_number&gt;</code> are
+              substituted in pr fields.</li>
+          <li><strong>params</strong> — the param name <em>is</em> the env var the value lands in;
+              <code>repo</code>/<code>branch</code> resolve to the tracked repo.</li>
+          <li><strong>budget</strong> — <code>max_turns</code> and <code>wall_clock_ms</code> cap a stage.</li>
+        </ul>
+
+        <h2>Watching a run</h2>
+        <p>Open a run from the <strong>Pipelines</strong> page or a job's run list. The run panel shows the
+          pipeline graph, a stage timeline, and the journal tail. When a stage blocks on an
+          <code>input</code> step, an amber prompt appears — type your answer and the run continues. Stop a run
+          at any time; runs interrupted by a server restart are finalized as aborted.</p>
+
+        <div class="callout note">
+          <span class="ico">◆</span>
+          <span>Job runs double as <strong>checks</strong> on pull requests — the merge gate reads their state.</span>
+        </div>
+      </section>
+
+      <!-- ================= FACTORIES ================= -->
+      <section id="factories" data-group="Making work" data-title="Factories and blueprints">
+        <div class="kicker">Making work</div>
+        <h1>Factories and blueprints</h1>
+        <p class="lead">A factory is a team of workers arranged by a blueprint — a graph of stages with transitions. Runs are coordinated by a foreman worker that routes each stage to its worker.</p>
+
+        <h2>Definitions</h2>
+        <p>Register a factory by pointing at a directory (or inline YAML). The definition is a git repo of
+          files: <code>factory.yaml</code>, worker prompts under <code>agents/</code> or <code>workers/</code>,
+          <code>scorers/</code>, <code>benchmarks/</code>, <code>webhooks/</code>, <code>automations/</code>
+          and <code>runners/</code>. The <strong>definition</strong> page edits these files with a file tree,
+          a code editor (autosaved), live validation problems, and commit/discard.</p>
+
+        <h2>The blueprint</h2>
+        <pre>schemaVersion: v1alpha2
+name: smoke-factory
+repositories:
+  - owner: acme
+    name: api-service
+workerDefaults:
+  model: auto
+blueprint:
+  worker: foreman        <span class="c"># the coordinator</span>
+  start:
+    to: triage
+  stages:
+    triage:
+      worker: triage
+      prompt: stages/triage.md
+      to: implement
+    implement:
+      worker: implementer
+      prompt: implement against the approved spec
+      to:
+        - stage: review
+        - stage: implement
+          when: the reviewer requested changes
+    review:
+      worker: reviewer
+      prompt: review the diff adversarially
+      to: end</pre>
+        <p>Stages may nest into <strong>scopes</strong> (a stage with its own <code>stages</code> and
+          <code>start</code>); <code>to</code> targets resolve inside the stage's own scope first, then at the
+          top. <code>end</code> is reserved. Conditional edges carry a <code>when:</code> condition the
+          coordinator (or a decision model) reads to pick the next transition.</p>
+
+        <h2>How a run flows</h2>
+        <ol>
+          <li>The <strong>coordinator</strong> (the blueprint's worker) acknowledges the request and calls
+              <code>chat__transit_blueprint</code> for the first stage.</li>
+          <li>Each transition launches the stage's <strong>worker</strong> in its own session with a brief; the
+              coordinator's turn ends and resumes when the stage finishes.</li>
+          <li>Workers report with <code>chat__notify_supervisor</code> and finish with
+              <code>chat__stage_outcome</code>. A worker that needs a human decision asks the coordinator,
+              which asks you with <code>chat__ask</code>.</li>
+          <li>When the blueprint reaches <code>end</code>, the run completes.</li>
+        </ol>
+
+        <h2>Workers, scorers, benchmarks</h2>
+        <ul>
+          <li><strong>Workers</strong> — the grid lists each worker's model, runner and icon; edit their prompt.</li>
+          <li><strong>Scorers</strong> — a System One model judges a run against a rubric (a classification and
+              a quality score). Verdicts feed the pass-rate chart; you can score any candidate run by hand.</li>
+          <li><strong>Benchmarks</strong> — a suite of tasks run across model configurations; correctness is
+              judged and plotted against cost.</li>
+          <li><strong>Self-improvement</strong> — a foreman pass reads failing verdicts and files suggestions
+              (targeting <code>code</code> or the factory's own <code>definition</code>); you approve or reject
+              each.</li>
+          <li><strong>Metrics</strong> — spend per model and day, token counts, pass rate, and background cost,
+              over 7/30/90 days.</li>
+        </ul>
+      </section>
+
+      <!-- ================= AUTOMATION ================= -->
+      <section id="automation" data-group="Running itself" data-title="Automations, webhooks, inbox">
+        <div class="kicker">Running itself</div>
+        <h1>Automations, webhooks, inbox</h1>
+        <p class="lead">Work can start itself: on a schedule, from a webhook delivery, or from an inbox of items.</p>
+
+        <h2>Automations</h2>
+        <p>An automation names a prompt and a trigger, and targets either a blueprint <strong>stage</strong> or
+          a <strong>worker</strong>. Triggers: a <strong>schedule</strong> (cron), a <strong>webhook</strong>,
+          or a provider event. Parameters can be templated from the delivery with
+          <code>${payload.branch}</code>-style paths. "Run now" fires it immediately with an optional JSON
+          event payload.</p>
+
+        <h2>Webhooks</h2>
+        <p>Each factory can expose webhook endpoints at <code>/wh/{team}/{name}</code>. Auth modes:
+          <strong>token</strong> (bearer header), <strong>url_token</strong> (token in the query), or
+          <strong>signature</strong> (HMAC over the body). The secret is shown once at creation. Deliveries are
+          recorded, deduplicated by delivery id, and rate-limited; matching automations are fired and the runs
+          linked back to the delivery.</p>
+
+        <h2>Inbox</h2>
+        <p>An inbox <strong>folder</strong> binds a project, a concurrency limit, and an interaction mode:
+          <span class="pill">manual</span> waits for a Play click; <span class="pill ok">automatic</span>
+          dispatches items as they arrive. Each <strong>item</strong> moves through
+          <span class="pill">idle</span> → <span class="pill wait">running</span> →
+          <span class="pill ok">success</span> / <span class="pill bad">fail</span>. A folder also has an
+          ingest webhook (bearer token) so external systems can enqueue items. Agents add and transition inbox
+          items with <code>chat__inbox_add</code> / <code>chat__inbox_transit</code>.</p>
+
+        <div class="callout warn">
+          <span class="ico">▲</span>
+          <span>A folder whose project is missing stays editable, but nothing transitions from idle to running
+          until you assign a valid project.</span>
+        </div>
+      </section>
+
+      <!-- ================= ACCESS ================= -->
+      <section id="access" data-group="Running itself" data-title="Accounts, sharing, shields">
+        <div class="kicker">Running itself</div>
+        <h1>Accounts, sharing, shields</h1>
+        <p class="lead">Sign in by name. The first name becomes the admin. Everything else is about who can see and do what.</p>
+
+        <h2>Accounts and devices</h2>
+        <p>Each sign-in issues a device (fingerprint, user agent, IP). The profile panel lists your devices and
+          can force-expire them. An admin can <strong>masquerade</strong> — switch to another user — and every
+          switch is audited.</p>
+
+        <h2>Sharing</h2>
+        <p>Resources (sessions, agents, automations…) carry an ACL: an owner plus grants per user. Privileges are
+          <code>read</code>, <code>post</code>, <code>steer</code>, <code>seat</code>, <code>edit_meta</code>,
+          <code>edit</code>, <code>grant</code>, <code>delete</code>. The share dialog offers presets —
+          <span class="pill">viewer</span> <span class="pill">chatter</span>
+          <span class="pill">operator</span> <span class="pill">editor</span> — which set a bundle of them.
+          Non-admins only see the sessions, projects and agents they can read or are seated in.</p>
+
+        <h2>Capabilities</h2>
+        <p>Certain actions require a capability the admin grants: <code>project.create</code>,
+          <code>session.create</code>, <code>agent.create</code>, <code>automation.create</code>,
+          <code>session.invite</code>, <code>repo.manage</code>, <code>pr.create</code>/<code>review</code>/<code>merge</code>,
+          <code>job.manage</code>/<code>trigger</code>, <code>inbox.manage</code>, <code>mcp.manage</code>.</p>
+
+        <h2>Shields and bans</h2>
+        <p>With <strong>shields up</strong>, a stranger who isn't logged in is banned and hung up on; the ban is
+          also pushed to the kernel firewall (nftables drops their traffic to port 3020) when running as root.
+          With <strong>shields down</strong>, strangers are invited to sign in by name instead. The admin can list
+          and lift bans, and read the audit trail.</p>
+
+        <div class="callout note">
+          <span class="ico">◆</span>
+          <span>Your profile <strong>location</strong> is shared with agents — set it in the profile panel.</span>
+        </div>
+      </section>
+
+      <!-- ================= STORYBOOK ================= -->
+      <section id="storybook" data-group="Reference" data-title="The component guide">
+        <div class="kicker">Reference</div>
+        <h1>The component guide</h1>
+        <p class="lead">/storybook is the design guide: one route per component, each mounting that very component against a sample store.</p>
+        <p>
+          A brick in the guide <em>is</em> the component — the same builder the app mounts, with a different
+          store behind it. There is no static drawing of any card, so the guide cannot fall behind the app.
+          If a page ever disagrees with the running app, the guide is the thing that's wrong.
+        </p>
+        <p>
+          The rail lists every brick with a search box and two sort orders (A–Z, or by component count). Use it
+          to see a component in isolation — its states, its form controls, its cards — before wiring it into a page.
+        </p>
+        <div class="callout good">
+          <span class="ico">✓</span>
+          <span>Open <a href="/storybook" target="_blank" rel="noopener">/storybook</a> from the app (it must be served by chat-server).</span>
+        </div>
+      </section>
+
+      <!-- ================= SHORTCUTS ================= -->
+      <section id="shortcuts" data-group="Reference" data-title="Keys and commands">
+        <div class="kicker">Reference</div>
+        <h1>Keys and commands</h1>
+        <p class="lead">Everything reachable without the mouse.</p>
+
+        <h2>Composer</h2>
+        <table>
+          <tr><td><kbd>Enter</kbd></td><td>send</td></tr>
+          <tr><td><kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>newline</td></tr>
+          <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>prompt history (at the text edge)</td></tr>
+          <tr><td><kbd>Esc</kbd> <kbd>Esc</kbd></td><td>open the history tree (twice, within ~0.75s)</td></tr>
+          <tr><td><kbd>↑</kbd>/<kbd>↓</kbd> in the tree</td><td>move the selection; <kbd>Enter</kbd> chooses, <kbd>Esc</kbd> closes</td></tr>
+        </table>
+
+        <h2>Global</h2>
+        <table>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>arm the shortcut prefix (on <code>/</code> only)</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd> then <kbd>W</kbd></td><td>close the active tab</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd> then <kbd>N</kbd></td><td>new session</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd> then <kbd>D</kbd></td><td>delete the active session</td></tr>
+          <tr><td><kbd>Delete</kbd></td><td>delete the selected sessions (prompts to confirm)</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>close the lightbox / a popover / the tree</td></tr>
+        </table>
+
+        <h2>Slash commands</h2>
+        <p><code>/invite @name</code>, <code>/kick @name</code>, <code>/help</code> — see <a href="#chatting">chatting</a>.</p>
+      </section>
+
+      <!-- ================= TROUBLESHOOTING ================= -->
+      <section id="troubleshooting" data-group="Reference" data-title="When something's off">
+        <div class="kicker">Reference</div>
+        <h1>When something's off</h1>
+        <p class="lead">The failures you'll actually meet, and the fix for each.</p>
+
+        <h2>"The sandbox service is not answering"</h2>
+        <p>The <code>sbox</code> backend isn't running. Start it (it lives in the sibling <code>sbox-b</code>
+          repo, on port 3000) before expecting sandboxes or the desktop viewer.</p>
+
+        <h2>A wild segfault after a refactor</h2>
+        <p>Blaze links incremental patch objects, and across a big structural change they can go stale and link
+          into a binary that segfaults in perfectly safe code. Wipe and rebuild first — only then read stack traces:</p>
+        <pre>rm -rf target/blaze &amp;&amp; ./dev.sh</pre>
+
+        <h2>You changed angela / agl / rustex1 and nothing happened</h2>
+        <p>Those path dependencies are outside the devserver's watch set. Restart the server:</p>
+        <pre>pkill -x chat-server &amp;&amp; nohup ./dev.sh &gt; /tmp/chat-server.log 2&gt;&amp;1 &amp;</pre>
+
+        <h2>"could not set …" errors in the console</h2>
+        <p>A template is writing to a store field that no longer exists — it fails silently in the UI. Find the
+          field in the component's markup and the store's definition and reconcile them.</p>
+
+        <h2>Stop didn't take</h2>
+        <p>If the stop isn't confirmed, press it again. The abort cancels the provider requests in flight; a
+          stopped turn keeps what was generated and appends a "Stopped." row.</p>
+
+        <h2>Messages left waiting</h2>
+        <p>Queued messages are re-submitted automatically at boot (<code>recover_queue</code>). A run that was
+          active when the server restarted is finalized as aborted — start a new one.</p>
+
+        <h2>Worktree errors</h2>
+        <p>"worktree not provisioned" or "worktree missing" usually means the repo path is gone or the branch/path
+          patterns are invalid (they may not contain <code>:</code> or <code>,</code>). Re-provision from the
+          session editor.</p>
+
+        <h2>Where things live</h2>
+        <table>
+          <tr><td><code>.angela/conversations.db</code></td><td>SQLite — the conversation tree, participants, agents, settings, memory</td></tr>
+          <tr><td><code>.angela/media/</code></td><td>uploaded images</td></tr>
+          <tr><td><code>.angela/factories/</code></td><td>factory definition repos</td></tr>
+          <tr><td><code>.angela/worktrees/</code></td><td>provisioned checkouts</td></tr>
+          <tr><td><code>.angela/mcp.json</code></td><td>MCP server definitions</td></tr>
+          <tr><td><code>.angela/.env</code></td><td><code>MUSE_API_KEY</code></td></tr>
+        </table>
+        <p>All gitignored — the databases and checkouts may hold real names; git may not.</p>
+      </section>
+
+      <div class="pager" id="pager"></div>
+    </div>
+  </main>
+</div>
+
+<div class="lightbox" id="lightbox"><img id="lightbox-img" alt="" /></div>
+
+<script>
+(function () {
+  "use strict";
+
+  // The nav is generated from the sections themselves — one source of truth,
+  // so it can't drift the way a hand-copied list does.
+  var sections = Array.prototype.slice.call(document.querySelectorAll("#content > section"));
+  var nav = document.getElementById("nav");
+  var groups = [];
+  sections.forEach(function (s) {
+    var g = s.getAttribute("data-group");
+    if (!groups.length || groups[groups.length - 1].name !== g) groups.push({ name: g, items: [] });
+    groups[groups.length - 1].items.push(s);
+  });
+
+  groups.forEach(function (g) {
+    var wrap = document.createElement("div");
+    wrap.className = "nav-group";
+    var kick = document.createElement("div");
+    kick.className = "kicker";
+    kick.textContent = g.name;
+    wrap.appendChild(kick);
+    g.items.forEach(function (s) {
+      var a = document.createElement("a");
+      a.className = "nav-link";
+      a.href = "#" + s.id;
+      a.setAttribute("data-for", s.id);
+      var dot = document.createElement("span");
+      dot.className = "dot";
+      var label = document.createElement("span");
+      label.textContent = s.getAttribute("data-title");
+      a.appendChild(dot);
+      a.appendChild(label);
+      wrap.appendChild(a);
+    });
+    nav.appendChild(wrap);
+  });
+
+  var links = Array.prototype.slice.call(nav.querySelectorAll(".nav-link"));
+  var pager = document.getElementById("pager");
+
+  function currentId() {
+    var h = location.hash.replace(/^#/, "");
+    return sections.some(function (s) { return s.id === h; }) ? h : sections[0].id;
+  }
+
+  function show(id) {
+    sections.forEach(function (s) { s.classList.toggle("active", s.id === id); });
+    links.forEach(function (a) {
+      var on = a.getAttribute("data-for") === id;
+      a.classList.toggle("on", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    // pager
+    var idx = sections.findIndex(function (s) { return s.id === id; });
+    var prev = idx > 0 ? sections[idx - 1] : null;
+    var next = idx < sections.length - 1 ? sections[idx + 1] : null;
+    pager.innerHTML = "";
+    if (prev) pager.appendChild(pagerLink(prev, "Previous", false));
+    if (next) pager.appendChild(pagerLink(next, "Next", true));
+    window.scrollTo(0, 0);
+  }
+
+  function pagerLink(s, dir, isNext) {
+    var a = document.createElement("a");
+    a.href = "#" + s.id;
+    if (isNext) a.className = "next";
+    var d = document.createElement("span");
+    d.className = "dir";
+    d.textContent = dir;
+    var t = document.createElement("span");
+    t.textContent = s.getAttribute("data-title");
+    a.appendChild(d);
+    a.appendChild(t);
+    return a;
+  }
+
+  function route() { show(currentId()); }
+  window.addEventListener("hashchange", route);
+
+  // filter
+  var filter = document.getElementById("filter");
+  filter.addEventListener("input", function () {
+    var q = filter.value.trim().toLowerCase();
+    links.forEach(function (a) {
+      var hit = !q || a.textContent.toLowerCase().indexOf(q) !== -1;
+      a.classList.toggle("hide", !hit);
+    });
+    document.querySelectorAll(".nav-group").forEach(function (g) {
+      var any = g.querySelectorAll(".nav-link:not(.hide)").length > 0;
+      g.style.display = any ? "" : "none";
+    });
+  });
+
+  // arrow navigation between sections
+  document.addEventListener("keydown", function (ev) {
+    var tag = (ev.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || ev.target.isContentEditable) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    var idx = sections.findIndex(function (s) { return s.id === currentId(); });
+    if (ev.key === "ArrowRight" && idx < sections.length - 1) location.hash = "#" + sections[idx + 1].id;
+    if (ev.key === "ArrowLeft" && idx > 0) location.hash = "#" + sections[idx - 1].id;
+  });
+
+  // lightbox
+  var lb = document.getElementById("lightbox");
+  var lbImg = document.getElementById("lightbox-img");
+  document.querySelectorAll(".shot img").forEach(function (img) {
+    img.addEventListener("click", function () {
+      lbImg.src = img.src;
+      lb.classList.add("open");
+    });
+  });
+  lb.addEventListener("click", function () { lb.classList.remove("open"); });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") lb.classList.remove("open");
+  });
+
+  // mobile sidebar
+  var sidebar = document.getElementById("sidebar");
+  document.getElementById("menubtn").addEventListener("click", function () {
+    sidebar.classList.toggle("open");
+  });
+  nav.addEventListener("click", function (ev) {
+    if (ev.target.closest("a") && window.innerWidth <= 900) sidebar.classList.remove("open");
+  });
+
+  route();
+})();
+</script>
+</body>
+</html>
