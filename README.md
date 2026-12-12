@@ -18,7 +18,9 @@ An agent that can act is an agent that can surprise you. The default way to work
 
 **Agents that ask before they act.** A tool call outside an agent's allowlist stops at an approval card — allow once, always, or deny. An agent that needs a decision pauses the turn and asks you with options.
 
-**Real workspaces.** A session gets its own git worktree and sandbox; agents edit a real checkout, mounted at `/work`, and open pull requests whose attachments are demos and reports — never commits you didn't review.
+**Real workspaces.** A session can have its own Git worktree and sandbox. Agents edit the checkout at `/work`. Open the sandbox desktop beside the conversation to watch the agent test a change, then review the recording attached to its pull request.
+
+![The agent reports a gameplay test in Chat while the Sandbox desktop shows Darkmarch running in a browser](docs/screenshot3.png)
 
 **Review gates.** Pull requests carry job-run checks and an approval policy; merging needs green checks and a decisive approve. Cleanup deletes the branch and reaps the worktree.
 

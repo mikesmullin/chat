@@ -112,7 +112,7 @@ table { width:100%; border-collapse:collapse; font-size:15px; line-height:1.56; 
 th,td { padding:12px 13px; border-bottom:1px solid var(--line); vertical-align:top }
 th { color:var(--muted); background:var(--soft); font-size:13px; font-weight:600 }
 td:first-child { width:30%; font-weight:550; color:var(--ink) }
-.shot { display:block; border-radius:12px; width:100%; height:auto; border:1px solid var(--line) }
+.shot,video { display:block; border-radius:12px; width:100%; height:auto; border:1px solid var(--line) }
 .zoom { width:100%; cursor:zoom-in; display:block }
 figcaption { margin-top:10px; color:var(--muted); line-height:1.6; font-size:14px }
 #pager { margin-top:50px; padding-top:24px; border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:16px; grid-column:1 }
@@ -145,10 +145,10 @@ summary:hover { text-decoration:underline; text-underline-offset:3px }
 .path:hover > .icon { color:var(--tone) }
 .badge { color:var(--tone); background:var(--tint); width:41px; height:41px; border-radius:11px; display:grid; place-items:center; font-size:18px }
 .tour { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:12px }
-.switch { display:flex; gap:18px }
+.switch { display:flex; flex-wrap:wrap; gap:8px 18px }
 .switch button { font-size:14px; font-weight:550; padding:0 1px 5px; color:var(--muted) }
 .switch [aria-pressed=true] { color:var(--blue); border-bottom:2px solid }
-#overview figure { margin-bottom:40px }
+#overview figure { margin-bottom:40px; scroll-margin-top:55px }
 #overview td:first-child { width:33% }
 dialog { background:var(--paper); color:var(--text); border:1px solid var(--line); padding:0; border-radius:15px; box-shadow:0 16px 96px #020a2640 }
 dialog::backdrop { background:#0d163d66; backdrop-filter:blur(3px) }
@@ -212,6 +212,7 @@ body:has(dialog[open]) { overflow:hidden }
   #overview h2,h2 { font-size:23px }
   .tour { display:block }
   .switch { margin:-7px 0 14px }
+  #overview figure { scroll-margin-top:90px }
   .crumbs { margin-bottom:15px }
   h1 + p { font-size:17px }
   .note { padding:14px 15px 14px 41px }
@@ -361,12 +362,17 @@ body:has(dialog[open]) { overflow:hidden }
           <h2 id="tour">Inside Chat</h2>
           <div class="switch" role="group" aria-label="Example screen" hidden>
             <button aria-pressed="true" aria-controls="chat-shot">Conversation</button>
+            <button aria-pressed="false" aria-controls="sandbox-shot">Sandbox</button>
             <button aria-pressed="false" aria-controls="factory-shot">Blueprint</button>
           </div>
         </div>
         <figure id="chat-shot">
           <img class="shot" src="screenshot1.png" width="1600" height="896" alt="The conversation shows the agent’s work in order. The pull request beside it shows the source branch, target, attachment and merge status.">
-          <figcaption>Read what the agent did in the middle. Check what will actually merge in <a href="#review">Pull Requests</a> on the right.</figcaption>
+          <figcaption>The session on the left produced PR #14 on the right. Compare <strong>Files changed</strong> with the <a href="#pr-demo">narrated demo attached to the PR</a>.</figcaption>
+        </figure>
+        <figure id="sandbox-shot">
+          <img class="shot" src="screenshot3.png" width="1587" height="900" alt="A Chat session reports its gameplay test beside a Sandbox desktop running Darkmarch in a browser.">
+          <figcaption>The agent tested the change in a browser inside the sandbox. <a href="#sandbox-desktop">Open the live desktop</a> during a session or <a href="#pr-demo">watch the recording</a> from PR #14.</figcaption>
         </figure>
         <figure id="factory-shot">
           <img class="shot" src="screenshot2.png" width="1591" height="896" alt="A factory blueprint with a nested Delivery scope, a review loop back to Implement and a final Recap stage.">
@@ -445,7 +451,7 @@ Use at most 20 words. Work from this message alone.</pre>
           </tbody>
         </table>
         <h2 id="panels">Read the conversation and inspector</h2>
-        <p>In the <a href="#tour">example conversation</a>, the colored dots connect messages in a turn. The roster above the transcript shows participants and session controls. Use the pencil to edit the session, the bell for notifications and the monitor for the sandbox desktop when available.</p>
+        <p>In the <a href="#chat-shot">example conversation</a>, the colored dots connect messages in a turn. The roster above the transcript shows participants and session controls. Use the pencil to edit the session, the bell for notifications and the monitor for the <a href="#sandbox-desktop">sandbox desktop</a> when available.</p>
         <p>Drag a gutter to resize a column. Use the panel toggles to reclaim space. On narrow screens a panel may cover the conversation. To leave an editor, save your changes, then select the page in the rail again or collapse the inspector. The <a href="#definitions">Factory file editor</a> has separate rules for saving drafts and committing them.</p>
         <h2 id="evidence">Inspect what an agent did</h2>
         <p>Switch from Simple to <strong>Advanced Mode</strong> in the rail to see more evidence, including prompts, reasoning when available, tool calls and responses. Expand a row to see its contents. Compare a command’s arguments with its returned output before relying on the agent’s summary.</p>
@@ -602,7 +608,10 @@ git status --short</pre>
             <tr><td>Sandbox + workspace root</td><td>With no worktree, the explicit root is mounted at <code>/work</code>. It must be an absolute existing directory. Two sessions with that root can edit the same files.</td></tr>
           </tbody>
         </table>
-        <p>For sandbox isolation, set <strong>Sandbox</strong> and an absolute host path to the <strong>Containerfile</strong> on the agent. Check <a href="#start-services">sbox-b</a>, then start a turn. When a desktop is available, open the roster’s monitor button to inspect it.</p>
+        <p>For sandbox isolation, set <strong>Sandbox</strong> and an absolute host path to the <strong>Containerfile</strong> on the agent. Check <a href="#start-services">sbox-b</a>, then start a turn.</p>
+        <h2 id="sandbox-desktop">Watch a session in the sandbox</h2>
+        <p>Click the monitor above the transcript to <strong>Show sandbox desktop</strong>. The panel displays the sandbox ID. If the session has several sandboxes, use the picker beside the ID to choose the one running your app.</p>
+        <p>In the <a href="#sandbox-shot">sandbox screenshot</a>, the agent’s test report sits beside the game running in the sandbox browser. The desktop shows what’s happening now. To let a reviewer see the same behavior later, ask the agent to record a short demo and <a href="#pr-demo">attach it to the pull request</a>.</p>
         <h2 id="patterns">Understand the patterns</h2>
         <p>The branch pattern accepts <code>{{hex}}</code>, eight random hexadecimal characters. The path pattern additionally accepts <code>{{parent}}</code> (the project’s <code>.angela/worktrees</code> directory), <code>{{repo}}</code>, <code>{{branch}}</code>, <code>{{prefix}}</code> (short branch text with slashes converted to hyphens) and <code>{{hash}}</code> (a stable digest of the common Git directory and branch).</p>
         <p>A path like <code>.angela/worktrees/exports/chat-83b31f20-…</code> names a particular checkout. Avoid colons and commas in mount paths. Use the <strong>Worktrees</strong> page if you want to manage a branch separately from a session.</p>
@@ -622,7 +631,17 @@ git status --short</pre>
           <li>Give the PR a title, describe the behavior and list the verification performed. Attach a report or recording separately if it helps the reviewer. Open the PR and note its number.</li>
           <li>Open <strong>Files changed</strong>. For Markdown, compare the rendered preview with the source. Verify that only the intended file appears and that no demo or report was accidentally committed.</li>
         </ol>
-        <p>Attachments travel with the PR description and stay outside the merge. If Chat reports <code>pr_already_open</code>, open the indicated number and attach the new evidence there. The agent tool <code>chat__vcs_open_pr</code> handles this reuse for an existing branch pair. <code>chat__vcs_pr_detach</code> removes an attachment.</p>
+        <h2 id="pr-demo">Watch a narrated PR attachment</h2>
+        <p>In <a href="#chat-shot">PR #14</a>, a Chat session added a new ability to Darkmarch, tested it in the <a href="#sandbox-shot">sandbox browser</a> and attached this recording. Compare the PR description with the blue mana meter at 0:14 and the cooldown message at 0:24.</p>
+        <figure>
+          <video controls playsinline preload="none" width="1280" height="800" poster="demo-crossbow.jpg" aria-label="Narrated Darkmarch gameplay demo attached to pull request 14">
+            <source src="demo-crossbow.mp4" type="video/mp4">
+            <track kind="captions" src="demo-crossbow.vtt" srclang="en" label="English">
+          </video>
+          <figcaption>PR #14 · 44 seconds · English captions · <a href="demo-crossbow.mp4" download>Download the MP4 (5.5 MiB)</a></figcaption>
+        </figure>
+        <p>In Chat, click the filename beside the paperclip to open an attachment. Use <strong>+</strong> on an open PR to attach a file from your machine. The recording stays with the PR and never enters the merge.</p>
+        <p>If Chat reports <code>pr_already_open</code>, open the indicated number and attach the new evidence there. The agent tool <code>chat__vcs_open_pr</code> handles this reuse for an existing branch pair. <code>chat__vcs_pr_detach</code> removes an attachment.</p>
         <h2 id="reviews">Choose a review decision</h2>
         <table>
           <thead><tr><th>Decision</th><th>Effect</th></tr></thead>
@@ -1404,6 +1423,20 @@ tail -n 60 /tmp/sbox-b.log</pre>
   })
   viewer.onclick = () => viewer.close()
 
+  const recordings = all('video')
+  if (location.protocol === 'file:') {
+    for (const video of recordings) {
+      const source = video.querySelector('source')
+      source.addEventListener('error', async () => {
+        const file = await fetch(source.src).then(response => response.blob()).catch(() => null)
+        if (!file) return
+        const resume = !video.paused
+        video.src = URL.createObjectURL(file)
+        if (resume) video.play().catch(() => {})
+      }, {once:true})
+    }
+  }
+
   let current = 0
   let sections = []
   function trackHeading() {
@@ -1420,10 +1453,13 @@ tail -n 60 /tmp/sbox-b.log</pre>
   }
   function route() {
     const dest = document.getElementById(location.hash.slice(1))
+    if (dest && slides.some(btn => btn.getAttribute('aria-controls') === dest.id)) selectSlide(dest.id)
     const article = dest?.closest('article') || articles[0]
     current = articles.indexOf(article)
     if (document.body.classList.contains('open')) drawer(false)
-    if (dest?.matches('#chat-shot,#factory-shot')) selectSlide(dest.id)
+    for (const video of recordings) {
+      if (!article.contains(video)) video.pause()
+    }
     for (const page of chapters) {
       page.article.hidden = page.article !== article
       if (page.article === article) page.item.setAttribute('aria-current','page')
@@ -1615,7 +1651,7 @@ tail -n 60 /tmp/sbox-b.log</pre>
       find.click()
       return
     }
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest?.('button, input, a, pre, summary')) return
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest?.('button, input, a, pre, summary, video')) return
     const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
     if (step && articles[current+step]) location.hash = articles[current+step].id
   })
