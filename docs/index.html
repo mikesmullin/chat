@@ -54,8 +54,6 @@ kbd { display:inline-block; font:500 .84em/1.5 var(--mono); border:1px solid var
 .square { display:grid; place-items:center; width:35px; height:35px; flex:none; border-radius:8px }
 .square:hover,.sidebar a:hover { background:var(--soft); color:var(--ink) }
 #menu,#dismiss,.shade { display:none }
-.local { display:flex; align-items:center; font-size:14px; font-weight:550; gap:5px; text-decoration:none; border-left:1px solid var(--line); padding-left:21px; color:var(--text) }
-.local:hover { color:var(--blue) }
 .sidebar { width:var(--side); flex:none; background:var(--rail); position:sticky; top:var(--bar); height:calc(100dvh - var(--bar)); overflow:auto; padding:29px 17px 50px; border-right:1px solid var(--line); align-self:flex-start }
 .group { margin:25px 11px 8px; color:var(--muted); font-size:11px; letter-spacing:1.25px; font-weight:680; text-transform:uppercase }
 .group:first-child { margin-top:0 }
@@ -196,7 +194,7 @@ body:has(dialog[open]) { overflow:hidden }
 @media(max-width:700px) {
   .brand { font-size:20px; gap:6px }
   .brand span { gap:9px; font-size:15px }
-  .local,#find span { display:none }
+  #find span { display:none }
   .bar { gap:6px; padding-inline:11px }
   #find { justify-content:center; width:36px; height:36px; padding:0; border:none; font-size:16px; background:none; color:var(--text) }
   .hero { display:block; min-height:auto; margin:12px 0 36px }
@@ -236,7 +234,6 @@ body:has(dialog[open]) { overflow:hidden }
 </style>
 <noscript><style>
   #menu,#theme,#find,.sidebar,#pager { display:none }
-  .local { margin-left:auto }
   article { margin-bottom:5em }
   pre { white-space:pre-wrap }
 </style></noscript>
@@ -255,7 +252,6 @@ body:has(dialog[open]) { overflow:hidden }
     </a>
     <button id="find" data-icon="search" aria-label="Search documentation" aria-keyshortcuts="Control+k Meta+k /"><span>Search docs…</span><kbd>Ctrl K</kbd></button>
     <button id="theme" class="square" aria-label="Switch theme"></button>
-    <a class="local" href="http://127.0.0.1:3020/" target="_blank" rel="noopener">Open local app <span data-icon="external"></span></a>
   </div>
 </header>
 <div class="shade"></div>
