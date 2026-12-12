@@ -42,7 +42,7 @@ pub const CSS: &str = r#"
 
 .ptree-icon { flex: 0 0 auto; font-size: 13px; color: var(--gray-dim); }
 .ptree-name {
-  flex: 1 1 auto; min-width: 0;
+  flex: 0 1 auto; min-width: 0; margin-right: auto;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 :is(#sb, #home) input.ptree-edit {
@@ -64,12 +64,12 @@ pub const CSS: &str = r#"
 .ptree-time .ui-reltime { min-width: 0; font: inherit; color: inherit; }
 
 .ptree-row.is-session .ptree-name { color: var(--gray); }
-.ptree-row.is-session.is-selected {
+.ptree-row.is-selected {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--fg);
 }
-.ptree-row.is-session.is-selected .ptree-name { color: var(--fg); }
+.ptree-row.is-selected .ptree-name { color: var(--fg); }
 .ptree-row.is-session.is-active .ptree-name { color: var(--fg); }
 .ptree-row.is-session.is-active .ptree-caret { visibility: hidden; }
 .ptree-row.is-unread .ptree-name { font-weight: bold; }
@@ -95,15 +95,20 @@ pub const CSS: &str = r#"
 .ptree-demo { width: 280px; }
 "#;
 
-pub fn tree(st: &str, on_open: &str, on_new: &str) -> Node {
-    let rows = format!("$store.{STORE}.rows({st}.projects, {st}.sessions)");
+pub fn tree(st: &str, sessions: &str, on_open: &str, on_new: &str, section: &str) -> Node {
+    let rows = format!("$store.{STORE}.rows({st}.projects, {sessions})");
+    let add = if on_new.is_empty() {
+        None
+    } else {
+        Some(("New project", on_new, "$store.ident.can('project.create')"))
+    };
     m("div").class("project-tree").bind("class", "($store.home.projectsOpen ? '' : 'is-collapsed')").kids(vec![
-        rail_head::head("Projects", "folders", Some(("New project", on_new, "$store.ident.can('project.create')")), Some("projects")),
+        rail_head::head("Projects", "folders", add, Some("projects")),
         m("div")
             .class("ptree-list")
             .show("$store.home.projectsOpen")
             .kids(vec![
-            row(st, on_open),
+            row(st, sessions, on_open, section),
             m("p")
                 .class("ptree-empty")
                 .show(&format!("{rows}.length === 0"))
@@ -112,22 +117,35 @@ pub fn tree(st: &str, on_open: &str, on_new: &str) -> Node {
     ])
 }
 
-fn row(st: &str, on_open: &str) -> Node {
-    let rows = format!("$store.{STORE}.rows({st}.projects, {st}.sessions)");
+fn row(st: &str, sessions: &str, on_open: &str, section: &str) -> Node {
+    let rows = format!("$store.{STORE}.rows({st}.projects, {sessions})");
     let open = on_open.replace("{}", "r.id");
+    let plain = if section.is_empty() {
+        format!("($store.{STORE}.replaceSelect(r.id), {open})")
+    } else {
+        format!("$store.{STORE}.replaceSelect(r.id)")
+    };
+    let trim = st.trim_start_matches("$store.");
+    let folder_body = format!("{st}.openTreeFolder(r.kind, r.drop, '{trim}')");
+    let folder_click = format!("(r.kind === 'project' && ($event.stopPropagation(), {folder_body}))");
     let click = format!(
         "(r.kind === 'session' ? \
             ($event.shiftKey ? $store.{STORE}.rangeSelect(r.id, {rows}) \
                 : $event.metaKey || $event.ctrlKey ? $store.{STORE}.toggleSelect(r.id) \
                 : ($store.{STORE}.selected.includes(r.id) \
                     ? $store.{STORE}.deselect() \
-                    : ($store.{STORE}.replaceSelect(r.id), {open}))) \
+                    : {plain})) \
+            : r.kind === 'project' ? $store.{STORE}.toggleGroup(r.drop) \
             : (r.kind === 'unfiled' && $store.{STORE}.toggle(r.drop)))"
     );
-    let group_click = format!(
-        "(r.kind === 'project' && {st}.openTreeFolder(r.kind, r.drop, '{}'))",
-        st.trim_start_matches("$store.")
-    );
+    let name_click = if section.is_empty() {
+        folder_click.clone()
+    } else {
+        format!(
+            "(r.kind === 'session' && ($event.stopPropagation(), {open})) \
+             || (r.kind === 'project' && ($event.stopPropagation(), $store.scope.openItem('{section}', r.drop)))"
+        )
+    };
     m("div")
         .class("ptree-row")
         .for_each(&format!("r in {rows}"))
@@ -142,6 +160,7 @@ fn row(st: &str, on_open: &str) -> Node {
                  + (r.id && r.id === {st}.activeId && !$store.groupDraft.open ? ' is-active' : '') \
                  + (r.kind === 'session' && {st}.unreadSessions.includes(r.id) ? ' is-unread' : '') \
                  + (r.kind === 'session' && $store.{STORE}.selected.includes(r.id) ? ' is-selected' : '') \
+                 + (r.kind === 'project' && $store.{STORE}.groupSelected === r.name ? ' is-selected' : '') \
                  + (r.kind === 'session' && $store.{STORE}.dragIds.includes(r.id) ? ' is-dragging' : '') \
                  + ($store.{STORE}.dropName === r.drop && r.kind !== 'session' ? ' is-drop' : '') \
                  + (r.kind === 'session' && $store.sessionDraft.open \
@@ -174,9 +193,9 @@ fn row(st: &str, on_open: &str) -> Node {
         .kids(vec![
             m("i").class("ph ph-caret-right ptree-caret")
                 .on("click", &format!("$event.stopPropagation(); $store.{STORE}.toggle(r.drop)")),
-            Node::icon_dyn("r.icon").class("ph ptree-icon").on("click", &group_click),
+            Node::icon_dyn("r.icon").class("ph ptree-icon"),
             m("span").class("ptree-name")
-                .on("click", &group_click)
+                .on("click", &name_click)
                 .show(&format!("$store.{STORE}.editing !== r.key"))
                 .bind("title", "r.name")
                 .text("r.label"),
@@ -416,6 +435,15 @@ fn collapsed_to_storage(collapsed: &JsValue) {
     );
 }
 
+fn toggle_group(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let name = js::arg_str(&args, 0);
+    let s = mjs::store_ref(STORE);
+    let cur = js::get_str(&s, "groupSelected");
+    js::set_str(&s, "groupSelected", if cur == name { "" } else { name.as_str() });
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn toggle(_this: JsValue, args: js_sys::Array) -> JsValue {
     let name = js::arg_str(&args, 0);
     let st = mjs::store_ref(STORE);
@@ -607,8 +635,10 @@ pub fn demo() -> Node {
     let st = crate::components::samples::EXPR;
     m("div").class("ptree-demo").child(tree(
         st,
+        &format!("{st}.sessions"),
         &format!("{st}.previewSession({{}})"),
         &format!("{st}.createTarget('project')"),
+        "",
     ))
 }
 
@@ -622,8 +652,10 @@ pub fn register() {
         .val("selected", &js_sys::Array::new().into())
         .val("dragIds", &js_sys::Array::new().into())
         .str("dropName", "\u{0}")
+        .str("groupSelected", "")
         .method("rows", rows)
         .method("toggle", toggle)
+        .method("toggleGroup", toggle_group)
         .method("edit", edit)
         .method("finish", finish)
         .method("replaceSelect", replace_select)

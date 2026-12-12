@@ -827,14 +827,37 @@ fn workers(_this: JsValue, _args: js_sys::Array) -> JsValue {
     crate::components::samples::unique_workers(&mjs::store_ref(STORE), "blueprint")
 }
 
+pub fn kind_visible(s: &JsValue, run: &JsValue) -> bool {
+    match js::get_str(s, "kindTab").as_str() {
+        "all" => true,
+        "runs" => js::get_str(run, "kind") == "run",
+        tab => {
+            if js::get_str(run, "kind") == "run" {
+                return false;
+            }
+            if js::get_bool(run, "task") {
+                tab == "tasks"
+            } else {
+                tab == js::get_str(run, "sessionKind")
+            }
+        }
+    }
+}
+
+fn set_kind_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "kindTab", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let tab = js::get_str(&s, "tab");
     let runs = js_sys::Array::try_from(js::get(&s, "runs")).unwrap_or_default();
     let out = js_sys::Array::new();
-    let tasks = js::get_bool(&s, "showTasks");
     for run in runs.iter() {
-        if !tasks && js::get_bool(&run, "task") {
+        if !kind_visible(&s, &run) {
             continue;
         }
         if tab.is_empty() || tab == "all" {
@@ -851,9 +874,8 @@ fn rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn running_run(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let runs = js_sys::Array::try_from(js::get(&s, "runs")).unwrap_or_default();
-    let tasks = js::get_bool(&s, "showTasks");
     for run in runs.iter() {
-        if !tasks && js::get_bool(&run, "task") {
+        if !kind_visible(&s, &run) {
             continue;
         }
         if js::get_str(&run, "phase") == "running" {
@@ -884,7 +906,7 @@ pub fn register() {
         .str("team", "")
         .str("slug", "")
         .str("tab", "all")
-        .bool("showTasks", false)
+        .str("kindTab", "runs")
         .val("blueprint", &js::obj().into())
         .val("runs", &js_sys::Array::new().into())
         .val("scorers", &js_sys::Array::new().into())
@@ -918,12 +940,7 @@ pub fn register() {
         .method("load", load)
         .method("refresh", refresh)
         .method("setTab", set_tab)
-        .method("toggleTasks", |_, _| {
-            let s = mjs::store_ref(STORE);
-            js::set_bool(&s, "showTasks", !js::get_bool(&s, "showTasks"));
-            mjs::redraw();
-            JsValue::UNDEFINED
-        })
+        .method("setKindTab", set_kind_tab)
         .method("runRows", rows)
         .method("blueprintGraph", bp_graph)
         .method("stageAppearance", stage_appearance)

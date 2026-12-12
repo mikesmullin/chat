@@ -77,6 +77,9 @@ pub fn reset_section(section: &str) {
                 mjs::redraw();
             })));
         }
+        "chats" => {
+            crate::components::group_editor::deselect();
+        }
         _ => {}
     }
 }
@@ -106,6 +109,10 @@ pub fn try_pending() {
         ("dashboard" | "metrics", _) => { js::call(&s, "setMetricTab", &[JsValue::from_str(&item)]); true }
         ("self-improvement", _) => { js::call(&s, "setSuggestionTab", &[JsValue::from_str(&item)]); true }
         ("definition", _) => { open_file(JsValue::UNDEFINED, Array::of1(&JsValue::from_str(&item))); true }
+        ("chats", _) => {
+            crate::components::group_editor::open(JsValue::UNDEFINED, Array::of1(&JsValue::from_str(&item)));
+            true
+        }
         _ => true,
     };
     if opened {
@@ -1280,10 +1287,6 @@ fn delete_worker(_this: JsValue, _args: Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-fn new_chat(_this: JsValue, _args: Array) -> JsValue {
-    js::call(&mjs::store_ref("live"), "newSession", &[])
-}
-
 fn toggle_run_prompt(_this: JsValue, _args: Array) -> JsValue {
     let s = store();
     let open = !js::get_bool(&s, "runPromptOpen");
@@ -1442,6 +1445,5 @@ pub fn extend(d: &mut Def) {
         .method("deleteWorker", delete_worker)
         .method("toggleRunPrompt", toggle_run_prompt)
         .method("setRunPrompt", set_run_prompt)
-        .method("startRun", start_run)
-        .method("newChat", new_chat);
+        .method("startRun", start_run);
 }

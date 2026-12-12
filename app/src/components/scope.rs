@@ -28,6 +28,7 @@ pub fn primary_of(section: &str) -> &'static str {
     match section {
         "dashboard" | "metrics" => "metrics",
         "runs" => "runs",
+        "chats" => "chats",
         "blueprint" => "blueprint",
         "workers" => "workers",
         "automations" => "automations",
@@ -288,6 +289,7 @@ fn call(store: &str, method: &str, args: &[&str]) {
 pub fn apply_uri(uri: &str, navigated: bool) {
     let parts = segments(uri);
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    js::set_bool(&mjs::store_ref(STORE), "groupView", false);
     match parts.as_slice() {
         ["factory", team, rest @ ..] if !rest.is_empty() => {
             let (factory, section, item, legacy) = match rest {
@@ -297,6 +299,11 @@ pub fn apply_uri(uri: &str, navigated: bool) {
                 [factory, section, item, ..] => (*factory, *section, *item, false),
                 [] => ("", "", "", true),
             };
+            js::set_bool(
+                &mjs::store_ref(STORE),
+                "groupView",
+                section == "chats" && !item.is_empty(),
+            );
             let args = js_sys::Array::new();
             args.push(&JsValue::from_str(team));
             args.push(&JsValue::from_str(section));
@@ -304,7 +311,15 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             route(JsValue::UNDEFINED, args);
             crate::components::factory_defs::clear_pending();
             let file = crate::permalink::query_param("file");
-            if section == "runs" && !item.is_empty() {
+            let is_edit = rest.get(3) == Some(&"edit");
+            if section == "runs" && !item.is_empty() && is_edit {
+                let live = mjs::store_ref("live");
+                if navigated && js::get_str(&live, "activeId") != *item {
+                    crate::components::live::open_session_by_id(item);
+                }
+                js::call(&live, "openSessionEditor", &[]);
+                call("home", "setPrimary", &["session-edit"]);
+            } else if section == "runs" && !item.is_empty() {
                 call("home", "setPrimary", &[""]);
                 let live = mjs::store_ref("live");
                 if navigated && js::get_str(&live, "activeId") != *item {
@@ -329,6 +344,14 @@ pub fn apply_uri(uri: &str, navigated: bool) {
         }
         ["runs", "job", id] => call("jobs", "openRun", &[id]),
         ["runs"] => call("home", "setPrimary", &["runs"]),
+        ["runs", session, "edit"] => {
+            let live = mjs::store_ref("live");
+            if navigated && js::get_str(&live, "activeId") != *session {
+                crate::components::live::open_session_by_id(session);
+            }
+            js::call(&live, "openSessionEditor", &[]);
+            call("home", "setPrimary", &["session-edit"]);
+        }
         ["runs", session] => {
             call("home", "setPrimary", &[""]);
             let live = mjs::store_ref("live");
@@ -374,6 +397,7 @@ pub fn register() {
     d.str("team", &saved("chat.scope.team", ""))
         .str("slug", &saved("chat.scope.factory", ""))
         .str("section", "runs")
+        .bool("groupView", false)
         .str("filter", "")
         .bool("open", false)
         .val("teams", &js_sys::Array::new().into())

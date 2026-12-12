@@ -8,7 +8,7 @@ use crate::components::{
     agent_editor, browser_pane, confirm_delete, identity_switcher, inbox, inbox_menu,
     inbox_panel, job_panel,
     jobs_menu, lightbox, mcp_menu, mode_toggle, perf_badge, pipelines_menu, profile_panel,
-    pr_panel, prs_menu, repo_panel, repos_menu, run_panel, runs_panel, page_nav, factory,
+    pr_panel, prs_menu, repo_panel, repos_menu, run_panel, runs_panel, chats_panel, page_nav, factory,
     workers_grid, automations_table, automation_form, webhooks_table, webhook_form, worker_form, scorers_table, scorer_detail,
     meter_bar, suggestions_table, benchmarks_table, suite_detail, metrics_page, chart_stack, chart_line,
     factory_definition, scope, scope_switcher, runners_list,
@@ -261,6 +261,10 @@ fn main_col() -> Node {
                 .child(session_panel::session_panel()),
             m("div")
                 .class("home-page")
+                .show("$store.home.primary == 'session-edit'")
+                .child(session_editor::panel(LIVE)),
+            m("div")
+                .class("home-page")
                 .show("$store.home.primary == 'sandboxes'")
                 .kids({
                     let mut nodes = runners_list::parts(factory::EXPR, "runners");
@@ -299,6 +303,10 @@ fn main_col() -> Node {
                 .class("home-page")
                 .show("$store.home.primary == 'runs'")
                 .child(runs_panel::page(factory::EXPR)),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'chats'")
+                .child(chats_panel::page(LIVE)),
             m("div")
                 .class("home-page")
                 .show("$store.home.primary == 'automations'")
@@ -395,8 +403,6 @@ fn aside() -> Node {
                 agent_editor::settings_panel(),
                 profile_panel::panel(),
                 target_form::panel(),
-                session_editor::panel(LIVE),
-                crate::components::group_editor::panel(LIVE),
                 pr_panel::panel(),
                 repo_panel::panel(),
                 job_panel::panel(),

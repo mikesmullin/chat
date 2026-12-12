@@ -53,12 +53,6 @@ fn head(st: &str) -> Node {
         m("button")
             .class("rp-btn")
             .attr("type", "button")
-            .attr("title", "Start a chat session with no participants")
-            .on("click", &format!("{st}.newChat()"))
-            .kids(vec![Node::icon("plus"), m("span").child(lit("New chat"))]),
-        m("button")
-            .class("rp-btn")
-            .attr("type", "button")
             .attr("title", "refresh")
             .on("click", &format!("{st}.refresh()"))
             .child(Node::icon("arrows-clockwise")),

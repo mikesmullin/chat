@@ -271,6 +271,18 @@ pub fn attach_session(c: &Connection, factory_id: &str, team_id: &str, session_i
     Ok(())
 }
 
+pub fn session_kind(title: &str) -> Option<&'static str> {
+    if title.starts_with("Self-improvement:") {
+        Some("improvement")
+    } else if title.starts_with("Benchmark:") {
+        Some("benchmark")
+    } else if title.starts_with("Scorer:") {
+        Some("scorer")
+    } else {
+        None
+    }
+}
+
 pub fn runs_for_factory(c: &Connection, factory_id: &str) -> Vec<Value> {
     let mut stmt = c
         .prepare(

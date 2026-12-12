@@ -14,17 +14,22 @@ pub fn register(rt: &mut Runtime) {
         d.tree(home::shell());
         d.finish()
     });
-    rt.route("/factory/:team/:section", "Factory", |_params| {
+    rt.route("/factory/:team/:section", "Chat", |_params| {
         let mut d = Def::new().named("route /factory");
         d.tree(home::shell());
         d.finish()
     });
-    rt.route("/factory/:team/:factory/:section/:item", "Factory", |_params| {
+    rt.route("/factory/:team/:factory/:section/:item", "Chat", |_params| {
         let mut d = Def::new().named("route /factory/factory/item");
         d.tree(home::shell());
         d.finish()
     });
-    rt.route("/factory/:team/:section/:item", "Factory", |_params| {
+    rt.route("/factory/:team/:factory/:section/:item/:extra", "Session Edit", |_params| {
+        let mut d = Def::new().named("route /factory/factory/item/extra");
+        d.tree(home::shell());
+        d.finish()
+    });
+    rt.route("/factory/:team/:section/:item", "Chat", |_params| {
         let mut d = Def::new().named("route /factory/item");
         d.tree(home::shell());
         d.finish()
@@ -41,6 +46,11 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/runs/:id", "Run", |_params| {
         let mut d = Def::new().named("route /runs/:id");
+        d.tree(home::shell());
+        d.finish()
+    });
+    rt.route("/runs/:id/edit", "Session Edit", |_params| {
+        let mut d = Def::new().named("route /runs/:id/edit");
         d.tree(home::shell());
         d.finish()
     });

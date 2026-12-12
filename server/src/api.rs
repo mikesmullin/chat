@@ -220,11 +220,26 @@ pub(crate) fn sessions(port: u16) -> Value {
     let path = project_root().join(".angela").join("conversations.db");
     if let Ok(conn) = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
         add_latest_events(&mut data, &conn);
+        add_factory_links(&mut data, &conn);
         add_token_counts(&mut data, &conn);
         add_seat_counts(&mut data, &conn);
         add_fsm(&mut data, &conn, port);
     }
+    add_session_kinds(&mut data);
     data
+}
+
+fn add_session_kinds(data: &mut Value) {
+    let Some(rows) = data.get_mut("sessions").and_then(Value::as_array_mut) else { return; };
+    for row in rows {
+        let kind = row
+            .get("title")
+            .and_then(Value::as_str)
+            .and_then(crate::factory::store::session_kind);
+        if let (Some(kind), Some(row)) = (kind, row.as_object_mut()) {
+            row.insert("sessionKind".into(), Value::String(kind.to_string()));
+        }
+    }
 }
 
 fn add_fsm(data: &mut Value, db: &rusqlite::Connection, port: u16) {
@@ -275,6 +290,35 @@ fn add_latest_events(data: &mut Value, db: &rusqlite::Connection) {
         let time: Option<String> = rusqlite::OptionalExtension::optional(query.query_row([id], |r| r.get(0))).ok().flatten();
         if let (Some(time), Some(row)) = (time, row.as_object_mut()) {
             row.insert("lastEventAt".into(), Value::String(time));
+        }
+    }
+}
+
+fn add_factory_links(data: &mut Value, db: &rusqlite::Connection) {
+    let Some(rows) = data.get_mut("sessions").and_then(Value::as_array_mut) else { return; };
+    let mut links: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if let Ok(mut query) = db.prepare(
+        "SELECT session_id, factory_id FROM runs
+          WHERE session_id IS NOT NULL AND session_id <> '' AND factory_id IS NOT NULL
+         UNION
+         SELECT rs.session_id, r.factory_id FROM run_stages rs
+           JOIN runs r ON r.id = rs.run_id
+          WHERE rs.session_id IS NOT NULL AND r.factory_id IS NOT NULL
+         UNION
+         SELECT t.session_id, r.factory_id FROM run_tasks t
+           JOIN runs r ON r.id = t.run_id
+          WHERE t.session_id IS NOT NULL AND r.factory_id IS NOT NULL"
+    ) {
+        if let Ok(it) = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            for pair in it.flatten() {
+                links.insert(pair.0, pair.1);
+            }
+        }
+    }
+    for row in rows {
+        let Some(id) = row.get("id").and_then(Value::as_str) else { continue; };
+        if let (Some(factory), Some(row)) = (links.get(id), row.as_object_mut()) {
+            row.insert("factoryId".into(), Value::String(factory.clone()));
         }
     }
 }

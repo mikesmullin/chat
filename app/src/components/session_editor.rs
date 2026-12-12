@@ -414,6 +414,10 @@ fn close(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_bool(&s, "open", false);
     js::set_bool(&s, "confirmDelete", false);
+    let home = mjs::store_ref("home");
+    if js::get_str(&home, "primary") == "session-edit" {
+        js::set_str(&home, "primary", "");
+    }
     mjs::redraw();
     JsValue::UNDEFINED
 }

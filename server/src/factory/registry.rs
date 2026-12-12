@@ -368,7 +368,14 @@ pub fn runs(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
         rows.extend(
             store::runs_for_factory(c, &id)
                 .into_iter()
-                .filter(|s| !owned.contains(s["sessionId"].as_str().unwrap_or_default()))
+                .filter(|s| {
+                    let sid = s["sessionId"].as_str().unwrap_or_default();
+                    if owned.contains(sid) {
+                        return false;
+                    }
+                    tasks.contains(sid)
+                        || store::session_kind(s["storedTitle"].as_str().unwrap_or_default()).is_some()
+                })
                 .map(|mut s| {
                     let phase = match s["status"].as_str().unwrap_or_default() {
                         "running" | "tool_call" | "queued" => "running",
@@ -377,6 +384,9 @@ pub fn runs(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
                     };
                     s["kind"] = json!("session");
                     s["task"] = json!(tasks.contains(s["sessionId"].as_str().unwrap_or_default()));
+                    if let Some(kind) = store::session_kind(s["storedTitle"].as_str().unwrap_or_default()) {
+                        s["sessionKind"] = json!(kind);
+                    }
                     s["key"] = json!(format!("session:{}", s["sessionId"].as_str().unwrap_or_default()));
                     s["phase"] = json!(phase);
                     s

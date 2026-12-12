@@ -35,6 +35,7 @@ fn item(icon: &str, label: &str, section: &str, active: &str, primary: &str) -> 
 
 pub fn list() -> Vec<Node> {
     vec![
+        m("div").class("page-nav-group").child(lit("Factory")),
         item("play", "Runs", "runs", "$store.home.primary", "runs"),
         item("blueprint", "Blueprint", "blueprint", "$store.home.primary", "blueprint"),
         item("robot", "Agents", "workers", "$store.home.primary", "workers"),
@@ -50,7 +51,8 @@ pub fn list() -> Vec<Node> {
         item("chart-bar", "Benchmarks", "benchmarks", "$store.home.primary", "benchmarks"),
         item("gauge", "Metrics", "dashboard", "$store.home.primary", "metrics"),
         item("file-text", "Factory", "definition", "$store.home.primary", "definition"),
-        m("div").class("page-nav-group").child(lit("Team resources")),
+        m("div").class("page-nav-group").child(lit("Harness")),
+        item("chat-circle", "Chat", "chats", "$store.home.primary", "chats"),
         item("cube", "Sandboxes", "sandboxes", "$store.home.primary", "sandboxes"),
         item("github-logo", "Repos", "repos", "$store.home.primary", "repos"),
         item("git-fork", "Worktrees", "worktrees", "$store.home.primary", "worktrees"),

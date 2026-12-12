@@ -71,7 +71,7 @@ fn session_in_store(s: &JsValue, id: &str) -> bool {
     list.iter().any(|row| js::get_str(&row, "id") == id)
 }
 
-fn open_session_by_id(id: &str) {
+pub fn open_session_by_id(id: &str) {
     SESSION_LOADING.with(|v| *v.borrow_mut() = id.to_string());
     clear_run_detail(id);
     apply_cached_approvals();
@@ -236,6 +236,18 @@ pub fn open_session_public(args: js_sys::Array) -> JsValue {
     open_session(JsValue::UNDEFINED, args)
 }
 
+fn edit_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let live = mjs::store_ref(STORE);
+    let id = js::get_str(&live, "activeId");
+    if id.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let path = format!("{}/edit", crate::components::scope::session_path(&id));
+    mjs::router_set(&path);
+    crate::components::scope::apply_uri(&path, true);
+    JsValue::UNDEFINED
+}
+
 fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     if id.is_empty() {
@@ -301,9 +313,13 @@ fn project_exists(s: &JsValue, name: &str) -> bool {
 }
 
 fn target_project() -> String {
+    let s = mjs::store_ref(STORE);
+    let sel = js::get_str(&mjs::store_ref("ptree"), "groupSelected");
+    if !sel.is_empty() && project_exists(&s, &sel) {
+        return sel;
+    }
     let draft = mjs::store_ref("groupDraft");
     let picked = if js::get_bool(&draft, "open") { js::get_str(&draft, "name") } else { String::new() };
-    let s = mjs::store_ref(STORE);
     if !picked.is_empty() && project_exists(&s, &picked) {
         return picked;
     }
@@ -1169,6 +1185,8 @@ pub fn register() {
         .method("toggleThread", toggle_thread)
         .method("removeAgent", remove_agent)
         .method("openSessionRow", open_session_row)
+        .method("editSession", edit_session)
+        .method("chatRows", chat_rows)
         .method("openSessionEditor", open_session_editor)
         .method("openGroupEditor", crate::components::group_editor::open)
         .method("openTreeFolder", crate::components::group_editor::open_folder)
@@ -2899,6 +2917,33 @@ fn store_roster(s: &JsValue, list: &js_sys::Array) {
     js::set_bool(s, "isGroup", agents > 1.0);
 }
 
+pub fn chat_rows_of(sessions: &JsValue) -> JsValue {
+    let mut rows: Vec<JsValue> = js_sys::Array::from(sessions)
+        .iter()
+        .filter(|s| js::get_str(s, "factoryId").is_empty() && js::get_str(s, "sessionKind").is_empty())
+        .collect();
+    rows.sort_by(|a, b| {
+        let time = |s: &JsValue| {
+            let last = js::get_str(s, "lastEventAt");
+            if last.is_empty() {
+                js::get_str(s, "createdAt")
+            } else {
+                last
+            }
+        };
+        time(b).cmp(&time(a))
+    });
+    let out = js_sys::Array::new();
+    for r in rows {
+        out.push(&r);
+    }
+    out.into()
+}
+
+fn chat_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    chat_rows_of(&js::get(&mjs::store_ref(STORE), "sessions"))
+}
+
 fn open_session_row(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     if id.is_empty() {
@@ -2952,7 +2997,6 @@ fn open_session_editor(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set(&draft, "seats", &seats.into());
     js::set_str(&draft, "inviteHandle", "");
     js::set_bool(&draft, "open", true);
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
     mjs::redraw();
     JsValue::UNDEFINED
 }

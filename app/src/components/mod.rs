@@ -115,6 +115,7 @@ pub mod workers_grid;
 pub mod automations_table;
 pub mod automation_form;
 pub mod runs_panel;
+pub mod chats_panel;
 pub mod state_tabs;
 pub mod run_panel;
 pub mod run_state_badge;

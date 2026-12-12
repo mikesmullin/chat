@@ -116,7 +116,7 @@ pub fn roster(st: &str) -> Node {
                 .attr("type", "button")
                 .attr("title", "Edit session")
                 .attr("aria-label", "Edit session")
-                .on("click", &format!("{st}.openSessionEditor()"))
+                .on("click", &format!("{st}.editSession()"))
                 .child(Node::icon("pencil-simple")),
         )
 }

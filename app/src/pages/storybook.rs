@@ -25,7 +25,7 @@ use crate::components::{
     pr_thread, prs_menu, radio_input, range_input, repo_card, repo_panel, repos_menu, review_form,
     presence, profile_panel, reasoning_card, relative_timestamp, sandboxes_menu, session, session_editor, session_panel,
     session_state,
-    run_panel, run_state_badge, run_row, runs_panel, sandbox_chip_state, stage_timeline, system_card, tag_input, task_list, text_area,
+    run_panel, run_state_badge, run_row, runs_panel, chats_panel, sandbox_chip_state, stage_timeline, system_card, tag_input, task_list, text_area,
     page_nav,
     blueprint_graph, blueprint_inspector, blueprint_page, chart_line, scorer_detail, scorers_table,
     meter_bar, suggestions_table, benchmarks_table, dot_plot, suite_detail, chart_stack, metrics_page,
@@ -510,6 +510,9 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/storybook/runs-panel", "Runs Panel", |_| {
         route_def("route /storybook/runs-panel", "Runs Panel", runs_panel::demo())
+    });
+    rt.route("/storybook/chats-panel", "Chat Panel", |_| {
+        route_def("route /storybook/chats-panel", "Chat Panel", chats_panel::demo())
     });
     rt.route("/storybook/page-nav", "Page Nav", |_| {
         route_def("route /storybook/page-nav", "Page Nav", page_nav::demo())

@@ -357,6 +357,9 @@ fn sessions() -> JsValue {
         js::set_str(&o, "title", title);
         js::set_str(&o, "status", status);
         js::set_str(&o, "fsm", match *id { "s-2" => "running", "s-3" => "blocked", "s-4" => "idle", "s-5" => "fail", _ => "success" });
+        if *id == "s-2" || *id == "s-3" {
+            js::set_str(&o, "factoryId", "f-smoke");
+        }
         js::set_str(&o, "project", project);
         js::set_str(&o, "agent", "fish");
         js::set_str(&o, "model", "muse:opus");
@@ -1968,6 +1971,10 @@ fn save_target_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn chat_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    crate::components::live::chat_rows_of(&js::get(&mjs::store_ref(STORE), "sessions"))
+}
+
 fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let id = js::arg_str(&args, 0);
@@ -2465,7 +2472,7 @@ pub fn register() {
         .method("toggleRunPrompt", |_, _| flip("runPromptOpen"))
         .method("setRunPrompt", |_, a| set_from_arg("runPrompt", &a))
         .method("startRun", inert)
-        .method("newChat", inert)
+        .method("chatRows", chat_rows)
         .val("mcps", &sample_mcps())
         .str("mcpBusy", "computer-use")
         .str("activeProject", "")
@@ -2583,8 +2590,13 @@ pub fn register() {
         .method("openRunRow", inert)
         .method("openSessionEditor", inert)
         .method("setTab", runs_set_tab)
-        .bool("showTasks", false)
-        .method("toggleTasks", |_, _| flip("showTasks"))
+        .str("kindTab", "all")
+        .method("setKindTab", |_, a| {
+            let s = mjs::store_ref(STORE);
+            js::set_str(&s, "kindTab", &js::arg_str(&a, 0));
+            mjs::redraw();
+            JsValue::UNDEFINED
+        })
         .method("runningRun", runs_running)
         .method("sample", sample_of)
         .method("row", row_of)
@@ -3336,9 +3348,8 @@ fn runs_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let tab = js::get_str(&s, "tab");
     let runs = js_sys::Array::try_from(js::get(&s, "runsSample")).unwrap_or_default();
     let out = js_sys::Array::new();
-    let tasks = js::get_bool(&s, "showTasks");
     for row in runs.iter() {
-        if !tasks && js::get_bool(&row, "task") {
+        if !crate::components::factory::kind_visible(&s, &row) {
             continue;
         }
         if tab.is_empty() || tab == "all" || js::get_str(&row, "phase") == tab {

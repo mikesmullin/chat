@@ -101,7 +101,8 @@ pub fn demo() -> Node {
 }
 
 fn on_app_page() -> bool {
-    js::get_str(&js::get(&js::global(), "location"), "pathname") == "/"
+    let path = js::get_str(&js::get(&js::global(), "location"), "pathname");
+    !path.starts_with("/login") && !path.starts_with("/storybook") && !path.starts_with("/test")
 }
 
 fn is_text_entry(el: &JsValue) -> bool {
