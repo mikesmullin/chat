@@ -30,6 +30,14 @@ pub fn ls_set_bool(key: &str, value: bool) {
     ls_set(key, if value { "true" } else { "false" });
 }
 
+pub fn ls_bool_flag(key: &str) -> bool {
+    ls_get(key).as_deref() == Some("1")
+}
+
+pub fn ls_set_flag(key: &str, value: bool) {
+    ls_set(key, if value { "1" } else { "0" });
+}
+
 pub fn ls_object(key: &str) -> Option<JsValue> {
     let text = ls_get(key)?;
     let json = js::get(&js::global(), "JSON");
@@ -594,4 +602,125 @@ pub fn arr_has(arr: &JsValue, value: &str) -> bool {
     js_sys::Array::from(arr)
         .iter()
         .any(|row| row.as_string().is_some_and(|w| w == value))
+}
+
+
+const JS_KEYWORDS: &[&str] = &[
+    "const", "let", "var", "function", "return", "if", "else", "for", "while", "do", "break",
+    "continue", "new", "await", "async", "try", "catch", "finally", "throw", "typeof",
+    "instanceof", "in", "of", "switch", "case", "default", "class", "extends", "import",
+    "export", "from", "yield", "delete", "void", "this",
+];
+
+pub fn highlight_js(src: &str) -> String {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    let span = |out: &mut String, class: &str, text: &str| {
+        out.push_str(&format!("<span class=\"js-{class}\">{}</span>", esc_html(text)));
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        let start = i;
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            span(&mut out, "c", &chars[start..i].iter().collect::<String>());
+        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+            span(&mut out, "c", &chars[start..i].iter().collect::<String>());
+        } else if c == '"' || c == '\'' || c == '`' {
+            i += 1;
+            while i < chars.len() && chars[i] != c {
+                if chars[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i = (i + 1).min(chars.len());
+            span(&mut out, "s", &chars[start..i].iter().collect::<String>());
+        } else if c.is_ascii_digit() {
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '.') {
+                i += 1;
+            }
+            span(&mut out, "n", &chars[start..i].iter().collect::<String>());
+        } else if c.is_alphabetic() || c == '_' || c == '$' {
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_' || chars[i] == '$') {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            if JS_KEYWORDS.contains(&word.as_str()) {
+                span(&mut out, "k", &word);
+            } else if matches!(word.as_str(), "true" | "false" | "null" | "undefined") {
+                span(&mut out, "n", &word);
+            } else {
+                out.push_str(&esc_html(&word));
+            }
+        } else {
+            i += 1;
+            out.push_str(&esc_html(&c.to_string()));
+        }
+    }
+    out
+}
+
+
+pub fn highlight_json(src: &str) -> String {
+    let parsed = match js_sys::JSON::parse(src.trim()) {
+        Ok(v) => v,
+        Err(_) => return esc_html(src),
+    };
+    let pretty = js_sys::JSON::stringify_with_replacer_and_space(
+        &parsed,
+        &wasm_bindgen::JsValue::NULL,
+        &wasm_bindgen::JsValue::from_f64(2.0),
+    )
+    .ok()
+    .and_then(|v| v.as_string())
+    .unwrap_or_else(|| src.to_string());
+    let chars: Vec<char> = pretty.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let start = i;
+        if c == '"' {
+            i += 1;
+            while i < chars.len() && chars[i] != '"' {
+                if chars[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i = (i + 1).min(chars.len());
+            let text: String = chars[start..i].iter().collect();
+            let mut j = i;
+            while j < chars.len() && chars[j] == ' ' {
+                j += 1;
+            }
+            let class = if chars.get(j) == Some(&':') { "key" } else { "s" };
+            out.push_str(&format!("<span class=\"js-{class}\">{}</span>", esc_html(&text)));
+        } else if c == '-' || c.is_ascii_digit() {
+            while i < chars.len() && (chars[i] == '-' || chars[i] == '+' || chars[i] == '.' || chars[i] == 'e' || chars[i] == 'E' || chars[i].is_ascii_digit()) {
+                i += 1;
+            }
+            let text: String = chars[start..i].iter().collect();
+            out.push_str(&format!("<span class=\"js-n\">{}</span>", esc_html(&text)));
+        } else if c.is_ascii_alphabetic() {
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            let text: String = chars[start..i].iter().collect();
+            out.push_str(&format!("<span class=\"js-k\">{}</span>", esc_html(&text)));
+        } else {
+            i += 1;
+            out.push_str(&esc_html(&c.to_string()));
+        }
+    }
+    out
 }

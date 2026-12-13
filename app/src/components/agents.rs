@@ -4,6 +4,7 @@ use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
 pub const STORE: &str = "agents";
+pub const EXPR: &str = "$store.agents";
 
 pub const DEFAULT_ACCENT: &str = "#a78bfa";
 
@@ -66,7 +67,6 @@ fn load_tool_fns() {
         };
         js::set(&s, "toolFns", &fns.into());
         update_tool_fn_hint(&s);
-        mjs::redraw();
     });
 }
 
@@ -123,7 +123,6 @@ fn load_agents(_this: JsValue, _args: js_sys::Array) -> JsValue {
         js::set(&s, "engagements", &js::get(&v, "engagements"));
         js::set(&s, "mcpPresets", &js::get(&v, "mcpPresets"));
         js::set(&s, "isolations", &js::get(&v, "isolations"));
-        mjs::redraw();
     });
     load_tool_fns();
     JsValue::UNDEFINED

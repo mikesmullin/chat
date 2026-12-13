@@ -137,17 +137,6 @@ fn read_aside() -> Option<AsideSpec> {
     }
     if mjs::has_store("vcs") {
         let vcs = mjs::store_ref("vcs");
-        if js::get_bool(&vcs, "prOpen") {
-            return Some(AsideSpec {
-                panel: "pr".into(),
-                repo: js::get_str(&vcs, "prRepo"),
-                num: js::get_str(&vcs, "prNumber"),
-                ..Default::default()
-            });
-        }
-        if js::get_bool(&vcs, "prFormOpen") {
-            return Some(AsideSpec { panel: "pr".into(), form: true, repo: js::get_str(&vcs, "formRepo"), ..Default::default() });
-        }
         if js::get_bool(&vcs, "repoPanelOpen") {
             return Some(AsideSpec { panel: "repo".into(), id: js::get_str(&vcs, "repoOpen"), ..Default::default() });
         }
@@ -245,6 +234,15 @@ pub fn capture() {
         "replaceState",
         &[JsValue::NULL, JsValue::from_str(""), JsValue::from_str(&url)],
     );
+}
+
+fn replace_url(url: &str) {
+    js::call(
+        &js::get(&js::global(), "history"),
+        "replaceState",
+        &[JsValue::NULL, JsValue::from_str(""), JsValue::from_str(url)],
+    );
+    mjs::router_set(url);
 }
 
 pub fn arm_capture() {
@@ -494,9 +492,11 @@ fn apply_panel(spec: &AsideSpec) {
             if !mjs::has_store("vcs") { return; }
             let vcs = mjs::store_ref("vcs");
             if spec.form {
-                let _ = js::call(&vcs, "openPrForm", &[JsValue::from_str(&spec.repo)]);
+                let _ = js::call(&vcs, "showPrForm", &[JsValue::from_str(&spec.repo)]);
+                replace_url(&crate::components::scope::pr_form_path(&spec.repo));
             } else if !spec.repo.is_empty() && !spec.num.is_empty() {
-                let _ = js::call(&vcs, "openPr", &[JsValue::from_str(&spec.repo), JsValue::from_str(&spec.num)]);
+                let _ = js::call(&vcs, "showPr", &[JsValue::from_str(&spec.repo), JsValue::from_str(&spec.num)]);
+                replace_url(&crate::components::scope::pr_path(&spec.repo, &spec.num));
             }
         }
         "repo" => {

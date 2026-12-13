@@ -7,6 +7,7 @@ use crate::components::{
     agents_menu, approval_card, ask_card, stage_event_card, task_card, assistant_card, browser_pane, composer, confirm_delete,
     automations_table,
     automation_form,
+    agents_grid,
     workers_grid,
     commit_box,
     webhooks_table,
@@ -31,7 +32,8 @@ use crate::components::{
     meter_bar, suggestions_table, benchmarks_table, dot_plot, suite_detail, chart_stack, metrics_page,
     file_tree, code_editor, factory_definition, scope_switcher, runners_list,
     live_status_bar, state_tabs,
-    text_input, thinking, toggle_button, tool_call_card, tool_response_card, ui_duration, ui_tooltip, user_card,
+    text_input, thinking, toggle_button, tool_bash_card, tool_browser_evaluate_card, tool_browser_open_card,
+    thought_group_card, tool_call_card, tool_codemode_card, tool_group_card, tool_vcs_pr_card, work_group_card, ui_duration, ui_tooltip, user_card,
     validation_info, switch, worktrees_menu,
 };
 
@@ -183,6 +185,9 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/storybook/workers-grid", "Workers Grid", |_| {
         route_def("route /storybook/workers-grid", "Workers Grid", workers_grid::demo())
+    });
+    rt.route("/storybook/agents-grid", "Agents Grid", |_| {
+        route_def("route /storybook/agents-grid", "Agents Grid", agents_grid::demo())
     });
     rt.route("/storybook/automation-form", "Automation Form", |_| {
         route_def("route /storybook/automation-form", "Automation Form", automation_form::demo())
@@ -609,11 +614,60 @@ pub fn register(rt: &mut Runtime) {
             tool_call_card::demo(),
         )
     });
-    rt.route("/storybook/tool-response-card", "Tool Response Card", |_| {
+    rt.route("/storybook/tool-bash-card", "Tool Bash Card", |_| {
         route_def(
-            "route /storybook/tool-response-card",
-            "Tool Response Card",
-            tool_response_card::demo(),
+            "route /storybook/tool-bash-card",
+            "Tool Bash Card",
+            tool_bash_card::demo(),
+        )
+    });
+    rt.route("/storybook/tool-codemode-card", "Tool Codemode Card", |_| {
+        route_def(
+            "route /storybook/tool-codemode-card",
+            "Tool Codemode Card",
+            tool_codemode_card::demo(),
+        )
+    });
+    rt.route("/storybook/tool-browser-evaluate-card", "Tool Browser Evaluate Card", |_| {
+        route_def(
+            "route /storybook/tool-browser-evaluate-card",
+            "Tool Browser Evaluate Card",
+            tool_browser_evaluate_card::demo(),
+        )
+    });
+    rt.route("/storybook/tool-browser-open-card", "Tool Browser Open Card", |_| {
+        route_def(
+            "route /storybook/tool-browser-open-card",
+            "Tool Browser Open Card",
+            tool_browser_open_card::demo(),
+        )
+    });
+    rt.route("/storybook/tool-vcs-pr-card", "Tool VCS PR Card", |_| {
+        route_def(
+            "route /storybook/tool-vcs-pr-card",
+            "Tool VCS PR Card",
+            tool_vcs_pr_card::demo(),
+        )
+    });
+    rt.route("/storybook/tool-group-card", "Tool Group Card", |_| {
+        route_def(
+            "route /storybook/tool-group-card",
+            "Tool Group Card",
+            tool_group_card::demo(),
+        )
+    });
+    rt.route("/storybook/thought-group-card", "Thought Group Card", |_| {
+        route_def(
+            "route /storybook/thought-group-card",
+            "Thought Group Card",
+            thought_group_card::demo(),
+        )
+    });
+    rt.route("/storybook/work-group-card", "Work Group Card", |_| {
+        route_def(
+            "route /storybook/work-group-card",
+            "Work Group Card",
+            work_group_card::demo(),
         )
     });
     rt.route("/storybook/error-card", "Error Card", |_| {

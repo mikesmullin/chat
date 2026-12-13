@@ -6,6 +6,12 @@ use crate::css;
 pub const CSS: &str = r#"
 .prompt-demo { width: min(560px, 100%); }
 .prompt-demo .mjs-chat.mode-sidebar { border-left: 0; }
+:is(#sb, #home) .fold-system,
+:is(#sb, #home) .fold-prompt,
+:is(#sb, #home) .fold-system .fold-head,
+:is(#sb, #home) .fold-prompt .fold-head { color: var(--mjs-gray); }
+:is(#sb, #home) .fold-system .fold-pre,
+:is(#sb, #home) .fold-prompt .fold-pre { font-family: var(--mjs-sans); font-size: 13px; }
 "#;
 
 pub fn system_parts(st: &str, v: &str) -> Vec<Node> {

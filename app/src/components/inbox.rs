@@ -73,7 +73,6 @@ fn refresh_projects() {
         let s = mjs::store_ref(STORE);
         let rows = project_name_rows_value(&js::get(&v, "projects"));
         js::set(&s, "projects", &rows);
-        redraw();
     });
 }
 
@@ -112,7 +111,6 @@ pub(crate) fn load_folders(_this: JsValue, _args: js_sys::Array) -> JsValue {
     api::inbox_get("inbox", "", |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "folders", &shape_folders(&js::get(&v, "folders")));
-        redraw();
     });
     JsValue::UNDEFINED
 }
@@ -124,7 +122,6 @@ pub(crate) fn load_items(_this: JsValue, _args: js_sys::Array) -> JsValue {
     api::inbox_get("items", "limit=500", |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "items", &js::get(&v, "items"));
-        redraw();
     });
     JsValue::UNDEFINED
 }
@@ -779,7 +776,6 @@ pub fn apply_topic(v: JsValue) {
     }
     js::set(&s, "folders", &shape_folders(&folders));
     load_items(JsValue::UNDEFINED, js_sys::Array::new());
-    redraw();
 }
 
 pub fn register() {

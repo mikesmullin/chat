@@ -15,11 +15,15 @@ fn set_runs(list: js_sys::Array) {
 
 fn load_runs(team: &str, slug: &str) {
     let query = format!("team={team}&slug={slug}");
-    api::factory_get("runs", &query, |v| {
+    let (team, slug) = (team.to_string(), slug.to_string());
+    api::factory_get("runs", &query, move |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get_str(&s, "team") != team || js::get_str(&s, "slug") != slug {
+            return;
+        }
         let runs = js::get(&v, "runs");
         let list = js_sys::Array::try_from(runs).unwrap_or_default();
         set_runs(list);
-        mjs::redraw();
     });
 }
 
@@ -48,11 +52,9 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
             api::factory_get("blueprint", &q, |v| {
                 let s = mjs::store_ref(STORE);
                 apply_blueprint(&s, &v);
-                mjs::redraw();
             });
             reload_scope();
         }
-        mjs::redraw();
     });
     JsValue::UNDEFINED
 }
@@ -87,7 +89,6 @@ fn load_scorers(_this: JsValue, _args: js_sys::Array) -> JsValue {
     api::factory_get("scorers", &q, |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "scorers", &js::get(&v, "scorers"));
-        mjs::redraw();
     });
     JsValue::UNDEFINED
 }
@@ -237,7 +238,6 @@ pub fn seed_path(team: &str, slug: &str) {
         let s = mjs::store_ref(STORE);
         let f = js::get(&v, "factory");
         js::set_str(&s, "pathDraft", &js::get_str(&f, "sourcePath"));
-        mjs::redraw();
     });
 }
 
@@ -265,7 +265,6 @@ pub fn reload_scope() {
     crate::components::factory_defs::reload_defs();
     load_runners(JsValue::UNDEFINED, js_sys::Array::new());
     crate::components::factory_defs::try_pending();
-    mjs::redraw();
 }
 
 fn load_runners(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -294,7 +293,6 @@ fn load_suites(_this: JsValue, _args: js_sys::Array) -> JsValue {
     api::factory_get("benchmarks", &q, |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "suites", &js::get(&v, "suites"));
-        mjs::redraw();
     });
     JsValue::UNDEFINED
 }
@@ -395,7 +393,6 @@ fn load_metrics(_this: JsValue, _args: js_sys::Array) -> JsValue {
     api::factory_get("metrics", &q, |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "metrics", &v);
-        mjs::redraw();
     });
     JsValue::UNDEFINED
 }
@@ -580,14 +577,12 @@ fn fit_graph(_this: JsValue, args: js_sys::Array) -> JsValue {
         set_zoom(&s, 1.0);
         js::set_num(&s, "bpPanX", 10.0);
         js::set_num(&s, "bpPanY", 10.0);
-        mjs::redraw();
         return JsValue::UNDEFINED;
     }
     let z = ((w - 24.0) / gw).min((h - 24.0) / gh).clamp(0.05, 2.5);
     set_zoom(&s, z);
     js::set_num(&s, "bpPanX", (w - gw * z) / 2.0 - js::get_num(&graph, "minX") * z);
     js::set_num(&s, "bpPanY", (h - gh * z) / 2.0 - js::get_num(&graph, "minY") * z);
-    mjs::redraw();
     JsValue::UNDEFINED
 }
 

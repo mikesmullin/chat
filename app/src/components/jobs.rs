@@ -21,7 +21,6 @@ fn load_jobs(_this: JsValue, _args: js_sys::Array) -> JsValue {
     api::jobs_get("jobs", "", |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "jobs", &js::get(&v, "jobs"));
-        redraw();
     });
     JsValue::UNDEFINED
 }
@@ -30,7 +29,6 @@ fn load_runs(_this: JsValue, _args: js_sys::Array) -> JsValue {
     api::jobs_get("runs", "limit=60", |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "runs", &js::get(&v, "runs"));
-        redraw();
     });
     JsValue::UNDEFINED
 }
@@ -389,7 +387,6 @@ pub fn apply_topic(v: JsValue) {
     }
     js::set(&s, "jobs", &jobs);
     js::set(&s, "runs", &js::get(&v, "runs"));
-    redraw();
 }
 
 fn poll_tick(_this: JsValue, _args: js_sys::Array) -> JsValue {

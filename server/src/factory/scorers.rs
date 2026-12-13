@@ -23,6 +23,21 @@ fn roll() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// A scorer judges factory blueprint runs: the coordinator session and the
+/// worker task sessions of a run that belongs to a factory. Benchmark,
+/// self-improvement, job-pipeline and ordinary chat sessions are not runs —
+/// they must never become candidates, be scored, or appear in verdict
+/// statistics. `session` is a SQL expression naming the session column.
+fn run_session_sql(session: &str) -> String {
+    format!(
+        "(EXISTS (SELECT 1 FROM runs r WHERE r.session_id = {session} AND r.factory_id IS NOT NULL)
+       OR EXISTS (SELECT 1 FROM run_tasks rt WHERE rt.session_id = {session}
+                  AND EXISTS (SELECT 1 FROM runs r WHERE r.id = rt.run_id AND r.factory_id IS NOT NULL))
+       OR EXISTS (SELECT 1 FROM run_stages rs WHERE rs.session_id = {session}
+                  AND EXISTS (SELECT 1 FROM runs r WHERE r.id = rs.run_id AND r.factory_id IS NOT NULL)))"
+    )
+}
+
 fn tree_of(c: &Connection, factory_id: &str) -> Option<super::defs::Tree> {
     let f = super::store::factory_by_id(c, factory_id)?;
     let dir = std::path::PathBuf::from(f["sourcePath"].as_str().unwrap_or_default());
@@ -116,10 +131,15 @@ pub fn by_slug(c: &Connection, factory_id: &str, slug: &str) -> Option<Value> {
 }
 
 fn stats(c: &Connection, factory_id: &str, slug: &str) -> Value {
-    c.query_row(
+    let sql = format!(
         "SELECT COUNT(*), COALESCE(SUM(passed), 0), COALESCE(AVG(score), 0),
                 COALESCE(SUM(cost_usd), 0), COALESCE(MAX(created_at), '')
-         FROM scorer_verdicts WHERE factory_id = ?1 AND scorer_slug = ?2",
+         FROM scorer_verdicts WHERE factory_id = ?1 AND scorer_slug = ?2
+           AND {}",
+        run_session_sql("source_session")
+    );
+    c.query_row(
+        &sql,
         rusqlite::params![factory_id, slug],
         |r| {
             let n: i64 = r.get(0)?;
@@ -157,13 +177,16 @@ pub fn list(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
 }
 
 pub fn verdicts(c: &Connection, factory_id: &str, slug: &str) -> Vec<Value> {
-    let Ok(mut stmt) = c.prepare(
+    let sql = format!(
         "SELECT v.id, v.source_session, v.scoring_session, v.result, v.score, v.classification,
                 v.passed, v.cost_usd, v.duration_ms, v.created_at,
                 COALESCE((SELECT c.title FROM conversation c WHERE c.id = v.source_session), '')
          FROM scorer_verdicts v WHERE v.factory_id = ?1 AND v.scorer_slug = ?2
+           AND {}
          ORDER BY v.created_at DESC",
-    ) else {
+        run_session_sql("v.source_session")
+    );
+    let Ok(mut stmt) = c.prepare(&sql) else {
         return Vec::new();
     };
     let Ok(iter) = stmt.query_map(rusqlite::params![factory_id, slug], |r| {
@@ -187,12 +210,15 @@ pub fn verdicts(c: &Connection, factory_id: &str, slug: &str) -> Vec<Value> {
 }
 
 fn series(c: &Connection, factory_id: &str, slug: &str) -> Vec<Value> {
-    let Ok(mut stmt) = c.prepare(
+    let sql = format!(
         "SELECT substr(created_at, 1, 10) AS day, COUNT(*), COALESCE(SUM(passed), 0),
                 COALESCE(SUM(cost_usd), 0)
          FROM scorer_verdicts WHERE factory_id = ?1 AND scorer_slug = ?2
+           AND {}
          GROUP BY day ORDER BY day",
-    ) else {
+        run_session_sql("source_session")
+    );
+    let Ok(mut stmt) = c.prepare(&sql) else {
         return Vec::new();
     };
     let Ok(iter) = stmt.query_map(rusqlite::params![factory_id, slug], |r| {
@@ -226,7 +252,7 @@ pub fn recent(
         })?;
         let limit = limit.clamp(1, 50) as i64;
         let mut stmt = c
-            .prepare(
+            .prepare(&format!(
                 "SELECT v.id, v.scorer_slug, v.source_session, v.result, v.score,
                         v.classification, v.passed, v.created_at,
                         COALESCE((SELECT t.title FROM conversation t
@@ -235,8 +261,10 @@ pub fn recent(
                  WHERE v.factory_id = ?1
                    AND (?2 = '' OR v.scorer_slug = ?2)
                    AND (?3 = 0 OR v.passed = 0)
+                   AND {}
                  ORDER BY v.created_at DESC LIMIT ?4",
-            )
+                run_session_sql("v.source_session")
+            ))
             .map_err(|e| ApiError::new(500, "db", e.to_string()))?;
         let rows: Vec<Value> = stmt
             .query_map(
@@ -312,15 +340,17 @@ pub fn detail(root: &Path, team: &str, slug: &str, scorer: &str) -> Result<Value
         let vs = verdicts(c, &factory_id, scorer);
         let stats = stats(c, &factory_id, scorer);
         let candidates = c
-            .prepare(
+            .prepare(&format!(
                 "SELECT sf.session_id, c.title FROM session_factory sf
                  JOIN conversation c ON c.id = sf.session_id
                  WHERE sf.factory_id = ?1 AND c.status IN ('ready','error')
                    AND c.title NOT LIKE 'Scoring:%'
+                   AND {}
                    AND NOT EXISTS (SELECT 1 FROM scorer_verdicts v
                                    WHERE v.source_session = sf.session_id AND v.scorer_slug = ?2)
                  ORDER BY c.updated_at DESC LIMIT 5",
-            )
+                run_session_sql("sf.session_id")
+            ))
             .and_then(|mut st| {
                 st.query_map(rusqlite::params![factory_id, scorer], |r| {
                     Ok(json!({
@@ -505,6 +535,18 @@ pub fn score(root: &Path, team: &str, slug: &str, scorer: &str, source: &str) ->
         let row = by_slug(c, &factory_id, scorer).ok_or_else(|| {
             ApiError::not_found("scorer_not_found", format!("scorer '{scorer}' not found"))
         })?;
+        let is_run: bool = c
+            .query_row(
+                &format!("SELECT EXISTS ({})", run_session_sql("?1")),
+                [source],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if !is_run {
+            return Err(ApiError::validation(format!(
+                "session '{source}' is not a factory run session"
+            )));
+        }
         let title: String = c
             .query_row("SELECT title FROM conversation WHERE id = ?1", [source], |r| r.get(0))
             .unwrap_or_else(|_| source.to_string());
@@ -584,14 +626,18 @@ fn sample_once(root: &Path) {
             }
             let candidate = crate::db::with(root, |c| {
                 c.query_row(
-                    "SELECT sf.session_id, c.title FROM session_factory sf
-                     JOIN conversation c ON c.id = sf.session_id
-                     WHERE sf.factory_id = ?1 AND c.status IN ('ready','error')
-                       AND c.title NOT LIKE 'Scoring:%'
-                       AND NOT EXISTS (SELECT 1 FROM scorer_verdicts v
-                                       WHERE v.source_session = sf.session_id
-                                         AND v.scorer_slug = ?2)
-                     ORDER BY c.updated_at DESC LIMIT 1",
+                    &format!(
+                        "SELECT sf.session_id, c.title FROM session_factory sf
+                         JOIN conversation c ON c.id = sf.session_id
+                         WHERE sf.factory_id = ?1 AND c.status IN ('ready','error')
+                           AND c.title NOT LIKE 'Scoring:%'
+                           AND {}
+                           AND NOT EXISTS (SELECT 1 FROM scorer_verdicts v
+                                           WHERE v.source_session = sf.session_id
+                                             AND v.scorer_slug = ?2)
+                         ORDER BY c.updated_at DESC LIMIT 1",
+                        run_session_sql("sf.session_id")
+                    ),
                     rusqlite::params![factory_id, slug_s],
                     |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
                 )

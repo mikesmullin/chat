@@ -21,8 +21,31 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .byline-reply:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 1px;
 }
+:is(#sb, #home) .finish-icon { font-size: 14px; line-height: 18px; }
+:is(#sb, #home) .finish-icon.is-stop { color: #5fbf73; }
+:is(#sb, #home) .finish-icon.is-length { color: #e0a84a; }
+:is(#sb, #home) .finish-icon.is-error { color: #e8908c; }
+:is(#sb, #home) .finish-icon.is-other { color: var(--gray-dim); }
 :is(#sb, #home) .byline-reply.is-target { color: var(--agent-accent, var(--accent)); }
 "#;
+
+fn finish_icon(v: &str) -> Node {
+    let reason = format!("({v}.finishReason || ({v}.telemetry && {v}.telemetry.finish_reason) || '')");
+    m("i")
+        .show(&reason)
+        .bind(
+            "class",
+            &format!(
+                "('finish-icon ph ' + ({reason} === 'stop' ? 'ph-check-circle is-stop' : {reason} === 'length' ? 'ph-warning-circle is-length' : ({reason} === 'content_filter' || {reason} === 'error') ? 'ph-x-circle is-error' : 'ph-circle is-other'))"
+            ),
+        )
+        .bind(
+            "title",
+            &format!(
+                "({reason} === 'stop' ? 'Finished: stop' : {reason} === 'length' ? 'Finished: cut off at the token limit' : 'Finished: ' + {reason})"
+            ),
+        )
+}
 
 pub fn parts(st: &str, v: &str) -> Vec<Node> {
     vec![m("div")
@@ -35,8 +58,9 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
                 &format!("{v}.handle"),
                 &format!("{v}.ts"),
                 &format!("{v}.handle"),
-                vec![reply_button(st, v)],
-            ),
+                vec![finish_icon(v), reply_button(st, v)],
+            )
+            .show(&format!("!{v}.bylineHidden")),
         ])]
 }
 

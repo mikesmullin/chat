@@ -38,7 +38,15 @@ pub const CSS: &str = r#"
   border-radius: 50%;
   background: var(--agent-accent, #a78bfa);
 }
-:is(#sb, #home) .turn-rail.no-turn .turn-dot { display: none; }
+:is(#sb, #home) .turn-rail.in-turn.no-dot::before {
+  display: block; top: 0; bottom: calc(var(--turn-gap, 4px) * -1); height: auto;
+  border-radius: 0;
+}
+:is(#sb, #home) .turn-rail.in-turn.no-dot.turn-first::before { border-radius: 2px 2px 0 0; }
+:is(#sb, #home) .turn-rail.in-turn.no-dot.turn-last::before { bottom: 0; border-radius: 0 0 2px 2px; }
+:is(#sb, #home) .turn-rail.in-turn.no-dot.turn-first.turn-last::before { border-radius: 2px; }
+:is(#sb, #home) .turn-rail.no-turn .turn-dot,
+:is(#sb, #home) .turn-rail.no-dot .turn-dot { display: none; }
 "#;
 
 pub fn rail(class_expr: &str) -> Node {

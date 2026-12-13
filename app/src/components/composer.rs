@@ -276,10 +276,41 @@ pub fn reset_history(st: &JsValue) {
     js::set_str(st, "historyDraft", "");
 }
 
+fn textarea() -> Option<JsValue> {
+    let nodes = js::query_all(".composer .draft-ta")?;
+    let count = js::get_num(&nodes, "length") as u32;
+    for i in 0..count {
+        let node = js_sys::Reflect::get(&nodes, &JsValue::from(i)).unwrap_or(JsValue::UNDEFINED);
+        if !js::is_missing(&node) && !js::is_missing(&js::get(&node, "offsetParent")) {
+            return Some(node);
+        }
+    }
+    None
+}
+
+pub fn draft_text(st: &JsValue) -> String {
+    match textarea() {
+        Some(el) => js::get_str(&el, "value"),
+        None => js::get_str(st, "draft"),
+    }
+}
+
+pub fn set_draft(st: &JsValue, text: &str) {
+    js::set_str(st, "draft", text);
+    if let Some(el) = textarea() {
+        if js::get_str(&el, "value") != text {
+            js::set_str(&el, "value", text);
+        }
+    }
+}
+
 pub fn draft_input(st: &JsValue, args: js_sys::Array) -> JsValue {
     let event = js::arg(&args, 0);
-    js::set_str(st, "draft", &js::get_str(&js::get(&event, "target"), "value"));
-    mjs::redraw();
+    let value = js::get_str(&js::get(&event, "target"), "value");
+    let was_empty = js::get_str(st, "draft").trim().is_empty();
+    if was_empty != value.trim().is_empty() {
+        js::set_str(st, "draft", &value);
+    }
     JsValue::UNDEFINED
 }
 
@@ -299,12 +330,12 @@ pub fn history_move(st: &JsValue, args: js_sys::Array) -> JsValue {
     if stored < 0 && direction > 0 { return JsValue::UNDEFINED; }
     let next = (position + direction).clamp(0, count);
     if position == count && next < count {
-        js::set_str(st, "historyDraft", &js::get_str(st, "draft"));
+        js::set_str(st, "historyDraft", &draft_text(st));
     }
     let text = if next == count { js::get_str(st, "historyDraft") }
         else { items[next as usize].clone() };
     js::set_num(st, "historyPosition", if next == count { -1.0 } else { next as f64 });
-    js::set_str(st, "draft", &text);
+    set_draft(st, &text);
     let event = js::arg(&args, 1);
     js::call(&event, "preventDefault", &[]);
     mjs::redraw();

@@ -94,6 +94,7 @@ pub fn open_session_by_id(id: &str) {
         for m in msgs.iter() {
             add_html(&m);
         }
+        crate::components::session::pair_tool_rows(&msgs.clone().into());
         js::set(&s, "messages", &msgs.clone().into());
         virt_schedule();
         js::set(&s, "session", &js::get(&v, "session"));
@@ -183,7 +184,6 @@ pub fn apply_queue(value: JsValue) {
             &q
         },
     );
-    mjs::redraw();
 }
 
 fn dequeue(_this: JsValue, args: js_sys::Array) -> JsValue {
@@ -199,13 +199,13 @@ fn dequeue(_this: JsValue, args: js_sys::Array) -> JsValue {
         if js::get(&v, "ok").as_bool() == Some(true) {
             let text = js::get_str(&v, "text");
             if !text.is_empty() {
-                let draft = js::get_str(&s, "draft");
+                let draft = crate::components::composer::draft_text(&s);
                 let back = if draft.trim().is_empty() {
                     text
                 } else {
                     format!("{text}\n{draft}")
                 };
-                js::set_str(&s, "draft", &back);
+                crate::components::composer::set_draft(&s, &back);
             }
             let queue = js::get(&s, "queue");
             let items = js_sys::Array::new();
@@ -228,8 +228,8 @@ fn clear_stream(s: &JsValue) {
     STREAM_TEXT.with(|v| *v.borrow_mut() = StreamText::default());
     js::set_str(s, "streamText", "");
     js::set_str(s, "streamReasoning", "");
-    js::set_bool(s, "streamReasoningOpen", false);
     js::set_str(s, "streamHandle", "");
+    js::set_str(&js::get(s, "streamRow"), "level", "");
 }
 
 pub fn open_session_public(args: js_sys::Array) -> JsValue {
@@ -447,7 +447,7 @@ fn drop_image(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
 fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    let draft = js::get_str(&s, "draft");
+    let draft = crate::components::composer::draft_text(&s);
     let image = js::get_str(&s, "image");
     let mut content = draft.trim().to_string();
     if !image.is_empty() {
@@ -462,7 +462,7 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
     keep_tab(&js::get_str(&s, "activeId"));
     if content.starts_with('/') {
         run_command(&s, &content);
-        if js::get_str(&s, "draft").is_empty() {
+        if crate::components::composer::draft_text(&s).is_empty() {
             crate::components::composer::reset_history(&s);
         }
         return JsValue::UNDEFINED;
@@ -480,7 +480,7 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
     crate::components::composer::reset_history(&s);
     queue_locally(&s, &content);
-    js::set_str(&s, "draft", "");
+    crate::components::composer::set_draft(&s, "");
     js::set_str(&s, "image", "");
     js::set_bool(&s, "stopping", false);
     js::set_bool(&s, "stopUnconfirmed", false);
@@ -863,7 +863,7 @@ fn push_card(s: &JsValue, card: &JsValue, kind: &str, text_override: Option<&str
     let list = js_sys::Array::from(&js::get(s, "messages"));
     let m = js::obj();
     js::set_str(&m, "kind", kind);
-    for key in ["text", "handle", "turn", "eventId", "name", "model", "error", "ts", "from"] {
+    for key in ["text", "handle", "turn", "eventId", "name", "model", "error", "ts", "from", "callId", "finishReason"] {
         let v = js::get_str(card, key);
         if !v.is_empty() {
             js::set_str(&m, key, &v);
@@ -872,7 +872,7 @@ fn push_card(s: &JsValue, card: &JsValue, kind: &str, text_override: Option<&str
     if let Some(t) = text_override {
         js::set_str(&m, "text", t);
     }
-    for key in ["bytes", "historyTurns", "confidence", "round"] {
+    for key in ["bytes", "historyTurns", "confidence", "round", "ms"] {
         if let Some(n) = js::get(card, key).as_f64() {
             js::set_num(&m, key, n);
         }
@@ -896,6 +896,7 @@ fn push_card(s: &JsValue, card: &JsValue, kind: &str, text_override: Option<&str
     attach_turn(&list, &m.clone().into(), &js::get_str(card, "turn"));
     let next = list.clone();
     next.push(&m.into());
+    crate::components::session::pair_tool_rows(&next.clone().into());
     js::set(s, "messages", &next.into());
     virt_schedule();
 }
@@ -988,7 +989,6 @@ pub(crate) fn apply_runtime(v: JsValue) {
     let s = mjs::store_ref(STORE);
     if queue_key(&js::get(&s, "runtime")) != queue_key(&v) {
         js::set(&s, "runtime", &v);
-        mjs::redraw();
     }
 }
 
@@ -1088,7 +1088,7 @@ pub fn register() {
         .num("historyPosition", -1.0)
         .str("historyDraft", "")
         .str("streamText", "")
-        .bool("streamReasoningOpen", false)
+        .val("streamRow", &crate::components::reasoning_card::stream_row())
         .str("streamHandle", "")
         .str("streamReasoning", "")
         .str("projectRoot", "")
@@ -1360,11 +1360,11 @@ fn set_active(store: &JsValue, id: &str) {
         COMPOSER_DRAFTS.with(|drafts| {
             let mut drafts = drafts.borrow_mut();
             drafts.insert(previous, ComposerDraft {
-                text: js::get_str(store, "draft"),
+                text: crate::components::composer::draft_text(store),
                 image: js::get_str(store, "image"),
             });
             let next = drafts.get(id);
-            js::set_str(store, "draft", next.map_or("", |draft| &draft.text));
+            crate::components::composer::set_draft(store, next.map_or("", |draft| &draft.text));
             js::set_str(store, "image", next.map_or("", |draft| &draft.image));
         });
         crate::components::composer::reset_history(store);
@@ -1634,9 +1634,32 @@ struct Row {
     kind: String,
 }
 
+thread_local! {
+    static GROUPS: std::cell::RefCell<std::collections::HashMap<String, JsValue>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn group_object(kind: &str, id: String, _members: &[JsValue]) -> JsValue {
+    GROUPS.with(|groups| {
+        groups
+            .borrow_mut()
+            .entry(id.clone())
+            .or_insert_with(|| {
+                let g = js::obj();
+                js::set_str(&g, "id", &id);
+                js::set_str(&g, "kind", kind);
+                g.into()
+            })
+            .clone()
+    })
+}
+
 fn message_rows(list: &js_sys::Array, advanced: bool) -> Vec<Row> {
-    let mut rows = Vec::with_capacity(list.length() as usize);
-    for item in list.iter() {
+    let s = mjs::store_ref(STORE);
+    let active = js::get_bool(&s, "waiting");
+    let items = crate::components::session::build_rows(&list.clone().into(), active, &group_object);
+    crate::components::session::assign_rail(&items, advanced);
+    let mut rows = Vec::with_capacity(items.len());
+    for item in items {
         let kind = js::get_str(&item, "kind");
         let notice = js::get(&item, "commandNotice").is_truthy();
         if !advanced && !notice && crate::components::session::hidden_kind(&kind) {
@@ -1659,6 +1682,7 @@ struct VirtState {
     pad_bottom: f64,
     scheduled: bool,
     passes: u32,
+    waits: u32,
 }
 
 thread_local! {
@@ -1928,8 +1952,17 @@ fn virt_now(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn virt_tick() {
     let el = messages_el();
     if js::is_missing(&el) {
+        let retry = VIRT.with(|v| {
+            let mut v = v.borrow_mut();
+            v.waits += 1;
+            v.waits <= 90
+        });
+        if retry {
+            virt_schedule();
+        }
         return;
     }
+    VIRT.with(|v| v.borrow_mut().waits = 0);
     virt_update(&el);
 }
 
@@ -2065,7 +2098,6 @@ fn apply_projects(list: &JsValue) {
         return;
     }
     js::set(&mjs::store_ref(STORE), "projects", list);
-    mjs::redraw();
 }
 
 pub(crate) fn load_targets(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -2093,7 +2125,6 @@ pub(crate) fn load_mcps(_this: JsValue, _args: js_sys::Array) -> JsValue {
         let list = js::get(&v, "servers");
         if !list.is_undefined() && !list.is_null() && !same_json(&js::get(&s, "mcps"), &list) {
             js::set(&s, "mcps", &list);
-            mjs::redraw();
         }
     });
     JsValue::UNDEFINED
@@ -2685,7 +2716,7 @@ fn ask_submit(_this: JsValue, args: js_sys::Array) -> JsValue {
         js::set(&asks, &id, &record);
         js::set(&s, "asks", &asks);
         if js::get_str(&v, "resume") == "chat" && js::get_str(&s, "activeId") == session {
-            js::set_str(&s, "draft", &js::get_str(&v, "text"));
+            crate::components::composer::set_draft(&s, &js::get_str(&v, "text"));
             send(JsValue::UNDEFINED, js_sys::Array::new());
         }
         mjs::redraw();
@@ -2709,7 +2740,6 @@ fn load_asks(_this: JsValue, _args: js_sys::Array) -> JsValue {
             js::set(&map, &js::get_str(&a, "id"), &a);
         }
         js::set(&s, "asks", &map.into());
-        mjs::redraw();
     });
     JsValue::UNDEFINED
 }
@@ -3148,7 +3178,7 @@ fn fork_prompt(_this: JsValue, args: js_sys::Array) -> JsValue {
         let s = mjs::store_ref(STORE);
         if js::get_str(&s, "activeId") != want || !js::get_bool(&v, "ok") { return; }
         js::set_str(&s, "cursor", &js::get_str(&v, "cursor"));
-        js::set_str(&s, "draft", &prompt);
+        crate::components::composer::set_draft(&s, &prompt);
         open_session_by_id(&want);
         mjs::redraw();
         let expected = want.clone();
@@ -3214,7 +3244,7 @@ fn run_command(s: &JsValue, line: &str) {
         "/invite" => invite_command(s, &args),
         "/uninvite" | "/kick" => uninvite_command(s, &args),
         "/help" => {
-            js::set_str(s, "draft", "");
+            crate::components::composer::set_draft(s, "");
             notice(
                 s,
                 "/invite @name — add an agent or person to this conversation\n\
@@ -3265,7 +3295,7 @@ fn invite_command(s: &JsValue, names: &[String]) {
         return;
     }
 
-    js::set_str(s, "draft", "");
+    crate::components::composer::set_draft(s, "");
     let total = invited.len();
     let results = std::rc::Rc::new(std::cell::RefCell::new((Vec::<String>::new(), Vec::<String>::new())));
     for name in invited.clone() {
@@ -3333,7 +3363,7 @@ fn uninvite_command(s: &JsValue, names: &[String]) {
         notice(s, &format!("@{} is not in this conversation.", missing.join(", @")));
         return;
     }
-    js::set_str(s, "draft", "");
+    crate::components::composer::set_draft(s, "");
     let total = targets.len();
     let results = std::rc::Rc::new(std::cell::RefCell::new((Vec::<String>::new(), Vec::<String>::new())));
     for (name, pid) in targets {
@@ -3360,28 +3390,22 @@ fn uninvite_command(s: &JsValue, names: &[String]) {
 
 
 fn toggle_reasoning(_this: JsValue, args: js_sys::Array) -> JsValue {
-    if has_selection() {
-        return JsValue::UNDEFINED;
-    }
     let id = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
-    if id.is_empty() {
-        let open = js::get_bool(&s, "streamReasoningOpen");
-        js::set_bool(&s, "streamReasoningOpen", !open);
-        mjs::redraw();
+    let row = GROUPS
+        .with(|groups| groups.borrow().get(&id).cloned())
+        .or_else(|| (id == crate::components::reasoning_card::STREAM_ID).then(|| js::get(&s, "streamRow")))
+        .or_else(|| crate::components::session::find_row(&js::get(&s, "messages"), &id));
+    if has_selection() && row.as_ref().map(|r| js::get_str(r, "kind") != "error").unwrap_or(true) {
         return JsValue::UNDEFINED;
     }
-    let list = js_sys::Array::from(&js::get(&s, "messages"));
-    let next = js_sys::Array::new();
-    for msg in list.iter() {
-        if js::get_str(&msg, "id") == id {
-            let open = js::get_bool(&msg, "expanded");
-            js::set_bool(&msg, "expanded", !open);
-        }
-        next.push(&msg);
+    if let Some(row) = row {
+        crate::components::session::toggle_row(&row);
+        let next = js_sys::Array::from(&js::get(&s, "messages"));
+        js::set(&s, "messages", &next.into());
     }
-    js::set(&s, "messages", &next.into());
     mjs::redraw();
+    schedule_virtual();
     JsValue::UNDEFINED
 }
 
@@ -3513,7 +3537,6 @@ fn load_stage_vars(team: &str, slug: &str) {
             return;
         }
         js::set_str(&s, "stageVars", &stage_vars(&bp));
-        mjs::redraw();
     });
 }
 
@@ -3555,12 +3578,10 @@ fn load_run_detail(id: &str, seq: u32) {
         if js::is_missing(&run) {
             js::set(&s, "runDetail", &js::obj().into());
             js::set(&s, "runInfo", &js::obj().into());
-            mjs::redraw();
             return;
         }
         js::set(&s, "runInfo", &crate::components::run_details::view(&v));
         js::set(&s, "runDetail", &v);
-        mjs::redraw();
         if js::is_missing(&js::get(&run, "endedAt")) {
             let again = want.clone();
             let cb = wasm_bindgen::closure::Closure::once_into_js(move || {

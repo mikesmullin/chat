@@ -5,7 +5,7 @@ use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
 use crate::components::{
-    agent_editor, browser_pane, confirm_delete, identity_switcher, inbox, inbox_menu,
+    agent_editor, agents, agents_grid, browser_pane, confirm_delete, identity_switcher, inbox, inbox_menu,
     inbox_panel, job_panel,
     jobs_menu, lightbox, mcp_menu, mode_toggle, perf_badge, pipelines_menu, profile_panel,
     pr_panel, prs_menu, repo_panel, repos_menu, run_panel, runs_panel, chats_panel, page_nav, factory,
@@ -285,6 +285,10 @@ fn main_col() -> Node {
                 .kids(vec![prs_menu::page()]),
             m("div")
                 .class("home-page")
+                .show("$store.home.primary == 'pr'")
+                .kids(vec![pr_panel::panel()]),
+            m("div")
+                .class("home-page")
                 .show("$store.home.primary == 'pipelines'")
                 .kids(vec![pipelines_menu::page()]),
             m("div")
@@ -331,6 +335,10 @@ fn main_col() -> Node {
                         .kids(workers_grid::grid(factory::EXPR)),
                     worker_form::panel(factory::EXPR),
                 ]),
+            m("div")
+                .class("home-page")
+                .show("$store.home.primary == 'agents'")
+                .kids(agents_grid::grid(agents::EXPR)),
             m("div")
                 .class("home-page")
                 .show("$store.home.primary == 'scorers'")
@@ -403,7 +411,6 @@ fn aside() -> Node {
                 agent_editor::settings_panel(),
                 profile_panel::panel(),
                 target_form::panel(),
-                pr_panel::panel(),
                 repo_panel::panel(),
                 job_panel::panel(),
                 inbox_panel::panel(inbox::EXPR),
@@ -602,7 +609,6 @@ fn toggle_section(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn set_primary(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_str(&s, "primary", &js::arg_str(&args, 0));
-    mjs::redraw();
     JsValue::UNDEFINED
 }
 

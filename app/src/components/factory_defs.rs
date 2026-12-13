@@ -263,7 +263,6 @@ pub fn load_files(_this: JsValue, _args: Array) -> JsValue {
             js::set_bool(&file, "dirty", dirty);
         }
         apply_problems(&problems_of(&v));
-        mjs::redraw();
     });
     JsValue::UNDEFINED
 }
@@ -545,7 +544,6 @@ pub fn load_automations(_this: JsValue, _args: Array) -> JsValue {
         if error_of(&v).is_none() {
             js::set(&store(), "automations", &js::get(&v, "automations"));
             try_pending();
-            mjs::redraw();
         }
     });
     JsValue::UNDEFINED
@@ -954,7 +952,6 @@ pub fn load_webhooks(_this: JsValue, _args: Array) -> JsValue {
         if error_of(&v).is_none() {
             js::set(&store(), "webhooks", &js::get(&v, "webhooks"));
             try_pending();
-            mjs::redraw();
         }
     });
     JsValue::UNDEFINED
@@ -1179,7 +1176,6 @@ pub fn load_workers(_this: JsValue, _args: Array) -> JsValue {
         if error_of(&v).is_none() {
             js::set(&store(), "workerDefs", &js::get(&v, "workers"));
             try_pending();
-            mjs::redraw();
         }
     });
     JsValue::UNDEFINED

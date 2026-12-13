@@ -8,7 +8,7 @@ use rustex1_kit::js;
 use crate::components::search_input;
 use crate::css;
 
-const ENTRIES: [(&'static str, &'static str, &'static str); 93] = [
+const ENTRIES: [(&'static str, &'static str, &'static str); 100] = [
     ("Approval Card", "/storybook/approval-card", "0"),
     ("Ask Card", "/storybook/ask-card", "0"),
     ("Task Card", "/storybook/task-card", "0"),
@@ -38,9 +38,16 @@ const ENTRIES: [(&'static str, &'static str, &'static str); 93] = [
     ("System Card", "/storybook/system-card", "0"),
     ("Task List", "/storybook/task-list", "0"),
     ("Thinking", "/storybook/thinking", "0"),
+    ("Thought Group Card", "/storybook/thought-group-card", "0"),
+    ("Tool Bash Card", "/storybook/tool-bash-card", "0"),
+    ("Tool Browser Evaluate Card", "/storybook/tool-browser-evaluate-card", "0"),
+    ("Tool Browser Open Card", "/storybook/tool-browser-open-card", "0"),
     ("Tool Call Card", "/storybook/tool-call-card", "0"),
-    ("Tool Response Card", "/storybook/tool-response-card", "0"),
+    ("Tool Codemode Card", "/storybook/tool-codemode-card", "0"),
+    ("Tool Group Card", "/storybook/tool-group-card", "0"),
+    ("Tool VCS PR Card", "/storybook/tool-vcs-pr-card", "0"),
     ("User Card", "/storybook/user-card", "0"),
+    ("Work Group Card", "/storybook/work-group-card", "0"),
     ("Validation Info", "/storybook/validation", "0"),
     ("Picker", "/storybook/picker", "1"),
     ("Radio Input", "/storybook/radio", "1"),

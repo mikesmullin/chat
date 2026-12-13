@@ -37,7 +37,7 @@ pub const CSS: &str = r#"
 pub fn grid(st: &str) -> Vec<Node> {
     vec![
         m("div").class("workers-head").kids(vec![
-            m("span").class("workers-title").child(lit("Agents")),
+            m("span").class("workers-title").child(lit("Workers")),
             m("button")
                 .class("workers-new")
                 .attr("type", "button")

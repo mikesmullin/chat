@@ -22,8 +22,6 @@ pub fn close() {
     close_open("groupDraft");
     close_field("ident", "panelOpen");
     close_field("vcs", "repoPanelOpen");
-    close_field("vcs", "prOpen");
-    close_field("vcs", "prFormOpen");
     close_field("jobs", "runOpen");
     close_field("jobs", "jobOpen");
     close_field("jobs", "jobFormOpen");

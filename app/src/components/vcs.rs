@@ -29,7 +29,6 @@ pub fn load_repos(_this: JsValue, _args: js_sys::Array) -> JsValue {
         let s = mjs::store_ref(STORE);
         js::set(&s, "repos", &js::get(&v, "repos"));
         js::set(&s, "worktrees", &js::get(&v, "worktrees"));
-        redraw();
     });
     JsValue::UNDEFINED
 }
@@ -39,7 +38,6 @@ fn load_prs(_this: JsValue, _args: js_sys::Array) -> JsValue {
     api::vcs_get("prs", "state=all&limit=100", |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "prs", &js::get(&v, "prs"));
-        redraw();
     });
     JsValue::UNDEFINED
 }
@@ -121,39 +119,40 @@ fn fetch_pr_detail(repo: &str, number: &str) {
     });
 }
 
-fn open_pr(_this: JsValue, args: js_sys::Array) -> JsValue {
+fn show_pr(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    crate::components::aside_panels::close();
     let repo = js::arg_str(&args, 0);
     let number = js::arg_str(&args, 1);
     js::set_str(&s, "prRepo", &repo);
     js::set_str(&s, "prNumber", &number);
     js::set_bool(&s, "prOpen", true);
+    js::set_bool(&s, "prFormOpen", false);
     js::set(&s, "pr", &js::obj());
     js::set(&s, "status", &js::obj());
     js::set_str(&s, "diffText", "");
     js::set_bool(&s, "diffLoading", true);
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    js::set_str(&mjs::store_ref("home"), "primary", "pr");
     fetch_pr_detail(&repo, &number);
-    redraw();
     JsValue::UNDEFINED
 }
 
-fn toggle_pr(_this: JsValue, args: js_sys::Array) -> JsValue {
+fn open_pr(this: JsValue, args: js_sys::Array) -> JsValue {
+    let (repo, number) = (js::arg_str(&args, 0), js::arg_str(&args, 1));
+    mjs::router_set(&crate::components::scope::pr_path(&repo, &number));
+    show_pr(this, args)
+}
+
+fn leave_to_list() {
     let s = mjs::store_ref(STORE);
+    js::set_bool(&s, "prOpen", false);
+    js::set_str(&mjs::store_ref("home"), "primary", "prs");
+    mjs::router_set(&crate::components::scope::prs_path());
+}
+
+fn toggle_pr(_this: JsValue, args: js_sys::Array) -> JsValue {
     let repo = js::arg_str(&args, 0);
     let number = js::arg_str(&args, 1);
     if repo.is_empty() || number.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    if js::get_bool(&s, "prOpen")
-        && js::get_str(&s, "prRepo") == repo
-        && js::get_str(&s, "prNumber") == number
-    {
-        js::set_bool(&s, "prOpen", false);
-        js::set_str(&s, "prRepo", "");
-        js::set_str(&s, "prNumber", "");
-        redraw();
         return JsValue::UNDEFINED;
     }
     open_pr(_this, args)
@@ -190,48 +189,36 @@ fn saved_pr_filters_open() -> bool {
 }
 
 fn diff_open_from_storage() -> bool {
-    let storage = js::get(&js::global(), "localStorage");
-    if storage.is_undefined() || storage.is_null() {
-        return true;
-    }
-    js::call(&storage, "getItem", &[JsValue::from_str(DIFF_OPEN_KEY)])
-        .as_string()
-        .as_deref()
-        != Some("0")
+    crate::helpers::ls_bool_flag(DIFF_OPEN_KEY)
 }
 
 fn toggle_diff(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let open = !js::get_bool(&s, "diffOpen");
     js::set_bool(&s, "diffOpen", open);
-    let storage = js::get(&js::global(), "localStorage");
-    if !storage.is_undefined() && !storage.is_null() {
-        js::call(
-            &storage,
-            "setItem",
-            &[
-                JsValue::from_str(DIFF_OPEN_KEY),
-                JsValue::from_str(if open { "1" } else { "0" }),
-            ],
-        );
-    }
+    crate::helpers::ls_set_flag(DIFF_OPEN_KEY, open);
     redraw();
     JsValue::UNDEFINED
 }
 
-fn open_pr_form(_this: JsValue, args: js_sys::Array) -> JsValue {
+fn show_pr_form(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    crate::components::aside_panels::close();
     let repo = if args.length() > 0 { js::arg_str(&args, 0) } else { String::new() };
     js::set_bool(&s, "prFormOpen", true);
+    js::set_bool(&s, "prOpen", false);
     js::set_str(&s, "formError", "");
     if !repo.is_empty() {
         js::set_str(&s, "formRepo", &repo);
         load_branches_of(&repo);
     }
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
-    redraw();
+    js::set_str(&mjs::store_ref("home"), "primary", "pr");
     JsValue::UNDEFINED
+}
+
+fn open_pr_form(this: JsValue, args: js_sys::Array) -> JsValue {
+    let repo = if args.length() > 0 { js::arg_str(&args, 0) } else { String::new() };
+    mjs::router_set(&crate::components::scope::pr_form_path(&repo));
+    show_pr_form(this, args)
 }
 
 fn load_branches_of(repo: &str) {
@@ -452,7 +439,7 @@ fn delete_pr(_this: JsValue, _args: js_sys::Array) -> JsValue {
         if js::get(&v, "ok").as_bool() == Some(false) {
             notice(&s, &js::get_str(&v, "error"));
         }
-        js::set_bool(&s, "prOpen", false);
+        leave_to_list();
         load_prs(JsValue::UNDEFINED, js_sys::Array::new());
     });
     redraw();
@@ -883,7 +870,6 @@ pub fn apply_topic(v: JsValue) {
             fetch_pr_detail(&repo, &number);
         }
     }
-    redraw();
 }
 
 pub fn register() {
@@ -933,6 +919,8 @@ pub fn register() {
         .method("toggleAllPrStates", toggle_all_pr_states)
         .method("toggleFiltersOpen", toggle_filters_open)
         .method("openPr", open_pr)
+        .method("showPr", show_pr)
+        .method("showPrForm", show_pr_form)
         .method("togglePr", toggle_pr)
         .method("setDiffMode", set_diff_mode)
         .method("toggleDiff", toggle_diff)

@@ -21,6 +21,13 @@ struct Row {
     open: bool,
     name: &'static str,
     from: &'static str,
+    args: &'static str,
+    ok: bool,
+    group: &'static str,
+    tid: &'static str,
+    ms: f64,
+    running: bool,
+    finish: &'static str,
 }
 
 const BLANK: Row = Row {
@@ -34,6 +41,13 @@ const BLANK: Row = Row {
     open: false,
     name: "",
     from: "",
+    args: "",
+    ok: true,
+    group: "",
+    tid: "",
+    ms: 0.0,
+    running: false,
+    finish: "",
 };
 
 fn rows() -> Vec<Row> {
@@ -84,12 +98,14 @@ fn rows() -> Vec<Row> {
             handle: "fish",
             turn: true,
             open: true,
+            ms: 3200.0,
             text: "They want the default, not the session override — so the \
                    config file, not the composer. One read should settle it.",
             ..BLANK
         },
         Row {
             id: "c1",
+            open: true,
             kind: "tool_call",
             handle: "fish",
             turn: true,
@@ -102,6 +118,7 @@ fn rows() -> Vec<Row> {
             handle: "fish",
             turn: true,
             open: true,
+            ms: 410.0,
             name: "file_io__read_file",
             text: "default_model: muse:opus\ncontext_windows:\n  muse:\n    opus: 200000",
             ..BLANK
@@ -112,10 +129,208 @@ fn rows() -> Vec<Row> {
             handle: "fish",
             turn: true,
             last: true,
+            finish: "stop",
             text: "It points at `muse:opus`, with a **200k** context window.\n\n\
                    Nothing in the session overrides it, so that is what the \
                    next turn will use. See https://example.com/models for details.\n\n\
                    | Setting | Value |\n|---|---|\n| Model | `muse:opus` |\n| Context | **200k** |",
+            ..BLANK
+        },
+        Row {
+            id: "rr2",
+            kind: "reasoning",
+            handle: "fish",
+            turn: true,
+            tid: "t-thought",
+            ms: 2100.0,
+            text: "Two things to settle before touching anything: which file owns the weapon table, and whether the secondary slot already exists.",
+            ..BLANK
+        },
+        Row {
+            id: "rr3",
+            kind: "reasoning",
+            handle: "fish",
+            turn: true,
+            tid: "t-thought",
+            ms: 4700.0,
+            text: "The table lives in one place, and the slot is free.\n\nA hand crossbow fits: short draw, low damage, no reload animation to author.\n\nPlan:\n1. add the weapon entry\n2. bind the fire key\n3. record a demo\n4. open a PR\n5. note the balance numbers\n6. wait for review",
+            ..BLANK
+        },
+        Row {
+            id: "gb1",
+            kind: "tool_call",
+            handle: "fish",
+            turn: true,
+            name: "bash",
+            args: r#"{"command": "ls -la /work"}"#,
+            open: true,
+            group: "tg-open",
+            ..BLANK
+        },
+        Row {
+            id: "gb2",
+            kind: "tool_result",
+            handle: "fish",
+            turn: true,
+            ms: 25000.0,
+            name: "bash",
+            text: "total 12\ndrwxr-xr-x 2 root root 4096 Dec 12 05:15 work",
+            ..BLANK
+        },
+        Row {
+            id: "gb3",
+            open: true,
+            kind: "tool_call",
+            handle: "fish",
+            turn: true,
+            name: "codemode",
+            args: r#"{"code": "const rec = await tools.sandbox__browser_recording_start({path: '/work/demo-crossbow.mp4'});\n// aim, fire, record the result\nconst hit = await tools.sandbox__browser_evaluate({expression: 'dbg.tp(0,3)'});\nconsole.log('hit', JSON.stringify(hit));\nreturn { rec, frames: 12, ok: true };", "timeout_ms": 30000}"#,
+            ..BLANK
+        },
+        Row {
+            id: "gb4",
+            kind: "tool_result",
+            handle: "fish",
+            turn: true,
+            name: "codemode",
+            ms: 52200.0,
+            text: "Script completed\nWall time 52.2 seconds\nOutput:\n\n<console_output>\nhit {\"foes\":[{\"t\":\"skeleton\",\"hp\":11}]}\n</console_output>\n\n<return>\n{\"rec\":\"recording started (12s budget)\",\"frames\":12,\"ok\":true}\n</return>",
+            ..BLANK
+        },
+        Row {
+            id: "gb5",
+            open: true,
+            kind: "tool_call",
+            handle: "fish",
+            turn: true,
+            name: "sandbox__browser_evaluate",
+            args: r#"{"expression": "dbg.state()"}"#,
+            ..BLANK
+        },
+        Row {
+            id: "gb6",
+            kind: "tool_result",
+            handle: "fish",
+            turn: true,
+            name: "sandbox__browser_evaluate",
+            text: r#"{"hp":37,"d":1.43,"fired":true}"#,
+            ..BLANK
+        },
+        Row {
+            id: "gb7",
+            open: true,
+            kind: "tool_call",
+            handle: "fish",
+            turn: true,
+            name: "sandbox__browser_open",
+            args: r#"{"url": "http://localhost:8130/darkmarch.html"}"#,
+            ..BLANK
+        },
+        Row {
+            id: "gb8",
+            kind: "tool_result",
+            handle: "fish",
+            turn: true,
+            name: "sandbox__browser_open",
+            text: "opened http://localhost:8130/darkmarch.html",
+            ..BLANK
+        },
+        Row {
+            id: "gb9",
+            open: true,
+            kind: "tool_call",
+            handle: "fish",
+            turn: true,
+            name: "chat__vcs_open_pr",
+            args: r#"{"repo": "vibe-arcade", "sourceBranch": "chat/Sa67d505", "title": "hand crossbow secondary weapon"}"#,
+            ..BLANK
+        },
+        Row {
+            id: "gb10",
+            kind: "tool_result",
+            handle: "fish",
+            turn: true,
+            name: "chat__vcs_open_pr",
+            text: r#"{"number":14,"state":"open"}"#,
+            ..BLANK
+        },
+        Row {
+            id: "rr1",
+            kind: "reasoning",
+            handle: "fish",
+            turn: true,
+            text: "The PR is open; now a second pass over the weapon table.",
+            ..BLANK
+        },
+        Row {
+            id: "gc1",
+            kind: "tool_call",
+            handle: "fish",
+            turn: true,
+            name: "bash",
+            args: r#"{"command": "rg -n secondary /work/darkmarch.html"}"#,
+            group: "tg-closed",
+            ..BLANK
+        },
+        Row {
+            id: "gc2",
+            kind: "tool_result",
+            handle: "fish",
+            turn: true,
+            name: "bash",
+            text: "432: crusader:{name:'Crusader', tag:'Oathbound Blade', color:0xe4af4a}",
+            ..BLANK
+        },
+        Row {
+            id: "gc3",
+            kind: "tool_call",
+            handle: "fish",
+            turn: true,
+            name: "bash",
+            args: r#"{"command": "git commit -am 'feat: hand crossbow'"}"#,
+            ..BLANK
+        },
+        Row {
+            id: "gc4",
+            kind: "tool_result",
+            handle: "fish",
+            turn: true,
+            ms: 820.0,
+            name: "bash",
+            ok: false,
+            text: "nothing to commit, working tree clean",
+            ..BLANK
+        },
+        Row {
+            id: "lv0",
+            kind: "reasoning",
+            handle: "fish",
+            turn: true,
+            tid: "t-live",
+            ms: 1800.0,
+            text: "Run the test suite before opening the review.",
+            ..BLANK
+        },
+        Row {
+            id: "lv1",
+            kind: "tool_call",
+            handle: "fish",
+            turn: true,
+            tid: "t-live",
+            name: "bash",
+            args: r#"{"command": "cargo test --workspace", "timeout": 600}"#,
+            running: true,
+            ..BLANK
+        },
+        Row {
+            id: "a2",
+            kind: "assistant",
+            handle: "fish",
+            turn: true,
+            tid: "t-length",
+            last: true,
+            finish: "length",
+            text: "The summary got cut off at the token limit, so the last few",
             ..BLANK
         },
         Row {
@@ -227,11 +442,13 @@ fn dequeue_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 fn messages() -> JsValue {
     let out = js_sys::Array::new();
-    let now = js_sys::Date::new_0()
-        .to_iso_string()
-        .as_string()
-        .unwrap_or_default();
-    for r in rows() {
+    let all = rows();
+    let base = js_sys::Date::now() - all.len() as f64 * 2500.0;
+    for (i, r) in all.into_iter().enumerate() {
+        let now = js_sys::Date::new(&JsValue::from_f64(base + i as f64 * 2500.0))
+            .to_iso_string()
+            .as_string()
+            .unwrap_or_default();
         let o = js::obj();
         js::set_str(&o, "id", r.id);
         js::set_str(&o, "eventId", r.id);
@@ -240,16 +457,45 @@ fn messages() -> JsValue {
         js::set_str(&o, "text", r.text);
         js::set_str(&o, "handle", r.handle);
         js::set_str(&o, "ts", &now);
-        js::set_bool(&o, "turn", r.turn);
+        if r.tid.is_empty() {
+            js::set_bool(&o, "turn", r.turn);
+        } else {
+            js::set_str(&o, "turn", r.tid);
+        }
         js::set_bool(&o, "turnFirst", r.first);
         js::set_bool(&o, "turnLast", r.last);
-        js::set_bool(&o, "expanded", r.open);
-        js::set_bool(&o, "ok", true);
+        if crate::components::session::is_leveled(r.kind) {
+            if r.open {
+                js::set_str(&o, "level", "expanded");
+            }
+        } else {
+            js::set_bool(&o, "expanded", r.open);
+        }
+        if !r.group.is_empty() {
+            js::set_bool(&o, "groupOpen", r.open);
+        }
+        if r.ms > 0.0 {
+            js::set_num(&o, "ms", r.ms);
+        }
+        if r.running {
+            js::set_bool(&o, "demoRunning", true);
+        }
+        if !r.finish.is_empty() {
+            js::set_str(&o, "finishReason", r.finish);
+        }
+        js::set_bool(&o, "ok", r.ok);
         js::set_str(&o, "from", r.from);
         if !r.name.is_empty() {
             js::set_str(&o, "name", r.name);
         }
-        if r.kind == "tool_call" {
+        if !r.group.is_empty() {
+            js::set_str(&o, "group", r.group);
+        }
+        if !r.args.is_empty() {
+            if let Ok(parsed) = js_sys::JSON::parse(r.args) {
+                js::set(&o, "args", &parsed);
+            }
+        } else if r.kind == "tool_call" {
             let args = js::obj();
             js::set_str(&args, "path", "~/.config/agl/config.yaml");
             js::set(&o, "args", &args);
@@ -277,7 +523,23 @@ fn messages() -> JsValue {
         crate::components::session::prepare_row(&o);
         out.push(&o);
     }
-    out.into()
+    let paired: JsValue = out.clone().into();
+    crate::components::session::pair_tool_rows(&paired);
+    let grouped = crate::components::session::build_rows(&paired, false, &|kind, id, members| {
+        let gid = js::get_str(&members[0], "group");
+        let g = js::obj();
+        js::set_str(&g, "id", &if kind == "tool_group" && !gid.is_empty() { gid } else { id });
+        js::set_str(&g, "kind", kind);
+        if js::get_bool(&members[0], "groupOpen") {
+            js::set_str(&g, "level", "expanded");
+        }
+        g.into()
+    });
+    let final_rows = js_sys::Array::new();
+    for item in grouped {
+        final_rows.push(&item);
+    }
+    final_rows.into()
 }
 
 const SESSIONS: &[(f64, &str, &str, &str, &str, f64, f64, f64, f64)] = &[
@@ -1623,6 +1885,22 @@ fn worker_save_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn agent_select_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "editing", &js::arg_str(&args, 0));
+    js::set_bool(&s, "open", true);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn agent_new_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "editing", "");
+    js::set_bool(&s, "open", true);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn run_detail_sample() -> JsValue {
     let base = js_sys::Date::now() - 95_000.0;
     let iso = |offset: f64| js_sys::Date::new(&JsValue::from_f64(base + offset)).to_iso_string().as_string().unwrap_or_default();
@@ -1727,9 +2005,13 @@ const MCPS: &[(&str, &str, bool, bool)] = &[
 ];
 
 fn sample_agent_deps() -> JsValue {
-    let agent = |name: &str, priority: &str, deps: &[(&str, &[&str], bool)]| {
+    let agent = |name: &str, description: &str, model: &str, engagement: &str, icon: &str, priority: &str, deps: &[(&str, &[&str], bool)]| {
         let o = js::obj();
         js::set_str(&o, "name", name);
+        js::set_str(&o, "description", description);
+        js::set_str(&o, "model", model);
+        js::set_str(&o, "engagement", engagement);
+        js::set_str(&o, "icon", icon);
         js::set_str(&o, "priority", priority);
         let models = js_sys::Array::new();
         for (reference, fallbacks, optional) in deps {
@@ -1753,11 +2035,19 @@ fn sample_agent_deps() -> JsValue {
     let out = js_sys::Array::new();
     out.push(&agent(
         "scout",
+        "an ops engineer who reads deploy logs",
+        "local:qwen4-35b-a3b-strata",
+        "engaged",
+        "robot",
         "normal",
         &[("local:qwen4-35b-a3b-strata", &["openrouter:deepseek"], false)],
     ));
     out.push(&agent(
         "browser",
+        "drives the browser to check a page and report back",
+        "local:liquid-450m",
+        "invoked",
+        "globe-hemisphere-west",
         "normal",
         &[
             ("local:liquid-450m", &[], false),
@@ -2142,18 +2432,29 @@ fn close_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn flatten(rows: &JsValue, out: &mut Vec<JsValue>) {
+    for r in js_sys::Array::from(rows).iter() {
+        out.push(r.clone());
+        let kids = js::get(&r, "rows");
+        if js_sys::Array::is_array(&kids) {
+            flatten(&kids, out);
+        }
+    }
+}
+
 fn row_of(_this: JsValue, args: js_sys::Array) -> JsValue {
     let want = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
-    let rows = js_sys::Array::from(&js::get(&s, "messages"));
-    for i in 0..rows.length() {
-        if js::get_str(&rows.get(i), "id") == want {
-            return rows.get(i);
+    let mut all: Vec<JsValue> = Vec::new();
+    flatten(&js::get(&s, "messages"), &mut all);
+    for r in &all {
+        if js::get_str(r, "id") == want {
+            return r.clone();
         }
     }
-    for i in 0..rows.length() {
-        if js::get_str(&rows.get(i), "kind") == want {
-            return rows.get(i);
+    for r in &all {
+        if js::get_str(r, "kind") == want {
+            return r.clone();
         }
     }
     js::obj().into()
@@ -2177,13 +2478,8 @@ fn decide_approval(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn toggle_card(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
-    let rows = js_sys::Array::from(&js::get(&s, "messages"));
-    for i in 0..rows.length() {
-        let r = rows.get(i);
-        if js::get_str(&r, "id") == id {
-            let open = js::get_bool(&r, "expanded");
-            js::set_bool(&r, "expanded", !open);
-        }
+    if let Some(row) = crate::components::session::find_row(&js::get(&s, "messages"), &id) {
+        crate::components::session::toggle_row(&row);
     }
     mjs::redraw();
     JsValue::UNDEFINED
@@ -2312,11 +2608,12 @@ pub fn register() {
     initial_tabs.push(&all.get(0));
     initial_tabs.push(&all.get(1));
 
+    let sample_messages = messages();
     let mut d = Def::new().named("store samples");
     d
-        .val("messages", &messages())
+        .val("messages", &sample_messages)
         .val("runtime", &js_sys::JSON::parse(r#"{"state":{"queue":{"waiting":2,"per_model_waiting":{"local:sample":2}}}}"#).unwrap())
-        .val("window", &messages())
+        .val("window", &sample_messages)
         .val("queue", &queue_sample())
         .val("threads", &js_sys::Array::new().into())
         .val("approvals", &js_sys::Array::new().into())
@@ -2456,6 +2753,9 @@ pub fn register() {
         .method("editWorker", worker_edit_sample)
         .method("saveWorker", worker_save_sample)
         .method("deleteWorker", |_, _| flip("workerConfirmDelete"))
+        .str("editing", "")
+        .method("select", agent_select_sample)
+        .method("newAgent", agent_new_sample)
         .val("runDetail", &run_detail_sample())
         .val("runInfo", &crate::components::run_details::view(&run_detail_sample()))
         .str("stageVars", &crate::components::live::stage_vars(&blueprint_sample()))
@@ -2519,7 +2819,7 @@ pub fn register() {
         .str("streamText", "")
         .str("streamReasoning", "")
         .str("streamHandle", "")
-        .bool("streamReasoningOpen", false)
+        .val("streamRow", &crate::components::reasoning_card::stream_row())
         .val("prSample", &pr_sample())
         .val("repoSample", &repo_sample())
         .val("jobSample", &job_sample())

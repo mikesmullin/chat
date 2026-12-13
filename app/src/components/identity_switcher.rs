@@ -206,12 +206,10 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
             js::set_str(&s, "name", "Dev");
             js::set_bool(&s, "admin", true);
         }
-        mjs::redraw();
     });
     rustex1_kit::api::get("/api/users", None, |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "users", &js::get(&v, "users"));
-        mjs::redraw();
     });
     POLLING.with(|p| {
         if !p.get() {
@@ -289,7 +287,6 @@ fn load_devices(_this: JsValue, _args: js_sys::Array) -> JsValue {
     rustex1_kit::api::get("/api/devices", None, |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "devices", &js::get(&v, "devices"));
-        mjs::redraw();
     });
     rustex1_kit::api::get("/api/admin/perimeter", None, |v| {
         if js::get_bool(&v, "ok") {
@@ -298,7 +295,6 @@ fn load_devices(_this: JsValue, _args: js_sys::Array) -> JsValue {
             js::set(&s, "bans", &js::get(&v, "bans"));
             js::set_bool(&s, "kernelFirewall", js::get_bool(&v, "kernelFirewall"));
             apply_shields(&js::get_str(&v, "shields"));
-            mjs::redraw();
         }
     });
     JsValue::UNDEFINED

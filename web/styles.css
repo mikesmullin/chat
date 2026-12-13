@@ -45,6 +45,7 @@ body {
   --mjs-tool: var(--tool, var(--bg-2, #334155));
   --mjs-mono: var(--mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
   --mjs-sans: var(--sans, ui-sans-serif, system-ui, sans-serif);
+  --mjs-gray: #595959;
   box-sizing: border-box;
   display: flex;
   min-width: 0;
@@ -105,11 +106,6 @@ body {
 
 
 @keyframes mjs-chat-caret { 50% { opacity: 0; } }
-
-
-.mjs-chat .tool-call-progress.is-streaming {
-  border-color: var(--mjs-wait);
-}
 
 .mjs-chat .metric-chip {
   display: inline-flex;

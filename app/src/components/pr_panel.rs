@@ -7,6 +7,7 @@ use crate::css;
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .pr-panel { display: flex; flex-direction: column; gap: 10px; }
+:is(#sb, #home) .home-main .pr-panel { padding: 12px; }
 :is(#sb, #home) .prp-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 :is(#sb, #home) .prp-detail > .agent-editor-head + .agent-editor-head { margin-top: 10px; }
 :is(#sb, #home) .prp-title {
@@ -35,13 +36,14 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .prp-file {
   display: inline-flex; align-items: center; gap: 2px;
   border: 1px solid var(--border); border-radius: 999px;
-  padding: 2px 4px 2px 10px; font-size: 10.5px; color: var(--gray);
+  padding: 0 4px 0 0; font-size: 10.5px; color: var(--gray);
   background: var(--panel-2);
 }
 :is(#sb, #home) .prp-file:hover { border-color: var(--accent); }
 :is(#sb, #home) .prp-attach a {
-  display: inline-flex; align-items: center; gap: 5px;
-  color: inherit; text-decoration: none;
+  display: inline-flex; align-items: center; gap: 5px; align-self: stretch;
+  padding: 2px 4px 2px 10px; border-radius: 999px 0 0 999px;
+  color: inherit; text-decoration: none; cursor: pointer;
 }
 :is(#sb, #home) .prp-attach a:hover { color: var(--fg); }
 :is(#sb, #home) .prp-unattach {

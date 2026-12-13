@@ -31,6 +31,7 @@ pub fn primary_of(section: &str) -> &'static str {
         "chats" => "chats",
         "blueprint" => "blueprint",
         "workers" => "workers",
+        "agents" => "agents",
         "automations" => "automations",
         "scorers" => "scorers",
         "self-improvement" => "self-improvement",
@@ -70,7 +71,6 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
         }
         let team_slug = js::get_str(&team, "slug");
         if team_slug.is_empty() {
-            mjs::redraw();
             return;
         }
         let factories = js_sys::Array::try_from(js::get(&team, "factories")).unwrap_or_default();
@@ -86,7 +86,6 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
             factory = js::get_str(&factories.get(0), "slug");
         }
         pick_impl(&s, &team_slug, &factory);
-        mjs::redraw();
     });
     JsValue::UNDEFINED
 }
@@ -144,6 +143,26 @@ pub fn session_in_path(path: &str) -> Option<String> {
         _ => return None,
     };
     js_sys::decode_uri_component(raw).ok().and_then(|v| v.as_string()).filter(|v| !v.is_empty())
+}
+
+fn enc(v: &str) -> String {
+    js_sys::encode_uri_component(v).as_string().unwrap_or_default()
+}
+
+pub fn pr_path(repo: &str, number: &str) -> String {
+    match factory_path("prs", repo) {
+        Some(base) => format!("{base}/{}", enc(number)),
+        None => format!("/prs/{}/{}", enc(repo), enc(number)),
+    }
+}
+
+pub fn pr_form_path(repo: &str) -> String {
+    let base = factory_path("prs", "new").unwrap_or_else(|| "/prs/new".to_string());
+    if repo.is_empty() { base } else { format!("{base}/{}", enc(repo)) }
+}
+
+pub fn prs_path() -> String {
+    factory_path("prs", "").unwrap_or_else(|| "/".to_string())
 }
 
 pub fn factory_path(section: &str, item: &str) -> Option<String> {
@@ -233,7 +252,6 @@ fn route(_this: JsValue, args: js_sys::Array) -> JsValue {
     } else {
         crate::components::factory::reload_scope();
     }
-    mjs::redraw();
     JsValue::UNDEFINED
 }
 
@@ -325,6 +343,10 @@ pub fn apply_uri(uri: &str, navigated: bool) {
                 if navigated && js::get_str(&live, "activeId") != *item {
                     crate::components::live::open_session_public(js_sys::Array::of1(&JsValue::from_str(item)));
                 }
+            } else if section == "prs" && item == "new" {
+                call("vcs", "showPrForm", &[rest.get(3).copied().unwrap_or("")]);
+            } else if section == "prs" && !item.is_empty() && rest.get(3).is_some() {
+                call("vcs", "showPr", &[item, rest[3]]);
             } else if !item.is_empty() {
                 crate::components::factory_defs::open_from_route(section, item);
             } else {
@@ -361,6 +383,9 @@ pub fn apply_uri(uri: &str, navigated: bool) {
                 crate::components::live::open_session_public(args);
             }
         }
+        ["prs", "new"] => call("vcs", "showPrForm", &[""]),
+        ["prs", "new", repo] => call("vcs", "showPrForm", &[repo]),
+        ["prs", repo, number] => call("vcs", "showPr", &[repo, number]),
         ["settings"] => call("settings", "openPanel", &[]),
         _ => call("home", "setPrimary", &[""]),
     }
@@ -369,7 +394,6 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             crate::permalink::restore_aside(spec);
         }
     }
-    mjs::redraw();
 }
 
 fn sync_route(_this: JsValue, _args: js_sys::Array) -> JsValue {

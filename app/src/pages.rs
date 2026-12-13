@@ -54,6 +54,21 @@ pub fn register(rt: &mut Runtime) {
         d.tree(home::shell());
         d.finish()
     });
+    rt.route("/prs/new", "New Pull Request", |_params| {
+        let mut d = Def::new().named("route /prs/new");
+        d.tree(home::shell());
+        d.finish()
+    });
+    rt.route("/prs/new/:repo", "New Pull Request", |_params| {
+        let mut d = Def::new().named("route /prs/new/:repo");
+        d.tree(home::shell());
+        d.finish()
+    });
+    rt.route("/prs/:repo/:number", "Pull Request", |_params| {
+        let mut d = Def::new().named("route /prs/:repo/:number");
+        d.tree(home::shell());
+        d.finish()
+    });
     rt.route("/settings", "Settings", |_params| {
         let mut d = Def::new().named("route /settings");
         d.tree(home::shell());
