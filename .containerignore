@@ -1,0 +1,15 @@
+# Keep the build context to the three trees the Containerfile copies.
+*
+!angela-rs
+!agl-rs
+!rustex1
+!psicom
+psicom/*
+!psicom/chat
+**/target
+**/.git
+**/tmp
+**/.angela
+**/node_modules
+psicom/chat/web/pkg
+psicom/chat/tools
