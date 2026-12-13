@@ -5,11 +5,11 @@
 !rustex1
 !psicom
 psicom/*
-!psicom/chat
+!psicom/factory
 **/target
 **/.git
 **/tmp
 **/.angela
 **/node_modules
-psicom/chat/web/pkg
-psicom/chat/tools
+psicom/factory/web/pkg
+psicom/factory/tools

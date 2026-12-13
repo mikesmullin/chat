@@ -167,13 +167,66 @@ pub fn current_user(req: &Request) -> Option<angela::identity::User> {
     current_session(req).map(|(u, _)| u)
 }
 
+/// A bearer credential from the `Authorization` header, if one was sent.
+pub fn bearer_of(req: &Request) -> Option<String> {
+    for (k, v) in &req.headers {
+        if k.eq_ignore_ascii_case("authorization") {
+            let v = v.trim();
+            let token = v
+                .strip_prefix("Bearer ")
+                .or_else(|| v.strip_prefix("bearer "))
+                .unwrap_or("")
+                .trim();
+            if !token.is_empty() {
+                return Some(token.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Whether this request may present a PAT instead of a device cookie.
+fn pat_path(req: &Request) -> bool {
+    req.path.starts_with("/api/") || req.path == "/mcp" || req.path.starts_with("/mcp/")
+}
+
+/// The user a PAT stands for, resolved by hash against the `pats` table.
+pub fn pat_user(req: &Request) -> Option<angela::identity::User> {
+    if !pat_path(req) {
+        return None;
+    }
+    let token = bearer_of(req)?;
+    let id = crate::pats::user_id_for_token(&token)?;
+    crate::api::angela(0).state.store.identity().user_by_id(id)
+}
+
 pub fn current_session(req: &Request) -> Option<(angela::identity::User, angela::identity::Device)> {
-    let token = cookie_of(req)?;
-    crate::api::angela(0)
-        .state
-        .store
-        .identity()
-        .device_by_token(&token)
+    if let Some(token) = cookie_of(req) {
+        let found = crate::api::angela(0)
+            .state
+            .store
+            .identity()
+            .device_by_token(&token);
+        if found.is_some() {
+            return found;
+        }
+    }
+    let user = pat_user(req)?;
+    let now = chrono::Utc::now().timestamp();
+    Some((
+        user.clone(),
+        angela::identity::Device {
+            id: 0,
+            user_id: user.id,
+            token_hint: "pat".into(),
+            fingerprint: "personal-access-token".into(),
+            user_agent: header(req, "user-agent"),
+            ip: "".into(),
+            created_at: now,
+            last_seen_at: now,
+            revoked: false,
+        },
+    ))
 }
 
 pub fn real_actor(
@@ -230,7 +283,8 @@ impl Gate for GateImpl {
         let token = cookie_of(req);
         let logged_in = token
             .as_ref()
-            .is_some_and(|t| crate::api::angela(0).state.store.identity().device_by_token(t).is_some());
+            .is_some_and(|t| crate::api::angela(0).state.store.identity().device_by_token(t).is_some())
+            || pat_user(req).is_some();
 
         match (req.method.as_str(), req.path.as_str(), logged_in) {
             ("POST", "/logout", true) => return logout(token.as_ref().unwrap()),

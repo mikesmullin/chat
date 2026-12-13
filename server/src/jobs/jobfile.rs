@@ -691,14 +691,12 @@ fn validate_triggers(collect: &mut Collector, on: &Value, base_path: &str) -> Va
 
 pub struct LoadedJobfile {
     pub definition: Value,
-    pub raw: Value,
-    pub source: Value,
 }
 
 pub fn load_jobfile_text(
     text: &str,
     base_dir: Option<&str>,
-    origin_path: Option<&str>,
+    _origin_path: Option<&str>,
 ) -> Result<LoadedJobfile, crate::err::ApiError> {
     let mut collect = Collector::new();
     let doc = yaml::parse(text).map_err(|e| {
@@ -875,22 +873,8 @@ pub fn load_jobfile_text(
     }
     definition.insert("post".into(), post);
 
-    let mut hasher = sha2::Sha256::new();
-    use sha2::Digest;
-    hasher.update(text.as_bytes());
-    let sha = format!("{:x}", hasher.finalize());
-
     Ok(LoadedJobfile {
         definition: Value::Object(definition),
-        raw: json!({
-            "jobfile": text,
-            "agentfiles": [],
-        }),
-        source: json!({
-            "kind": if base_dir.is_none() { "inline" } else { "path" },
-            "jobfilePath": origin_path,
-            "sha256": sha,
-        }),
     })
 }
 

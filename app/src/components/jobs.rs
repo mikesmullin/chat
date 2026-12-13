@@ -26,7 +26,12 @@ fn load_jobs(_this: JsValue, _args: js_sys::Array) -> JsValue {
 }
 
 fn load_runs(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    api::jobs_get("runs", "limit=60", |v| {
+    // Factory runs live at /api/factory/runs (scoped to team+slug), not /api/jobs/runs.
+    let scope = mjs::store_ref("scope");
+    let team = js::get_str(&scope, "team");
+    let slug = js::get_str(&scope, "slug");
+    let q = format!("team={team}&slug={slug}");
+    api::factory_get("runs", &q, |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "runs", &js::get(&v, "runs"));
     });

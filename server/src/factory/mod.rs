@@ -1,4 +1,5 @@
 pub mod coordinate;
+pub mod query;
 pub mod tasks;
 pub mod agent_tool;
 pub mod bench;
@@ -30,7 +31,7 @@ pub fn handle(
     actor: Option<&str>,
 ) -> Result<(u16, Value), ApiError> {
     let pick = |key: &str| {
-        let from_query = crate::vcs::query_value(query, key);
+        let from_query = crate::factory::query::query_value(query, key);
         if from_query.is_empty() {
             body.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
         } else {
@@ -61,7 +62,7 @@ pub fn handle(
         return Ok((200, json!({ "valid": problems.is_empty(), "problems": store::problems_json(&problems), "files": checked })));
     }
     if method == "GET" && action == "run-detail" {
-        let session = crate::vcs::query_value(query, "session");
+        let session = crate::factory::query::query_value(query, "session");
         let factory = crate::db::with(root, |c| {
             c.query_row(
                 "SELECT t.slug, f.slug FROM session_factory sf JOIN factories f ON f.id = sf.factory_id JOIN teams t ON t.id = f.team_id WHERE sf.session_id = ?1",
@@ -92,8 +93,8 @@ pub fn handle(
     if method == "GET" {
         let value = match action {
             "teams" => {
-                let all = crate::vcs::query_value(query, "all") == "1";
-                let mine = crate::vcs::query_value(query, "mine") != "0" && !all;
+                let all = crate::factory::query::query_value(query, "all") == "1";
+                let mine = crate::factory::query::query_value(query, "mine") != "0" && !all;
                 let teams = crate::db::with(root, |c| {
                     store::list_teams(c)
                         .into_iter()
@@ -103,7 +104,7 @@ pub fn handle(
                             }
                             let Some(user) = actor else { return true };
                             let id = t["id"].as_str().unwrap_or_default();
-                            store::members(c, id).iter().any(|m| m["user"].as_str() == Some(user))
+                            store::is_member(c, id, user)
                         })
                         .map(|mut t| {
                             let id = t["id"].as_str().unwrap_or_default().to_string();
@@ -119,10 +120,10 @@ pub fn handle(
                 })?;
                 json!({ "teams": teams, "count": teams.len() })
             }
-            "factories" => registry::list_matching(root, &team, actor, &crate::vcs::query_value(query, "search"))?,
+            "factories" => registry::list_matching(root, &team, actor, &crate::factory::query::query_value(query, "search"))?,
             "automations" => intake::list_automations(root, &defs::resolve(root, &team, &slug)?),
             "workers" => workers::list(&defs::resolve(root, &team, &slug)?),
-            "webhook-deliveries" => intake::deliveries(root, &defs::resolve(root, &team, &slug)?, &crate::vcs::query_value(query, "name")),
+            "webhook-deliveries" => intake::deliveries(root, &defs::resolve(root, &team, &slug)?, &crate::factory::query::query_value(query, "name")),
             "factory" => registry::get(root, &team, &slug)?,
             "factory-files" => registry::files(root, &team, &slug)?,
             "factory-file" => registry::read_file(root, &team, &slug, &path)?,
@@ -133,19 +134,19 @@ pub fn handle(
             "scorers" => scorers::list(root, &team, &slug)?,
             "benchmarks" => bench::list(root, &team, &slug)?,
             "metrics" => {
-                let range = crate::vcs::query_value(query, "range");
+                let range = crate::factory::query::query_value(query, "range");
                 metrics::summary(root, &team, &slug, &range)?
             }
             "benchmark" => {
-                let suite = crate::vcs::query_value(query, "suite");
+                let suite = crate::factory::query::query_value(query, "suite");
                 bench::detail(root, &team, &slug, &suite)?
             }
             "suggestions" => {
-                let status = crate::vcs::query_value(query, "status");
+                let status = crate::factory::query::query_value(query, "status");
                 suggestions::list(root, &team, &slug, &status)?
             }
             "scorer" => {
-                let scorer = crate::vcs::query_value(query, "scorer");
+                let scorer = crate::factory::query::query_value(query, "scorer");
                 scorers::detail(root, &team, &slug, &scorer)?
             }
             "team-members" => {
@@ -196,10 +197,13 @@ pub fn handle(
                 .get("user")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
+                .trim()
                 .to_string();
             if user.is_empty() {
                 return Err(ApiError::validation("member needs a user"));
             }
+            let user = canonical_user(&user)
+                .ok_or_else(|| ApiError::validation(format!("no such user '{user}'")))?;
             let role = body
                 .get("role")
                 .and_then(Value::as_str)
@@ -297,6 +301,19 @@ pub fn suggests(
     })?
 }
 
+/// Resolve a member reference — a user name or a numeric user id — to the
+/// canonical name `team_members.user_id` stores and `require_member` compares.
+fn canonical_user(raw: &str) -> Option<String> {
+    let ident = crate::api::angela(0).state.store.identity();
+    if let Some(user) = ident.user_by_name(raw) {
+        return Some(user.name);
+    }
+    raw.parse::<i64>()
+        .ok()
+        .and_then(|id| ident.user_by_id(id))
+        .map(|user| user.name)
+}
+
 fn require_member(root: &Path, actor: Option<&str>, team: &str) -> Result<(), ApiError> {
     let Some(user) = actor else { return Ok(()) };
     if team.is_empty() {
@@ -306,9 +323,7 @@ fn require_member(root: &Path, actor: Option<&str>, team: &str) -> Result<(), Ap
         store::team_by_slug(c, team)
             .map(|t| {
                 let id = t["id"].as_str().unwrap_or_default().to_string();
-                store::members(c, &id)
-                    .iter()
-                    .any(|m| m["user"].as_str() == Some(user))
+                store::is_member(c, &id, user)
             })
             .unwrap_or(false)
     })?;

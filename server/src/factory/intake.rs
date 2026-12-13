@@ -492,7 +492,7 @@ fn authenticate(mode: &str, secret: &str, headers: &[(String, String)], query: &
         return false;
     }
     let bearer = header(headers, "authorization").map(|v| v.trim_start_matches("Bearer ").trim_start_matches("bearer ").to_string()).unwrap_or_default();
-    let qtoken = crate::vcs::query_value(query, "token");
+    let qtoken = super::query::query_value(query, "token");
     match mode {
         "token" => same(bearer.as_bytes(), secret.as_bytes()),
         "url_token" | "url-token" => same(qtoken.as_bytes(), secret.as_bytes()),

@@ -10,7 +10,7 @@ fn json_map(v: &Value) -> Map<String, Value> {
 }
 
 fn resolve_env(
-    root: &Path,
+    _root: &Path,
     definition: &Value,
     job_env: &Value,
     payload: &Value,
@@ -53,24 +53,9 @@ fn resolve_env(
             }
         }
     }
-    let mut repo_id = None;
+    let repo_id: Option<String> = None;
     if let Some(name) = &repo_name {
-        let repos = crate::db::with(root, |c| super::super::vcs::store::list_repos(c)).unwrap_or_default();
-        if let Some(repo) = repos.iter().find(|r| {
-            r.get("name").and_then(Value::as_str) == Some(name.as_str())
-                || r.get("id").and_then(Value::as_str) == Some(name.as_str())
-        }) {
-            repo_id = repo.get("id").and_then(Value::as_str).map(str::to_string);
-            env.insert(
-                "REPO_NAME".into(),
-                json!(repo.get("name").and_then(Value::as_str).unwrap_or(name.as_str())),
-            );
-            env.insert("REPO_PATH".into(), json!(repo.get("path").and_then(Value::as_str).unwrap_or_default()));
-            env.insert(
-                "REPO_DEFAULT_BRANCH".into(),
-                json!(repo.get("defaultBranch").and_then(Value::as_str).unwrap_or("main")),
-            );
-        }
+        let _ = name;
     }
     if let Some(b) = &branch {
         env.insert("REPO_BRANCH".into(), json!(b));

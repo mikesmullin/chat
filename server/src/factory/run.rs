@@ -148,6 +148,7 @@ pub fn dispatch(root: &Path, f: &Factory, req: &Request) -> Result<Value, ApiErr
         let run_id = crate::jobs::store::insert_run(c, job_id, &name, number, queue, &source, &env_text, None, None)
             .map_err(ApiError::internal)?;
         crate::jobs::store::set_run_factory(c, run_id, &f.id, &tree.sha, &req.created_by, &title).map_err(ApiError::internal)?;
+        crate::jobs::store::set_run_state(c, run_id, "queued", None, false, false).map_err(ApiError::internal)?;
         Ok(json!({ "runId": run_id, "number": number, "factory": f.slug, "title": title, "definitionSha": tree.sha, "params": params }))
     })??;
     let run_id = created["runId"].as_i64().unwrap_or(0);
@@ -159,12 +160,51 @@ pub fn dispatch(root: &Path, f: &Factory, req: &Request) -> Result<Value, ApiErr
     Ok(created)
 }
 
+/// Create the run's session in the harness, which then owns it; the run uses
+/// the id its MCP tool hands back.
+fn remote_session(title: &str, from: &str) -> Option<String> {
+    match crate::harness::create_session(title, from) {
+        Ok(id) => Some(id),
+        Err(e) => {
+            eprintln!("factory: harness did not create a session: {e}");
+            None
+        }
+    }
+}
+
+/// Upsert this factory's worker defs into the harness so the session's
+/// participants exist as harness agents (shown on its Agents page).
+fn upsert_agents(f: &Factory) {
+    let workers = super::workers::list(f);
+    for w in workers["workers"].as_array().into_iter().flatten() {
+        let name = w.get("name").and_then(Value::as_str).unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let model = w.get("model").and_then(Value::as_str).unwrap_or_default();
+        let soul = w.get("prompt").and_then(Value::as_str).unwrap_or_default();
+        if let Err(e) = crate::harness::upsert_agent(name, model, soul) {
+            eprintln!("factory: harness upsert agent {name}: {e}");
+        }
+    }
+}
+
+/// Upsert this factory's team in the harness, with the acting user as a
+/// member, so the run's session is visible to them there.
+fn upsert_team(root: &Path, f: &Factory, member: &str) {
+    let name = crate::db::with(root, |c| {
+        super::store::team_by_slug(c, &f.team)
+            .and_then(|t| t["name"].as_str().map(str::to_string))
+    })
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| f.team.clone());
+    if let Err(e) = crate::harness::team_upsert(&name, member) {
+        eprintln!("factory: harness upsert team {name}: {e}");
+    }
+}
+
 fn open_run_session(root: &Path, f: &Factory, run_id: i64, title: &str, req: &Request, params: &BTreeMap<String, String>, coordinated: bool) -> Option<String> {
-    let store = &crate::api::angela(0).state.store;
-    let created = store
-        .create(angela::session_store::NewSession { title: Some(title.to_string()), ..Default::default() })
-        .ok()?;
-    let session = created.get("id").and_then(Value::as_str)?.to_string();
     let mut text = if req.prompt.trim().is_empty() { title.to_string() } else { req.prompt.trim().to_string() };
     if !params.is_empty() {
         let shown: Vec<String> = params.iter().map(|(k, v)| format!("`{k}={v}`")).collect();
@@ -177,12 +217,27 @@ fn open_run_session(root: &Path, f: &Factory, run_id: i64, title: &str, req: &Re
     } else {
         req.created_by.clone()
     };
-    if !coordinated {
-        let _ = store.append_event(
-            &session,
-            angela::session_store::NewEvent::new("context_window", json!({ "role": "user", "content": text, "from": from })),
-        );
-    }
+    let session = match crate::harness::endpoint() {
+        Some(_) => {
+            upsert_agents(f);
+            upsert_team(root, f, &from);
+            remote_session(title, &from)?
+        }
+        None => {
+            let store = &crate::api::angela(0).state.store;
+            let created = store
+                .create(angela::session_store::NewSession { title: Some(title.to_string()), ..Default::default() })
+                .ok()?;
+            let session = created.get("id").and_then(Value::as_str)?.to_string();
+            if !coordinated {
+                let _ = store.append_event(
+                    &session,
+                    angela::session_store::NewEvent::new("context_window", json!({ "role": "user", "content": text, "from": from })),
+                );
+            }
+            session
+        }
+    };
     crate::db::with(root, |c| {
         let _ = super::store::attach_session(c, &f.id, &f.team_id, &session);
         let _ = crate::jobs::store::set_run_session(c, run_id, &session);
@@ -498,6 +553,12 @@ pub fn stop_for_session(root: &Path, session: &str) {
 }
 
 pub fn prune_orphans(root: &Path) {
+    // When a harness is configured, sessions live in harness, not the local
+    // conversation table — pruning on local absence would delete every
+    // remote-sessioned run.
+    if crate::harness::endpoint().is_some() {
+        return;
+    }
     let _ = crate::db::with(root, |c| {
         let _ = c.execute(
             "DELETE FROM runs WHERE session_id IS NOT NULL AND session_id <> ''

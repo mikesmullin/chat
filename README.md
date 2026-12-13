@@ -47,3 +47,9 @@ curl -s 127.0.0.1:3000/healthz      # {"ok":true}
 ```
 
 Open <http://127.0.0.1:3020> and type a name to sign in — the first name on a server becomes its admin. `dev.sh` builds the wasm frontend and hot-swaps it as you edit; the guide covers the rest.
+## References
+
+- [chat / harness](https://github.com/mikesmullin/chat) — the conversation app; factory runs operate via its chat sessions.
+- [sandbox](https://github.com/mikesmullin/sandbox) — the isolated execution backend.
+- [angela](https://github.com/mikesmullin/angela) — the conversation engine.
+- [agl](https://github.com/mikesmullin/agl) — the agent/model config layer.

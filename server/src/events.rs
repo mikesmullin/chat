@@ -56,14 +56,6 @@ pub fn bump_jobs() {
     publish(5, crate::api::jobs_topic(0));
 }
 
-pub fn bump_inbox() {
-    publish(7, crate::api::inbox_topic(0));
-}
-
-pub fn bump_prs() {
-    publish(6, crate::api::prs_topic(0));
-}
-
 pub(crate) fn publish_models(value: Value) {
     publish(1, value);
 }
@@ -238,8 +230,6 @@ pub fn start(state: Arc<State>) {
         let mut session_at = Instant::now() - Duration::from_secs(4);
         let mut model_at = Instant::now() - Duration::from_secs(600);
         let mut jobs_at = Instant::now() - Duration::from_secs(3);
-        let mut prs_at = Instant::now() - Duration::from_secs(3);
-        let mut inbox_at = Instant::now() - Duration::from_secs(2);
         loop {
             if session_at.elapsed() >= Duration::from_secs(4) {
                 sessions = crate::api::sessions(state.config.port);
@@ -254,14 +244,6 @@ pub fn start(state: Arc<State>) {
             if jobs_at.elapsed() >= Duration::from_secs(2) {
                 publish(5, crate::api::jobs_topic(state.config.port));
                 jobs_at = Instant::now();
-            }
-            if prs_at.elapsed() >= Duration::from_secs(2) {
-                publish(6, crate::api::prs_topic(state.config.port));
-                prs_at = Instant::now();
-            }
-            if inbox_at.elapsed() >= Duration::from_secs(2) {
-                publish(7, crate::api::inbox_topic(state.config.port));
-                inbox_at = Instant::now();
             }
             let mut pending = serde_json::Map::new();
             if let Some(rows) = sessions.get("sessions").and_then(Value::as_array) {

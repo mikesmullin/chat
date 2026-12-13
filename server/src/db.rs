@@ -13,79 +13,6 @@ thread_local! {
 
 const MIGRATIONS: &[(&str, &str)] = &[
     (
-        "0001_vcs",
-        r#"
-CREATE TABLE repos (
-  id             TEXT    PRIMARY KEY,
-  name           TEXT    NOT NULL UNIQUE,
-  path           TEXT    NOT NULL,
-  description    TEXT    NOT NULL DEFAULT '',
-  default_branch TEXT    NOT NULL DEFAULT 'main',
-  settings       TEXT    NOT NULL DEFAULT '{}',
-  created_at     TEXT    NOT NULL,
-  updated_at     TEXT    NOT NULL
-);
-
-CREATE TABLE worktrees (
-  id            TEXT PRIMARY KEY,
-  repo_id       TEXT NOT NULL,
-  branch        TEXT NOT NULL,
-  path          TEXT NOT NULL,
-  session_id    TEXT NOT NULL DEFAULT '',
-  branch_pattern TEXT NOT NULL DEFAULT '',
-  path_pattern  TEXT NOT NULL DEFAULT '',
-  sandbox_id    TEXT NOT NULL DEFAULT '',
-  created_at    TEXT NOT NULL
-);
-
-CREATE INDEX idx_worktrees_repo ON worktrees (repo_id, branch);
-CREATE INDEX idx_worktrees_session ON worktrees (session_id);
-
-CREATE TABLE prs (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  repo_id       TEXT    NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
-  number        INTEGER NOT NULL,
-  source_branch TEXT    NOT NULL,
-  target_branch TEXT    NOT NULL,
-  title         TEXT    NOT NULL,
-  description   TEXT    NOT NULL DEFAULT '',
-  author        TEXT,
-  merged_by     TEXT,
-  state         TEXT    NOT NULL CHECK (state IN ('open', 'review', 'approved', 'merged', 'rejected')),
-  merge_commit  TEXT,
-  created_at    TEXT    NOT NULL,
-  updated_at    TEXT    NOT NULL,
-  UNIQUE (repo_id, number)
-);
-
-CREATE INDEX idx_prs_repo_state ON prs (repo_id, state, number DESC);
-
-CREATE TABLE reviews (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  pr_id      INTEGER NOT NULL REFERENCES prs(id) ON DELETE CASCADE,
-  reviewer   TEXT    NOT NULL,
-  decision   TEXT    NOT NULL CHECK (decision IN ('comment', 'approve', 'request_changes', 'reject')),
-  comment    TEXT    NOT NULL DEFAULT '',
-  created_at TEXT    NOT NULL
-);
-
-CREATE INDEX idx_reviews_pr ON reviews (pr_id, created_at, id);
-CREATE INDEX idx_reviews_pr_decision ON reviews (pr_id, decision);
-
-CREATE TABLE pr_attachments (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  pr_id      INTEGER NOT NULL REFERENCES prs(id) ON DELETE CASCADE,
-  name       TEXT    NOT NULL,
-  path       TEXT    NOT NULL,
-  size       INTEGER NOT NULL DEFAULT 0,
-  mime       TEXT    NOT NULL DEFAULT '',
-  created_at TEXT    NOT NULL
-);
-
-CREATE INDEX idx_pr_attachments_pr ON pr_attachments (pr_id);
-"#,
-    ),
-    (
         "0002_jobs",
         r#"
 CREATE TABLE jobs (
@@ -188,52 +115,6 @@ CREATE TABLE triggers (
 );
 
 CREATE INDEX idx_triggers_job ON triggers (job_id, created_at DESC, id DESC);
-"#,
-    ),
-    (
-        "0003_pr_events",
-        r#"
-CREATE TABLE pr_events (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  pr_id      INTEGER NOT NULL REFERENCES prs(id) ON DELETE CASCADE,
-  kind       TEXT    NOT NULL,
-  actor      TEXT    NOT NULL DEFAULT '',
-  detail     TEXT    NOT NULL DEFAULT '',
-  created_at TEXT    NOT NULL
-);
-
-CREATE INDEX idx_pr_events_pr ON pr_events (pr_id, created_at, id);
-"#,
-    ),
-    (
-        "0004_inbox",
-        r#"
-CREATE TABLE inbox_folders (
-  name         TEXT    PRIMARY KEY,
-  project      TEXT    NOT NULL DEFAULT '',
-  concurrency  INTEGER NOT NULL DEFAULT 1,
-  interaction  TEXT    NOT NULL DEFAULT 'manual'
-               CHECK (interaction IN ('manual','automatic')),
-  ingest_token TEXT    NOT NULL,
-  created_at   TEXT    NOT NULL,
-  updated_at   TEXT    NOT NULL
-);
-
-CREATE TABLE inbox_items (
-  id           INTEGER PRIMARY KEY AUTOINCREMENT,
-  inbox_folder TEXT    NOT NULL REFERENCES inbox_folders(name) ON DELETE CASCADE,
-  body         TEXT    NOT NULL,
-  state        INTEGER NOT NULL DEFAULT 0
-               CHECK (state IN (0,1,2,3)),
-  queued_at    TEXT,
-  session_id   TEXT    NOT NULL DEFAULT '',
-  error        TEXT    NOT NULL DEFAULT '',
-  created_at   TEXT    NOT NULL,
-  updated_at   TEXT    NOT NULL
-);
-
-CREATE INDEX idx_inbox_items_folder_state ON inbox_items (inbox_folder, state, id);
-CREATE INDEX idx_inbox_items_session ON inbox_items (session_id);
 "#,
     ),
     (
@@ -592,6 +473,22 @@ CREATE TABLE session_outcomes (
 );
 "#,
     ),
+    (
+        "0012_pats",
+        r#"
+CREATE TABLE pats (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL,
+  alias      TEXT    NOT NULL,
+  token_hash TEXT    NOT NULL UNIQUE,
+  expires_at TEXT,
+  revoked    INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT    NOT NULL
+);
+
+CREATE INDEX idx_pats_user ON pats (user_id);
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {
@@ -672,6 +569,22 @@ pub fn migrate(root: &Path) -> Result<(), String> {
         }
         Ok(())
     })?
+}
+
+/// Rewrite team memberships stored as a user id into the canonical user name
+/// that `require_member` compares against. Runs after angela has created the
+/// `principal` table; idempotent.
+pub fn normalize_team_members(root: &Path) {
+    let _ = with(root, |c| {
+        c.execute(
+            "UPDATE team_members
+                SET user_id = (SELECT p.name FROM principal p WHERE p.id = CAST(team_members.user_id AS INTEGER))
+              WHERE user_id <> ''
+                AND user_id NOT GLOB '*[^0-9]*'
+                AND EXISTS (SELECT 1 FROM principal p WHERE p.id = CAST(team_members.user_id AS INTEGER))",
+            [],
+        )
+    });
 }
 
 pub fn now_iso() -> String {

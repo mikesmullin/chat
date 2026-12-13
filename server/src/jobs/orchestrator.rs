@@ -179,14 +179,6 @@ fn step_env(run_env: &BTreeMap<String, String>, stage: &Value) -> BTreeMap<Strin
     out
 }
 
-fn render_tokens(text: &str, run: &Value) -> String {
-    text.replace("<run_id>", &run.get("id").and_then(Value::as_i64).unwrap_or(0).to_string())
-        .replace("<run_number>", &run.get("number").and_then(Value::as_i64).unwrap_or(0).to_string())
-        .replace("<job>", run.get("jobName").and_then(Value::as_str).unwrap_or_default())
-        .replace("<repo>", run.get("env").and_then(|e| e.get("REPO_NAME")).and_then(Value::as_str).unwrap_or_default())
-        .replace("<branch>", run.get("env").and_then(|e| e.get("REPO_BRANCH")).and_then(Value::as_str).unwrap_or_default())
-}
-
 struct RunContext {
     root: std::path::PathBuf,
     run: Value,
@@ -952,7 +944,7 @@ fn ensure_sandbox(ctx: &mut RunContext, _stage: &Value, name: &str) -> bool {
         .clone()
         .or_else(|| ctx.run_env.get("REPO_PATH").cloned())
         .unwrap_or_default();
-    let git_dir = crate::vcs::git::git_common_dir(Path::new(&wt)).unwrap_or_default();
+    let git_dir = super::git::git_common_dir(Path::new(&wt)).unwrap_or_default();
     match drivers::sandbox_provision(&ctx.root, &wt, &git_dir) {
         Ok(sandbox) => {
             ctx.sandbox = Some(sandbox.container_id.clone());
@@ -1143,70 +1135,16 @@ fn run_step(
             }
         }
         "pr" => {
-            let repo = render_tokens(value.get("repo").and_then(Value::as_str).unwrap_or_default(), &run);
-            let branch = render_tokens(value.get("branch").and_then(Value::as_str).unwrap_or_default(), &run);
-            let title = render_tokens(value.get("title").and_then(Value::as_str).unwrap_or_default(), &run);
-            let path = value
-                .get("path")
-                .and_then(Value::as_str)
-                .map(|p| render_tokens(p, &run));
-            let number = run.get("number").and_then(Value::as_i64).unwrap_or(0);
-            let job_name = run.get("jobName").and_then(Value::as_str).unwrap_or_default();
-            let mut description = String::from("Job-run artifact");
-            if let Some(p) = &path {
-                description = format!("Job-run artifact: {p}");
-            }
-            description.push_str(&format!("\n\npsicom-run: {job_name}#{number}"));
-            let input = json!({
-                "repo": repo,
-                "sourceBranch": branch,
-                "title": title,
-                "description": description,
-                "author": format!("job {job_name}#{number}"),
-            });
-            let created = crate::db::with(&root, |c| crate::vcs::engine::create_pr(c, &repo, &input))
-                .map_err(crate::err::ApiError::from)
-                .and_then(|r| r);
-            match created {
-                Ok(created) => {
-                    let pr = created.get("pr").cloned().unwrap_or(Value::Null);
-                    let artifact = json!({
-                        "repo": repo,
-                        "number": pr.get("number").cloned().unwrap_or(Value::Null),
-                        "title": title,
-                        "state": "open",
-                    });
-                    crate::db::with(&root, |c| {
-                        let mut artifacts: Vec<Value> = crate::db::with(&root, |c2| {
-                            store::stage_rows(c2, run_id_of(&run))
-                                .into_iter()
-                                .find(|s| s.get("name").and_then(Value::as_str) == Some(name))
-                                .and_then(|s| s.get("artifacts").and_then(Value::as_array).cloned())
-                                .unwrap_or_default()
-                        })
-                        .unwrap_or_default();
-                        artifacts.push(artifact.clone());
-                        store::set_stage_artifacts(c, run_id_of(&run), name, &json!(artifacts));
-                        Ok::<(), String>(())
-                    })
-                    .ok();
-                    journal(
-                        root.as_path(),
-                        run_id_of(&run),
-                        Some(name),
-                        "artifact",
-                        "info",
-                        &format!("PR opened: {}#{}", repo, pr.get("number").and_then(Value::as_i64).unwrap_or(0)),
-                        &artifact,
-                    );
-                    super::triggers::on_pr_opened(&root, &repo, &created);
-                    true
-                }
-                Err(e) => {
-                    journal(root.as_path(), run_id_of(&run), Some(name), "error", "error", &e.message, &json!({}));
-                    false
-                }
-            }
+            journal(
+                root.as_path(),
+                run_id_of(&run),
+                Some(name),
+                "error",
+                "error",
+                "PR steps are disabled in the factory service",
+                &json!({}),
+            );
+            false
         }
         "parallel" => false,
         _ => false,

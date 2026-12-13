@@ -1,6 +1,5 @@
 use crate::css;
 
-pub mod agent_editor;
 pub mod agents;
 pub mod agents_grid;
 pub mod agents_menu;
@@ -162,7 +161,6 @@ pub mod worktrees_menu;
 
 pub fn register() {
     samples::register();
-    agent_editor::register();
     agents::register();
     settings::register();
     approval_card::register();

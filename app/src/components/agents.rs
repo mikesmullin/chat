@@ -4,7 +4,6 @@ use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
 pub const STORE: &str = "agents";
-pub const EXPR: &str = "$store.agents";
 
 pub const DEFAULT_ACCENT: &str = "#a78bfa";
 

@@ -51,17 +51,6 @@ pub fn list() -> Vec<Node> {
         item("chart-bar", "Benchmarks", "benchmarks", "$store.home.primary", "benchmarks"),
         item("gauge", "Metrics", "dashboard", "$store.home.primary", "metrics"),
         item("file-text", "Factory", "definition", "$store.home.primary", "definition"),
-        m("div").class("page-nav-group").child(lit("Harness")),
-        item("chat-circle", "Chat", "chats", "$store.home.primary", "chats"),
-        item("robot", "Agents", "agents", "$store.home.primary", "agents"),
-        item("cube", "Sandboxes", "sandboxes", "$store.home.primary", "sandboxes"),
-        item("github-logo", "Repos", "repos", "$store.home.primary", "repos"),
-        item("git-fork", "Worktrees", "worktrees", "$store.home.primary", "worktrees"),
-        item("git-pull-request", "Pull Requests", "prs", "($store.home.primary == 'pr' ? 'prs' : $store.home.primary)", "prs"),
-        item("path", "Pipelines", "pipelines", "$store.home.primary", "pipelines"),
-        item("wrench", "Jobs", "jobs", "$store.home.primary", "jobs"),
-        item("tray", "Inbox", "inbox", "$store.home.primary", "inbox"),
-        item("plugs", "MCPs", "mcps", "$store.home.primary", "mcps"),
     ]
 }
 

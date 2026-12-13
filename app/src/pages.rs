@@ -9,17 +9,17 @@ pub mod storybook;
 pub fn register(rt: &mut Runtime) {
     mjs::router_set_mode("path");
     home::register();
-    rt.route("/", "Chat", |_params| {
+    rt.route("/", "Factory", |_params| {
         let mut d = Def::new().named("route /");
         d.tree(home::shell());
         d.finish()
     });
-    rt.route("/factory/:team/:section", "Chat", |_params| {
+    rt.route("/factory/:team/:section", "Factory", |_params| {
         let mut d = Def::new().named("route /factory");
         d.tree(home::shell());
         d.finish()
     });
-    rt.route("/factory/:team/:factory/:section/:item", "Chat", |_params| {
+    rt.route("/factory/:team/:factory/:section/:item", "Factory", |_params| {
         let mut d = Def::new().named("route /factory/factory/item");
         d.tree(home::shell());
         d.finish()
@@ -29,7 +29,7 @@ pub fn register(rt: &mut Runtime) {
         d.tree(home::shell());
         d.finish()
     });
-    rt.route("/factory/:team/:section/:item", "Chat", |_params| {
+    rt.route("/factory/:team/:section/:item", "Factory", |_params| {
         let mut d = Def::new().named("route /factory/item");
         d.tree(home::shell());
         d.finish()
@@ -51,21 +51,6 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/runs/:id/edit", "Session Edit", |_params| {
         let mut d = Def::new().named("route /runs/:id/edit");
-        d.tree(home::shell());
-        d.finish()
-    });
-    rt.route("/prs/new", "New Pull Request", |_params| {
-        let mut d = Def::new().named("route /prs/new");
-        d.tree(home::shell());
-        d.finish()
-    });
-    rt.route("/prs/new/:repo", "New Pull Request", |_params| {
-        let mut d = Def::new().named("route /prs/new/:repo");
-        d.tree(home::shell());
-        d.finish()
-    });
-    rt.route("/prs/:repo/:number", "Pull Request", |_params| {
-        let mut d = Def::new().named("route /prs/:repo/:number");
         d.tree(home::shell());
         d.finish()
     });

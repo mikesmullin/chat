@@ -5,19 +5,15 @@ use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
 use crate::components::{
-    agent_editor, agents, agents_grid, browser_pane, confirm_delete, identity_switcher, inbox, inbox_menu,
-    inbox_panel, job_panel,
-    jobs_menu, lightbox, mcp_menu, mode_toggle, perf_badge, pipelines_menu, profile_panel,
-    pr_panel, prs_menu, repo_panel, repos_menu, run_panel, runs_panel, chats_panel, page_nav, factory,
+    confirm_delete, identity_switcher,
+    lightbox, mode_toggle, perf_badge, profile_panel,
+    run_panel, runs_panel, page_nav, factory,
     workers_grid, automations_table, automation_form, webhooks_table, webhook_form, worker_form, scorers_table, scorer_detail,
     meter_bar, suggestions_table, benchmarks_table, suite_detail, metrics_page, chart_stack, chart_line,
-    factory_definition, scope, scope_switcher, runners_list,
-    sandboxes_menu, session_editor, session_panel, share_dialog, target_form, worktrees_menu,
+    factory_definition, scope, scope_switcher,
 };
 use crate::components::blueprint_page;
 use crate::css;
-
-const LIVE: &str = session_panel::LIVE_STORE;
 
 const STORE: &str = "home";
 
@@ -257,60 +253,8 @@ fn main_col() -> Node {
         m("section").class("home-main").kids(vec![
             m("div")
                 .class("home-page")
-                .show("$store.home.primary == '' && $store.live.tabs.length > 0")
-                .child(session_panel::session_panel()),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'session-edit'")
-                .child(session_editor::panel(LIVE)),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'sandboxes'")
-                .kids({
-                    let mut nodes = runners_list::parts(factory::EXPR, "runners");
-                    nodes.push(sandboxes_menu::page(LIVE));
-                    nodes
-                }),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'repos'")
-                .kids(vec![repos_menu::page(LIVE)]),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'worktrees'")
-                .kids(vec![worktrees_menu::page(LIVE)]),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'prs'")
-                .kids(vec![prs_menu::page()]),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'pr'")
-                .kids(vec![pr_panel::panel()]),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'pipelines'")
-                .kids(vec![pipelines_menu::page()]),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'jobs'")
-                .kids(vec![jobs_menu::page(LIVE)]),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'inbox'")
-                .kids(vec![inbox_menu::page(inbox::EXPR)]),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'mcps'")
-                .kids(vec![mcp_menu::page(LIVE)]),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'runs'")
+                .show("$store.home.primary == '' || $store.home.primary == 'runs'")
                 .child(runs_panel::page(factory::EXPR)),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'chats'")
-                .child(chats_panel::page(LIVE)),
             m("div")
                 .class("home-page")
                 .show("$store.home.primary == 'automations'")
@@ -335,10 +279,6 @@ fn main_col() -> Node {
                         .kids(workers_grid::grid(factory::EXPR)),
                     worker_form::panel(factory::EXPR),
                 ]),
-            m("div")
-                .class("home-page")
-                .show("$store.home.primary == 'agents'")
-                .kids(agents_grid::grid(agents::EXPR)),
             m("div")
                 .class("home-page")
                 .show("$store.home.primary == 'scorers'")
@@ -405,23 +345,15 @@ fn aside() -> Node {
         .kids(vec![
             m("div").class("home-aside-toggle-row").child(aside_toggle()),
             m("div").class("home-aside-body").kids(vec![
-                m("div").show("$store.home.browserOpen").child(browser_pane::panel(LIVE)),
-                m("div").class("aside-forms").show("!$store.home.browserOpen").kids(vec![
-                agent_editor::agent_editor(),
-                agent_editor::settings_panel(),
+                m("div").class("aside-forms").kids(vec![
                 profile_panel::panel(),
-                target_form::panel(),
-                repo_panel::panel(),
-                job_panel::panel(),
-                inbox_panel::panel(inbox::EXPR),
-                share_dialog::panel(),
                 ]),
             ]),
         ])
 }
 
 pub fn shell() -> Node {
-    let init = "$store.live.loadProjects(); $store.live.loadSessions(); $store.live.loadTargets(); $store.live.loadAutomations(); $store.live.loadMcps(); $store.vcs.loadRepos(); $store.vcs.loadPrs(); $store.jobs.loadJobs(); $store.jobs.loadRuns(); $store.inbox.loadFolders(); $store.inbox.loadItems(); $store.factory.load(); $store.scope.load(); $store.scope.syncRoute();";
+    let init = "$store.factory.load(); $store.scope.load(); $store.scope.syncRoute();";
     m("div")
         .attr("id", "home")
         .class("home")

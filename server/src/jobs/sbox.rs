@@ -239,24 +239,6 @@ pub fn create(
     Ok(id)
 }
 
-pub(crate) fn viewer_url(id: &str, origin: &str) -> Result<Value, String> {
-    let path = if origin.is_empty() {
-        format!("/api/containers/{id}/viewer")
-    } else {
-        let encoded: String = origin
-            .bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                    (b as char).to_string()
-                }
-                other => format!("%{other:02X}"),
-            })
-            .collect();
-        format!("/api/containers/{id}/viewer?origin={encoded}")
-    };
-    request("GET", &path, None)
-}
-
 pub fn state(id: &str) -> Option<String> {
     let v = request("GET", &format!("/api/orchestration/sandboxes/{id}"), None).ok()?;
     v.get("state").and_then(Value::as_str).map(str::to_string)

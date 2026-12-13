@@ -47,10 +47,6 @@ impl ApiError {
     }
 }
 
-pub fn validation_field(field: &str, reason: &str, message: impl Into<String>) -> ApiError {
-    ApiError::validation(message).detail(json!({ "field": field, "reason": reason }))
-}
-
 impl From<String> for ApiError {
     fn from(message: String) -> Self {
         ApiError::internal(message)

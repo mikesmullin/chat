@@ -3,8 +3,6 @@ use rustex1_kit::h::{m, Node};
 use crate::components::{composer, history_tree, roster, run_details, run_timeline, session};
 use crate::css;
 
-pub const LIVE_STORE: &str = "$store.live";
-
 pub const CSS: &str = r#"
 .mjs-chat .main > div:has(> .messages) {
   display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
@@ -86,10 +84,6 @@ pub fn panel(st: &str) -> Node {
             }),
             run_details::panel(st),
         ]))
-}
-
-pub fn session_panel() -> Node {
-    panel(LIVE_STORE)
 }
 
 pub fn demo() -> Node {

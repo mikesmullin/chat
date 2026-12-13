@@ -27,7 +27,7 @@ pub fn shell_host(
         command.env(k, v);
     }
     command.env("GIT_TERMINAL_PROMPT", "0");
-    let out = crate::vcs::git::run_command(command, timeout_secs)?;
+    let out = super::git::run_command(command, timeout_secs)?;
     let mut text = out.stdout_str();
     if !out.stderr.trim().is_empty() {
         if !text.is_empty() {
@@ -78,24 +78,24 @@ pub fn sandbox_provision(
     repo_git_dir: &str,
 ) -> Result<StageSandbox, String> {
     let image = sandbox_image(root);
-    let id = crate::sbox::create(root, &image, worktree_path, repo_git_dir)?;
+    let id = super::sbox::create(root, &image, worktree_path, repo_git_dir)?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
     loop {
-        match crate::sbox::state(&id) {
+        match super::sbox::state(&id) {
             Some(state) if state == "running" || state == "ready" => break,
             Some(state) if state == "error" || state == "dead" => {
-                let _ = crate::sbox::destroy(root, &id);
+                let _ = super::sbox::destroy(root, &id);
                 return Err(format!("sandbox {id} failed to start ({state})"));
             }
             _ => {}
         }
         if std::time::Instant::now() > deadline {
-            let _ = crate::sbox::destroy(root, &id);
+            let _ = super::sbox::destroy(root, &id);
             return Err(format!("sandbox {id} did not reach a running state in time"));
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
-    let backend = crate::sbox::SboxBackend {
+    let backend = super::sbox::SboxBackend {
         root: root.to_path_buf(),
     };
     let _ = angela::sandbox::Backend::prepare_worktree(&backend, &id);
@@ -108,7 +108,7 @@ pub fn sandbox_exec(
     cmd: &str,
     env: &std::collections::BTreeMap<String, String>,
 ) -> Result<ShellOutcome, String> {
-    let backend = crate::sbox::SboxBackend {
+    let backend = super::sbox::SboxBackend {
         root: root.to_path_buf(),
     };
     let guest = vec!["sh".to_string(), "-c".to_string(), cmd.to_string()];
@@ -121,7 +121,7 @@ pub fn sandbox_exec(
     );
     let mut command = Command::new(&argv[0]);
     command.args(&argv[1..]);
-    let out = crate::vcs::git::run_command(command, STEP_TIMEOUT_SECS)?;
+    let out = super::git::run_command(command, STEP_TIMEOUT_SECS)?;
     Ok(ShellOutcome {
         ok: out.status_ok,
         code: out.code,
@@ -137,7 +137,7 @@ pub fn sandbox_exec(
 }
 
 pub fn sandbox_destroy(root: &Path, container_id: &str) {
-    let backend = crate::sbox::SboxBackend {
+    let backend = super::sbox::SboxBackend {
         root: root.to_path_buf(),
     };
     let _ = angela::sandbox::Backend::destroy(&backend, container_id);

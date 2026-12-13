@@ -143,7 +143,7 @@ pub fn list_matching(root: &Path, team: &str, actor: Option<&str>, search: &str)
             .into_iter()
             .filter(|f| match actor {
                 Some(user) if team.is_empty() => store::team_by_slug(c, f["teamSlug"].as_str().unwrap_or_default())
-                    .map(|t| store::members(c, t["id"].as_str().unwrap_or_default()).iter().any(|m| m["user"].as_str() == Some(user)))
+                    .map(|t| store::is_member(c, t["id"].as_str().unwrap_or_default(), user))
                     .unwrap_or(false),
                 _ => true,
             })

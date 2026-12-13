@@ -48,10 +48,6 @@ fn compute() -> Vec<(String, bool, Vec<String>)> {
 
 fn chat_fns() -> Vec<String> {
     let mut fns = angela::chat_tools::names();
-    fns.push(crate::vcs::agent_tool::TOOL_VCS_OPEN_PR.to_string());
-    fns.push(crate::vcs::agent_tool::TOOL_VCS_PR_DETACH.to_string());
-    fns.push(crate::inbox::agent_tool::TOOL_INBOX_ADD.to_string());
-    fns.push(crate::inbox::agent_tool::TOOL_INBOX_TRANSIT.to_string());
     fns.sort();
     fns
 }

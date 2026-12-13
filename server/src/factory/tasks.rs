@@ -299,7 +299,7 @@ pub fn coordinator_guide(ctx: &RunCtx) -> String {
     )
 }
 
-fn transit(root: &Path, run_id: i64, coordinator_session: &str, args: &Value) -> Result<String, String> {
+fn transit(root: &Path, run_id: i64, args: &Value) -> Result<String, String> {
     let ctx = run_ctx(root, run_id).ok_or("the run is gone")?;
     let state = ctx.run["state"].as_str().unwrap_or_default();
     if !crate::jobs::store::active_run_states().contains(&state) {
@@ -349,7 +349,6 @@ fn transit(root: &Path, run_id: i64, coordinator_session: &str, args: &Value) ->
     })
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
-    let _ = coordinator_session;
     crate::events::bump_jobs();
     Ok(json!({
         "task": { "id": id, "sessionId": session, "stage": pick.path, "stageTitle": pick.title, "worker": pick.worker, "prompt": prompt },
@@ -392,53 +391,98 @@ fn notify(root: &Path, session: &str, args: &Value) -> Result<String, String> {
     Ok("Delivered to your supervisor.".into())
 }
 
+pub const TRANSIT_DESC: &str = "Launch the worker for the next blueprint stage, with its brief. Ends your turn; you are told when the stage finishes. Use stage `end` to complete the run.";
+pub const NOTIFY_DESC: &str = "Send a message to your supervisor (the run's coordinating worker): a short summary title and a one-to-three sentence detail.";
+pub const OUTCOME_DESC: &str = "Finish your work with its outcome: success=true when done; success=false with a one-line `err` when it cannot be done. Ends your turn.";
+
+pub fn transit_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "stage": { "type": "string", "description": "The stage path to transit to, or `end`." },
+            "prompt": { "type": "string", "description": "The worker's brief: a short imperative title, then the findings and decisions it needs." }
+        },
+        "required": ["stage", "prompt"]
+    })
+}
+
+pub fn notify_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "summary": { "type": "string", "description": "A short title, e.g. \"Triage findings\"." },
+            "detail": { "type": "string", "description": "One to three plain sentences." }
+        },
+        "required": ["summary", "detail"]
+    })
+}
+
+pub fn outcome_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "success": { "type": "boolean" },
+            "err": { "type": "string", "description": "Why it failed (required when success is false)." }
+        },
+        "required": ["success"]
+    })
+}
+
+/// Route the run one stage on, as the coordinator.
+pub fn transit_blueprint(args: &Value, session: &str) -> Value {
+    let root = crate::api::project_root();
+    let run_id = match role(&root, session) {
+        Role::Coordinator(id) => id,
+        _ => return crate::mcp::err("error: only the run's coordinating worker transitions stages"),
+    };
+    crate::mcp::wrap(transit(&root, run_id, args).map_err(|e| format!("error: {e}")))
+}
+
+/// Message the run's coordinator, as a stage worker.
+pub fn notify_supervisor(args: &Value, session: &str) -> Value {
+    crate::mcp::wrap(notify(&crate::api::project_root(), session, args).map_err(|e| format!("error: {e}")))
+}
+
+/// Record this session's outcome, as a stage worker or the coordinator.
+pub fn stage_outcome(args: &Value, session: &str) -> Value {
+    crate::mcp::wrap(record_outcome(&crate::api::project_root(), session, args).map_err(|e| format!("error: {e}")))
+}
+
+pub fn tools() -> Vec<crate::mcp::Tool> {
+    vec![
+        crate::mcp::Tool { name: TOOL_TRANSIT, description: TRANSIT_DESC, schema: transit_schema, run: transit_blueprint },
+        crate::mcp::Tool { name: TOOL_NOTIFY, description: NOTIFY_DESC, schema: notify_schema, run: notify_supervisor },
+        crate::mcp::Tool { name: TOOL_OUTCOME, description: OUTCOME_DESC, schema: outcome_schema, run: stage_outcome },
+    ]
+}
+
 pub fn register(agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate) {
     let root = crate::api::project_root();
     let session = gate.session.clone();
     match role(&root, &session) {
-        Role::Coordinator(run_id) => {
+        Role::Coordinator(_) => {
             crate::ask::register(agent, gate);
             let s = session.clone();
             let _ = angela::chat_tools::deferred_tool(
                 agent,
                 TOOL_TRANSIT,
-                "Launch the worker for the next blueprint stage, with its brief. Ends your turn; you are told when the stage finishes. Use stage `end` to complete the run.",
-                &json!({
-                    "type": "object",
-                    "properties": {
-                        "stage": { "type": "string", "description": "The stage path to transit to, or `end`." },
-                        "prompt": { "type": "string", "description": "The worker's brief: a short imperative title, then the findings and decisions it needs." }
-                    },
-                    "required": ["stage", "prompt"]
-                }),
+                TRANSIT_DESC,
+                &transit_schema(),
                 gate,
-                Box::new(move |args: &Value| transit(&crate::api::project_root(), run_id, &s, args).map_err(|e| format!("error: {e}"))),
+                Box::new(move |args: &Value| crate::mcp::as_result(&transit_blueprint(args, &s))),
             );
             register_outcome(agent, gate, &session);
         }
         Role::Task => {
             let s = session.clone();
             let stop = gate.stop.clone();
-            let (properties, required) = angela::mcp::schema_parts(&json!({
-                "type": "object",
-                "properties": {
-                    "summary": { "type": "string", "description": "A short title, e.g. \"Triage findings\"." },
-                    "detail": { "type": "string", "description": "One to three plain sentences." }
-                },
-                "required": ["summary", "detail"]
-            }));
-            let _ = agent.tool(
-                TOOL_NOTIFY,
-                "Send a message to your supervisor (the run's coordinating worker): a short summary title and a one-to-three sentence detail.",
-                properties,
-                required,
-                move |args: &Value| {
-                    if stop.stopped() {
-                        return Err("stopped".into());
-                    }
-                    notify(&crate::api::project_root(), &s, args).map_err(|e| format!("error: {e}"))
-                },
-            );
+            let (properties, required) = angela::mcp::schema_parts(&notify_schema());
+            let _ = agent.tool(TOOL_NOTIFY, NOTIFY_DESC, properties, required, move |args: &Value| {
+                if stop.stopped() {
+                    return Err("stopped".into());
+                }
+                crate::mcp::as_result(&notify_supervisor(args, &s))
+            });
             register_outcome(agent, gate, &session);
         }
         Role::None => crate::ask::register(agent, gate),
@@ -450,17 +494,10 @@ fn register_outcome(agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Ga
     let _ = angela::chat_tools::deferred_tool(
         agent,
         TOOL_OUTCOME,
-        "Finish your work with its outcome: success=true when done; success=false with a one-line `err` when it cannot be done. Ends your turn.",
-        &json!({
-            "type": "object",
-            "properties": {
-                "success": { "type": "boolean" },
-                "err": { "type": "string", "description": "Why it failed (required when success is false)." }
-            },
-            "required": ["success"]
-        }),
+        OUTCOME_DESC,
+        &outcome_schema(),
         gate,
-        Box::new(move |args: &Value| record_outcome(&crate::api::project_root(), &s, args).map_err(|e| format!("error: {e}"))),
+        Box::new(move |args: &Value| crate::mcp::as_result(&stage_outcome(args, &s))),
     );
 }
 

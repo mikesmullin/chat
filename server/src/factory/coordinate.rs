@@ -183,10 +183,16 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
     .ok();
     let coordinator_worker = ctx.bp.worker.clone();
     let coordinator = super::run::qualified(&ctx.factory, &coordinator_worker);
-    seat(&run_session, &coordinator, &coordinator_worker);
-    let mut meta = serde_json::Map::new();
-    meta.insert("soulAppendage".into(), json!(tasks::coordinator_guide(&ctx)));
-    crate::api::angela(0).state.store.update_meta(&run_session, meta);
+    // A harness session is driven over MCP: the guide travels in the first
+    // prompt, because its meta lives in the harness, not this process.
+    let remote = crate::harness::endpoint().is_some();
+    let guide = tasks::coordinator_guide(&ctx);
+    if !remote {
+        seat(&run_session, &coordinator, &coordinator_worker);
+        let mut meta = serde_json::Map::new();
+        meta.insert("soulAppendage".into(), json!(guide));
+        crate::api::angela(0).state.store.update_meta(&run_session, meta);
+    }
     journal(root, run_id, None, "note", "info", &format!("coordinated by `{coordinator_worker}`"), &json!({ "coordinator": coordinator_worker }));
     let env = &run["env"];
     let request = env.get("RUN_REQUEST").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string).unwrap_or_else(|| run["title"].as_str().unwrap_or_default().to_string());
@@ -195,6 +201,9 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
     if !params.is_empty() {
         text.push_str(&format!("\n\n{}", params.join(" ")));
     }
+    if remote {
+        text.push_str(&format!("\n\n{guide}"));
+    }
     let mut from = env.get("RUN_REQUESTER").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| super::run::request_from(&run));
     let mut nudges = 0;
     loop {
@@ -202,8 +211,16 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
             finalize_run(root, run_id, "aborted", Some("stopped"));
             return;
         }
-        crate::jobs::drivers::agent_step_as(root, run_id, "coordinator", &run_session, Some(&coordinator), "", &text, None, None, Arc::clone(&aborted), &from);
-        super::run::refresh(&run_session);
+        if remote {
+            if let Err(e) = crate::harness::prompt_session(&run_session, &text, &from, &coordinator_worker) {
+                journal(root, run_id, None, "error", "error", &format!("the coordinating worker's turn failed: {e}"), &json!({ "agent": coordinator }));
+                finalize_run(root, run_id, "failure", Some("the coordinating worker's turn failed"));
+                return;
+            }
+        } else {
+            crate::jobs::drivers::agent_step_as(root, run_id, "coordinator", &run_session, Some(&coordinator), "", &text, None, None, Arc::clone(&aborted), &from);
+            super::run::refresh(&run_session);
+        }
         if *aborted.lock().unwrap() {
             finalize_run(root, run_id, "aborted", Some("stopped"));
             return;
@@ -213,7 +230,8 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
             finalize_run(root, run_id, if ok { "success" } else { "failure" }, if ok { None } else { Some(&err) });
             return;
         }
-        if session_failed(&run_session) {
+        let errored = if remote { crate::harness::session_errored(&run_session) } else { session_failed(&run_session) };
+        if errored {
             finalize_run(root, run_id, "failure", Some("the coordinating worker's session hit an error"));
             return;
         }

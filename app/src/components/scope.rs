@@ -28,24 +28,14 @@ pub fn primary_of(section: &str) -> &'static str {
     match section {
         "dashboard" | "metrics" => "metrics",
         "runs" => "runs",
-        "chats" => "chats",
         "blueprint" => "blueprint",
         "workers" => "workers",
-        "agents" => "agents",
         "automations" => "automations",
         "scorers" => "scorers",
         "self-improvement" => "self-improvement",
         "benchmarks" => "benchmarks",
         "definition" => "definition",
         "webhooks" => "automations",
-        "sandboxes" => "sandboxes",
-        "repos" => "repos",
-        "worktrees" => "worktrees",
-        "prs" => "prs",
-        "pipelines" => "pipelines",
-        "jobs" => "jobs",
-        "inbox" => "inbox",
-        "mcps" => "mcps",
         _ => "",
     }
 }
@@ -252,6 +242,8 @@ fn route(_this: JsValue, args: js_sys::Array) -> JsValue {
     } else {
         crate::components::factory::reload_scope();
     }
+    // Whatever path set the scope, make sure its runs are loaded.
+    call("factory", "refresh", &[]);
     JsValue::UNDEFINED
 }
 

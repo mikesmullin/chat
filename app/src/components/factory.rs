@@ -31,7 +31,14 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
     // The scope store owns which factory is open; this only seeds a scope when
     // none is set yet, so a later boot must not clobber the routed one.
     if !js::get_str(&mjs::store_ref(STORE), "team").is_empty() {
+        let s = mjs::store_ref(STORE);
+        let team = js::get_str(&s, "team");
+        let slug = js::get_str(&s, "slug");
         reload_scope();
+        // A pre-set scope must still load its runs, or the list stays empty.
+        if !slug.is_empty() {
+            load_runs(&team, &slug);
+        }
         return JsValue::UNDEFINED;
     }
     api::factory_get("factories", "", |v| {

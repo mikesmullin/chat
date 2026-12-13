@@ -6,7 +6,6 @@ use rustex1_kit::{js, mjs};
 use crate::api;
 
 pub const STORE: &str = "inbox";
-pub const EXPR: &str = "$store.inbox";
 
 const FILTERS_OPEN_KEY: &str = "chat.inbox.filtersOpen";
 const ITEM_FILTERS_KEY: &str = "chat.inbox.itemFilters";

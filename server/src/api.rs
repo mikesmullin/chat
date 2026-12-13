@@ -27,16 +27,8 @@ pub(crate) fn angela(port: u16) -> &'static AngelaServer {
         state.queue_sender = Some(Arc::new(|| {
             crate::events::bump_queues();
         }));
-        angela::sandbox::set_backend(Box::new(crate::sbox::SboxBackend {
+        angela::sandbox::set_backend(Box::new(crate::jobs::sbox::SboxBackend {
             root: root.clone(),
-        }));
-        let root_check = root.clone();
-        let root_delete = root.clone();
-        angela::session_props::set_check(Arc::new(move |meta, def| {
-            crate::hostgit::session_properties_ready(&root_check, meta, def)
-        }));
-        angela::session_props::set_on_deleted(Arc::new(move |sid| {
-            crate::hostgit::reap_session_worktree(&root_delete, sid)
         }));
         eprintln!(
             "angela embedded · conversations in {}/.angela/conversations.db",
@@ -367,26 +359,6 @@ pub fn jobs_topic(_port: u16) -> Value {
     serde_json::json!({ "jobs": jobs, "runs": runs, "queue": queue })
 }
 
-pub fn inbox_topic(_port: u16) -> Value {
-    let root = project_root();
-    match crate::inbox::list_folders(&root) {
-        Ok(folders) => serde_json::json!({ "folders": folders }),
-        Err(_) => serde_json::json!({ "folders": [] }),
-    }
-}
-
-pub fn prs_topic(_port: u16) -> Value {
-    let root = project_root();
-    crate::db::with(&root, |c| {
-        serde_json::json!({
-            "repos": crate::vcs::store::list_repos(c),
-            "worktrees": crate::vcs::store::list_worktrees(c),
-            "prs": crate::vcs::store::list_all_prs(c, "all", 100),
-        })
-    })
-    .unwrap_or(serde_json::json!({}))
-}
-
 fn delete_empty_session(db: &rusqlite::Connection, id: &str) -> rusqlite::Result<bool> {
     db.execute_batch("PRAGMA foreign_keys = ON")?;
     Ok(db.execute(
@@ -463,20 +435,6 @@ pub(crate) fn sandbox_visible(viewer: Option<i64>, agent: &str) -> bool {
     sandbox_visible_with(&ident, viewer, agent)
 }
 
-fn visible_sandboxes(viewer: Option<i64>, rows: Value) -> Value {
-    let ident = angela(0).state.store.identity();
-    let Value::Array(list) = rows else {
-        return rows;
-    };
-    Value::Array(
-        list.into_iter()
-            .filter(|r| {
-                sandbox_visible_with(&ident, viewer, r.get("agent").and_then(Value::as_str).unwrap_or_default())
-            })
-            .collect(),
-    )
-}
-
 fn visible_projects(req: &Request, store: &angela::conv_store::ConvStore) -> Value {
     let mut body = store.projects_detail();
     if let Some(user) = crate::auth::current_user(req) {
@@ -527,32 +485,6 @@ fn required_capability(req: &Request) -> Option<&'static str> {
     }
     if p.starts_with("/api/sessions/") && p.ends_with("/participants") {
         return Some("session.invite");
-    }
-    if p.starts_with("/api/vcs/") {
-        let action = p.trim_start_matches("/api/vcs/").trim_matches('/');
-        return match action {
-            "repo-add" | "repo-update" | "repo-remove" => Some("repo.manage"),
-            "pr-create" | "pr-attach" | "pr-detach" => Some("pr.create"),
-            "pr-review" => Some("pr.review"),
-            "pr-merge" | "pr-cleanup" | "pr-delete" => Some("pr.merge"),
-            _ => None,
-        };
-    }
-    if p.starts_with("/api/jobs/") {
-        let action = p.trim_start_matches("/api/jobs/").trim_matches('/');
-        return match action {
-            "job-register" | "job-delete" | "job-enable" => Some("job.manage"),
-            "run-enqueue" | "run-answer" | "run-stop" => Some("job.trigger"),
-            _ => None,
-        };
-    }
-    if p.starts_with("/api/inbox/") {
-        let action = p.trim_start_matches("/api/inbox/").trim_matches('/');
-        return match action {
-            "folder-create" | "folder-update" | "folder-delete" | "folder-token"
-            | "item-add" | "item-play" | "item-update" | "item-delete" => Some("inbox.manage"),
-            _ => None,
-        };
     }
     if p == "/api/mcp/disconnect" || p == "/api/mcp/reconnect" {
         return Some("mcp.manage");
@@ -623,6 +555,10 @@ fn validate_workspace_root(raw: &str) -> Result<std::path::PathBuf, String> {
 
 pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
     let mut pre_processed_body: Option<Vec<u8>> = None;
+    if req.path == "/api/pats" || req.path == "/api/pats/revoke" {
+        crate::pats::handle(state, req, out);
+        return;
+    }
     if req.path == "/api/profile" && req.method == "POST" {
         let Some(u) = crate::auth::current_user(req) else {
             let _ = out.json(401, &serde_json::json!({"ok": false, "error": "login required"}));
@@ -954,117 +890,6 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         }
     }
 
-    if req.path.starts_with("/api/vcs/") {
-        let root = project_root();
-        let action = req
-            .path
-            .trim_start_matches("/api/vcs/")
-            .trim_matches('/')
-            .to_string();
-        if req.method == "GET" && action == "pr-diff" {
-            let repo = query_str(req, "repo");
-            let number = query_str(req, "number");
-            let result = crate::db::with(&root, |c| {
-                let r = crate::vcs::store::repo_by_name(c, &repo).ok_or_else(|| {
-                    crate::err::ApiError::not_found(
-                        "repo_not_found",
-                        format!("repo '{repo}' not found"),
-                    )
-                })?;
-                let path = std::path::PathBuf::from(
-                    r.get("path").and_then(Value::as_str).unwrap_or_default(),
-                );
-                crate::vcs::diff::pr_diff(c, &path, &repo, &number)
-            })
-            .map_err(crate::err::ApiError::internal)
-            .and_then(|r| r);
-            match result {
-                Ok(bytes) => {
-                    let _ = out.start(
-                        200,
-                        &[("content-type", "text/plain; charset=utf-8"), ("cache-control", "no-store")],
-                    );
-                    let _ = out.chunk(&bytes);
-                    let _ = out.finish();
-                }
-                Err(e) => {
-                    let _ = out.json(e.status, &e.to_json());
-                }
-            }
-            return;
-        }
-        if req.method == "GET" && action == "pr-attachment" {
-            let id: i64 = query_str(req, "id").parse().unwrap_or(0);
-            let result = crate::db::with(&root, |c| {
-                crate::vcs::attachments::read_attachment(&root, c, id)
-            })
-            .map_err(crate::err::ApiError::internal)
-            .and_then(|r| r);
-            match result {
-                Ok((name, bytes)) => {
-                    let ctype = if name.ends_with(".mp4") {
-                        "video/mp4"
-                    } else if name.ends_with(".webm") {
-                        "video/webm"
-                    } else if name.ends_with(".png") {
-                        "image/png"
-                    } else if name.ends_with(".jpg") || name.ends_with(".jpeg") {
-                        "image/jpeg"
-                    } else if name.ends_with(".md") {
-                        "text/markdown"
-                    } else {
-                        "application/octet-stream"
-                    };
-                    let _ = out.start(200, &[("content-type", ctype), ("cache-control", "no-store")]);
-                    let _ = out.chunk(&bytes);
-                    let _ = out.finish();
-                }
-                Err(e) => {
-                    let _ = out.json(e.status, &e.to_json());
-                }
-            }
-            return;
-        }
-        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-        let actor = crate::auth::current_user(req).map(|u| u.name.clone());
-        match crate::vcs::handle(
-            &root,
-            &req.method,
-            &action,
-            &req.query,
-            &body,
-            &req.body,
-            actor.as_deref(),
-        ) {
-            Ok((status, value)) => {
-                let _ = out.json(status, &value);
-            }
-            Err(e) => {
-                let _ = out.json(e.status, &e.to_json());
-            }
-        }
-        return;
-    }
-
-    if req.path.starts_with("/api/jobs/") {
-        let root = project_root();
-        let action = req
-            .path
-            .trim_start_matches("/api/jobs/")
-            .trim_matches('/')
-            .to_string();
-        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-        match crate::jobs::handle(&root, &req.method, &action, &req.query, &body) {
-            Ok((status, value)) => {
-                let _ = out.json(status, &value);
-            }
-            Err(e) => {
-                let _ = out.json(e.status, &e.to_json());
-            }
-        }
-        return;
-    }
-
     if req.path == "/api/asks" && req.method == "GET" {
         let _ = out.json(200, &serde_json::json!({ "asks": crate::ask::list(&project_root(), &query_str(req, "session")) }));
         return;
@@ -1116,44 +941,6 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let _ = out.start(reply.status, &headers);
         let _ = out.chunk(reply.body.to_string().as_bytes());
         let _ = out.finish();
-        return;
-    }
-
-    if req.path.starts_with("/api/inbox/") {
-        let root = project_root();
-        let action = req
-            .path
-            .trim_start_matches("/api/inbox/")
-            .trim_matches('/')
-            .to_string();
-        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-        let result = if action == "ingest" {
-            // The webhook carries no device cookie; the per-folder bearer
-            // token is the credential and the handler enforces it.
-            let token = req
-                .headers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
-                .map(|(_, v)| {
-                    v.trim()
-                        .strip_prefix("Bearer ")
-                        .or_else(|| v.trim().strip_prefix("bearer "))
-                        .unwrap_or("")
-                        .to_string()
-                })
-                .unwrap_or_default();
-            crate::inbox::ingest(&root, &body, &token)
-        } else {
-            crate::inbox::handle(&root, &req.method, &action, &req.query, &body)
-        };
-        match result {
-            Ok((status, value)) => {
-                let _ = out.json(status, &value);
-            }
-            Err(e) => {
-                let _ = out.json(e.status, &e.to_json());
-            }
-        }
         return;
     }
 
@@ -1296,7 +1083,6 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         });
         match result {
             Some(Ok(true)) => {
-                crate::hostgit::reap_session_worktree(&project_root(), id);
                 let server = angela(state.config.port);
                 server.state.store.delete(id);
                 server.state.tabs.forget_session(id);
@@ -1345,89 +1131,6 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let _ = out.json(200, &crate::aigw::state());
         return;
     }
-    if req.path == "/api/targets" && req.method == "GET" {
-        let root = project_root();
-        let mut body = crate::hostgit::everything(&root);
-        let store = &angela(state.config.port).state.store;
-        let (sandboxes, up) = match angela::sandbox::list_for_menu(store) {
-            Ok(rows) => (rows, true),
-            Err(_) => (serde_json::json!([]), false),
-        };
-        if let Value::Object(m) = &mut body {
-            let viewer = crate::auth::current_user(req).map(|u| u.id);
-            m.insert("sandboxes".into(), visible_sandboxes(viewer, sandboxes));
-            m.insert("sboxUp".into(), serde_json::json!(up));
-        }
-        let _ = out.json(200, &body);
-        return;
-    }
-    if req.path.starts_with("/api/targets/") && req.method == "POST" {
-        let root = project_root();
-        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-        let f = |k: &str| {
-            body.get(k)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string()
-        };
-        let flag = |k: &str, dflt: bool| body.get(k).and_then(Value::as_bool).unwrap_or(dflt);
-        let action = req.path.trim_start_matches("/api/targets/").trim_matches('/');
-        if action == "sandbox-remove" {
-            let viewer = crate::auth::current_user(req).map(|u| u.id);
-            let id = f("id");
-            let agent = angela(state.config.port)
-                .state
-                .store
-                .sandbox_rows()
-                .into_iter()
-                .find(|(_, _, cid)| *cid == id)
-                .map(|(_, agent, _)| agent)
-                .unwrap_or_default();
-            if !sandbox_visible(viewer, &agent) {
-                let _ = out.json(
-                    403,
-                    &serde_json::json!({"ok": false, "error": "you may not destroy this sandbox"}),
-                );
-                return;
-            }
-        }
-        let result: Result<Value, String> = match action {
-            "repo-add" => crate::hostgit::add_repo(&root, &f("path")),
-            "repo-remove" => crate::hostgit::remove_repo(&root, &f("id")),
-            "branch-add" => {
-                crate::hostgit::add_branch(&root, &f("repoId"), &f("name"), &f("from"))
-            }
-            "worktree-add" => {
-                crate::hostgit::add_worktree(&root, &f("repoId"), &f("branch"), flag("create", false))
-            }
-            "worktree-remove" => crate::hostgit::remove_worktree(&root, &f("id")),
-            "sandbox-remove" => crate::sbox::destroy(&root, &f("id")).map(|_| serde_json::json!({})),
-            other => Err(format!("unknown target action: {other}")),
-        };
-        match result {
-            Ok(mut v) => {
-                if let Value::Object(map) = &mut v {
-                    map.insert("ok".into(), serde_json::json!(true));
-                    if let Value::Object(all) = crate::hostgit::everything(&root) {
-                        for (k, val) in all {
-                            map.insert(k, val);
-                        }
-                    }
-                    let store = &angela(state.config.port).state.store;
-                    if let Ok(rows) = angela::sandbox::list_for_menu(store) {
-                        let viewer = crate::auth::current_user(req).map(|u| u.id);
-                        map.insert("sandboxes".into(), visible_sandboxes(viewer, rows));
-                    }
-                }
-                let _ = out.json(200, &v);
-            }
-            Err(e) => {
-                let _ = out.json(400, &serde_json::json!({"ok": false, "error": e}));
-            }
-        }
-        return;
-    }
-
     if req.path == "/api/automations" && req.method == "GET" {
         let mut body = crate::automations::list(&project_root());
         if let Some(u) = crate::auth::current_user(req) {
@@ -1623,7 +1326,6 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             None => (rest, ""),
         };
         if !id.is_empty() && sub == "settings" {
-            let root = project_root();
             let mut body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
             if body.get("workspaceRoot").is_some() {
                 let ws = body
@@ -1642,51 +1344,8 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                     body["workspaceRoot"] = Value::String(ws);
                 }
             }
-            if let Some(wt) = body.get("worktree").and_then(Value::as_object).cloned() {
-                let repo_id = wt.get("repoId").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-                let branch_pattern = wt.get("branchPattern").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-                let path_pattern = wt.get("pathPattern").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-                if !repo_id.is_empty() && !branch_pattern.is_empty() {
-                    let store = &angela(state.config.port).state.store;
-                    let Some(current_session) = store.load(id) else {
-                        let _ = out.json(404, &serde_json::json!({"ok": false, "error": "not found"}));
-                        return;
-                    };
-                    let current = current_session.get("worktree").cloned();
-                    let keep = current.as_ref().map(|c| {
-                        let obj = c.as_object();
-                        obj.is_some_and(|o| {
-                            o.get("provisioned").and_then(Value::as_bool).unwrap_or(false)
-                                && o.get("repoId").and_then(Value::as_str) == Some(repo_id.as_str())
-                                && o.get("branchPattern").and_then(Value::as_str).unwrap_or("") == branch_pattern
-                                && o.get("pathPattern").and_then(Value::as_str).unwrap_or("") == path_pattern
-                                && o.get("path").and_then(Value::as_str)
-                                    .map(|p| std::path::Path::new(p).is_dir())
-                                    .unwrap_or(false)
-                        })
-                    }).unwrap_or(false);
-                    let resolved = if keep {
-                        current.unwrap()
-                    } else {
-                        match crate::hostgit::provision_session_worktree(&root, id, &repo_id, &branch_pattern, &path_pattern) {
-                            Ok(r) => r,
-                            Err(e) => {
-                                let _ = out.json(400, &serde_json::json!({"ok": false, "error": e}));
-                                return;
-                            }
-                        }
-                    };
-                    body["worktree"] = resolved;
-                } else {
-                    body["worktree"] = Value::Null;
-                    if angela(state.config.port).state.store.load(id).and_then(|s| s.get("worktree").cloned()).is_some_and(|w| !w.is_null()) {
-                        crate::hostgit::reap_session_worktree(&root, id);
-                    }
-                }
-            } else if body.get("worktree").is_some_and(|w| w.is_null()) {
-                if angela(state.config.port).state.store.load(id).and_then(|s| s.get("worktree").cloned()).is_some_and(|w| !w.is_null()) {
-                    crate::hostgit::reap_session_worktree(&root, id);
-                }
+            if body.get("worktree").is_some() {
+                body["worktree"] = Value::Null;
             }
             pre_processed_body = Some(serde_json::to_vec(&body).unwrap_or_default());
         }
@@ -1695,84 +1354,8 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
     if req.method == "DELETE" && req.path.starts_with("/api/sessions/") {
         let rest = &req.path["/api/sessions/".len()..];
         if !rest.is_empty() && !rest.contains('/') {
-            crate::hostgit::reap_session_worktree(&project_root(), rest);
             crate::factory::run::stop_for_session(&project_root(), rest);
         }
-    }
-    if req.method == "DELETE" && req.path == "/api/sessions" {
-        crate::hostgit::reap_all_session_worktrees(&project_root());
-    }
-
-    if req.method == "GET"
-        && req.path.starts_with("/api/browser/")
-        && req.path.ends_with("/viewer")
-    {
-        let rest = &req.path["/api/browser/".len()..];
-        let (id, sub) = match rest.split_once('/') {
-            Some((id, sub)) => (id, sub),
-            None => (rest, ""),
-        };
-        if !id.is_empty() && sub == "viewer" {
-            let origin = query_str(req, "origin");
-            match crate::sbox::viewer_url(id, &origin) {
-                Ok(v) => {
-                    let _ = out.json(200, &v);
-                }
-                Err(e) => {
-                    let _ = out.json(502, &serde_json::json!({"ok": false, "error": e}));
-                }
-            }
-            return;
-        }
-    }
-
-    if req.method == "GET" && req.path == "/api/mcp" {
-        let port = state.config.port;
-        let servers: Vec<serde_json::Value> = angela::mcp_presets::all()
-            .into_iter()
-            .map(|s| {
-                serde_json::json!({
-                    "name": s.name,
-                    "description": s.description,
-                    "disabled": s.disabled,
-                    "connected": angela(port).state.mcp.is_connected(&s.name),
-                })
-            })
-            .collect();
-        let _ = out.json(200, &serde_json::json!({ "servers": servers }));
-        return;
-    }
-    if req.method == "POST"
-        && (req.path == "/api/mcp/disconnect" || req.path == "/api/mcp/reconnect")
-    {
-        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-        let name = body.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-        let presets = angela::mcp_presets::all();
-        let Some(info) = presets.iter().find(|s| s.name == name) else {
-            let _ = out.json(404, &serde_json::json!({ "ok": false, "error": format!("no MCP server `{name}`") }));
-            return;
-        };
-        let pool = &angela(state.config.port).state.mcp;
-        let result = if req.path == "/api/mcp/reconnect" {
-            if info.disabled {
-                Err(format!("MCP `{name}` is disabled in mcp.json"))
-            } else {
-                pool.disconnect(&name);
-                pool.connect_preset(&name, &project_root())
-            }
-        } else {
-            pool.disconnect(&name);
-            Ok(())
-        };
-        match result {
-            Ok(()) => {
-                let _ = out.json(200, &serde_json::json!({ "ok": true }));
-            }
-            Err(e) => {
-                let _ = out.json(502, &serde_json::json!({ "ok": false, "error": e }));
-            }
-        }
-        return;
     }
 
     if req.method == "GET" && req.path == "/api/tool-fns" {

@@ -3,46 +3,7 @@ use serde_json::{json, Value};
 
 use crate::db::now_iso;
 
-pub fn insert_job(
-    c: &Connection,
-    name: &str,
-    description: &str,
-    basedir: &str,
-    cron: Option<&str>,
-    env: &str,
-    definition: &str,
-    source_kind: &str,
-    source_path: Option<&str>,
-    source_sha: &str,
-) -> Result<i64, String> {
-    let now = now_iso();
-    c.execute(
-        "INSERT INTO jobs (name, description, basedir, cron, env, definition, source_kind, source_path, source_sha, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
-        params![name, description, basedir, cron, env, definition, source_kind, source_path, source_sha, now],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(c.last_insert_rowid())
-}
 
-pub fn update_job(
-    c: &Connection,
-    id: i64,
-    description: &str,
-    cron: Option<&str>,
-    env: &str,
-    definition: &str,
-    source_path: Option<&str>,
-    source_sha: &str,
-) -> Result<(), String> {
-    let now = now_iso();
-    c.execute(
-        "UPDATE jobs SET description = ?2, cron = ?3, env = ?4, definition = ?5, source_path = ?6, source_sha = ?7, updated_at = ?8 WHERE id = ?1",
-        params![id, description, cron, env, definition, source_path, source_sha, now],
-    )
-    .map(|_| ())
-    .map_err(|e| e.to_string())
-}
 
 fn job_row(row: &rusqlite::Row) -> rusqlite::Result<Value> {
     Ok(json!({
@@ -120,21 +81,7 @@ pub fn job_by_name(c: &Connection, name: &str) -> Option<Value> {
     .flatten()
 }
 
-pub fn job_by_id(c: &Connection, id: i64) -> Option<Value> {
-    c.query_row(
-        &format!("SELECT {JOB_COLS} FROM jobs WHERE id = ?1"),
-        [id],
-        job_row,
-    )
-    .optional()
-    .ok()
-    .flatten()
-}
 
-pub fn delete_job(c: &Connection, id: i64) -> Result<usize, String> {
-    c.execute("DELETE FROM jobs WHERE id = ?1", [id])
-        .map_err(|e| e.to_string())
-}
 
 pub fn next_run_number(c: &Connection, job_id: i64) -> i64 {
     c.query_row(
@@ -334,39 +281,7 @@ pub fn list_runs(c: &Connection, job_name: Option<&str>, state: &str, limit: i64
     }
 }
 
-pub fn runs_for_pr(c: &Connection, pr_id: i64) -> Vec<Value> {
-    c.prepare(&format!("SELECT {RUN_COLS} FROM runs WHERE pr_id = ?1 ORDER BY id ASC"))
-        .unwrap()
-        .query_map(params![pr_id], run_row)
-        .unwrap()
-        .flatten()
-        .map(|mut r| {
-            let job = r.get("jobName").and_then(Value::as_str).unwrap_or_default().to_string();
-            let number = r.get("number").and_then(Value::as_i64).unwrap_or(0);
-            let basedir: String = c
-                .query_row("SELECT basedir FROM jobs WHERE name = ?1", [&job], |row| {
-                    row.get(0)
-                })
-                .unwrap_or_default();
-            if let Some(obj) = r.as_object_mut() {
-                let label = if basedir.is_empty() {
-                    format!("{job}#{number}")
-                } else {
-                    format!("{basedir}:{job}#{number}")
-                };
-                obj.insert("label".into(), json!(label));
-            }
-            r
-        })
-        .collect()
-}
 
-pub fn run_ids_for_pr(c: &Connection, pr_id: i64) -> Vec<i64> {
-    runs_for_pr(c, pr_id)
-        .into_iter()
-        .filter_map(|r| r.get("id").and_then(Value::as_i64))
-        .collect()
-}
 
 pub fn set_run_state(
     c: &Connection,
@@ -469,13 +384,6 @@ pub fn stage_rows(c: &Connection, run_id: i64) -> Vec<Value> {
     .collect()
 }
 
-pub fn set_stage_artifacts(c: &Connection, run_id: i64, name: &str, artifacts: &Value) {
-    let _ = c.execute(
-        "UPDATE run_stages SET artifacts = ?3 WHERE run_id = ?1 AND name = ?2",
-        params![run_id, name, artifacts.to_string()],
-    );
-}
-
 pub fn journal(
     c: &Connection,
     run_id: i64,
@@ -520,22 +428,6 @@ pub fn journal_tail(c: &Connection, run_id: i64, limit: i64) -> Vec<Value> {
     .collect()
 }
 
-pub fn pending_question(c: &Connection, run_id: i64) -> Option<Value> {
-    let rows = journal_tail(c, run_id, 400);
-    let mut asked: Option<Value> = None;
-    for entry in rows {
-        if entry.get("kind").and_then(Value::as_str) != Some("qa") {
-            continue;
-        }
-        let data = entry.get("data").cloned().unwrap_or(Value::Null);
-        if data.get("answer").is_some() {
-            asked = None;
-        } else {
-            asked = Some(data);
-        }
-    }
-    asked
-}
 
 pub fn insert_trigger(
     c: &Connection,
@@ -566,42 +458,7 @@ pub fn trigger_seen(c: &Connection, job_id: i64, dedupe_key: &str) -> bool {
         > 0
 }
 
-pub fn list_triggers(c: &Connection, job_name: Option<&str>, limit: i64) -> Vec<Value> {
-    let rows: Vec<Value> = match job_name {
-        Some(job) => c
-            .prepare(
-                "SELECT id, job_name, source, dedupe_key, payload, created_at FROM triggers
-                 WHERE job_name = ?1 ORDER BY id DESC LIMIT ?2",
-            )
-            .unwrap()
-            .query_map(params![job, limit], trigger_row)
-            .unwrap()
-            .flatten()
-            .collect(),
-        None => c
-            .prepare(
-                "SELECT id, job_name, source, dedupe_key, payload, created_at FROM triggers
-                 ORDER BY id DESC LIMIT ?1",
-            )
-            .unwrap()
-            .query_map(params![limit], trigger_row)
-            .unwrap()
-            .flatten()
-            .collect(),
-    };
-    rows
-}
 
-fn trigger_row(row: &rusqlite::Row) -> rusqlite::Result<Value> {
-    Ok(json!({
-        "id": row.get::<_, i64>(0)?,
-        "jobName": row.get::<_, String>(1)?,
-        "source": row.get::<_, String>(2)?,
-        "dedupeKey": row.get::<_, Option<String>>(3)?,
-        "payload": crate::db::parse_json(&row.get::<_, String>(4)?),
-        "createdAt": row.get::<_, String>(5)?,
-    }))
-}
 
 pub fn active_run_states() -> &'static [&'static str] {
     &["queued", "running", "blocked", "posting", "stopping"]

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::super::vcs::git;
+use super::git;
 
 pub fn run_worktree_dir(root: &Path, run_id: i64) -> PathBuf {
     root.join(".angela")

@@ -99,6 +99,12 @@ pub fn remove_member(c: &Connection, team_id: &str, user: &str) -> Result<(), St
     Ok(())
 }
 
+pub fn is_member(c: &Connection, team_id: &str, user: &str) -> bool {
+    members(c, team_id)
+        .iter()
+        .any(|m| m["user"].as_str().is_some_and(|stored| stored.eq_ignore_ascii_case(user)))
+}
+
 pub fn members(c: &Connection, team_id: &str) -> Vec<Value> {
     let mut stmt = c
         .prepare("SELECT user_id, role, created_at FROM team_members WHERE team_id = ?1 ORDER BY user_id")

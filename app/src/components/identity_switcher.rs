@@ -126,6 +126,8 @@ pub fn register() {
         .val("devices", &js_sys::Array::new().into())
         .val("bans", &js_sys::Array::new().into())
         .val("capabilities", &js_sys::Array::new().into())
+        .val("pats", &js_sys::Array::new().into())
+        .str("patToken", "")
         .str("location", "")
         .str("error", "")
         .str("shields", "up")
@@ -137,6 +139,11 @@ pub fn register() {
         .method("switchUser", switch_user)
         .method("logout", logout)
         .method("loadDevices", load_devices)
+        .method("loadPats", load_pats)
+        .method("newPat", new_pat)
+        .method("revokePat", revoke_pat)
+        .method("copyPat", copy_pat)
+        .method("dismissPat", dismiss_pat)
         .method("revoke", revoke)
         .method("setShields", set_shields)
         .method("saveProfile", save_profile)
@@ -298,6 +305,91 @@ fn load_devices(_this: JsValue, _args: js_sys::Array) -> JsValue {
         }
     });
     JsValue::UNDEFINED
+}
+
+fn load_pats(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    rustex1_kit::api::get("/api/pats", None, |v| {
+        let s = mjs::store_ref(STORE);
+        js::set(&s, "pats", &js::get(&v, "pats"));
+    });
+    JsValue::UNDEFINED
+}
+
+fn new_pat(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let g = js::global();
+    let alias = js::call(
+        &g,
+        "prompt",
+        &[
+            JsValue::from_str("Token alias"),
+            JsValue::from_str("a script or MCP client"),
+        ],
+    );
+    let Some(alias) = alias.as_string().map(|a| a.trim().to_string()) else {
+        return JsValue::UNDEFINED;
+    };
+    if alias.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let weeks = js::call(
+        &g,
+        "prompt",
+        &[
+            JsValue::from_str("Expiration in weeks (0 = never)"),
+            JsValue::from_str("0"),
+        ],
+    );
+    let Some(weeks) = weeks.as_string() else {
+        return JsValue::UNDEFINED;
+    };
+    let weeks: f64 = weeks.trim().parse().unwrap_or(0.0);
+    let body = js::obj();
+    js::set_str(&body, "alias", &alias);
+    js::set_num(&body, "weeks", weeks.max(0.0));
+    rustex1_kit::api::post_json("/api/pats", &body.into(), |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get_bool(&v, "ok") {
+            js::set_str(&s, "patToken", &js::get_str(&v, "token"));
+            js::set_str(&s, "error", "");
+            load_pats(JsValue::UNDEFINED, js_sys::Array::new());
+        } else {
+            js::set_str(&s, "error", &js::get_str(&v, "error"));
+        }
+    });
+    JsValue::UNDEFINED
+}
+
+fn revoke_pat(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let id = js::arg(&args, 0).as_f64().unwrap_or(0.0);
+    if id <= 0.0 {
+        return JsValue::UNDEFINED;
+    }
+    let body = js::obj();
+    js::set_num(&body, "id", id);
+    rustex1_kit::api::post_json("/api/pats/revoke", &body.into(), |v| {
+        if !js::get_bool(&v, "ok") {
+            js::set_str(&mjs::store_ref(STORE), "error", &js::get_str(&v, "error"));
+        }
+        load_pats(JsValue::UNDEFINED, js_sys::Array::new());
+    });
+    JsValue::UNDEFINED
+}
+
+fn copy_pat(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let token = js::get_str(&mjs::store_ref(STORE), "patToken");
+    if token.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let clip = js::get(&js::get(&js::global(), "navigator"), "clipboard");
+    if !js::is_missing(&clip) {
+        js::call(&clip, "writeText", &[JsValue::from_str(&token)]);
+    }
+    JsValue::UNDEFINED
+}
+
+fn dismiss_pat(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::set_str(&mjs::store_ref(STORE), "patToken", "");
+    redraw()
 }
 
 fn revoke(_this: JsValue, args: js_sys::Array) -> JsValue {

@@ -9,12 +9,11 @@ mod err;
 mod events;
 mod factory;
 mod firewall;
-mod hostgit;
-mod inbox;
+mod harness;
 mod jobs;
-mod sbox;
+mod mcp;
+mod pats;
 mod toolfns;
-mod vcs;
 
 use rustex1_devserver::{args_to_config, Config, Server};
 
@@ -26,8 +25,6 @@ fn main() {
     angela::chat_tools::set_extra_tools(std::sync::Arc::new(
         |agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate| {
             crate::factory::tasks::register(agent, gate);
-            crate::vcs::agent_tool::register(agent, gate);
-            crate::inbox::agent_tool::register(agent, gate);
             crate::factory::agent_tool::register(agent, gate);
         },
     ));
@@ -36,16 +33,13 @@ fn main() {
         eprintln!("chat schema migration failed: {e}");
         std::process::exit(1);
     }
-    hostgit::import_legacy_registry(&api::project_root());
-
-    hostgit::sweep(&api::project_root());
     jobs::scheduler::ensure_scheduled(&api::project_root());
     jobs::scheduler::start(&api::project_root());
     jobs::orchestrator::start(&api::project_root());
     factory::scorers::start(&api::project_root());
-    inbox::pump::start(&api::project_root());
 
     let _ = api::angela(config.port);
+    db::normalize_team_members(&api::project_root());
     automations::recover_queue();
     let perimeter = std::sync::Arc::new(auth::Perimeter::load(&root));
     auth::init(std::sync::Arc::clone(&perimeter));
@@ -54,6 +48,7 @@ fn main() {
         .raw("/api/", api::handle_api)
         .raw("/media/", api::handle_api)
         .raw("/wh/", api::handle_api)
+        .raw("/mcp", mcp::handle)
         .on_start(|state| {
             events::start(state);
             automations::start();
