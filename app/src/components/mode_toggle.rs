@@ -1,0 +1,72 @@
+use rustex1_kit::h::{m, Node};
+use rustex1_kit::{js, mjs};
+use rustex1_kit::mjs::Def;
+use wasm_bindgen::JsValue;
+
+use crate::css;
+
+pub const CSS: &str = r#"
+.mode-toggle {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--gray-dim); font-size: 15px; cursor: pointer;
+}
+.mode-toggle:hover { color: var(--fg); background: var(--panel-2); }
+.mode-toggle.is-advanced { color: var(--accent); background: var(--accent-tint); }
+.mode-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+"#;
+
+pub fn button() -> Node {
+    m("button").class("mode-toggle")
+        .attr("type", "button")
+        .bind("class", "($store.mode.advanced ? 'is-advanced' : '')")
+        .bind("title", "($store.mode.advanced ? 'Advanced Mode — switch to Simple Mode' : 'Simple Mode — switch to Advanced Mode')")
+        .bind("aria-label", "($store.mode.advanced ? 'Advanced Mode — switch to Simple Mode' : 'Simple Mode — switch to Advanced Mode')")
+        .bind("aria-pressed", "($store.mode.advanced ? 'true' : 'false')")
+        .on("click", "$store.mode.toggle()")
+        .child(Node::icon_dyn("($store.mode.advanced ? 'tree-view' : 'tree')"))
+}
+
+const MODE_KEY: &str = "mjs-chat.mode";
+
+fn saved_advanced() -> bool {
+    let ls = js::get(&js::global(), "localStorage");
+    if !ls.is_undefined() && !ls.is_null() {
+        if let Some(v) = js::call(&ls, "getItem", &[JsValue::from_str(MODE_KEY)]).as_string() {
+            return v == "advanced";
+        }
+    }
+    false
+}
+
+fn remember(advanced: bool) {
+    let ls = js::get(&js::global(), "localStorage");
+    if ls.is_undefined() || ls.is_null() {
+        return;
+    }
+    js::call(
+        &ls,
+        "setItem",
+        &[
+            JsValue::from_str(MODE_KEY),
+            JsValue::from_str(if advanced { "advanced" } else { "simple" }),
+        ],
+    );
+}
+
+fn toggle(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref("mode");
+    let advanced = !js::get_bool(&s, "advanced");
+    js::set_bool(&s, "advanced", advanced);
+    remember(advanced);
+    mjs::redraw();
+    crate::components::live::schedule_virtual();
+    JsValue::UNDEFINED
+}
+
+pub fn register() {
+    css::inject("mode-toggle", CSS);
+    let mut d = Def::new().named("store mode");
+    d.bool("advanced", saved_advanced()).method("toggle", toggle);
+    mjs::store("mode", &d.finish());
+}

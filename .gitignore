@@ -1,0 +1,8 @@
+target/
+tools/
+web/pkg/
+.git/
+/tmp/
+
+.angela/
+.env
