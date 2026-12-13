@@ -53,3 +53,4 @@ Open <http://127.0.0.1:3020> and type a name to sign in — the first name on a 
 - [sandbox](https://github.com/mikesmullin/sandbox) — the isolated execution backend (sbox-b) and desktop viewer (sbox-a).
 - [angela](https://github.com/mikesmullin/angela) — the embedded conversation engine.
 - [agl](https://github.com/mikesmullin/agl) — the agent/model config layer.
+- [aigw](https://github.com/mikesmullin/aigw) — inference routing, model+runtime swapping, and GPU allocations.
