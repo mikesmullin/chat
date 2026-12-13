@@ -8,6 +8,8 @@ The factory half of the chat split: blueprints that route work to workers, runs 
 
 **Blueprints and runs.** A factory is a blueprint — a graph of stages — plus the workers that own the roles. A run executes the blueprint: a coordinating worker routes each request to the right stage, and every stage runs as its own session in harness.
 
+![A factory blueprint run: the stage graph with a nested scope, and the inspector listing its stages and transitions](docs/screenshot2.png)
+
 **Workers.** Workers are filesystem Agentfiles (role, model, allowlist). When a run begins, factory upserts them into harness so they exist as agents there, and seats them on the run's sessions.
 
 **Automations and webhooks.** Schedules and webhooks trigger blueprint stages, so a factory can triage → implement → review on a cron or on an event.
