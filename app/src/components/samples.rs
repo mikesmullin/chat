@@ -1724,6 +1724,88 @@ fn sample_webhooks() -> JsValue {
     out.into()
 }
 
+const SAMPLE_PATS: &[(&str, &str, Option<&str>, bool)] = &[
+    ("factory", "2026-11-18T09:12:00.000Z", None, false),
+    ("ci", "2026-10-02T14:31:00.000Z", Some("2026-12-25T14:31:00.000Z"), false),
+    ("old-laptop", "2026-08-01T07:05:00.000Z", None, true),
+];
+
+fn sample_pats() -> JsValue {
+    let out = js_sys::Array::new();
+    for (id, (alias, created, expires, revoked)) in SAMPLE_PATS.iter().enumerate() {
+        let o = js::obj();
+        js::set_num(&o, "id", id as f64 + 1.0);
+        js::set_str(&o, "alias", alias);
+        js::set_str(&o, "createdAt", created);
+        if let Some(expires) = expires {
+            js::set_str(&o, "expiresAt", expires);
+        } else {
+            js::set(&o, "expiresAt", &JsValue::NULL);
+        }
+        js::set_bool(&o, "revoked", *revoked);
+        out.push(&o.into());
+    }
+    out.into()
+}
+
+fn pat_new_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "patAlias", "");
+    js::set_num(&s, "patWeeks", 0.0);
+    js::set_bool(&s, "patFormOpen", true);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn pat_cancel_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::set_bool(&mjs::store_ref(STORE), "patFormOpen", false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn pat_create_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let alias = js::get_str(&s, "patAlias");
+    let alias = if alias.trim().is_empty() { "factory".to_string() } else { alias.trim().to_string() };
+    let pats = js_sys::Array::from(&js::get(&s, "pats"));
+    let o = js::obj();
+    js::set_num(&o, "id", pats.length() as f64 + 1.0);
+    js::set_str(&o, "alias", &alias);
+    js::set_str(&o, "createdAt", "2026-12-13T12:00:00.000Z");
+    js::set(&o, "expiresAt", &JsValue::NULL);
+    js::set_bool(&o, "revoked", false);
+    pats.push(&o.into());
+    js::set(&s, "pats", &pats.into());
+    js::set_str(&s, "patToken", "pat_9f2c4d8e1a6b7c3d5e0f9a2b4c6d8e1f");
+    js::set_str(&s, "patAlias", "");
+    js::set_num(&s, "patWeeks", 0.0);
+    js::set_bool(&s, "patFormOpen", false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn pat_revoke_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let id = js::arg(&args, 0).as_f64().unwrap_or(0.0);
+    let pats = js_sys::Array::from(&js::get(&s, "pats"));
+    for row in pats.iter() {
+        if js::get_num(&row, "id") == id {
+            js::set_bool(&row, "revoked", true);
+        }
+    }
+    js::set(&s, "pats", &pats.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn pat_dismiss_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "patToken", "");
+    js::set_bool(&s, "patCopied", false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn sample_deliveries() -> JsValue {
     let out = js_sys::Array::new();
     for (i, (status, outcome, run)) in [("202", "run_started", 41.0), ("202", "duplicate", 0.0), ("401", "rejected", 0.0)].iter().enumerate() {
@@ -2743,6 +2825,20 @@ pub fn register() {
         .method("dismissSecret", webhook_dismiss_sample)
         .method("toggleWebhook", webhook_toggle_sample)
         .method("deleteWebhook", webhook_delete_sample)
+        .val("pats", &sample_pats())
+        .bool("patFormOpen", false)
+        .str("patAlias", "")
+        .num("patWeeks", 0.0)
+        .str("patToken", "")
+        .bool("patCopied", false)
+        .str("patError", "")
+        .method("loadPats", inert)
+        .method("newPat", pat_new_sample)
+        .method("cancelPat", pat_cancel_sample)
+        .method("createPat", pat_create_sample)
+        .method("revokePat", pat_revoke_sample)
+        .method("copyPat", inert)
+        .method("dismissPat", pat_dismiss_sample)
         .val("workerDefs", &sample_workers())
         .val("workerDraft", &worker_draft_of(&sample_worker(&SAMPLE_WORKERS[1])))
         .bool("workerFormOpen", true)
@@ -2886,8 +2982,7 @@ pub fn register() {
         .method("stageAppearance", stage_appearance)
         .method("workers", workers)
         .str("tab", "all")
-        .method("runRows", runs_rows)
-        .method("openRunRow", inert)
+                .method("openRunRow", inert)
         .method("openSessionEditor", inert)
         .method("setTab", runs_set_tab)
         .str("kindTab", "all")
@@ -3641,22 +3736,6 @@ fn runs_sample() -> JsValue {
         rows.push(&row);
     }
     rows.into()
-}
-
-fn runs_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref("samples");
-    let tab = js::get_str(&s, "tab");
-    let runs = js_sys::Array::try_from(js::get(&s, "runsSample")).unwrap_or_default();
-    let out = js_sys::Array::new();
-    for row in runs.iter() {
-        if !crate::components::factory::kind_visible(&s, &row) {
-            continue;
-        }
-        if tab.is_empty() || tab == "all" || js::get_str(&row, "phase") == tab {
-            out.push(&row);
-        }
-    }
-    out.into()
 }
 
 fn runs_set_tab(_this: JsValue, args: js_sys::Array) -> JsValue {

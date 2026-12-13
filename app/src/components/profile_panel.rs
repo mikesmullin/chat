@@ -1,6 +1,6 @@
 use rustex1_kit::h::{lit, m, Node};
 
-use crate::components::validation_info;
+use crate::components::{pat_section, validation_info};
 use crate::css;
 
 pub const CSS: &str = r#"
@@ -8,11 +8,7 @@ pub const CSS: &str = r#"
 "#;
 
 pub fn panel() -> Node {
-    m("div")
-        .class("agent-editor profile-panel")
-        .show("$store.ident.panelOpen")
-        .init("$store.ident.loadDevices()")
-        .kids(vec![
+    let mut kids = vec![
             m("div").class("agent-editor-head").kids(vec![
                 Node::icon("user").class("ph ph-user"),
                 m("span").class("agent-editor-title").child(lit("Profile")),
@@ -61,7 +57,13 @@ pub fn panel() -> Node {
                                 .child(Node::icon("trash").class("ph ph-trash")),
                         ])]),
             ]),
-        ])
+        ];
+    kids.extend(pat_section::parts("$store.ident"));
+    m("div")
+        .class("agent-editor profile-panel")
+        .show("$store.ident.panelOpen")
+        .init("$store.ident.loadDevices()")
+        .kids(kids)
 }
 
 pub fn demo() -> Node {

@@ -35,22 +35,6 @@ fn item(icon: &str, label: &str, section: &str, active: &str, primary: &str) -> 
 
 pub fn list() -> Vec<Node> {
     vec![
-        m("div").class("page-nav-group").child(lit("Factory")),
-        item("play", "Runs", "runs", "$store.home.primary", "runs"),
-        item("blueprint", "Blueprint", "blueprint", "$store.home.primary", "blueprint"),
-        item("robot", "Workers", "workers", "$store.home.primary", "workers"),
-        item("lightning", "Automations", "automations", "$store.home.primary", "automations"),
-        item("check-circle", "Scorers", "scorers", "$store.home.primary", "scorers"),
-        item(
-            "arrows-clockwise",
-            "Self-improvement",
-            "self-improvement",
-            "$store.home.primary",
-            "self-improvement",
-        ),
-        item("chart-bar", "Benchmarks", "benchmarks", "$store.home.primary", "benchmarks"),
-        item("gauge", "Metrics", "dashboard", "$store.home.primary", "metrics"),
-        item("file-text", "Factory", "definition", "$store.home.primary", "definition"),
         m("div").class("page-nav-group").child(lit("Harness")),
         item("chat-circle", "Chat", "chats", "$store.home.primary", "chats"),
         item("robot", "Agents", "agents", "$store.home.primary", "agents"),
@@ -62,6 +46,7 @@ pub fn list() -> Vec<Node> {
         item("wrench", "Jobs", "jobs", "$store.home.primary", "jobs"),
         item("tray", "Inbox", "inbox", "$store.home.primary", "inbox"),
         item("plugs", "MCPs", "mcps", "$store.home.primary", "mcps"),
+        item("lightning", "Automations", "automations", "$store.home.primary", "automations"),
     ]
 }
 

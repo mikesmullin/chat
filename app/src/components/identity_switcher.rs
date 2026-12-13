@@ -1,7 +1,9 @@
 use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::css;
 
@@ -141,7 +143,21 @@ pub fn register() {
         .method("setShields", set_shields)
         .method("saveProfile", save_profile)
         .method("queueSave", queue_save)
-        .method("unban", unban);
+        .method("unban", unban)
+        .val("pats", &js_sys::Array::new().into())
+        .bool("patFormOpen", false)
+        .str("patAlias", "")
+        .num("patWeeks", 0.0)
+        .str("patToken", "")
+        .bool("patCopied", false)
+        .str("patError", "")
+        .method("loadPats", load_pats)
+        .method("newPat", new_pat)
+        .method("cancelPat", cancel_pat)
+        .method("createPat", create_pat)
+        .method("revokePat", revoke_pat)
+        .method("copyPat", copy_pat)
+        .method("dismissPat", dismiss_pat);
     mjs::store(STORE, &d.finish());
 }
 
@@ -281,6 +297,112 @@ fn logout(_this: JsValue, _args: js_sys::Array) -> JsValue {
         }
     });
     JsValue::UNDEFINED
+}
+
+fn load_pats(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    rustex1_kit::api::get("/api/pats", None, |v| {
+        let s = mjs::store_ref(STORE);
+        let pats = js::get(&v, "pats");
+        if js::is_missing(&pats) {
+            js::set(&s, "pats", &js_sys::Array::new().into());
+        } else {
+            js::set(&s, "pats", &pats);
+        }
+    });
+    JsValue::UNDEFINED
+}
+
+fn new_pat(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "patAlias", "");
+    js::set_num(&s, "patWeeks", 0.0);
+    js::set_str(&s, "patError", "");
+    js::set_bool(&s, "patFormOpen", true);
+    redraw()
+}
+
+fn cancel_pat(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::set_bool(&mjs::store_ref(STORE), "patFormOpen", false);
+    redraw()
+}
+
+fn create_pat(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let alias = js::get_str(&s, "patAlias");
+    let raw = js::get(&s, "patWeeks");
+    let weeks = raw
+        .as_f64()
+        .or_else(|| raw.as_string().and_then(|t| t.trim().parse::<f64>().ok()))
+        .unwrap_or(0.0);
+    let body = js::obj();
+    js::set_str(&body, "alias", &alias);
+    js::set_num(&body, "weeks", weeks);
+    rustex1_kit::api::post_json("/api/pats", &body.into(), |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get_bool(&v, "ok") {
+            js::set_str(&s, "patToken", &js::get_str(&v, "token"));
+            js::set_str(&s, "patError", "");
+            js::set_str(&s, "patAlias", "");
+            js::set_num(&s, "patWeeks", 0.0);
+            js::set_bool(&s, "patFormOpen", false);
+            load_pats(JsValue::UNDEFINED, js_sys::Array::new());
+            mjs::redraw();
+        } else {
+            let err = js::get_str(&v, "error");
+            js::set_str(
+                &s,
+                "patError",
+                if err.is_empty() { "that did not save" } else { &err },
+            );
+            mjs::redraw();
+        }
+    });
+    JsValue::UNDEFINED
+}
+
+fn revoke_pat(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let body = js::obj();
+    js::set_num(&body, "id", js::arg(&args, 0).as_f64().unwrap_or(0.0));
+    rustex1_kit::api::post_json("/api/pats/revoke", &body.into(), |_| {
+        load_pats(JsValue::UNDEFINED, js_sys::Array::new());
+    });
+    JsValue::UNDEFINED
+}
+
+static PAT_COPY_GEN: AtomicU32 = AtomicU32::new(0);
+
+fn copy_pat(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let token = js::get_str(&s, "patToken");
+    if token.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let nav = js::get(&js::global(), "navigator");
+    let clipboard = js::get(&nav, "clipboard");
+    if !js::is_missing(&clipboard) {
+        js::call(&clipboard, "writeText", &[JsValue::from_str(&token)]);
+    }
+    js::set_bool(&s, "patCopied", true);
+    let gen = PAT_COPY_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+    let later = Closure::once_into_js(move |_: JsValue| {
+        if PAT_COPY_GEN.load(Ordering::Relaxed) == gen {
+            js::set_bool(&mjs::store_ref(STORE), "patCopied", false);
+            mjs::redraw();
+        }
+    });
+    js::call(
+        &js::global(),
+        "setTimeout",
+        &[later, JsValue::from_f64(1400.0)],
+    );
+    redraw()
+}
+
+fn dismiss_pat(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "patToken", "");
+    js::set_bool(&s, "patCopied", false);
+    redraw()
 }
 
 fn load_devices(_this: JsValue, _args: js_sys::Array) -> JsValue {

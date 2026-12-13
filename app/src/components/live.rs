@@ -3519,11 +3519,6 @@ fn clear_run_detail(id: &str) {
     }
 }
 
-pub fn reload_run_detail() {
-    let id = js::get_str(&mjs::store_ref(STORE), "activeId");
-    load_run_detail(&id, RUN_POLL.with(|n| { n.set(n.get() + 1); n.get() }));
-}
-
 fn load_stage_vars(team: &str, slug: &str) {
     let key = format!("{team}/{slug}");
     if js::get_str(&mjs::store_ref(STORE), "stageVarsFor") == key {

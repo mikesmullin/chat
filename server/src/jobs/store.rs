@@ -229,44 +229,6 @@ fn run_row(row: &rusqlite::Row) -> rusqlite::Result<Value> {
 const RUN_COLS: &str =
     "id, job_id, job_name, number, trigger_source, state, env, error, repo_id, pr_id, created_at, started_at, ended_at, updated_at, factory_id, definition_sha, created_by, title, session_id";
 
-pub fn set_run_session(c: &Connection, run_id: i64, session: &str) -> Result<(), String> {
-    c.execute("UPDATE runs SET session_id = ?2 WHERE id = ?1", params![run_id, session])
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
-pub fn run_for_session(c: &Connection, session: &str) -> Option<Value> {
-    c.query_row(&format!("SELECT {RUN_COLS} FROM runs WHERE session_id = ?1"), [session], run_row)
-        .optional()
-        .ok()
-        .flatten()
-        .or_else(|| {
-            c.query_row(
-                &format!("SELECT {RUN_COLS} FROM runs WHERE id = (SELECT run_id FROM run_stages WHERE session_id = ?1 LIMIT 1)"),
-                [session],
-                run_row,
-            )
-            .optional()
-            .ok()
-            .flatten()
-        })
-}
-
-pub fn set_run_factory(c: &Connection, run_id: i64, factory_id: &str, sha: &str, created_by: &str, title: &str) -> Result<(), String> {
-    c.execute(
-        "UPDATE runs SET factory_id = ?2, definition_sha = ?3, created_by = ?4, title = ?5 WHERE id = ?1",
-        params![run_id, factory_id, sha, created_by, title],
-    )
-    .map(|_| ())
-    .map_err(|e| e.to_string())
-}
-
-pub fn factory_runs(c: &Connection, factory_id: &str, limit: i64) -> Vec<Value> {
-    c.prepare(&format!("SELECT {RUN_COLS} FROM runs WHERE factory_id = ?1 ORDER BY id DESC LIMIT ?2"))
-        .and_then(|mut st| st.query_map(params![factory_id, limit], run_row).map(|it| it.flatten().collect()))
-        .unwrap_or_default()
-}
-
 pub fn journal_since(c: &Connection, run_id: i64, after: i64, stage: &str) -> Vec<Value> {
     c.prepare(
         "SELECT id, kind, message, data FROM journal_entries WHERE run_id = ?1 AND id > ?2 AND stage_name = ?3 ORDER BY id",

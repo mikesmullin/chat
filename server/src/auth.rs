@@ -163,11 +163,52 @@ pub fn cookie_of(req: &Request) -> Option<String> {
     None
 }
 
+pub fn bearer_of(req: &Request) -> Option<String> {
+    for (k, v) in &req.headers {
+        if k == "authorization" {
+            let value = v.trim();
+            let lower = value.to_ascii_lowercase();
+            if lower.starts_with("bearer ") {
+                let token = value[7..].trim();
+                if !token.is_empty() {
+                    return Some(token.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn pat_user(req: &Request) -> Option<angela::identity::User> {
+    let token = bearer_of(req)?;
+    let uid = crate::pats::user_for_token(&crate::api::project_root(), &token)?;
+    crate::api::angela(0)
+        .state
+        .store
+        .identity()
+        .user_by_id(uid)
+        .filter(|u| !u.disabled && u.kind == "user")
+}
+
 pub fn current_user(req: &Request) -> Option<angela::identity::User> {
     current_session(req).map(|(u, _)| u)
 }
 
 pub fn current_session(req: &Request) -> Option<(angela::identity::User, angela::identity::Device)> {
+    if let Some(user) = pat_user(req) {
+        let device = angela::identity::Device {
+            id: 0,
+            user_id: user.id,
+            token_hint: String::new(),
+            fingerprint: format!("pat:{}", user.name),
+            user_agent: header(req, "user-agent"),
+            ip: String::new(),
+            created_at: 0,
+            last_seen_at: 0,
+            revoked: false,
+        };
+        return Some((user, device));
+    }
     let token = cookie_of(req)?;
     crate::api::angela(0)
         .state
@@ -231,6 +272,11 @@ impl Gate for GateImpl {
         let logged_in = token
             .as_ref()
             .is_some_and(|t| crate::api::angela(0).state.store.identity().device_by_token(t).is_some());
+        let api_surface = req.path.starts_with("/api/")
+            || req.path == "/api"
+            || req.path == "/mcp"
+            || req.path.starts_with("/mcp/");
+        let pat = api_surface && pat_user(req).is_some();
 
         match (req.method.as_str(), req.path.as_str(), logged_in) {
             ("POST", "/logout", true) => return logout(token.as_ref().unwrap()),
@@ -247,7 +293,7 @@ impl Gate for GateImpl {
             _ => {}
         }
 
-        if logged_in {
+        if logged_in || pat {
             return GateVerdict::Allow;
         }
 

@@ -4,37 +4,126 @@ use rustex1_kit::{js, lifecycle, Runtime};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use crate::components::{
-    agents_menu, approval_card, ask_card, stage_event_card, task_card, assistant_card, browser_pane, composer, confirm_delete,
+    agents_menu,
+    approval_card,
+    ask_card,
+    stage_event_card,
+    task_card,
+    assistant_card,
+    browser_pane,
+    composer,
+    confirm_delete,
     automations_table,
     automation_form,
     agents_grid,
-    workers_grid,
     commit_box,
     webhooks_table,
     webhook_form,
-    worker_form,
     run_timeline,
     run_details,
-    decision_card, samples, mode_toggle,
-    dropdown, error_card, fold_card, identity_switcher, picker, project_tree, prompt_card, queued_card, rail_head,
+    decision_card,
+    samples,
+    mode_toggle,
+    dropdown,
+    error_card,
+    fold_card,
+    identity_switcher,
+    picker,
+    project_tree,
+    prompt_card,
+    queued_card,
+    rail_head,
     search_input,
     share_dialog,
     target_form,
-    diff_card, diff_view, color_field, cron_field, field, hint_text, history_tree, input_prompt, item_group, job_card, job_panel, job_row,
-    inbox_menu, inbox_panel, job_run_chip, automation_chip, jobs_menu, journal_tail, label, mcp_menu, md_diff_preview, merge_panel, nav_rail, notification_toggle,
-    perf_badge, pipeline_graph, pipelines_menu, pr_avatar, pr_card, pr_panel, pr_state_badge, pr_state_pill,
-    pr_thread, prs_menu, radio_input, range_input, repo_card, repo_panel, repos_menu, review_form,
-    presence, profile_panel, reasoning_card, relative_timestamp, sandboxes_menu, session, session_editor, session_panel,
+    diff_card,
+    diff_view,
+    color_field,
+    cron_field,
+    field,
+    hint_text,
+    history_tree,
+    input_prompt,
+    item_group,
+    job_card,
+    job_panel,
+    job_row,
+    inbox_menu,
+    inbox_panel,
+    job_run_chip,
+    automation_chip,
+    jobs_menu,
+    journal_tail,
+    label,
+    mcp_menu,
+    md_diff_preview,
+    merge_panel,
+    nav_rail,
+    notification_toggle,
+    perf_badge,
+    pipeline_graph,
+    pipelines_menu,
+    pr_avatar,
+    pr_card,
+    pr_panel,
+    pr_state_badge,
+    pr_state_pill,
+    pr_thread,
+    prs_menu,
+    radio_input,
+    range_input,
+    repo_card,
+    repo_panel,
+    repos_menu,
+    review_form,
+    presence,
+    pat_section,
+    profile_panel,
+    reasoning_card,
+    relative_timestamp,
+    sandboxes_menu,
+    session,
+    session_editor,
+    session_panel,
     session_state,
-    run_panel, run_state_badge, run_row, runs_panel, chats_panel, sandbox_chip_state, stage_timeline, system_card, tag_input, task_list, text_area,
+    run_state_badge,
+    chats_panel,
+    sandbox_chip_state,
+    stage_timeline,
+    system_card,
+    tag_input,
+    task_list,
+    text_area,
     page_nav,
-    blueprint_graph, blueprint_inspector, blueprint_page, chart_line, scorer_detail, scorers_table,
-    meter_bar, suggestions_table, benchmarks_table, dot_plot, suite_detail, chart_stack, metrics_page,
-    file_tree, code_editor, factory_definition, scope_switcher, runners_list,
-    live_status_bar, state_tabs,
-    text_input, thinking, toggle_button, tool_bash_card, tool_browser_evaluate_card, tool_browser_open_card,
-    thought_group_card, tool_call_card, tool_codemode_card, tool_group_card, tool_vcs_pr_card, work_group_card, ui_duration, ui_tooltip, user_card,
-    validation_info, switch, worktrees_menu,
+    blueprint_graph,
+    chart_line,
+    meter_bar,
+    dot_plot,
+    chart_stack,
+    file_tree,
+    code_editor,
+    scope_switcher,
+    runners_list,
+    live_status_bar,
+    state_tabs,
+    text_input,
+    thinking,
+    toggle_button,
+    tool_bash_card,
+    tool_browser_evaluate_card,
+    tool_browser_open_card,
+    thought_group_card,
+    tool_call_card,
+    tool_codemode_card,
+    tool_group_card,
+    tool_vcs_pr_card,
+    work_group_card,
+    ui_duration,
+    ui_tooltip,
+    user_card,
+    validation_info,
+    switch,
+    worktrees_menu,
 };
 
 fn shell(active: &str, content: Node) -> Node {
@@ -183,9 +272,6 @@ pub fn register(rt: &mut Runtime) {
     rt.route("/storybook/automations-table", "Automations Table", |_| {
         route_def("route /storybook/automations-table", "Automations Table", automations_table::demo())
     });
-    rt.route("/storybook/workers-grid", "Workers Grid", |_| {
-        route_def("route /storybook/workers-grid", "Workers Grid", workers_grid::demo())
-    });
     rt.route("/storybook/agents-grid", "Agents Grid", |_| {
         route_def("route /storybook/agents-grid", "Agents Grid", agents_grid::demo())
     });
@@ -198,9 +284,6 @@ pub fn register(rt: &mut Runtime) {
     rt.route("/storybook/webhook-form", "Webhook Form", |_| {
         route_def("route /storybook/webhook-form", "Webhook Form", webhook_form::demo())
     });
-    rt.route("/storybook/worker-form", "Worker Form", |_| {
-        route_def("route /storybook/worker-form", "Worker Form", worker_form::demo())
-    });
     rt.route("/storybook/run-timeline", "Run Timeline", |_| {
         route_def("route /storybook/run-timeline", "Run Timeline", run_timeline::demo())
     });
@@ -211,13 +294,7 @@ pub fn register(rt: &mut Runtime) {
         route_def("route /storybook/commit-box", "Commit Box", commit_box::demo())
     });
 
-    rt.route("/storybook/scorers-table", "Scorers Table", |_| {
-        route_def("route /storybook/scorers-table", "Scorers Table", scorers_table::demo())
-    });
 
-    rt.route("/storybook/scorer-detail", "Scorer Detail", |_| {
-        route_def("route /storybook/scorer-detail", "Scorer Detail", scorer_detail::demo())
-    });
 
     rt.route("/storybook/chart-line", "Chart Line", |_| {
         route_def("route /storybook/chart-line", "Chart Line", chart_line::demo())
@@ -227,17 +304,8 @@ pub fn register(rt: &mut Runtime) {
         route_def("route /storybook/meter-bar", "Meter Bar", meter_bar::demo())
     });
 
-    rt.route("/storybook/suggestions-table", "Suggestions Table", |_| {
-        route_def("route /storybook/suggestions-table", "Suggestions Table", suggestions_table::demo())
-    });
 
-    rt.route("/storybook/benchmarks-table", "Benchmarks Table", |_| {
-        route_def("route /storybook/benchmarks-table", "Benchmarks Table", benchmarks_table::demo())
-    });
 
-    rt.route("/storybook/suite-detail", "Suite Detail", |_| {
-        route_def("route /storybook/suite-detail", "Suite Detail", suite_detail::demo())
-    });
 
     rt.route("/storybook/dot-plot", "Dot Plot", |_| {
         route_def("route /storybook/dot-plot", "Dot Plot", dot_plot::demo())
@@ -247,9 +315,6 @@ pub fn register(rt: &mut Runtime) {
         route_def("route /storybook/chart-stack", "Chart Stack", chart_stack::demo())
     });
 
-    rt.route("/storybook/metrics-page", "Metrics Page", |_| {
-        route_def("route /storybook/metrics-page", "Metrics Page", metrics_page::demo())
-    });
 
     rt.route("/storybook/runners-list", "Runners List", |_| {
         route_def("route /storybook/runners-list", "Runners List", runners_list::demo())
@@ -267,13 +332,6 @@ pub fn register(rt: &mut Runtime) {
         route_def("route /storybook/code-editor", "Code Editor", code_editor::demo())
     });
 
-    rt.route("/storybook/factory-definition", "Factory Definition", |_| {
-        route_def(
-            "route /storybook/factory-definition",
-            "Factory Definition",
-            factory_definition::demo(),
-        )
-    });
     rt.route("/storybook/agents", "Agents Menu", |_| {
         route_def(
             "route /storybook/agents",
@@ -504,17 +562,11 @@ pub fn register(rt: &mut Runtime) {
     rt.route("/storybook/job-run-chip", "Job Run Chip", |_| {
         route_def("route /storybook/job-run-chip", "Job Run Chip", job_run_chip::demo())
     });
-    rt.route("/storybook/run-row", "Run Row", |_| {
-        route_def("route /storybook/run-row", "Run Row", run_row::demo())
-    });
     rt.route("/storybook/state-tabs", "State Tabs", |_| {
         route_def("route /storybook/state-tabs", "State Tabs", state_tabs::demo())
     });
     rt.route("/storybook/live-status-bar", "Live Status Bar", |_| {
         route_def("route /storybook/live-status-bar", "Live Status Bar", live_status_bar::demo())
-    });
-    rt.route("/storybook/runs-panel", "Runs Panel", |_| {
-        route_def("route /storybook/runs-panel", "Runs Panel", runs_panel::demo())
     });
     rt.route("/storybook/chats-panel", "Chat Panel", |_| {
         route_def("route /storybook/chats-panel", "Chat Panel", chats_panel::demo())
@@ -525,13 +577,7 @@ pub fn register(rt: &mut Runtime) {
     rt.route("/storybook/blueprint-graph", "Blueprint Graph", |_| {
         route_def("route /storybook/blueprint-graph", "Blueprint Graph", blueprint_graph::demo())
     });
-    rt.route("/storybook/blueprint-page", "Blueprint Page", |_| {
-        route_def("route /storybook/blueprint-page", "Blueprint Page", blueprint_page::demo())
-    });
 
-    rt.route("/storybook/blueprint-inspector", "Blueprint Inspector", |_| {
-        route_def("route /storybook/blueprint-inspector", "Blueprint Inspector", blueprint_inspector::demo())
-    });
     rt.route("/storybook/sandbox-chip", "Sandbox Chip", |_| {
         route_def("route /storybook/sandbox-chip", "Sandbox Chip", sandbox_chip_state::demo())
     });
@@ -543,9 +589,6 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/storybook/pr-panel", "PR Panel", |_| {
         route_def("route /storybook/pr-panel", "PR Panel", pr_panel::demo())
-    });
-    rt.route("/storybook/run-panel", "Run Panel", |_| {
-        route_def("route /storybook/run-panel", "Run Panel", run_panel::demo())
     });
     rt.route("/storybook/job-panel", "Job Panel", |_| {
         route_def("route /storybook/job-panel", "Job Panel", job_panel::demo())
@@ -589,6 +632,13 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/storybook/profile-panel", "Profile Panel", |_| {
         route_def("route /storybook/profile-panel", "Profile Panel", profile_panel::demo())
+    });
+    rt.route("/storybook/pat-section", "Personal Access Tokens", |_| {
+        route_def(
+            "route /storybook/pat-section",
+            "Personal Access Tokens",
+            pat_section::demo(),
+        )
     });
     rt.route("/storybook/user-card", "User Card", |_| {
         route_def("route /storybook/user-card", "User Card", user_card::demo())

@@ -7,11 +7,12 @@ mod automations;
 mod db;
 mod err;
 mod events;
-mod factory;
 mod firewall;
 mod hostgit;
 mod inbox;
 mod jobs;
+mod mcp;
+mod pats;
 mod sbox;
 mod toolfns;
 mod vcs;
@@ -23,12 +24,41 @@ fn main() {
     let root = std::env::current_dir().expect("current dir");
     let (config, rebuild) = args_to_config(&args, Config::discover(&root));
 
+    const MCP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+    let factory = std::env::var("FACTORY")
+        .ok()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty())
+        .and_then(|url| match angela::mcp::connect_http("factory", &url, MCP_TIMEOUT) {
+            Ok(server) => Some(server),
+            Err(e) => {
+                eprintln!("FACTORY MCP connect failed ({url}): {e}");
+                None
+            }
+        });
+
     angela::chat_tools::set_extra_tools(std::sync::Arc::new(
-        |agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate| {
-            crate::factory::tasks::register(agent, gate);
+        move |agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate| {
             crate::vcs::agent_tool::register(agent, gate);
             crate::inbox::agent_tool::register(agent, gate);
-            crate::factory::agent_tool::register(agent, gate);
+            if let Some(server) = &factory {
+                for tool in &server.tools {
+                    let server = std::sync::Arc::clone(server);
+                    let call_name = tool.name.clone();
+                    let stop = std::sync::Arc::clone(&gate.stop);
+                    let _ = angela::chat_tools::gate_tool(
+                        agent,
+                        &tool.name,
+                        &tool.description,
+                        &tool.input_schema,
+                        gate,
+                        Box::new(move |args: &serde_json::Value| {
+                            server.call_tool_cancellable(&call_name, args, MCP_TIMEOUT, &stop)
+                        }),
+                    );
+                }
+            }
         },
     ));
 
@@ -42,7 +72,6 @@ fn main() {
     jobs::scheduler::ensure_scheduled(&api::project_root());
     jobs::scheduler::start(&api::project_root());
     jobs::orchestrator::start(&api::project_root());
-    factory::scorers::start(&api::project_root());
     inbox::pump::start(&api::project_root());
 
     let _ = api::angela(config.port);
@@ -53,16 +82,10 @@ fn main() {
         .gate(perimeter.gate())
         .raw("/api/", api::handle_api)
         .raw("/media/", api::handle_api)
-        .raw("/wh/", api::handle_api)
+        .raw("/mcp", mcp::handle)
         .on_start(|state| {
             events::start(state);
             automations::start();
-            factory::run::install_agent_resolver();
-            std::thread::spawn(|| {
-                factory::run::prune_orphans(&api::project_root());
-                factory::run::backfill_sessions(&api::project_root());
-            });
-            factory::intake::start(&api::project_root());
         });
     if rebuild {
         server = server.rebuild_on_start();

@@ -200,26 +200,6 @@ impl Decision {
         Decision { model: crate::aigw::scorer_model(), via: agl::agent::DecisionVia::SystemOne }
     }
 
-    pub fn of(doc: &serde_json::Value) -> Self {
-        let cfg = doc.pointer("/x-chat/decision");
-        let model = cfg.and_then(|c| c.get("model")).and_then(serde_json::Value::as_str).map(str::trim).filter(|m| !m.is_empty());
-        let via = cfg.and_then(|c| c.get("via")).and_then(serde_json::Value::as_str).and_then(agl::agent::DecisionVia::parse);
-        match model {
-            Some(m) => Decision { model: m.to_string(), via: via.unwrap_or_default() },
-            None => Decision::fallback(),
-        }
-    }
-
-    pub fn from_env(env: &std::collections::BTreeMap<String, String>) -> Self {
-        match env.get("RUN_DECISION_MODEL").filter(|m| !m.is_empty()) {
-            Some(m) => Decision {
-                model: m.clone(),
-                via: env.get("RUN_DECISION_VIA").and_then(|v| agl::agent::DecisionVia::parse(v)).unwrap_or_default(),
-            },
-            None => Decision::fallback(),
-        }
-    }
-
     pub fn via_name(&self) -> &'static str {
         match self.via {
             agl::agent::DecisionVia::SystemOne => "systemone",

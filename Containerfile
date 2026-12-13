@@ -6,8 +6,8 @@
 # (angela-rs / agl-rs are path deps of chat/server):
 #
 #   cd /workspace
-#   podman build --ignorefile psicom/chat/.containerignore \
-#     -f psicom/chat/Containerfile -t chat .
+#   podman build --ignorefile psicom/harness/.containerignore \
+#     -f psicom/harness/Containerfile -t chat .
 #
 # Run on an arbitrary host port (the app itself reads AIGW_URL / SBOX_HOST /
 # SBOX_PORT; the entrypoint also accepts the friendlier AIGW= / SBOX= URL
@@ -21,22 +21,41 @@
 
 FROM docker.io/library/rust:1-bookworm AS build
 WORKDIR /src
+
+# Dependency layer: manifests + stub sources so the third-party crates
+# (rusqlite's bundled SQLite, rquickjs, reqwest, wasm-bindgen, …) compile once
+# and stay cached. App-source edits below never invalidate this layer.
+COPY angela-rs/Cargo.toml angela-rs/
+COPY agl-rs/Cargo.toml agl-rs/
+COPY rustex1/kit/Cargo.toml rustex1/kit/
+COPY rustex1/devserver/Cargo.toml rustex1/devserver/
+COPY psicom/harness/Cargo.toml psicom/harness/Cargo.lock psicom/harness/
+COPY psicom/harness/app/Cargo.toml psicom/harness/app/
+COPY psicom/harness/server/Cargo.toml psicom/harness/server/
+RUN mkdir -p angela-rs/src agl-rs/src rustex1/kit/src rustex1/devserver/src \
+      psicom/harness/app/src psicom/harness/server/src psicom/harness/vendor \
+ && ln -sfn ../../../rustex1 psicom/harness/vendor/rustex1 \
+ && touch angela-rs/src/lib.rs agl-rs/src/lib.rs rustex1/kit/src/lib.rs \
+      rustex1/devserver/src/lib.rs psicom/harness/app/src/lib.rs \
+ && printf 'fn main() {}\n' > psicom/harness/server/src/main.rs \
+ && rustup target add wasm32-unknown-unknown \
+ && cd psicom/harness \
+ && cargo build --release -p chat-server \
+ && cargo build -p chat-app --target wasm32-unknown-unknown --profile wasm
+
+# App source last: an edit re-runs only this COPY and the two builds below.
 COPY angela-rs/ angela-rs/
 COPY agl-rs/ agl-rs/
 COPY rustex1/ rustex1/
-COPY psicom/chat/ psicom/chat/
-WORKDIR /src/psicom/chat
-
-# The server: one binary. rusqlite bundles SQLite, reqwest uses rustls —
-# nothing system-level to link against at runtime beyond glibc.
-RUN cargo build --release -p chat-server
-
-# The frontend: the same two steps the devserver runs on rebuild —
-# cargo → wasm-bindgen → web/pkg. CLI pinned to the wasm-bindgen crate
-# version in vendor/rustex1/kit/Cargo.toml.
-RUN rustup target add wasm32-unknown-unknown \
- && cargo build -p chat-app --target wasm32-unknown-unknown --profile wasm \
- && curl -fsSL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz \
+COPY psicom/harness/ psicom/harness/
+WORKDIR /src/psicom/harness
+# COPY preserves context mtimes (older than the stub build), so touch the
+# sources to force cargo to rebuild the workspace crates over the stubs.
+RUN find /src -name '*.rs' -exec touch {} + \
+ && rustup target add wasm32-unknown-unknown \
+ && cargo build --release -p chat-server \
+ && cargo build -p chat-app --target wasm32-unknown-unknown --profile wasm
+RUN curl -fsSL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz \
       | tar xz -C /tmp \
  && /tmp/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl/wasm-bindgen \
       --target web --out-dir web/pkg \
@@ -52,10 +71,10 @@ RUN apt-get update \
 
 WORKDIR /app
 RUN mkdir -p /app/.angela
-COPY --from=build /src/psicom/chat/target/release/chat-server /app/chat-server
-COPY --from=build /src/psicom/chat/rustex1.json /app/rustex1.json
-COPY --from=build /src/psicom/chat/web/ /app/web/
-COPY --from=build /src/psicom/chat/vendor/rustex1/kit/web/ /app/vendor/rustex1/kit/web/
+COPY --from=build /src/psicom/harness/target/release/chat-server /app/chat-server
+COPY --from=build /src/psicom/harness/rustex1.json /app/rustex1.json
+COPY --from=build /src/psicom/harness/web/ /app/web/
+COPY --from=build /src/psicom/harness/vendor/rustex1/kit/web/ /app/vendor/rustex1/kit/web/
 
 RUN cat > /entrypoint.sh <<'EOF'
 #!/bin/sh
