@@ -1,52 +1,42 @@
-# 💬 Chat
+# 🏭 Factory
 
-A multi-agent chat app where agents hold branching conversations, ask before they act, and run whole factories of scored work — written in Rust, compiled to wasm, served by one process.
+The factory half of the chat split: blueprints that route work to workers, runs that execute them, and scorers, benchmarks and metrics that judge the result — written in Rust, compiled to wasm, served by one process. Factory does not own conversations; it drives its work through [chat / harness](https://github.com/mikesmullin/chat) chat sessions over `CHAT=`, and exposes its own tools back to harness as an MCP server.
 
-**📖 User guide:** <https://mikesmullin.github.io/chat/> — a self-contained tour of the whole surface.
+**📖 User guide:** <https://mikesmullin.github.io/factory/> — a self-contained tour of the whole surface.
 
-![The app at a glance: navigation rail on the left, a conversation in the middle, and the inspector on the right holding a pull request](docs/screenshot1.png)
+## What factory does
 
-![A factory blueprint run: the stage graph with a nested scope, and the inspector listing its stages and transitions](docs/screenshot2.png)
+**Blueprints and runs.** A factory is a blueprint — a graph of stages — plus the workers that own the roles. A run executes the blueprint: a coordinating worker routes each request to the right stage, and every stage runs as its own session in harness.
 
-## The problem
+**Workers.** Workers are filesystem Agentfiles (role, model, allowlist). When a run begins, factory upserts them into harness so they exist as agents there, and seats them on the run's sessions.
 
-An agent that can act is an agent that can surprise you. The default way to work with one is a flat scrollback and a prayer: you watch logs, you can't rewind or branch a conversation, you can't say *no* to a dangerous command without babysitting it, and everything around the agent — queues, reviews, nightly jobs, spend — lives in another tool with another login. You end up choosing between hand-holding and blindness.
+**Automations and webhooks.** Schedules and webhooks trigger blueprint stages, so a factory can triage → implement → review on a cron or on an event.
 
-## What chat does
+**Scoring and benchmarks.** Scorers judge finished runs against a rubric; benchmarks compare models on fixed tasks; metrics and spend track the cost. Self-improvement proposes changes from the results.
 
-**Conversations that branch.** Every session is a tree: move the cursor back to any point, fork a new line, keep both. Seated agents reply in turn, or a lead routes who speaks.
+## How it talks to harness
 
-**Agents that ask before they act.** A tool call outside an agent's allowlist stops at an approval card — allow once, always, or deny. An agent that needs a decision pauses the turn and asks you with options.
-
-**Real workspaces.** A session can have its own Git worktree and sandbox. Agents edit the checkout at `/work`. Open the sandbox desktop beside the conversation to watch the agent test a change, then review the recording attached to its pull request.
-
-![The agent reports a gameplay test in Chat while the Sandbox desktop shows Darkmarch running in a browser](docs/screenshot3.png)
-
-**Review gates.** Pull requests carry job-run checks and an approval policy; merging needs green checks and a decisive approve. Cleanup deletes the branch and reaps the worktree.
-
-**Work that runs itself.** Jobs run on cron, on webhook, or from an inbox of items. Factories arrange workers into a blueprint — triage, implement, review — and scorers, benchmarks and spend metrics judge the result.
-
-Use cases, concretely: ask a team of agents to migrate a service and watch them fork the conversation when two approaches diverge; let a factory triage → implement → review a change on a nightly cron and score whether the result would pass review; forward a bookmark to an inbox and have an agent digest it by morning.
+- `CHAT=` names a harness instance. A run creates its session in harness via the harness MCP (`session_create`), appends the coordinating prompt (`chat_session_prompt`), and upserts its team and workers (`team_upsert`, `agent_upsert`).
+- Factory exposes its own tools (`chat__transit_blueprint`, `chat__stage_outcome`, `chat__notify_supervisor`, scorers, self-improvement) as an MCP server at `/mcp`; harness mounts it with `FACTORY=`.
+- Cross-service requests authenticate with a Personal Access Token bearer (`CHAT_TOKEN` / `FACTORY_TOKEN`); users manage their tokens in the profile form.
 
 ## Why it's built this way
 
-- **One process.** The Rust harness embeds the model layer; the wasm frontend hot-swaps as you edit. One binary, one log, no proxy hop.
-- **No JavaScript.** The UI is Rust compiled to wasm over a keyed VDOM; every component is defined exactly once, and the guide shows each by mounting the same builder.
-- **Everything on disk.** Conversations, agents, settings and memory live in one SQLite file; nothing is trapped in a browser tab.
+- **One process.** The Rust server embeds the orchestration; the wasm frontend hot-swaps as you edit. One binary, one log.
+- **No JavaScript.** The UI is Rust compiled to wasm over a keyed VDOM; every component is defined exactly once.
+- **Everything on disk.** Runs, blueprints, scorers and results live in one SQLite file; nothing is trapped in a browser tab.
 
 ## Run it
 
-Two services, both backgrounded — the web app on **:3020** and the sandbox backend [`sbox-b`](../sbox-b) on **:3000**. Check what is already listening first; don't restart a healthy server.
+Factory needs a harness to run its sessions against. Start harness (see its README), then:
 
 ```bash
-cd /workspace/psicom/chat && nohup ./dev.sh > /tmp/chat-server.log 2>&1 &
-cd /workspace/psicom/sbox-b && cargo build && nohup ./target/debug/sbox-b > /tmp/sbox-b.log 2>&1 &
-
-curl -s 127.0.0.1:3020/api/health   # {"ok":true,...}
-curl -s 127.0.0.1:3000/healthz      # {"ok":true}
+cd /workspace/psicom/factory
+CHAT=http://127.0.0.1:3040 CHAT_FACTORIES_ROOT=/path/to/factories ./dev.sh
 ```
 
-Open <http://127.0.0.1:3020> and type a name to sign in — the first name on a server becomes its admin. `dev.sh` builds the wasm frontend and hot-swaps it as you edit; the guide covers the rest.
+Open <http://127.0.0.1:3031> and type a name to sign in — the first name on a server becomes its admin. `dev.sh` builds the wasm frontend and hot-swaps it as you edit; the guide covers the rest.
+
 ## References
 
 - [chat / harness](https://github.com/mikesmullin/chat) — the conversation app; factory runs operate via its chat sessions.
