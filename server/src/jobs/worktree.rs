@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use super::git;
 
 pub fn run_worktree_dir(root: &Path, run_id: i64) -> PathBuf {
-    root.join(".angela")
+    crate::paths::data_dir(root)
         .join("vcs")
         .join("runs")
         .join(run_id.to_string())

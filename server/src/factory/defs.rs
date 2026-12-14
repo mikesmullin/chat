@@ -450,7 +450,7 @@ pub struct Factory {
 pub fn factories_root(root: &Path) -> PathBuf {
     std::env::var("CHAT_FACTORIES_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| root.join(".angela").join("factories"))
+        .unwrap_or_else(|_| crate::paths::data_dir(root))
 }
 
 pub fn resolve(root: &Path, team: &str, slug: &str) -> Result<Factory, ApiError> {

@@ -79,19 +79,6 @@ fn nudge_text(ctx: &RunCtx, root: &Path, run_id: i64) -> String {
     )
 }
 
-fn seat(session: &str, agent: &str, handle: &str) {
-    let server = crate::api::angela(0);
-    let req = angela::http::Request {
-        method: "POST".to_string(),
-        path: format!("/api/sessions/{session}/participants"),
-        query: String::new(),
-        headers: Default::default(),
-        body: serde_json::to_vec(&json!({ "kind": "agent", "agentName": agent, "handle": handle })).unwrap_or_default(),
-    };
-    let mut sink = crate::jobs::drivers::QuietSink;
-    server.dispatch(&req, &mut sink);
-}
-
 fn session_failed(session: &str) -> bool {
     crate::api::angela(0)
         .state
@@ -186,13 +173,12 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
     // A harness session is driven over MCP: the guide travels in the first
     // prompt, because its meta lives in the harness, not this process.
     let remote = crate::harness::endpoint().is_some();
-    let guide = tasks::coordinator_guide(&ctx);
     if !remote {
-        seat(&run_session, &coordinator, &coordinator_worker);
-        let mut meta = serde_json::Map::new();
-        meta.insert("soulAppendage".into(), json!(guide));
-        crate::api::angela(0).state.store.update_meta(&run_session, meta);
+        journal(root, run_id, None, "error", "error", "factory requires CHAT (harness) to run", &json!({ "coordinator": coordinator_worker }));
+        finalize_run(root, run_id, "failure", Some("factory requires CHAT (harness) to run"));
+        return;
     }
+    let guide = tasks::coordinator_guide(&ctx);
     journal(root, run_id, None, "note", "info", &format!("coordinated by `{coordinator_worker}`"), &json!({ "coordinator": coordinator_worker }));
     let env = &run["env"];
     let request = env.get("RUN_REQUEST").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string).unwrap_or_else(|| run["title"].as_str().unwrap_or_default().to_string());

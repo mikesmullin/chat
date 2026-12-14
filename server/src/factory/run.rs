@@ -212,12 +212,7 @@ fn upsert_team(root: &Path, f: &Factory, member: &str) {
     }
 }
 
-fn open_run_session(root: &Path, f: &Factory, run_id: i64, title: &str, req: &Request, params: &BTreeMap<String, String>, coordinated: bool) -> Option<String> {
-    let mut text = if req.prompt.trim().is_empty() { title.to_string() } else { req.prompt.trim().to_string() };
-    if !params.is_empty() {
-        let shown: Vec<String> = params.iter().map(|(k, v)| format!("`{k}={v}`")).collect();
-        text.push_str(&format!("\n\n{}", shown.join(" ")));
-    }
+fn open_run_session(root: &Path, f: &Factory, run_id: i64, title: &str, req: &Request, _params: &BTreeMap<String, String>, _coordinated: bool) -> Option<String> {
     let from = if !req.requester.is_empty() {
         req.requester.clone()
     } else if req.created_by.is_empty() || req.created_by.starts_with("automation:") {
@@ -225,27 +220,13 @@ fn open_run_session(root: &Path, f: &Factory, run_id: i64, title: &str, req: &Re
     } else {
         req.created_by.clone()
     };
-    let session = match crate::harness::endpoint() {
-        Some(_) => {
-            upsert_agents(f);
-            upsert_team(root, f, &from);
-            remote_session(title, &from)?
-        }
-        None => {
-            let store = &crate::api::angela(0).state.store;
-            let created = store
-                .create(angela::session_store::NewSession { title: Some(title.to_string()), ..Default::default() })
-                .ok()?;
-            let session = created.get("id").and_then(Value::as_str)?.to_string();
-            if !coordinated {
-                let _ = store.append_event(
-                    &session,
-                    angela::session_store::NewEvent::new("context_window", json!({ "role": "user", "content": text, "from": from })),
-                );
-            }
-            session
-        }
-    };
+    if crate::harness::endpoint().is_none() {
+        eprintln!("factory: no harness configured — set CHAT (or HARNESS_MCP) to the chat server's base URL; a run cannot open a session without it");
+        return None;
+    }
+    upsert_agents(f);
+    upsert_team(root, f, &from);
+    let session = remote_session(title, &from)?;
     crate::db::with(root, |c| {
         let _ = super::store::attach_session(c, &f.id, &f.team_id, &session);
         let _ = crate::jobs::store::set_run_session(c, run_id, &session);

@@ -31,8 +31,8 @@ pub(crate) fn angela(port: u16) -> &'static AngelaServer {
             root: root.clone(),
         }));
         eprintln!(
-            "angela embedded · conversations in {}/.angela/conversations.db",
-            root.display()
+            "angela embedded · conversations in {}",
+            crate::paths::data_dir(&root).join("conversations.db").display()
         );
         AngelaServer::new(Arc::new(state))
     })
@@ -209,7 +209,7 @@ fn legacy_models() -> Value {
 
 pub(crate) fn sessions(port: u16) -> Value {
     let mut data = angela(port).sessions_list_for_test();
-    let path = project_root().join(".angela").join("conversations.db");
+    let path = crate::paths::data_dir(project_root()).join("conversations.db");
     if let Ok(conn) = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
         add_latest_events(&mut data, &conn);
         add_factory_links(&mut data, &conn);
@@ -844,7 +844,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             .unwrap_or_default()
             .as_nanos();
         let file = format!("{nanos:x}.{ext}");
-        let dir = project_root().join(".angela").join("media");
+        let dir = crate::paths::data_dir(project_root()).join("media");
         let _ = std::fs::create_dir_all(&dir);
         match std::fs::write(dir.join(&file), &req.body) {
             Ok(()) => {
@@ -858,7 +858,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
     }
     if req.method == "GET" && req.path.starts_with("/media/") {
         let f = req.path.trim_start_matches("/media/");
-        let path = project_root().join(".angela").join("media").join(f);
+        let path = crate::paths::data_dir(project_root()).join("media").join(f);
         let safe = !f.is_empty() && !f.contains('/') && !f.contains('\\') && !f.contains("..");
         let bytes = if safe { std::fs::read(&path).ok() } else { None };
         match bytes {
@@ -1076,7 +1076,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             return;
         }
         let result = crate::events::if_session_idle(id, || {
-            let path = project_root().join(".angela").join("conversations.db");
+            let path = crate::paths::data_dir(project_root()).join("conversations.db");
             let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
             db.busy_timeout(std::time::Duration::from_secs(2))?;
             delete_empty_session(&db, id)
