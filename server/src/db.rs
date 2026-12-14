@@ -356,7 +356,7 @@ CREATE TABLE teams (
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {
-    let path = root.join(".angela").join("conversations.db");
+    let path = angela::db::data_dir(root).join("conversations.db");
     let conn = Connection::open(&path).map_err(|e| e.to_string())?;
     conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;").map_err(|e| e.to_string())?;

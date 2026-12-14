@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 export AIGW_URL="${AIGW_URL-https://127.0.0.1:1234}"
 
 if [[ -z "${META_API_KEY:-}" && -z "${MUSE_API_KEY:-}" ]]; then
-  CHAT_ENV="${ANGELA_ROOT:-.}/.angela/.env"
+  CHAT_ENV="${ANGELA_ROOT:-.}/${ANGELA_DATA_DIRNAME:-.harness}/.env"
   if [[ -r "$CHAT_ENV" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       line="${line#export }"

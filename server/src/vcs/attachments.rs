@@ -80,7 +80,7 @@ fn safe_name(raw: &str) -> String {
 }
 
 fn attachments_dir(root: &Path, pr_id: i64) -> PathBuf {
-    root.join(".angela")
+    angela::db::data_dir(root)
         .join("vcs")
         .join("attachments")
         .join(pr_id.to_string())

@@ -136,7 +136,7 @@ impl Perimeter {
 }
 
 fn path_of(root: &Path) -> PathBuf {
-    root.join(".angela").join("perimeter.json")
+    angela::db::data_dir(root).join("perimeter.json")
 }
 
 struct GateImpl {

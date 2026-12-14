@@ -1,5 +1,6 @@
 mod api;
 mod ask;
+mod assets;
 mod assistant_text;
 mod aigw;
 mod auth;
@@ -18,12 +19,51 @@ mod tool_acl;
 mod toolfns;
 mod vcs;
 
+use std::path::{Path, PathBuf};
+
 use rustex1_devserver::{args_to_config, Config, Server};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let root = std::env::current_dir().expect("current dir");
-    let (config, rebuild) = args_to_config(&args, Config::discover(&root));
+    let cwd = std::env::current_dir().expect("current dir");
+    let explicit_root = flag_value(&args, "--root").map(PathBuf::from);
+
+    let data = match &explicit_root {
+        Some(dir) => dir.clone(),
+        None => angela::db::data_dir(&base_root(&cwd)),
+    };
+
+    if args.iter().any(|a| a == "init") {
+        init(&data);
+    }
+
+    if let Err(e) = std::fs::create_dir_all(&data) {
+        eprintln!("chat: cannot create data dir {}: {e}", data.display());
+        std::process::exit(1);
+    }
+    let data = std::fs::canonicalize(&data).unwrap_or(data);
+    apply_env(&data, explicit_root.is_some());
+
+    let dev = dev_tree(&cwd);
+    let asset_root = if dev {
+        cwd.clone()
+    } else {
+        if std::env::var_os("RUSTEX1_NO_BUILD").is_none() {
+            std::env::set_var("RUSTEX1_NO_BUILD", "1");
+        }
+        assets::root(&data)
+    };
+
+    let mut config = Config::discover(&asset_root);
+    if let Some(port) = config_port(&data) {
+        config.port = port;
+    }
+    let (mut config, rebuild) = args_to_config(&without_root(&args), config);
+    config.root = asset_root;
+    if !dev {
+        config.app.watch.clear();
+        config.server.watch.clear();
+    }
 
     const MCP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -31,18 +71,22 @@ fn main() {
         .ok()
         .map(|u| u.trim().to_string())
         .filter(|u| !u.is_empty())
-        .and_then(|url| match angela::mcp::connect_http("factory", &url, MCP_TIMEOUT) {
-            Ok(server) => {
-                eprintln!(
-                    "FACTORY MCP connected ({url}): tools={:?}",
-                    server.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>()
-                );
-                Some(server)
+        .and_then(|url| {
+            // Factory may still be booting; retry briefly instead of giving up.
+            for _ in 0..30 {
+                match angela::mcp::connect_http("factory", &url, MCP_TIMEOUT) {
+                    Ok(server) => {
+                        eprintln!(
+                            "FACTORY MCP connected ({url}): tools={:?}",
+                            server.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>()
+                        );
+                        return Some(server);
+                    }
+                    Err(_) => std::thread::sleep(std::time::Duration::from_secs(1)),
+                }
             }
-            Err(e) => {
-                eprintln!("FACTORY MCP connect failed ({url}): {e}");
-                None
-            }
+            eprintln!("FACTORY MCP connect failed ({url}): timed out after retries");
+            None
         });
 
     angela::chat_tools::set_extra_tools(std::sync::Arc::new(
@@ -118,7 +162,7 @@ fn main() {
 
     let _ = api::angela(config.port);
     automations::recover_queue();
-    let perimeter = std::sync::Arc::new(auth::Perimeter::load(&root));
+    let perimeter = std::sync::Arc::new(auth::Perimeter::load(&api::project_root()));
     auth::init(std::sync::Arc::clone(&perimeter));
     let mut server = Server::new(config)
         .gate(perimeter.gate())
@@ -133,4 +177,111 @@ fn main() {
         server = server.rebuild_on_start();
     }
     server.run();
+}
+
+fn base_root(cwd: &Path) -> PathBuf {
+    match std::env::var("ANGELA_ROOT") {
+        Ok(v) if !v.trim().is_empty() => PathBuf::from(v.trim()),
+        _ => cwd.to_path_buf(),
+    }
+}
+
+fn apply_env(data: &Path, explicit: bool) {
+    let parent = data.parent().filter(|p| !p.as_os_str().is_empty());
+    if let Some(parent) = parent {
+        if explicit || std::env::var_os("ANGELA_ROOT").is_none() {
+            std::env::set_var("ANGELA_ROOT", parent);
+        }
+    }
+    if let Some(name) = data.file_name() {
+        if explicit || std::env::var_os("ANGELA_DATA_DIRNAME").is_none() {
+            std::env::set_var("ANGELA_DATA_DIRNAME", name);
+        }
+    }
+}
+
+fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == flag {
+            return args.get(i + 1).map(String::as_str);
+        }
+        if let Some(v) = arg.strip_prefix(flag).and_then(|rest| rest.strip_prefix('=')) {
+            return Some(v);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn without_root(args: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--root" {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with("--root=") {
+            i += 1;
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    out
+}
+
+fn dev_tree(cwd: &Path) -> bool {
+    cwd.join("Cargo.toml").is_file()
+        && cwd.join("rustex1.json").is_file()
+        && cwd.join("web").join("index.html").is_file()
+}
+
+fn config_port(data: &Path) -> Option<u16> {
+    let text = std::fs::read_to_string(data.join("config.toml")).ok()?;
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let Some((key, value)) = line.split_once('=') else { continue; };
+        if key.trim() != "port" {
+            continue;
+        }
+        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+        if let Ok(port) = value.parse::<u16>() {
+            return Some(port);
+        }
+    }
+    None
+}
+
+fn init(data: &Path) -> ! {
+    if let Err(e) = std::fs::create_dir_all(data) {
+        eprintln!("chat init: cannot create {}: {e}", data.display());
+        std::process::exit(1);
+    }
+    for sub in ["bin", "media"] {
+        if let Err(e) = std::fs::create_dir_all(data.join(sub)) {
+            eprintln!("chat init: cannot create {}: {e}", data.join(sub).display());
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let dest = data.join("bin").join("chat");
+        let same = std::fs::canonicalize(&exe).ok()
+            == std::fs::canonicalize(&dest).ok();
+        if !same {
+            if let Err(e) = std::fs::copy(&exe, &dest) {
+                eprintln!("chat init: cannot copy {} to {}: {e}", exe.display(), dest.display());
+            }
+        }
+    }
+    let config = data.join("config.toml");
+    if !config.exists() {
+        if let Err(e) = std::fs::write(&config, "port = 3040\n") {
+            eprintln!("chat init: cannot write {}: {e}", config.display());
+        }
+    }
+    println!("chat: data dir {}", data.display());
+    std::process::exit(0);
 }

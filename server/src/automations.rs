@@ -14,7 +14,7 @@ fn now_ms() -> u64 {
 }
 
 fn registry_path(root: &Path) -> std::path::PathBuf {
-    root.join(".angela").join("automations.json")
+    angela::db::data_dir(root).join("automations.json")
 }
 
 fn load(root: &Path) -> Value {

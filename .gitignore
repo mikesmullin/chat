@@ -5,4 +5,5 @@ web/pkg/
 /tmp/
 
 .angela/
+.harness/
 .env

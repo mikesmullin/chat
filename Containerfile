@@ -17,7 +17,7 @@
 #     -e AIGW=https://host.containers.internal:1234 \
 #     -e SBOX=http://host.containers.internal:3000 \
 #     -e CHAT_SHIELDS=down \
-#     -v chat-data:/app/.angela chat
+#     -v chat-data:/app/.harness chat
 
 FROM docker.io/library/rust:1-bookworm AS build
 WORKDIR /src
@@ -35,6 +35,8 @@ COPY psicom/harness/server/Cargo.toml psicom/harness/server/
 RUN mkdir -p angela-rs/src agl-rs/src rustex1/kit/src rustex1/devserver/src \
       psicom/harness/app/src psicom/harness/server/src psicom/harness/vendor \
  && ln -sfn ../../../rustex1 psicom/harness/vendor/rustex1 \
+ && mkdir -p psicom/harness/web psicom/harness/vendor/rustex1/kit/web \
+ && printf '{}\n' > psicom/harness/rustex1.json \
  && touch angela-rs/src/lib.rs agl-rs/src/lib.rs rustex1/kit/src/lib.rs \
       rustex1/devserver/src/lib.rs psicom/harness/app/src/lib.rs \
  && printf 'fn main() {}\n' > psicom/harness/server/src/main.rs \
@@ -53,13 +55,15 @@ WORKDIR /src/psicom/harness
 # sources to force cargo to rebuild the workspace crates over the stubs.
 RUN find /src -name '*.rs' -exec touch {} + \
  && rustup target add wasm32-unknown-unknown \
- && cargo build --release -p chat-server \
  && cargo build -p chat-app --target wasm32-unknown-unknown --profile wasm
 RUN curl -fsSL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz \
       | tar xz -C /tmp \
  && /tmp/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl/wasm-bindgen \
       --target web --out-dir web/pkg \
       target/wasm32-unknown-unknown/wasm/chat_app.wasm
+# The server embeds web/, vendor/rustex1/kit/web/ and rustex1.json, so it
+# must be compiled after wasm-bindgen has populated web/pkg.
+RUN cargo build --release -p chat-server
 
 FROM docker.io/library/debian:bookworm-slim
 # git — the app shells out to it for worktrees / vcs / factory features.
@@ -70,11 +74,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-RUN mkdir -p /app/.angela
+RUN mkdir -p /app/.harness
 COPY --from=build /src/psicom/harness/target/release/chat-server /app/chat-server
-COPY --from=build /src/psicom/harness/rustex1.json /app/rustex1.json
-COPY --from=build /src/psicom/harness/web/ /app/web/
-COPY --from=build /src/psicom/harness/vendor/rustex1/kit/web/ /app/vendor/rustex1/kit/web/
 
 RUN cat > /entrypoint.sh <<'EOF'
 #!/bin/sh
@@ -94,9 +95,9 @@ fi
 # Opt-in: seed the perimeter with shields down so port-mapped (non-loopback)
 # clients aren't banned by the app's firewall. Only when the file is absent —
 # an existing volume's state always wins.
-if [ -n "${CHAT_SHIELDS:-}" ] && [ ! -f /app/.angela/perimeter.json ]; then
-  mkdir -p /app/.angela
-  printf '{"shields":"%s","bans":[]}\n' "$CHAT_SHIELDS" > /app/.angela/perimeter.json
+if [ -n "${CHAT_SHIELDS:-}" ] && [ ! -f /app/.harness/perimeter.json ]; then
+  mkdir -p /app/.harness
+  printf '{"shields":"%s","bans":[]}\n' "$CHAT_SHIELDS" > /app/.harness/perimeter.json
 fi
 exec /app/chat-server --port "${PORT:-8080}" "$@"
 EOF

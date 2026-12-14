@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use crate::vcs::git;
 
 fn registry_path(root: &Path) -> PathBuf {
-    root.join(".angela").join("hosts.json")
+    angela::db::data_dir(root).join("hosts.json")
 }
 
 pub fn import_legacy_registry(root: &Path) {
@@ -214,7 +214,7 @@ fn worktree_dir(root: &Path, repo_name: &str, branch: &str) -> PathBuf {
         .chars()
         .map(|c| if c == '/' { '-' } else { c })
         .collect();
-    root.join(".angela")
+    angela::db::data_dir(root)
         .join("worktrees")
         .join(format!("{repo_name}-{safe}"))
 }
@@ -297,7 +297,7 @@ pub fn remove_worktree(root: &Path, id: &str) -> Result<Value, String> {
 }
 
 fn default_worktree_parent(root: &Path) -> PathBuf {
-    root.join(".angela").join("worktrees")
+    angela::db::data_dir(root).join("worktrees")
 }
 
 fn branch_prefix(branch: &str) -> String {
