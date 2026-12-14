@@ -1352,6 +1352,32 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let _ = out.json(200, &body);
         return;
     }
+    if req.path == "/api/teams" && req.method == "GET" {
+        match crate::teams::list(&project_root()) {
+            Ok(body) => { let _ = out.json(200, &body); }
+            Err(error) => { let _ = out.json(500, &serde_json::json!({"ok": false, "error": error})); }
+        }
+        return;
+    }
+    if req.path == "/api/teams" && req.method == "POST" {
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let name = body.get("name").and_then(Value::as_str).unwrap_or("");
+        match crate::teams::upsert_team(&project_root(), name) {
+            Ok(team) => { let _ = out.json(200, &serde_json::json!({"ok": true, "team": team})); }
+            Err(error) => { let _ = out.json(400, &serde_json::json!({"ok": false, "error": error})); }
+        }
+        return;
+    }
+    if req.path == "/api/activities" && req.method == "POST" {
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let team = body.get("team").and_then(Value::as_str).unwrap_or("");
+        let name = body.get("name").and_then(Value::as_str).unwrap_or("");
+        match crate::teams::upsert_activity(&project_root(), team, name) {
+            Ok(activity) => { let _ = out.json(200, &serde_json::json!({"ok": true, "activity": activity})); }
+            Err(error) => { let _ = out.json(400, &serde_json::json!({"ok": false, "error": error})); }
+        }
+        return;
+    }
     if req.path == "/api/aigw/state" && req.method == "GET" {
         let _ = out.json(200, &crate::aigw::state());
         return;

@@ -43,6 +43,10 @@ pub fn targets<F: FnMut(JsValue) + 'static>(then: F) {
     rustex1_kit::api::get("/api/targets", None, then);
 }
 
+pub fn teams<F: FnMut(JsValue) + 'static>(then: F) {
+    rustex1_kit::api::get("/api/teams", None, then);
+}
+
 pub fn target_action<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
     rustex1_kit::api::post_json(&format!("/api/targets/{action}"), payload, then);
 }

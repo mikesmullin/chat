@@ -497,6 +497,11 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
     if !reply_to.is_empty() {
         js::set_str(&payload, "replyTo", &reply_to);
     }
+    let reply_event = js::get_str(&s, "replyToEvent");
+    if !reply_event.is_empty() {
+        js::set_bool(&payload, "directReply", true);
+        js::set_str(&payload, "directReplyTo", &reply_event);
+    }
     let active = js::get_str(&s, "activeId");
     if !active.is_empty() { set_active(&s, &active); }
     if !active.is_empty() {
@@ -1085,6 +1090,7 @@ pub fn register() {
         .str("draft", "")
         .str("image", "")
         .str("replyTo", "")
+        .str("replyToEvent", "")
         .num("historyPosition", -1.0)
         .str("historyDraft", "")
         .str("streamText", "")
@@ -1146,6 +1152,7 @@ pub fn register() {
         .method("send", send)
         .method("startReply", start_reply)
         .method("cancelReply", cancel_reply)
+        .method("cancelDirectReply", cancel_direct_reply)
         .method("draftInput", draft_input)
         .method("pickImage", pick_image)
         .method("imageChosen", image_chosen)
@@ -1373,6 +1380,7 @@ fn set_active(store: &JsValue, id: &str) {
         js::set_bool(store, "stopUnconfirmed", false);
         js::set_bool(store, "stopPending", false);
         js::set_str(store, "replyTo", "");
+        js::set_str(store, "replyToEvent", "");
     }
     js::set_str(store, "activeId", id);
     let storage = js::get(&js::global(), "sessionStorage");
@@ -3469,6 +3477,7 @@ pub fn start_reply(this: JsValue, args: js_sys::Array) -> JsValue {
     let handle = js::arg_str(&args, 0);
     if !handle.is_empty() {
         js::set_str(&this, "replyTo", &handle);
+        js::set_str(&this, "replyToEvent", &js::arg_str(&args, 1));
         mjs::redraw();
         crate::components::history_tree::focus_composer();
     }
@@ -3477,6 +3486,13 @@ pub fn start_reply(this: JsValue, args: js_sys::Array) -> JsValue {
 
 pub fn cancel_reply(this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set_str(&this, "replyTo", "");
+    js::set_str(&this, "replyToEvent", "");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+pub fn cancel_direct_reply(this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::set_str(&this, "replyToEvent", "");
     mjs::redraw();
     JsValue::UNDEFINED
 }

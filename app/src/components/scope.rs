@@ -51,15 +51,15 @@ pub fn primary_of(section: &str) -> &'static str {
 }
 
 fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    api::factory_get("teams", "", |v| {
+    api::teams(|v| {
         let s = mjs::store_ref(STORE);
         let teams = js_sys::Array::try_from(js::get(&v, "teams")).unwrap_or_default();
         js::set(&s, "teams", &teams.clone().into());
 
-        // Keep the remembered scope when the caller still belongs to that team
-        // and that team still has the factory; otherwise take the first one.
+        // Keep the remembered scope when its team and activity still exist;
+        // otherwise take the first activity of the first team.
         let want_team = js::get_str(&s, "team");
-        let want_factory = js::get_str(&s, "slug");
+        let want_activity = js::get_str(&s, "slug");
         let mut team: JsValue = js::obj().into();
         for t in teams.iter() {
             if js::get_str(&t, "slug") == want_team {
@@ -73,35 +73,35 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
         if team_slug.is_empty() {
             return;
         }
-        let factories = js_sys::Array::try_from(js::get(&team, "factories")).unwrap_or_default();
-        let mut factory = String::new();
-        if !want_factory.is_empty() && team_slug == want_team {
-            for f in factories.iter() {
-                if js::get_str(&f, "slug") == want_factory {
-                    factory = want_factory.clone();
+        let activities = js_sys::Array::try_from(js::get(&team, "activities")).unwrap_or_default();
+        let mut activity = String::new();
+        if !want_activity.is_empty() && team_slug == want_team {
+            for a in activities.iter() {
+                if js::get_str(&a, "slug") == want_activity {
+                    activity = want_activity.clone();
                 }
             }
         }
-        if factory.is_empty() {
-            factory = js::get_str(&factories.get(0), "slug");
+        if activity.is_empty() {
+            activity = js::get_str(&activities.get(0), "slug");
         }
-        pick_impl(&s, &team_slug, &factory);
+        pick_impl(&s, &team_slug, &activity);
     });
     JsValue::UNDEFINED
 }
 
-fn pick_impl(s: &JsValue, team: &str, factory: &str) {
+fn pick_impl(s: &JsValue, team: &str, activity: &str) {
     js::set_str(s, "team", team);
-    js::set_str(s, "slug", factory);
+    js::set_str(s, "slug", activity);
     remember("chat.scope.team", team);
-    remember("chat.scope.factory", factory);
+    remember("chat.scope.activity", activity);
 }
 
 fn pick(_this: JsValue, args: js_sys::Array) -> JsValue {
     let team = js::arg_str(&args, 0);
-    let factory = js::arg_str(&args, 1);
+    let activity = js::arg_str(&args, 1);
     let s = mjs::store_ref(STORE);
-    pick_impl(&s, &team, &factory);
+    pick_impl(&s, &team, &activity);
     js::set_bool(&s, "open", false);
     let on_factory_page = js::get_str(&js::get(&js::global(), "location"), "pathname").starts_with("/factory/");
     let section = js::get_str(&s, "section");
@@ -110,14 +110,14 @@ fn pick(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-pub fn adopt(team: &str, factory: &str, session: &str) {
+pub fn adopt(team: &str, activity: &str, session: &str) {
     let s = mjs::store_ref(STORE);
     let location = js::get(&js::global(), "location");
     let on_its_page = session_in_path(&js::get_str(&location, "pathname")).as_deref() == Some(session);
-    if !on_its_page || team.is_empty() || factory.is_empty() || (js::get_str(&s, "team") == team && js::get_str(&s, "slug") == factory) {
+    if !on_its_page || team.is_empty() || activity.is_empty() || (js::get_str(&s, "team") == team && js::get_str(&s, "slug") == activity) {
         return;
     }
-    pick_impl(&s, team, factory);
+    pick_impl(&s, team, activity);
     let target = format!("{}{}", session_path(session), js::get_str(&location, "search"));
     js::call(&js::get(&js::global(), "history"), "replaceState", &[JsValue::NULL, JsValue::from_str(""), JsValue::from_str(&target)]);
     mjs::redraw();
@@ -156,18 +156,8 @@ pub fn prs_path() -> String {
     factory_path("prs", "").unwrap_or_else(|| "/".to_string())
 }
 
-pub fn factory_path(section: &str, item: &str) -> Option<String> {
-    let s = mjs::store_ref(STORE);
-    let (team, factory) = (js::get_str(&s, "team"), js::get_str(&s, "slug"));
-    if team.is_empty() || factory.is_empty() {
-        return None;
-    }
-    let enc = |v: &str| js_sys::encode_uri_component(v).as_string().unwrap_or_default();
-    Some(if item.is_empty() {
-        format!("/factory/{}/{}/{section}", enc(&team), enc(&factory))
-    } else {
-        format!("/factory/{}/{}/{section}/{}", enc(&team), enc(&factory), enc(item))
-    })
+pub fn factory_path(_section: &str, _item: &str) -> Option<String> {
+    None
 }
 
 fn toggle(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -252,22 +242,22 @@ fn rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
     for t in teams.iter() {
         let slug = js::get_str(&t, "slug");
         let name = js::get_str(&t, "name");
-        let factories = js_sys::Array::try_from(js::get(&t, "factories")).unwrap_or_default();
+        let activities = js_sys::Array::try_from(js::get(&t, "activities")).unwrap_or_default();
         let team_matches = filter.is_empty() || name.to_lowercase().contains(&filter);
-        let match_factories = js_sys::Array::new();
-        for f in factories.iter() {
-            let fname = js::get_str(&f, "slug");
-            if team_matches || fname.to_lowercase().contains(&filter) {
-                match_factories.push(&f);
+        let match_activities = js_sys::Array::new();
+        for a in activities.iter() {
+            let aname = js::get_str(&a, "name");
+            if team_matches || aname.to_lowercase().contains(&filter) || js::get_str(&a, "slug").to_lowercase().contains(&filter) {
+                match_activities.push(&a);
             }
         }
-        if !team_matches && match_factories.length() == 0 {
+        if !team_matches && match_activities.length() == 0 {
             continue;
         }
         let row = js::obj();
         js::set_str(&row, "slug", &slug);
         js::set_str(&row, "name", &name);
-        js::set(&row, "factories", &match_factories);
+        js::set(&row, "activities", &match_activities);
         js::set_str(&row, "key", &format!("team-{slug}"));
         out.push(&row);
     }
@@ -350,7 +340,7 @@ pub fn follow_history() {
 pub fn register() {
     let mut d = Def::new().named("scope store");
     d.str("team", &saved("chat.scope.team", ""))
-        .str("slug", &saved("chat.scope.factory", ""))
+        .str("slug", &saved("chat.scope.activity", ""))
         .str("section", "runs")
         .bool("groupView", false)
         .str("filter", "")

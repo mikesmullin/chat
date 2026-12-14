@@ -30,26 +30,25 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .ss-search:focus { outline: none; border-color: var(--accent); }
 :is(#sb, #home) .ss-team { font-size: 10.5px; color: var(--gray-dim); padding: 6px 6px 2px; text-transform: uppercase; letter-spacing: .04em; }
-:is(#sb, #home) .ss-factory {
+:is(#sb, #home) .ss-activity {
   display: flex; align-items: center; gap: 6px; width: 100%;
   padding: 5px 8px; border: 0; border-radius: 7px;
   background: transparent; color: var(--fg); font: inherit; font-size: 12px;
   text-align: left; cursor: pointer; min-width: 0;
 }
-:is(#sb, #home) .ss-factory:hover { background: var(--panel-2); }
-:is(#sb, #home) .ss-factory.is-on { background: var(--panel-2); color: var(--accent); }
+:is(#sb, #home) .ss-activity:hover { background: var(--panel-2); }
+:is(#sb, #home) .ss-activity.is-on { background: var(--panel-2); color: var(--accent); }
 :is(#sb, #home) .ss-empty { font-size: 11.5px; color: var(--gray-dim); padding: 4px 6px; }
 "#;
 
-/// The team→factory switcher that sits at the top of the rail — the same slot
-/// warp uses. It lists only the teams the current user belongs to, because that
-/// is all `/api/factory/teams` returns.
+/// The team→activity switcher that sits at the top of the rail. Activities are
+/// the harness's grouping label; projects are a separate list.
 pub fn widget(st: &str) -> Node {
     m("div").class("ss").kids(vec![
         m("button")
             .class("ss-btn")
             .attr("type", "button")
-            .attr("aria-label", "Switch team or factory")
+            .attr("aria-label", "Switch team or activity")
             .bind(
                 "aria-expanded",
                 &format!("({st}.open ? 'true' : 'false')"),
@@ -71,7 +70,7 @@ pub fn widget(st: &str) -> Node {
                 crate::components::text_input::input(
                     "scope-search",
                     &format!("{st}.filter"),
-                    "Search teams and factories",
+                    "Search teams and activities",
                 )
                 .on("input", &format!("{st}.search($event.target.value)")),
                 m("div")
@@ -80,27 +79,27 @@ pub fn widget(st: &str) -> Node {
                     .kids(vec![
                         m("div").class("ss-team").text("t.name"),
                         m("div")
-                            .for_each("f in t.factories")
-                            .key("f.id")
+                            .for_each("a in t.activities")
+                            .key("a.id")
                             .kids(vec![m("button")
-                                .class("ss-factory")
+                                .class("ss-activity")
                                 .attr("type", "button")
                                 .bind(
                                     "class",
                                     &format!(
-                                        "('ss-factory' + ({st}.team === t.slug && {st}.slug === f.slug ? ' is-on' : ''))"
+                                        "('ss-activity' + ({st}.team === t.slug && {st}.slug === a.slug ? ' is-on' : ''))"
                                     ),
                                 )
-                                .on("click", &format!("{st}.pick(t.slug, f.slug)"))
+                                .on("click", &format!("{st}.pick(t.slug, a.slug)"))
                                 .kids(vec![
                                     Node::icon("cube"),
-                                    m("span").text("f.name"),
+                                    m("span").text("a.name"),
                                 ])]),
                     ]),
                 m("p")
                     .class("ss-empty")
                     .show(&format!("{st}.scopeRows().length === 0"))
-                    .child(lit("No teams match your search.")),
+                    .child(lit("No teams or activities match your search.")),
             ]),
     ])
 }

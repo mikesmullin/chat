@@ -15,6 +15,7 @@ mod jobs;
 mod mcp;
 mod pats;
 mod sbox;
+mod teams;
 mod tool_acl;
 mod toolfns;
 mod vcs;

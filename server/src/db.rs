@@ -353,6 +353,27 @@ CREATE TABLE teams (
 );
 "#,
     ),
+    (
+        "0011_activities",
+        r#"
+CREATE TABLE IF NOT EXISTS teams (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT    NOT NULL UNIQUE,
+  created_at TEXT    NOT NULL
+);
+
+CREATE TABLE activities (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id    INTEGER NOT NULL REFERENCES teams(id),
+  name       TEXT    NOT NULL,
+  slug       TEXT    NOT NULL,
+  created_at TEXT,
+  UNIQUE (team_id, slug)
+);
+
+CREATE INDEX idx_activities_team ON activities (team_id, name);
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {

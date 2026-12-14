@@ -105,7 +105,8 @@ fn chat_session_prompt_schema() -> Value {
             "sessionId": { "type": "string", "description": "The conversation the prompt is posted to." },
             "prompt": { "type": "string", "description": "The user message to append and answer." },
             "from": { "type": "string", "description": "Name of the user posting the prompt." },
-            "agent": { "type": "string", "description": "Agent to seat (if not seated) and answer this turn." }
+            "agent": { "type": "string", "description": "Agent to seat (if not seated) and answer this turn." },
+            "direct": { "type": "boolean", "description": "Answer as a direct reply to the named agent's last assistant message in this conversation. Falls back to a normal turn when that agent has no assistant message yet." }
         }),
         &["sessionId", "prompt"],
     )
@@ -117,6 +118,16 @@ fn team_upsert_schema() -> Value {
             "name": { "type": "string", "description": "The team's name; it identifies the team being created or returned." }
         }),
         &["name"],
+    )
+}
+
+fn activity_upsert_schema() -> Value {
+    schema(
+        json!({
+            "team": { "type": "string", "description": "The team to put this activity under, by name or slug." },
+            "name": { "type": "string", "description": "The activity's name; it identifies the activity under the team." }
+        }),
+        &["team", "name"],
     )
 }
 
@@ -212,10 +223,12 @@ fn chat_session_prompt(args: &Value) -> Result<String, String> {
         .ok_or_else(|| "`prompt` is required".to_string())?;
     let agent = arg(args, "agent").map(str::to_string);
     let from = arg(args, "from").map(str::to_string);
+    let direct = args.get("direct").and_then(Value::as_bool).unwrap_or(false);
     let store = &crate::api::angela(0).state.store;
     if store.load(&session_id).is_none() {
         return Err(format!("no session `{session_id}`"));
     }
+    let mut direct_reply_to: Option<String> = None;
     if let Some(name) = &agent {
         let def = store
             .agents()
@@ -224,6 +237,16 @@ fn chat_session_prompt(args: &Value) -> Result<String, String> {
             .find(|d| d.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| format!("no agent named `{name}`"))?;
         let handle = def.name.to_ascii_lowercase();
+        if direct {
+            direct_reply_to = crate::api::chat_messages(store, &session_id)
+                .into_iter()
+                .rev()
+                .find(|row| {
+                    row.get("kind").and_then(Value::as_str) == Some("assistant")
+                        && row.get("handle").and_then(Value::as_str) == Some(handle.as_str())
+                })
+                .and_then(|row| row.get("eventId").and_then(Value::as_str).map(str::to_string));
+        }
         let seated_p = store
             .participants(&session_id)
             .into_iter()
@@ -245,13 +268,17 @@ fn chat_session_prompt(args: &Value) -> Result<String, String> {
             }
         }
     }
-    let body = json!({
+    let mut body = json!({
         "sessionId": session_id,
         "content": prompt,
         "from": from,
         "agent": agent,
         "tabId": format!("mcp:{session_id}"),
     });
+    if let Some(event) = direct_reply_to {
+        body["directReply"] = json!(true);
+        body["directReplyTo"] = json!(event);
+    }
     let areq = ARequest {
         method: "POST".into(),
         path: "/api/chat".into(),
@@ -287,27 +314,15 @@ fn chat_session_prompt(args: &Value) -> Result<String, String> {
 
 fn team_upsert(args: &Value) -> Result<String, String> {
     let name = required(args, "name")?;
-    let root = crate::api::project_root();
-    let team = crate::db::with(&root, |c| {
-        c.execute(
-            "INSERT OR IGNORE INTO teams (name, created_at) VALUES (?1, ?2)",
-            rusqlite::params![name, crate::db::now_iso()],
-        )
-        .map_err(|e| e.to_string())?;
-        c.query_row(
-            "SELECT id, name, created_at FROM teams WHERE name = ?1",
-            [&name],
-            |r| {
-                Ok(json!({
-                    "id": r.get::<_, i64>(0)?,
-                    "name": r.get::<_, String>(1)?,
-                    "createdAt": r.get::<_, String>(2)?,
-                }))
-            },
-        )
-        .map_err(|e| e.to_string())
-    })??;
+    let team = crate::teams::upsert_team(&crate::api::project_root(), &name)?;
     Ok(json!({ "ok": true, "team": team }).to_string())
+}
+
+fn activity_upsert(args: &Value) -> Result<String, String> {
+    let team = required(args, "team")?;
+    let name = required(args, "name")?;
+    let activity = crate::teams::upsert_activity(&crate::api::project_root(), &team, &name)?;
+    Ok(json!({ "ok": true, "activity": activity }).to_string())
 }
 
 fn session_read(args: &Value) -> Result<String, String> {
@@ -337,7 +352,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "chat_session_prompt",
-            description: "Append a user prompt to a conversation and run an agent turn to answer it.",
+            description: "Append a user prompt to a conversation and run an agent turn to answer it. With `direct`, answer as a direct reply to the named agent's last assistant message.",
             schema: chat_session_prompt_schema,
             run: chat_session_prompt,
         },
@@ -352,6 +367,12 @@ pub fn tools() -> Vec<Tool> {
             description: "Create a team by name, or return it when it already exists.",
             schema: team_upsert_schema,
             run: team_upsert,
+        },
+        Tool {
+            name: "activity_upsert",
+            description: "Create an activity under a team, or return it when it already exists.",
+            schema: activity_upsert_schema,
+            run: activity_upsert,
         },
     ]
 }

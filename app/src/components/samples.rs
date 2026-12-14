@@ -1010,22 +1010,22 @@ fn runners_sample() -> JsValue {
 
 fn scope_teams() -> JsValue {
     let teams = js_sys::Array::new();
-    for (slug, name, factories) in [
-        ("acme-engineering", "Acme Engineering", vec!["smoke-factory", "payments"]),
-        ("studio", "Studio", vec!["arcade"]),
+    for (slug, name, activities) in [
+        ("acme-engineering", "Acme Engineering", vec![("smoke-tests", "Smoke Tests"), ("payments-work", "Payments Work")]),
+        ("studio", "Studio", vec![("arcade", "Arcade")]),
     ] {
         let t = js::obj();
         js::set_str(&t, "slug", slug);
         js::set_str(&t, "name", name);
-        let fs = js_sys::Array::new();
-        for (i, f) in factories.iter().enumerate() {
-            let fo = js::obj();
-            js::set_str(&fo, "id", &format!("{slug}-{i}"));
-            js::set_str(&fo, "slug", f);
-            js::set_str(&fo, "name", f);
-            fs.push(&fo);
+        let acts = js_sys::Array::new();
+        for (i, (activity_slug, activity_name)) in activities.iter().enumerate() {
+            let ao = js::obj();
+            js::set_str(&ao, "id", &format!("{slug}-{i}"));
+            js::set_str(&ao, "slug", activity_slug);
+            js::set_str(&ao, "name", activity_name);
+            acts.push(&ao);
         }
-        js::set(&t, "factories", &fs.into());
+        js::set(&t, "activities", &acts.into());
         teams.push(&t);
     }
     teams.into()
@@ -1040,11 +1040,12 @@ fn scope_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
         let slug = js::get_str(&t, "slug");
         let name = js::get_str(&t, "name");
         let team_matches = filter.is_empty() || name.to_lowercase().contains(&filter);
-        let facts = js_sys::Array::try_from(js::get(&t, "factories")).unwrap_or_default();
+        let acts = js_sys::Array::try_from(js::get(&t, "activities")).unwrap_or_default();
         let matched = js_sys::Array::new();
-        for f in facts.iter() {
-            if team_matches || js::get_str(&f, "slug").to_lowercase().contains(&filter) {
-                matched.push(&f);
+        for a in acts.iter() {
+            let aname = js::get_str(&a, "name");
+            if team_matches || aname.to_lowercase().contains(&filter) || js::get_str(&a, "slug").to_lowercase().contains(&filter) {
+                matched.push(&a);
             }
         }
         if !team_matches && matched.length() == 0 {
@@ -1053,7 +1054,7 @@ fn scope_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
         let row = js::obj();
         js::set_str(&row, "slug", &slug);
         js::set_str(&row, "name", &name);
-        js::set(&row, "factories", &matched.into());
+        js::set(&row, "activities", &matched.into());
         js::set_str(&row, "key", &format!("team-{slug}"));
         out.push(&row);
     }
@@ -2784,7 +2785,7 @@ pub fn register() {
         .val("runnersSample", &runners_sample())
         .val("teams", &scope_teams())
         .str("team", "acme-engineering")
-        .str("slug", "smoke-factory")
+        .str("slug", "smoke-tests")
         .str("section", "runs")
         .str("filter", "")
         .bool("open", true)
@@ -2972,6 +2973,7 @@ pub fn register() {
         .bool("compacting", false)
         .str("draft", "")
         .str("replyTo", "fish")
+        .str("replyToEvent", "a1")
         .num("historyPosition", -1.0)
         .str("historyDraft", "")
         .bool("waiting", false)
@@ -3099,6 +3101,7 @@ pub fn register() {
         .method("send", send_sample)
         .method("startReply", crate::components::live::start_reply)
         .method("cancelReply", crate::components::live::cancel_reply)
+        .method("cancelDirectReply", crate::components::live::cancel_direct_reply)
         .method("draftInput", draft_input)
         .method("historyMove", history_move)
         .method("treeEscape", tree_escape)

@@ -72,9 +72,9 @@ fn reply_button(st: &str, v: &str) -> Node {
         .attr("aria-label", "Reply to this agent")
         .bind(
             "class",
-            &format!("('byline-reply' + ({v}.handle && {v}.handle === {st}.replyTo ? ' is-target' : ''))"),
+            &format!("('byline-reply' + ({v}.handle && {v}.handle === {st}.replyTo && {v}.eventId && {v}.eventId === {st}.replyToEvent ? ' is-target' : ''))"),
         )
-        .on("click", &format!("{st}.startReply({v}.handle)"))
+        .on("click", &format!("{st}.startReply({v}.handle, {v}.eventId)"))
         .kids(vec![
             Node::icon("arrow-elbow-left"),
             m("span").child(lit("Reply")),
