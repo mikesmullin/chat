@@ -16,6 +16,7 @@ use crate::components::{
     automations_table,
     automation_form,
     agents_grid,
+    tool_access,
     commit_box,
     webhooks_table,
     webhook_form,
@@ -330,6 +331,14 @@ pub fn register(rt: &mut Runtime) {
 
     rt.route("/storybook/code-editor", "Code Editor", |_| {
         route_def("route /storybook/code-editor", "Code Editor", code_editor::demo())
+    });
+
+    rt.route("/storybook/tool-access", "Tool Access", |_| {
+        route_def(
+            "route /storybook/tool-access",
+            "Tool Access",
+            tool_access::demo(),
+        )
     });
 
     rt.route("/storybook/agents", "Agents Menu", |_| {

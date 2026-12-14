@@ -14,6 +14,7 @@ mod jobs;
 mod mcp;
 mod pats;
 mod sbox;
+mod tool_acl;
 mod toolfns;
 mod vcs;
 
@@ -31,7 +32,13 @@ fn main() {
         .map(|u| u.trim().to_string())
         .filter(|u| !u.is_empty())
         .and_then(|url| match angela::mcp::connect_http("factory", &url, MCP_TIMEOUT) {
-            Ok(server) => Some(server),
+            Ok(server) => {
+                eprintln!(
+                    "FACTORY MCP connected ({url}): tools={:?}",
+                    server.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>()
+                );
+                Some(server)
+            }
             Err(e) => {
                 eprintln!("FACTORY MCP connect failed ({url}): {e}");
                 None
@@ -42,19 +49,54 @@ fn main() {
         move |agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate| {
             crate::vcs::agent_tool::register(agent, gate);
             crate::inbox::agent_tool::register(agent, gate);
+            let allow = gate.allow_text.clone();
+            if crate::tool_acl::extra_included(&allow, crate::ask::TOOL_ASK) {
+                crate::ask::register(agent, gate);
+            }
+            for name in [
+                crate::vcs::agent_tool::TOOL_VCS_OPEN_PR,
+                crate::vcs::agent_tool::TOOL_VCS_PR_DETACH,
+                crate::inbox::agent_tool::TOOL_INBOX_ADD,
+                crate::inbox::agent_tool::TOOL_INBOX_TRANSIT,
+            ] {
+                if !crate::tool_acl::extra_included(&allow, name) {
+                    agent.tools.remove(name);
+                }
+            }
             if let Some(server) = &factory {
                 for tool in &server.tools {
+                    if !crate::tool_acl::extra_included(&allow, &tool.name) {
+                        continue;
+                    }
                     let server = std::sync::Arc::clone(server);
                     let call_name = tool.name.clone();
                     let stop = std::sync::Arc::clone(&gate.stop);
+                    let session_id = gate.session.clone();
+                    // Factory's MCP tools take a `session` argument the agent
+                    // should not have to supply: hide it from the schema the
+                    // model sees and inject the current session at call time.
+                    let mut schema = tool.input_schema.clone();
+                    if let Some(obj) = schema.as_object_mut() {
+                        if let Some(props) = obj.get_mut("properties").and_then(|v| v.as_object_mut()) {
+                            props.remove("session");
+                        }
+                        if let Some(req) = obj.get_mut("required").and_then(|v| v.as_array_mut()) {
+                            req.retain(|v| v.as_str() != Some("session"));
+                        }
+                    }
                     let _ = angela::chat_tools::gate_tool(
                         agent,
                         &tool.name,
                         &tool.description,
-                        &tool.input_schema,
+                        &schema,
                         gate,
                         Box::new(move |args: &serde_json::Value| {
-                            server.call_tool_cancellable(&call_name, args, MCP_TIMEOUT, &stop)
+                            let mut args = args.clone();
+                            if let Some(obj) = args.as_object_mut() {
+                                obj.entry("session")
+                                    .or_insert_with(|| serde_json::Value::String(session_id.clone()));
+                            }
+                            server.call_tool_cancellable(&call_name, &args, MCP_TIMEOUT, &stop)
                         }),
                     );
                 }

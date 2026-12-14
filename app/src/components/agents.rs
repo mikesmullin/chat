@@ -10,8 +10,6 @@ pub const DEFAULT_ACCENT: &str = "#a78bfa";
 
 pub const DEFAULT_ICON: &str = "robot";
 
-const TOOL_FN_FALLBACK: &str = "one rule per line — `tool` or `tool:command-pattern` (`*` is a wildcard) — empty approves nothing";
-
 fn pick_option(_this: JsValue, args: js_sys::Array) -> JsValue {
     let key = js::arg_str(&args, 0);
     if key == "model" || key == "reasoningEffort" {
@@ -33,8 +31,6 @@ const TEXT_FIELDS: &[&str] = &[
     "engagement",
     "model",
     "reasoningEffort",
-    "allowlist",
-    "aliases",
     "accentColor",
     "icon",
     "maxTurns",
@@ -51,69 +47,21 @@ fn blank_draft() -> JsValue {
     js::set_str(&d, "isolation", "host");
     js::set_str(&d, "accentColor", DEFAULT_ACCENT);
     js::set_str(&d, "icon", DEFAULT_ICON);
-    js::set_str(&d, "mcp", "");
     js::set(&d, "models", &js_sys::Array::new().into());
     d.into()
 }
 
-fn load_tool_fns() {
-    rustex1_kit::api::get("/api/tool-fns", None, |v| {
+fn load_tools() {
+    rustex1_kit::api::get("/api/agent-tools", None, |v| {
         let s = mjs::store_ref(STORE);
-        let raw = js::get(&v, "toolFns");
-        let fns = if raw.is_undefined() || raw.is_null() {
-            js_sys::Array::new()
-        } else {
-            js_sys::Array::from(&raw)
-        };
-        js::set(&s, "toolFns", &fns.into());
-        update_tool_fn_hint(&s);
+        let groups = js::get(&v, "groups");
+        if !js_sys::Array::is_array(&groups) {
+            return;
+        }
+        crate::components::tool_access::prepare(&groups);
+        js::set(&s, "toolGroups", &groups);
+        mjs::redraw();
     });
-}
-
-fn update_tool_fn_hint(s: &JsValue) {
-    let entries = js_sys::Array::from(&js::get(s, "toolFns"));
-    if entries.length() == 0 {
-        js::set_str(s, "toolFnHint", TOOL_FN_FALLBACK);
-        return;
-    }
-    let text = js::get_str(&js::get(s, "draft"), "mcp");
-    let mut selected: Vec<String> = text
-        .split('\n')
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
-        .collect();
-    selected.sort();
-    selected.dedup();
-    let mut out: Vec<String> = Vec::new();
-    for i in 0..entries.length() {
-        let e = entries.get(i);
-        let name = js::get_str(&e, "server");
-        let always = js::get_bool(&e, "always");
-        if !always && !selected.iter().any(|n| n == &name) {
-            continue;
-        }
-        for f in js_sys::Array::from(&js::get(&e, "fns")).iter() {
-            if let Some(t) = f.as_string() {
-                out.push(t);
-            }
-        }
-    }
-    out.sort();
-    out.dedup();
-    if out.is_empty() {
-        js::set_str(s, "toolFnHint", TOOL_FN_FALLBACK);
-        return;
-    }
-    js::set_str(s, "toolFnHint", &out.join(", "));
-}
-
-fn set_mcp(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let v = js::arg_str(&args, 0);
-    let s = mjs::store_ref(STORE);
-    js::set_str(&js::get(&s, "draft"), "mcp", &v);
-    update_tool_fn_hint(&s);
-    mjs::redraw();
-    JsValue::UNDEFINED
 }
 
 fn load_agents(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -121,10 +69,9 @@ fn load_agents(_this: JsValue, _args: js_sys::Array) -> JsValue {
         let s = mjs::store_ref(STORE);
         js::set(&s, "agents", &js::get(&v, "agents"));
         js::set(&s, "engagements", &js::get(&v, "engagements"));
-        js::set(&s, "mcpPresets", &js::get(&v, "mcpPresets"));
         js::set(&s, "isolations", &js::get(&v, "isolations"));
     });
-    load_tool_fns();
+    load_tools();
     JsValue::UNDEFINED
 }
 
@@ -323,9 +270,6 @@ fn to_draft(a: &JsValue) -> JsValue {
             .map(|v| (v as i64).to_string())
             .unwrap_or_default(),
     );
-    let mcp = js_sys::Array::from(&js::get(a, "mcp"));
-    let lines: Vec<String> = mcp.iter().filter_map(|x| x.as_string()).collect();
-    js::set_str(&d, "mcp", &lines.join("\n"));
     js::set(&d, "models", &draft_deps(a));
     d.into()
 }
@@ -344,7 +288,8 @@ fn select(_this: JsValue, args: js_sys::Array) -> JsValue {
     crate::components::aside_panels::close();
     js::set_str(&s, "editing", &name);
     js::set(&s, "draft", &to_draft(&a));
-    update_tool_fn_hint(&s);
+    let acl = js::get(&a, "toolAcl");
+    js::set(&s, "toolAcl", &if acl.is_object() { acl } else { js::obj().into() });
     js::set_bool(&s, "open", true);
     js::set_bool(&s, "creating", false);
     js::set_str(&s, "error", "");
@@ -375,7 +320,7 @@ fn new_agent(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     crate::components::aside_panels::close();
     js::set(&s, "draft", &blank_draft());
-    update_tool_fn_hint(&s);
+    js::set(&s, "toolAcl", &js::obj().into());
     js::set_str(&s, "editing", "");
     js::set_bool(&s, "open", true);
     js::set_bool(&s, "creating", true);
@@ -409,7 +354,7 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
         js::set_str(&payload, f, draft_text(&draft, f).trim_end());
     }
     js::set_str(&payload, "name", &name);
-    js::set_str(&payload, "mcp", &js::get_str(&draft, "mcp"));
+    js::set(&payload, "toolAcl", &js::get(&s, "toolAcl"));
     js::set(&payload, "models", &deps_payload(&draft));
 
     let editing = js::get_str(&s, "editing");
@@ -438,6 +383,8 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
         js::set_bool(&s, "creating", false);
         js::set_str(&s, "editing", &saved);
         js::set(&s, "draft", &to_draft(&agent));
+        let acl = js::get(&agent, "toolAcl");
+        js::set(&s, "toolAcl", &if acl.is_object() { acl } else { js::obj().into() });
         load_agents(JsValue::UNDEFINED, js_sys::Array::new());
         mjs::redraw();
     });
@@ -513,10 +460,11 @@ pub fn register() {
     let mut d = Def::new().named("store agents");
     d.val("agents", &js_sys::Array::new().into())
         .val("engagements", &js_sys::Array::new().into())
-        .val("mcpPresets", &js_sys::Array::new().into())
         .val("isolations", &js_sys::Array::new().into())
-        .val("toolFns", &js_sys::Array::new().into())
-        .str("toolFnHint", TOOL_FN_FALLBACK)
+        .val("toolGroups", &js_sys::Array::new().into())
+        .val("toolAcl", &js::obj().into())
+        .bool("toolDescriptions", false)
+        .bool("toolParams", false)
         .val("draft", &blank_draft())
         .str("editing", "")
         .bool("open", false)
@@ -535,7 +483,10 @@ pub fn register() {
         .method("remove", remove)
         .method("setEngagement", set_engagement)
         .method("setIsolation", set_isolation)
-        .method("setMcp", set_mcp)
+        .method("loadTools", |_, _| { load_tools(); JsValue::UNDEFINED })
+        .method("toggleToolAcl", crate::components::tool_access::toggle_acl(STORE))
+        .method("toggleToolDescriptions", crate::components::tool_access::toggle_descriptions(STORE))
+        .method("toggleToolParams", crate::components::tool_access::toggle_params(STORE))
         .method("deps", deps_of)
         .method("addDep", add_dep)
         .method("removeDep", remove_dep)

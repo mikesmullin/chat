@@ -1,7 +1,7 @@
 use rustex1_kit::h::{lit, m, Node};
 
 use crate::css;
-use crate::components::{color_field, dropdown, form_toolbar, validation_info};
+use crate::components::{color_field, dropdown, form_toolbar, tool_access, validation_info};
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .agent-editor {
@@ -180,23 +180,6 @@ fn field(label: &str, hint: &str, model: &str, placeholder: &str, rows: usize) -
             m("span").class("hint").child(lit(hint)),
         ]),
         field_input(rows, placeholder, model, None),
-    ])
-}
-
-fn field_hint(
-    label: &str,
-    hint_expr: &str,
-    model: &str,
-    placeholder: &str,
-    rows: usize,
-    on_input: Option<&str>,
-) -> Node {
-    m("div").class("ae-field").kids(vec![
-        m("label").class("ae-label").kids(vec![
-            m("span").child(lit(label)),
-            m("span").class("hint").text(hint_expr),
-        ]),
-        field_input(rows, placeholder, model, on_input),
     ])
 }
 
@@ -459,29 +442,15 @@ pub fn agent_editor() -> Node {
                 "/workspace/models/sbox/video/Containerfile",
                 0,
             ),
-            field_hint(
-                "MCP servers",
-                &format!("({ST}.mcpPresets || []).slice().sort().join(', ')"),
-                &format!("{ST}.draft.mcp"),
-                "file-io\nterm-local",
-                2,
-                Some(&format!("{ST}.setMcp($event.target.value)")),
-            ),
-            field_hint(
-                "Allowlist",
-                &format!("{ST}.toolFnHint"),
-                &format!("{ST}.draft.allowlist"),
-                "file_io__read_file\nterm_local__bash:ls*\nterm_local__exec:pwd",
-                4,
-                None,
-            ),
-            field(
-                "Aliases",
-                "one rule per line — `tool: alias`",
-                &format!("{ST}.draft.aliases"),
-                "sandbox__read: read\nsandbox__write: write",
-                3,
-            ),
+            m("div").class("ae-field").kids(vec![
+                m("label").class("ae-label").kids(vec![
+                    m("span").child(lit("Tools")),
+                    m("span")
+                        .class("hint")
+                        .child(lit("what it may call, and whether a call must be approved")),
+                ]),
+                tool_access::table(ST),
+            ]),
         ])
 }
 

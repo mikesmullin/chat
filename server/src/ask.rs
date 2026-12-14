@@ -1,9 +1,98 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 
 use crate::err::ApiError;
+
+pub const TOOL_ASK: &str = "chat__ask";
+
+const DESCRIPTION: &str = "Ask the human operator one or more questions and wait for their answers. \
+Use it when you cannot proceed without a decision only they can make. Give each question 2-6 short \
+options and mark the one you recommend; the operator may also type their own answer. This ends your \
+turn: the session sleeps until they answer, and their answers arrive as the next message.";
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+fn schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "questions": {
+                "type": "array",
+                "description": "The questions, asked together and answered together.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "question": { "type": "string", "description": "One question, a single sentence." },
+                        "options": { "type": "array", "items": { "type": "string" }, "description": "The answers to choose from." },
+                        "recommended": { "type": "integer", "description": "0-based index of the option you recommend." },
+                        "allowOther": { "type": "boolean", "description": "Whether the operator may type their own answer. Default true." }
+                    },
+                    "required": ["question", "options"]
+                }
+            }
+        },
+        "required": ["questions"]
+    })
+}
+
+fn normalize(args: &Value) -> Result<Vec<Value>, String> {
+    let list = args.get("questions").and_then(Value::as_array).filter(|q| !q.is_empty()).ok_or("questions must be a non-empty list")?;
+    let mut out = Vec::new();
+    for (i, q) in list.iter().enumerate() {
+        let question = q.get("question").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or(format!("question {} has no text", i + 1))?;
+        let options: Vec<String> = q
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())
+            .unwrap_or_default();
+        let allow_other = q.get("allowOther").and_then(Value::as_bool).unwrap_or(true);
+        if options.is_empty() && !allow_other {
+            return Err(format!("question {} has no options and no free-text answer", i + 1));
+        }
+        let recommended = q.get("recommended").and_then(Value::as_i64).filter(|r| *r >= 0 && (*r as usize) < options.len());
+        out.push(json!({ "question": question, "options": options, "recommended": recommended, "allowOther": allow_other }));
+    }
+    Ok(out)
+}
+
+pub fn create(root: &Path, session: &str, args: &Value) -> Result<String, String> {
+    let questions = normalize(args)?;
+    let id = format!("ask-{}-{}", chrono_ms(), NEXT.fetch_add(1, Ordering::Relaxed));
+    crate::db::with(root, |c| {
+        c.execute(
+            "INSERT INTO asks (id, session_id, run_id, questions, status, created_at) VALUES (?1, ?2, NULL, ?3, 'pending', ?4)",
+            rusqlite::params![id, session, Value::Array(questions.clone()).to_string(), crate::db::now_iso()],
+        )
+    })
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "ask": id,
+        "status": "pending",
+        "questions": questions,
+        "note": "Your questions are with the operator. This turn ends here; their answers will arrive as the next message.",
+    })
+    .to_string())
+}
+
+fn chrono_ms() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+pub fn register(agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate) {
+    let session = gate.session.clone();
+    let _ = angela::chat_tools::deferred_tool(
+        agent,
+        TOOL_ASK,
+        DESCRIPTION,
+        &schema(),
+        gate,
+        Box::new(move |args: &Value| create(&crate::api::project_root(), &session, args).map_err(|e| format!("error: {e}"))),
+    );
+}
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let parse = |s: Option<String>| s.and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);

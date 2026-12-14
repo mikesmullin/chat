@@ -82,7 +82,8 @@ fn agent_upsert_schema() -> Value {
         json!({
             "name": { "type": "string", "description": "The agent's name; it identifies the definition being saved." },
             "model": { "type": "string", "description": "Model reference for the agent (provider:alias)." },
-            "soul": { "type": "string", "description": "The agent's soul — its system prompt." }
+            "soul": { "type": "string", "description": "The agent's soul — its system prompt." },
+            "toolAcl": { "type": "object", "description": "Per-tool access: {tool name: none|always|ask}. Omitted tools default to none." }
         }),
         &["name"],
     )
@@ -168,6 +169,9 @@ fn agent_upsert(args: &Value) -> Result<String, String> {
     }
     if let Some(soul) = args.get("soul").and_then(Value::as_str) {
         def.soul = soul.to_string();
+    }
+    if let Some(acl) = args.get("toolAcl").and_then(Value::as_object) {
+        def.aliases = serde_json::to_string(acl).unwrap_or_default();
     }
     let previous = existing.as_ref().map(|_| name.as_str());
     agents

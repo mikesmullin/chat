@@ -208,7 +208,11 @@ fn go(_this: JsValue, args: js_sys::Array) -> JsValue {
     js::set_str(&home, "primary", primary_of(&section));
     js::set_str(&s, "section", &section);
     let _ = (team, slug);
-    if let Some(path) = factory_path(&section, "") {
+    if section == "chats" {
+        // Chat lives at /sessions/ in harness: put it in the history so a
+        // refresh stays on the chats page.
+        mjs::router_set("/sessions/");
+    } else if let Some(path) = factory_path(&section, "") {
         mjs::router_set(&path);
     }
     mjs::redraw();
@@ -300,6 +304,7 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             js::call(&live, "openSessionEditor", &[]);
             call("home", "setPrimary", &["session-edit"]);
         }
+        ["sessions"] => call("home", "setPrimary", &["chats"]),
         ["sessions", session] => {
             call("home", "setPrimary", &[""]);
             let live = mjs::store_ref("live");

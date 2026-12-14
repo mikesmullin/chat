@@ -552,6 +552,55 @@ fn validate_workspace_root(raw: &str) -> Result<std::path::PathBuf, String> {
     Ok(p)
 }
 
+#[derive(Default)]
+struct CaptureSink {
+    status: u16,
+    body: Value,
+}
+
+impl ResponseSink for CaptureSink {
+    fn json(&mut self, status: u16, body: &Value) {
+        self.status = status;
+        self.body = body.clone();
+    }
+    fn begin_ndjson(&mut self) {}
+    fn row(&mut self, _value: &Value) -> bool { false }
+    fn end(&mut self) {}
+}
+
+fn agent_request(req: &Request, body: Vec<u8>) -> ARequest {
+    ARequest {
+        method: req.method.clone(),
+        path: req.path.clone(),
+        query: req.query.clone(),
+        headers: req
+            .headers
+            .iter()
+            .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
+            .collect(),
+        body,
+    }
+}
+
+fn agent_route(path: &str) -> bool {
+    path == "/api/agents"
+        || path
+            .strip_prefix("/api/agents/")
+            .map(|tail| !tail.is_empty() && !tail.contains('/'))
+            .unwrap_or(false)
+}
+
+fn shape_agent_body(body: &mut Value, catalog: &crate::toolfns::Catalog) {
+    if let Some(agent) = body.get_mut("agent") {
+        crate::tool_acl::shape_agent(agent, catalog);
+    }
+    if let Some(agents) = body.get_mut("agents").and_then(Value::as_array_mut) {
+        for agent in agents {
+            crate::tool_acl::shape_agent(agent, catalog);
+        }
+    }
+}
+
 pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
     let mut pre_processed_body: Option<Vec<u8>> = None;
     if req.path == "/api/profile" && req.method == "POST" {
@@ -936,6 +985,40 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             }));
             return;
         }
+    }
+
+    if req.path == "/api/agent-tools" && req.method == "GET" {
+        let catalog = crate::toolfns::catalog(&angela(state.config.port).state);
+        let _ = out.json(200, &catalog.to_json());
+        return;
+    }
+
+    if agent_route(&req.path) {
+        let mut body = req.body.clone();
+        if req.method == "POST" {
+            let mut value: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            if let Some(obj) = value.as_object_mut() {
+                let acl = obj.remove("toolAcl").unwrap_or(Value::Null);
+                let acl = if acl.is_null() { Value::Object(Default::default()) } else { acl };
+                if let Err(error) = crate::tool_acl::apply_payload(obj, &acl) {
+                    let _ = out.json(400, &serde_json::json!({ "ok": false, "error": error }));
+                    return;
+                }
+            }
+            body = serde_json::to_vec(&value).unwrap_or_default();
+        }
+        let mut capture = CaptureSink::default();
+        angela(state.config.port).dispatch(&agent_request(req, body), &mut capture);
+        if capture.status == 200 {
+            let catalog = if crate::tool_acl::needs_catalog(&capture.body) {
+                crate::toolfns::catalog(&angela(state.config.port).state)
+            } else {
+                crate::toolfns::Catalog::default()
+            };
+            shape_agent_body(&mut capture.body, &catalog);
+        }
+        let _ = out.json(capture.status, &capture.body);
+        return;
     }
 
     if req.path.starts_with("/api/vcs/") {
@@ -1699,17 +1782,6 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                 let _ = out.json(502, &serde_json::json!({ "ok": false, "error": e }));
             }
         }
-        return;
-    }
-
-    if req.method == "GET" && req.path == "/api/tool-fns" {
-        let fns: Vec<serde_json::Value> = crate::toolfns::tool_fns()
-            .into_iter()
-            .map(|(server, always, fns)| {
-                serde_json::json!({ "server": server, "always": always, "fns": fns })
-            })
-            .collect();
-        let _ = out.json(200, &serde_json::json!({ "toolFns": fns }));
         return;
     }
 

@@ -2153,6 +2153,67 @@ fn sample_mcps() -> JsValue {
     out.into()
 }
 
+fn sample_tool_acl() -> JsValue {
+    let acl = js::obj();
+    js::set_str(&acl, "chat__sessions_list", "always");
+    js::set_str(&acl, "sandbox__bash", "ask");
+    acl.into()
+}
+
+fn sample_tool_groups() -> JsValue {
+    let groups = js_sys::Array::new();
+    let rows: &[(&str, &[(&str, &str, &str)])] = &[
+        (
+            "chat",
+            &[
+                (
+                    "chat__sessions_list",
+                    "List the conversations in this workspace, with their metadata: id, title, project, agent, model, status, turn count and context window cap.",
+                    r#"{"type":"object","properties":{"query":{"type":"string","description":"optional substring to filter titles/ids by"}}}"#,
+                ),
+                (
+                    "chat__sessions_prompt",
+                    "Send a prompt into another conversation. The target agent replies there; this turn does not wait for it.",
+                    r#"{"type":"object","properties":{"sessionId":{"type":"string","description":"the conversation to prompt"},"content":{"type":"string","description":"the prompt text"}},"required":["sessionId","content"]}"#,
+                ),
+            ],
+        ),
+        (
+            "sandbox",
+            &[(
+                "sandbox__bash",
+                "Run a shell command inside the active sandbox. Returns combined stdout and stderr.",
+                r#"{"type":"object","properties":{"command":{"type":"string"},"cwd":{"type":"string","description":"working directory; defaults to /work"},"timeout":{"type":"integer","description":"seconds"}},"required":["command"]}"#,
+            )],
+        ),
+        (
+            "file-io",
+            &[(
+                "file_io__read_file",
+                "Read a file from the project. Text comes back as text; images come back as a picture the model can see.",
+                r#"{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}},"required":["path"]}"#,
+            )],
+        ),
+    ];
+    for (group, tools) in rows {
+        let g = js::obj();
+        js::set_str(&g, "group", group);
+        let list = js_sys::Array::new();
+        for (name, description, params) in *tools {
+            let t = js::obj();
+            js::set_str(&t, "name", name);
+            js::set_str(&t, "description", description);
+            js::set(&t, "params", &js_sys::JSON::parse(params).unwrap_or(JsValue::NULL));
+            list.push(&t);
+        }
+        js::set(&g, "tools", &list.into());
+        groups.push(&g);
+    }
+    let out: JsValue = groups.into();
+    crate::components::tool_access::prepare(&out);
+    out
+}
+
 fn toggle_mcp_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let name = js::arg_str(&args, 0);
@@ -2871,6 +2932,13 @@ pub fn register() {
         .method("chatRows", chat_rows)
         .val("mcps", &sample_mcps())
         .str("mcpBusy", "computer-use")
+        .val("toolGroups", &sample_tool_groups())
+        .val("toolAcl", &sample_tool_acl())
+        .bool("toolDescriptions", true)
+        .bool("toolParams", false)
+        .method("toggleToolAcl", crate::components::tool_access::toggle_acl(STORE))
+        .method("toggleToolDescriptions", crate::components::tool_access::toggle_descriptions(STORE))
+        .method("toggleToolParams", crate::components::tool_access::toggle_params(STORE))
         .str("activeProject", "")
         .val("projects", &targets(PROJECTS))
         .val("worktrees", &targets(WORKTREES))

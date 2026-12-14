@@ -130,6 +130,7 @@ pub mod ui_tooltip;
 pub mod vcs;
 pub mod tool_call_card;
 pub mod tool_bash_card;
+pub mod tool_access;
 pub mod tool_codemode_card;
 pub mod tool_browser_evaluate_card;
 pub mod tool_browser_open_card;
@@ -210,6 +211,7 @@ pub fn register() {
     toggle_button::register();
     tool_call_card::register();
     tool_bash_card::register();
+    tool_access::register();
     tool_codemode_card::register();
     tool_browser_evaluate_card::register();
     tool_browser_open_card::register();
