@@ -652,6 +652,33 @@ pub fn reap_all_session_worktrees(root: &Path) {
     }
 }
 
+static PROVISION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub fn share_session_worktree(root: &Path, store: &angela::conv_store::ConvStore, owner: &str, id: &str) -> Result<(), String> {
+    let Some(config) = store.effective_session(id).map(|v| v["effective"]["worktree"].clone()).filter(Value::is_object) else {
+        return Ok(());
+    };
+    let key = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let (repo, branch, path) = (key(&config, "repoId"), key(&config, "branchPattern"), key(&config, "pathPattern"));
+    if repo.is_empty() || branch.is_empty() {
+        return Err("worktree requires a repo and branch pattern".into());
+    }
+    let _guard = PROVISION.lock().map_err(|e| e.to_string())?;
+    let cached = store.inherited_worktree(owner).filter(|v| {
+        key(v, "repoId") == repo && key(v, "branchPattern") == branch && key(v, "pathPattern") == path
+            && v.get("path").and_then(Value::as_str).is_some_and(|p| Path::new(p).is_dir())
+    });
+    let record = match cached {
+        Some(record) => record,
+        None => {
+            let record = provision_session_worktree(root, owner, &repo, &branch, &path)?;
+            store.set_inherited_worktree(owner, &record)?;
+            record
+        }
+    };
+    store.set_inherited_worktree(id, &record)
+}
+
 pub fn session_properties_ready(
     root: &Path,
     meta: &Value,
@@ -672,7 +699,6 @@ pub fn session_properties_ready(
             if repo.is_empty() || branch.is_empty() {
                 return Err("worktree requires a repo and branch pattern".into());
             }
-            static PROVISION: std::sync::Mutex<()> = std::sync::Mutex::new(());
             let _guard = PROVISION.lock().map_err(|e| e.to_string())?;
             let cached = store.inherited_worktree(id).filter(|v| {
                 v.get("repoId").and_then(Value::as_str) == Some(repo)

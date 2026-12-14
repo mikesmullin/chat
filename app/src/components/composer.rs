@@ -226,7 +226,7 @@ pub const CSS: &str = r#"
   align-items: center;
   flex-wrap: wrap;
   gap: 0;
-  padding: 2px 4px 4px 2px;
+  padding: 2px 14px 4px 12px;
   font-size: 11px;
   color: var(--mjs-dim);
   user-select: none;
@@ -359,13 +359,15 @@ pub fn history_move(st: &JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+pub fn metrics(st: &str) -> Node {
+    m("div").class("composer-metrics")
+        .show(&format!("$store.mode.advanced && {st}.lastMetrics"))
+        .inner_html(&format!("{st}.lastMetrics"))
+}
+
 pub fn panel(st: &str) -> Node {
     m("footer").class("composer composer-flat").child(
         m("div").class("composer-inner").kids(vec![
-            m("div")
-                .class("composer-metrics")
-                .show(&format!("$store.mode.advanced && {st}.lastMetrics"))
-                .inner_html(&format!("{st}.lastMetrics")),
             m("div")
                 .class("composer-reply")
                 .show(&format!("{st}.replyTo"))

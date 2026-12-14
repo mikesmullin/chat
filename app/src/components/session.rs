@@ -672,6 +672,7 @@ pub fn messages_threaded(st: &str) -> Node {
                         )
                         .kids(card_kids(st, "t.message")),
                 ]),
+            stage_event_card::running(st),
             m("div")
                 .class("msg-block")
                 .show(&format!("{st}.streamText"))
@@ -716,6 +717,8 @@ pub fn messages(st: &str) -> Node {
             .show(&visible_event("m")),
 
         m("div").class("vpad"),
+
+        stage_event_card::running(st),
 
         row(st, "ap", approval_card::parts(st, "ap"))
             .for_each(&format!("ap in {st}.approvals"))

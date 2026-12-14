@@ -29,6 +29,11 @@ pub fn register(rt: &mut Runtime) {
         d.tree(home::shell());
         d.finish()
     });
+    rt.route("/sessions/group/:name", "Edit group", |_params| {
+        let mut d = Def::new().named("route /sessions/group/:name");
+        d.tree(home::shell());
+        d.finish()
+    });
     rt.route("/prs/new", "New Pull Request", |_params| {
         let mut d = Def::new().named("route /prs/new");
         d.tree(home::shell());

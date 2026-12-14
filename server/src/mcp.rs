@@ -83,7 +83,9 @@ fn agent_upsert_schema() -> Value {
             "name": { "type": "string", "description": "The agent's name; it identifies the definition being saved." },
             "model": { "type": "string", "description": "Model reference for the agent (provider:alias)." },
             "soul": { "type": "string", "description": "The agent's soul — its system prompt." },
-            "toolAcl": { "type": "object", "description": "Per-tool access: {tool name: none|always|ask}. Omitted tools default to none." }
+            "toolAcl": { "type": "object", "description": "Per-tool access: {tool name: none|always|ask}. Omitted tools default to none." },
+            "isolation": { "type": "string", "description": "host or sandbox." },
+            "containerFile": { "type": "string", "description": "Sandbox Containerfile host path (required when isolation is sandbox and unset)." }
         }),
         &["name"],
     )
@@ -93,7 +95,9 @@ fn session_create_schema() -> Value {
     schema(
         json!({
             "title": { "type": "string", "description": "Title for the new conversation." },
-            "from": { "type": "string", "description": "Name of the user creating it; that user owns the session." }
+            "from": { "type": "string", "description": "Name of the user creating it; that user owns the session." },
+            "project": { "type": "string", "description": "Optional project group to file the session under (enables its worktree/sandbox config)." },
+            "worktreeFrom": { "type": "string", "description": "Optional session whose worktree this one shares instead of getting its own (needs `project`)." }
         }),
         &[],
     )
@@ -140,10 +144,22 @@ fn session_read_schema() -> Value {
     )
 }
 
+fn stage_activity_schema() -> Value {
+    schema(json!({ "sessionId": {"type":"string"}, "stage": {"type":["object", "null"]} }), &["sessionId", "stage"])
+}
+
+fn stage_activity(args: &Value) -> Result<String, String> {
+    let id = required(args, "sessionId")?;
+    crate::events::stage_activity(&id, args.get("stage").cloned().unwrap_or(Value::Null));
+    Ok(json!({"ok":true}).to_string())
+}
+
 #[derive(Default)]
 struct Collected {
     rows: Vec<Value>,
     reply: Option<Value>,
+    turn_id: Option<u64>,
+    assistant_filter: crate::assistant_text::StreamFilter,
 }
 
 impl ResponseSink for Collected {
@@ -155,17 +171,18 @@ impl ResponseSink for Collected {
 
     fn row(&mut self, value: &Value) -> bool {
         self.rows.push(value.clone());
+        if let Some(id) = self.turn_id {
+            for row in self.assistant_filter.process(value) { crate::events::turn_row(id, &row); }
+        }
         true
     }
 
-    fn end(&mut self) {}
-}
-
-/// Hands each row to a collector instead of a socket.
-fn dispatch(areq: &ARequest) -> Collected {
-    let mut sink = Collected::default();
-    crate::api::angela(0).dispatch(areq, &mut sink);
-    sink
+    fn end(&mut self) {
+        if let Some(id) = self.turn_id.take() {
+            if let Some(row) = self.assistant_filter.finish() { crate::events::turn_row(id, &row); }
+            crate::events::end_turn(id);
+        }
+    }
 }
 
 fn agent_upsert(args: &Value) -> Result<String, String> {
@@ -181,8 +198,14 @@ fn agent_upsert(args: &Value) -> Result<String, String> {
     if let Some(soul) = args.get("soul").and_then(Value::as_str) {
         def.soul = soul.to_string();
     }
-    if let Some(acl) = args.get("toolAcl").and_then(Value::as_object) {
-        def.aliases = serde_json::to_string(acl).unwrap_or_default();
+    if let Some(acl) = args.get("toolAcl") {
+        crate::tool_acl::apply_to_def(&mut def, acl).map_err(|e| e.to_string())?;
+    }
+    if let Some(iso) = arg(args, "isolation").filter(|v| *v == "host" || *v == "sandbox") {
+        def.isolation = iso.to_string();
+    }
+    if let Some(cf) = arg(args, "containerFile").filter(|v| !v.trim().is_empty()) {
+        def.containerfile = cf.to_string();
     }
     let previous = existing.as_ref().map(|_| name.as_str());
     agents
@@ -208,6 +231,12 @@ fn session_create(args: &Value) -> Result<String, String> {
         let _ = store
             .identity()
             .ensure_resource("session", &id, owner.id);
+    }
+    if let Some(project) = arg(args, "project").filter(|p| !p.trim().is_empty()) {
+        store.assign_project(&id, project).map_err(|e| e.to_string())?;
+        if let Some(owner) = arg(args, "worktreeFrom").filter(|o| !o.trim().is_empty()) {
+            crate::hostgit::share_session_worktree(&crate::api::project_root(), store, owner, &id)?;
+        }
     }
     crate::events::bump_sessions();
     Ok(id)
@@ -286,7 +315,11 @@ fn chat_session_prompt(args: &Value) -> Result<String, String> {
         headers: Default::default(),
         body: serde_json::to_vec(&body).unwrap_or_default(),
     };
-    let sink = dispatch(&areq);
+    let baseline = crate::api::chat_messages(store, &session_id);
+    let turn_id = crate::events::begin_turn(&session_id, baseline, prompt);
+    let mut sink = Collected { turn_id: Some(turn_id), ..Default::default() };
+    crate::api::angela(0).dispatch(&areq, &mut sink);
+    sink.end();
     if let Some(reply) = &sink.reply {
         let error = reply
             .get("error")
@@ -336,6 +369,25 @@ fn session_read(args: &Value) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
+fn session_sandboxes_stop_schema() -> Value {
+    schema(
+        json!({
+            "sessionId": { "type": "string", "description": "The conversation whose sandboxes to shut down." }
+        }),
+        &["sessionId"],
+    )
+}
+
+fn session_sandboxes_stop(args: &Value) -> Result<String, String> {
+    let session_id = required(args, "sessionId")?;
+    let store = &crate::api::angela(0).state.store;
+    if store.load(&session_id).is_none() {
+        return Err(format!("no session `{session_id}`"));
+    }
+    let stopped = angela::sandbox::destroy_for_session(store, &session_id);
+    serde_json::to_string(&json!({ "sessionId": session_id, "stopped": stopped })).map_err(|e| e.to_string())
+}
+
 pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
@@ -357,10 +409,22 @@ pub fn tools() -> Vec<Tool> {
             run: chat_session_prompt,
         },
         Tool {
+            name: "stage_activity",
+            description: "Publish the stage currently running for a coordinator session.",
+            schema: stage_activity_schema,
+            run: stage_activity,
+        },
+        Tool {
             name: "session_read",
             description: "Read a conversation's messages as JSON.",
             schema: session_read_schema,
             run: session_read,
+        },
+        Tool {
+            name: "session_sandboxes_stop",
+            description: "Shut down every sandbox a conversation is running; returns how many were stopped.",
+            schema: session_sandboxes_stop_schema,
+            run: session_sandboxes_stop,
         },
         Tool {
             name: "team_upsert",

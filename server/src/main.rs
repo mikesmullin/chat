@@ -162,6 +162,7 @@ fn main() {
     inbox::pump::start(&api::project_root());
 
     let _ = api::angela(config.port);
+    fail_interrupted_sessions();
     automations::recover_queue();
     let perimeter = std::sync::Arc::new(auth::Perimeter::load(&api::project_root()));
     auth::init(std::sync::Arc::clone(&perimeter));
@@ -178,6 +179,26 @@ fn main() {
         server = server.rebuild_on_start();
     }
     server.run();
+}
+
+fn fail_interrupted_sessions() {
+    let store = &api::angela(0).state.store;
+    let ids: Vec<String> = store.with(|c| {
+        c.prepare("SELECT id FROM conversation WHERE status = 'running'")
+            .and_then(|mut st| st.query_map([], |r| r.get::<_, String>(0)).map(|it| it.flatten().collect()))
+            .unwrap_or_default()
+    });
+    if ids.is_empty() {
+        return;
+    }
+    eprintln!("sessions: failing {} turn(s) interrupted by restart", ids.len());
+    for id in ids {
+        store.set_status(&id, "error");
+        let _ = store.append_event(
+            &id,
+            angela::session_store::NewEvent::new("error", serde_json::json!({ "message": "This turn was interrupted by a server restart and will not complete." })),
+        );
+    }
 }
 
 fn base_root(cwd: &Path) -> PathBuf {

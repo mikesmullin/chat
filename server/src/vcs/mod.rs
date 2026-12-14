@@ -259,7 +259,7 @@ fn pr_create(root: &Path, body: &Value, author: Option<&str>) -> Result<Value, A
                     continue;
                 }
                 let name = item.get("name").and_then(Value::as_str);
-                let path = attachments::resolve_path(mount.as_deref(), source);
+                let path = attachments::resolve_path(mount.as_deref(), source)?;
                 attachments.push(attachments::attach_from_path(
                     root,
                     c,
@@ -412,8 +412,8 @@ fn pr_attach(root: &Path, query: &str, body: &Value, raw: &[u8]) -> Result<Value
         let mount = worktree_mount(c, &repo_name, &source_branch);
         if let Some(path) = body.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty())
         {
-            let path = attachments::resolve_path(mount.as_deref(), path);
-            attachments::attach_from_path(root, c, pr_id, &path, Some(name))
+            attachments::resolve_path(mount.as_deref(), path)
+                .and_then(|path| attachments::attach_from_path(root, c, pr_id, &path, Some(name)))
         } else if !raw.is_empty() {
             attachments::attach_bytes(root, c, pr_id, name, raw)
         } else {

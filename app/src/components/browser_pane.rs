@@ -12,6 +12,7 @@ pub const CSS: &str = r#"
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--panel);
+  flex: 0 0 auto; margin: 0 10px 8px; max-height: 45%; overflow: auto;
 }
 :is(#sb, #home) .bp-head {
   display: flex;
@@ -47,6 +48,7 @@ pub const CSS: &str = r#"
   font-size: 12px;
 }
 :is(#sb, #home) .bp-head .picker .picker-menu { left: auto; right: 0; }
+:is(#sb, #home) .bp-collapse { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 
 :is(#sb, #home) .bp-stage {
   position: relative;
@@ -111,8 +113,10 @@ pub fn panel(st: &str) -> Node {
         .iff(&format!("{st}.browserSandboxes.length > 0"))
         .kids(vec![
             m("div").class("bp-head").kids(vec![
-                Node::icon("monitor"),
-                m("span").class("bp-title").child(lit("Sandbox desktop")),
+                m("button").class("bp-collapse").attr("type", "button")
+                    .bind("aria-expanded", &format!("(!{st}.browserCollapsed ? 'true' : 'false')"))
+                    .on("click", &format!("{st}.toggleBrowserCollapsed()"))
+                    .kids(vec![Node::icon("monitor"), m("span").class("bp-title").child(lit("Sandbox desktop")), Node::icon("caret-down")]),
                 m("span")
                     .class("bp-id")
                     .text(&format!("{st}.browserSandboxId")),
@@ -120,6 +124,7 @@ pub fn panel(st: &str) -> Node {
             ]),
             m("div")
                 .class("bp-stage")
+                .show(&format!("!{st}.browserCollapsed"))
                 .init(&format!("{st}.loadViewerUrl()"))
                 .kids(vec![
                     m("iframe")

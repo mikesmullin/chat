@@ -92,11 +92,6 @@ fn read_aside() -> Option<AsideSpec> {
     if !mjs::has_store("home") { return None; }
     let home = mjs::store_ref("home");
     if !js::get_bool(&home, "asideOpen") { return None; }
-    if js::get_bool(&home, "browserOpen") {
-        let live = mjs::has_store("live").then(|| mjs::store_ref("live"));
-        let id = live.as_ref().map(|l| js::get_str(l, "browserSandboxId")).unwrap_or_default();
-        return Some(AsideSpec { panel: "browser".into(), id, ..Default::default() });
-    }
     if mjs::has_store("agents") {
         let agents = mjs::store_ref("agents");
         if js::get_bool(&agents, "open") {
@@ -370,7 +365,7 @@ fn attempt_aside(spec: AsideSpec, tries: u32) {
 fn ready(spec: &AsideSpec) -> bool {
     match spec.panel.as_str() {
         "browser" => {
-            mjs::has_store("home") && js::get_bool(&mjs::store_ref("home"), "browserOpen")
+            mjs::has_store("live") && !js::get_bool(&mjs::store_ref("live"), "browserCollapsed")
         }
         "agent" => {
             mjs::has_store("agents") && {
@@ -438,11 +433,9 @@ fn ready(spec: &AsideSpec) -> bool {
 fn apply_panel(spec: &AsideSpec) {
     match spec.panel.as_str() {
         "browser" => {
-            let home = mjs::store_ref("home");
-            js::set_bool(&home, "browserOpen", true);
-            js::set_bool(&home, "asideOpen", true);
             if mjs::has_store("live") {
                 let live = mjs::store_ref("live");
+                js::set_bool(&live, "browserCollapsed", false);
                 js::call(&live, "refreshBrowserSandbox", &[]);
                 if !spec.id.is_empty() {
                     let list = js_sys::Array::from(&js::get(&live, "browserSandboxes"));

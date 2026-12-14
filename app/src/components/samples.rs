@@ -2327,6 +2327,13 @@ fn pick_browser_sandbox(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn toggle_browser_collapsed(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_bool(&s, "browserCollapsed", !js::get_bool(&s, "browserCollapsed"));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn browser_rows() -> JsValue {
     let rows = js_sys::Array::new();
     for id in ["sbox-sample-1", "sbox-sample-2"] {
@@ -2766,6 +2773,8 @@ pub fn register() {
         .val("icons", &icons.into())
         .val("sandboxes", &sandbox_rows())
         .val("browserSandboxes", &browser_rows())
+        .val("stageActivities", &js::obj().into())
+        .bool("browserCollapsed", true)
         .str("browserSandboxId", "sbox-sample-1")
         .str("color", "#a78bfa")
         .str("browserViewerUrl", "")
@@ -3129,6 +3138,7 @@ pub fn register() {
         .method("pickTarget", pick_target)
         .method("dequeue", dequeue_sample)
         .method("pickBrowserSandbox", pick_browser_sandbox)
+        .method("toggleBrowserCollapsed", toggle_browser_collapsed)
         .method("loadViewerUrl", inert)
         .method("editTarget", edit_target)
         .method("createTarget", create_target)

@@ -5,7 +5,7 @@ use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
 use crate::components::{
-    agent_editor, agents, agents_grid, browser_pane, confirm_delete, identity_switcher, inbox, inbox_menu,
+    agent_editor, agents, agents_grid, confirm_delete, identity_switcher, inbox, inbox_menu,
     inbox_panel, job_panel,
     jobs_menu, lightbox, mcp_menu, mode_toggle, perf_badge, pipelines_menu, profile_panel,
     pr_panel, prs_menu, repo_panel, repos_menu, chats_panel, page_nav,
@@ -332,8 +332,7 @@ fn aside() -> Node {
         .kids(vec![
             m("div").class("home-aside-toggle-row").child(aside_toggle()),
             m("div").class("home-aside-body").kids(vec![
-                m("div").show("$store.home.browserOpen").child(browser_pane::panel(LIVE)),
-                m("div").class("aside-forms").show("!$store.home.browserOpen").kids(vec![
+                m("div").class("aside-forms").kids(vec![
                 agent_editor::agent_editor(),
                 agent_editor::settings_panel(),
                 profile_panel::panel(),
@@ -539,25 +538,12 @@ fn set_primary(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-fn toggle_browser(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let next = !js::get_bool(&s, "browserOpen");
-    if next {
-        crate::components::aside_panels::close();
-    }
-    js::set_bool(&s, "browserOpen", next);
-    js::set_bool(&s, "asideOpen", next);
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
 pub fn register() {
     css::inject("home", CSS);
     let mut d = Def::new().named("store home");
     d.bool("asideOpen", saved_bool("chat.home.asideOpen", false))
         .str("primary", "")
         .bool("railOpen", saved_bool("chat.home.railOpen", true))
-        .bool("browserOpen", false)
         .num("railWidth", saved_width("chat.home.railWidth"))
         .num("asideWidth", saved_width("chat.home.asideWidth"))
         .str("dragSide", "")
@@ -565,7 +551,6 @@ pub fn register() {
         .bool("agentsOpen", section_open("agents"))
         .method("toggleAside", toggle_aside)
         .method("toggleRail", toggle_rail)
-        .method("toggleBrowser", toggle_browser)
         .method("toggleSection", toggle_section)
         .method("setPrimary", set_primary)
         .method("gutterDown", gutter_down)

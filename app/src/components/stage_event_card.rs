@@ -2,7 +2,7 @@ use rustex1_kit::h::{m, Node};
 use rustex1_kit::js;
 use wasm_bindgen::JsValue;
 
-use crate::components::{fold_card, samples, session};
+use crate::components::{fold_card, samples, session, ui_duration};
 use crate::css;
 
 pub const FROM: &str = "blueprint";
@@ -97,6 +97,16 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
             m("span").class("stage-done-err").show(&format!("!{e}.ok && {e}.error")).text(&format!("{e}.error")),
         ]);
     vec![m("div").iff(&format!("{v}.kind === 'stage_event'")).kids(vec![messages, done])]
+}
+
+pub fn running(st: &str) -> Node {
+    let activity = format!("({st}.stageActivities[{st}.activeId] || {{}})");
+    m("button").class("stage-done").attr("type", "button")
+        .show(&format!("{activity}.session"))
+        .on("click", &format!("{st}.openSession({activity}.session)"))
+        .kids(vec![Node::icon("cube"), m("span").class("stage-done-title").text(&format!("{activity}.title")),
+            m("span").class("stage-done-when").child(rustex1_kit::h::lit("Running")),
+            ui_duration::live(&format!("{activity}.startedAt"), "'0s'", false)])
 }
 
 pub fn demo() -> Node {

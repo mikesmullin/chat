@@ -1060,6 +1060,8 @@ pub fn register() {
         .val("unreadSessions", &crate::components::notification_toggle::unread())
         .val("sandboxes", &js_sys::Array::new().into())
         .val("browserSandboxes", &js_sys::Array::new().into())
+        .val("stageActivities", &js::obj().into())
+        .bool("browserCollapsed", true)
         .str("browserSandboxId", "")
         .str("browserViewerUrl", "")
         .bool("viewerFetching", false)
@@ -1200,6 +1202,7 @@ pub fn register() {
         .method("refreshBrowserSandbox", refresh_browser_sandbox)
         .method("loadViewerUrl", load_viewer_url)
         .method("pickBrowserSandbox", pick_browser_sandbox)
+        .method("toggleBrowserCollapsed", toggle_browser_collapsed)
         .method("treeEscape", tree_escape)
         .method("treeResetEscape", tree_reset_escape)
         .method("treeClose", tree_close)
@@ -2206,6 +2209,27 @@ fn refresh_browser_sandbox(_this: JsValue, _args: js_sys::Array) -> JsValue {
         && js::get_str(&s, "browserViewerUrl").is_empty()
     {
         load_viewer_url(JsValue::UNDEFINED, js_sys::Array::new());
+    }
+    JsValue::UNDEFINED
+}
+
+fn toggle_browser_collapsed(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let stick = js::get_bool(&s, "stickBottom");
+    js::set_bool(&s, "browserCollapsed", !js::get_bool(&s, "browserCollapsed"));
+    mjs::redraw();
+    if stick {
+        let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
+            if let Some(nodes) = js::query_all("#home .messages") {
+                for i in 0..js::get_num(&nodes, "length") as u32 {
+                    let node = js_sys::Reflect::get(&nodes, &JsValue::from(i)).unwrap_or(JsValue::UNDEFINED);
+                    if !js::is_missing(&js::get(&node, "offsetParent")) {
+                        js::set(&node, "scrollTop", &js::get(&node, "scrollHeight"));
+                    }
+                }
+            }
+        });
+        js::call(&js::global(), "requestAnimationFrame", &[cb]);
     }
     JsValue::UNDEFINED
 }

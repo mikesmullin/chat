@@ -7,8 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 struct Snapshot {
-    values: [Option<Value>; 10],
-    versions: [u64; 10],
+    values: [Option<Value>; 11],
+    versions: [u64; 11],
     turns: HashMap<u64, Turn>,
     turn_version: u64,
     read_version: u64,
@@ -75,6 +75,16 @@ fn publish(index: usize, value: Value) {
         s.versions[index] += 1;
         f.changed.notify_all();
     }
+}
+
+pub fn stage_activity(session: &str, stage: Value) {
+    let f = feed();
+    let mut snapshot = f.snapshot.lock().unwrap();
+    let mut stages = snapshot.values[10].as_ref().and_then(Value::as_object).cloned().unwrap_or_default();
+    if stage.is_null() { stages.remove(session); } else { stages.insert(session.to_string(), stage); }
+    snapshot.values[10] = Some(Value::Object(stages));
+    snapshot.versions[10] += 1;
+    f.changed.notify_all();
 }
 
 pub fn begin_turn(session_id: &str, baseline: Vec<Value>, prompt: String) -> u64 {
@@ -372,9 +382,8 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
         return;
     }
     let f = feed();
-    let mut seen = [0; 10];
-    let mut previous: [Option<Value>; 10] =
-        [None, None, None, None, None, None, None, None, None, None];
+    let mut seen = [0; 11];
+    let mut previous: [Option<Value>; 11] = std::array::from_fn(|_| None);
     let mut turns_seen: HashMap<u64, usize> = HashMap::new();
     let mut turn_version = 0;
     let mut read_version = 0;
@@ -400,6 +409,7 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
         "inbox",
         "runtime",
         "metrics",
+        "stage-activity",
     ]
     .iter()
     .enumerate()
@@ -422,6 +432,10 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
                             previous[i].as_ref().map(|p| queues_visible_to(viewer, p)),
                             queues_visible_to(viewer, value),
                         ),
+                        "stage-activity" => {
+                            let filter = |value: &Value| Value::Object(value.as_object().into_iter().flat_map(|m| m.iter()).filter(|(id, _)| turn_visible(viewer, id)).map(|(id, row)| (id.clone(), row.clone())).collect());
+                            (previous[i].as_ref().map(filter), filter(value))
+                        },
                         _ => (previous[i].clone(), value.clone()),
                     };
                     let (event, data) = match (&old_f, *name) {

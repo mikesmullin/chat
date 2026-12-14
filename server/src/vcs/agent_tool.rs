@@ -9,6 +9,15 @@ use super::{attachments, engine, store};
 /// Prefer the session's worktree (by session id); fall back to the session's
 /// workspace root. None means neither exists — paths resolve as-is.
 fn session_mount(root: &std::path::Path, session: &str) -> Option<PathBuf> {
+    let inherited = crate::api::angela(0)
+        .state
+        .store
+        .inherited_worktree(session)
+        .and_then(|r| r.get("path").and_then(Value::as_str).map(PathBuf::from))
+        .filter(|p| p.is_dir());
+    if inherited.is_some() {
+        return inherited;
+    }
     crate::db::with(root, |c| {
         let worktrees: Vec<PathBuf> = store::list_worktrees(c)
             .into_iter()
@@ -60,9 +69,9 @@ pub fn register(agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate) 
         TOOL_VCS_OPEN_PR,
         "Open a pull request against a tracked repo and attach files to its \
          description WITHOUT committing them (demo videos, notes, reports). \
-         `attachments` are file paths — absolute host paths, paths relative to the \
-         session's checkout, or sandbox paths under /work (mapped to the session's \
-         checkout). If an open PR already exists for the source branch it is reused: \
+         `attachments` are file paths inside the session's checkout: sandbox \
+         paths under /work, or paths relative to the checkout. Host paths and paths \
+         that leave the checkout are refused. If an open PR already exists for the source branch it is reused: \
          the files are attached to it and, when `title`/`description` are given, they \
          replace the existing ones (a merged or rejected PR is left alone). Returns the PR.",
         &json!({
@@ -170,7 +179,13 @@ pub fn register(agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate) 
                             .collect();
                     for raw in &attachments_req {
                         let Some(raw) = raw.as_str() else { continue };
-                        let path = attachments::resolve_path(mount.as_deref(), raw);
+                        let path = match attachments::resolve_path(mount.as_deref(), raw) {
+                            Ok(path) => path,
+                            Err(e) => {
+                                attached.push(json!({ "error": e.message, "path": raw }));
+                                continue;
+                            }
+                        };
                         let name = std::path::Path::new(&path)
                             .file_name()
                             .map(|n| n.to_string_lossy().to_string())

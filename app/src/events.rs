@@ -123,6 +123,7 @@ pub fn start() {
         "inbox",
         "prs",
         "runtime",
+        "stage-activity",
     ] {
         let token = lifecycle::token();
         let callback = Closure::wrap(Box::new(move |event: JsValue| {
@@ -139,6 +140,10 @@ pub fn start() {
                     "sessions-delta" => session_delta(&value),
                     "models" => crate::components::live::apply_models(value),
                     "runtime" => crate::components::live::apply_runtime(value),
+                    "stage-activity" => {
+                        js::set(&rustex1_kit::mjs::store_ref("live"), "stageActivities", &value);
+                        rustex1_kit::mjs::redraw();
+                    }
                     "approvals" => {
                         APPROVALS.with(|s| *s.borrow_mut() = value.clone());
                         crate::components::live::apply_pending(value);

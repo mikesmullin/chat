@@ -10,15 +10,6 @@ pub const CSS: &str = r#"
   padding: 6px 10px; font-size: 11px;
 }
 :is(#sb, #home) .roster .presence-seat:nth-child(n+7) { display: none; }
-:is(#sb, #home) .roster .browser-toggle {
-  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; color: var(--muted); cursor: pointer;
-}
-:is(#sb, #home) .roster .browser-toggle:hover { color: var(--text); background: var(--panel-2); }
-:is(#sb, #home) .roster .browser-toggle.is-on { color: var(--pastel-cyan); }
-:is(#sb, #home) .roster .browser-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-:is(#sb, #home) .roster .browser-toggle .ph { font-size: 16px; }
 :is(#sb, #home) .roster .roster-btn {
   width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px;
   display: inline-flex; align-items: center; justify-content: center;
@@ -44,17 +35,6 @@ pub fn roster(st: &str) -> Node {
     m("div")
         .class("roster")
         .show(&format!("{st}.activeId"))
-        .child(
-            m("button")
-                .attr("type", "button")
-                .attr("aria-label", "Toggle sandbox desktop")
-                .bind("class", "($store.home.browserOpen ? 'browser-toggle is-on' : 'browser-toggle')")
-                .bind("aria-pressed", &format!("($store.home.browserOpen ? 'true' : 'false')"))
-                .bind("title", &format!("($store.home.browserOpen ? 'Hide sandbox desktop' : 'Show sandbox desktop')"))
-                .on("click", "$store.home.toggleBrowser()")
-                .child(Node::icon("desktop"))
-                .show("$store.live.browserSandboxes.length > 0")
-        )
         .child(run_toggle(
             st,
             "Toggle timeline",

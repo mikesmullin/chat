@@ -32,5 +32,4 @@ pub fn close() {
         let s = mjs::store_ref("inbox");
         js::set_str(&s, "itemEditing", "");
     }
-    close_field("home", "browserOpen");
 }

@@ -1,13 +1,13 @@
 use rustex1_kit::h::{m, Node};
 
-use crate::components::{composer, history_tree, roster, run_details, run_timeline, session};
+use crate::components::{browser_pane, composer, history_tree, roster, run_details, run_timeline, session};
 use crate::css;
 
 pub const LIVE_STORE: &str = "$store.live";
 
 pub const CSS: &str = r#"
 .mjs-chat .main > div:has(> .messages) {
-  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden;
 }
 
 .mjs-chat .msg-block {
@@ -80,6 +80,8 @@ pub fn panel(st: &str) -> Node {
                     .show(&format!("!{st}.treeOpen && {st}.compacted"))
                     .child(session::messages_threaded(st)),
                 m("div").show(&format!("{st}.treeOpen")).class("history-tree-wrap").child(history_tree::tree(st)),
+                composer::metrics(st),
+                browser_pane::panel(st),
                 composer::panel(st),
                 ]);
                 kids

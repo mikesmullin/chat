@@ -181,6 +181,15 @@ fn set_filter(_this: JsValue, args: js_sys::Array) -> JsValue {
 /// Navigate to a section of the current factory: the rail's nav items and the
 /// switcher both go through here, so there is one place that knows the URL.
 fn open_item(_this: JsValue, args: js_sys::Array) -> JsValue {
+    if js::arg_str(&args, 0) == "chats" {
+        let item = js::arg_str(&args, 1);
+        let enc = js_sys::encode_uri_component(&item).as_string().unwrap_or_default();
+        let path = format!("/sessions/group/{enc}");
+        mjs::router_set(&path);
+        apply_uri(&path, true);
+        mjs::redraw();
+        return JsValue::UNDEFINED;
+    }
     if let Some(path) = factory_path(&js::arg_str(&args, 0), &js::arg_str(&args, 1)) {
         mjs::router_set(&path);
         apply_uri(&path, true);
@@ -294,7 +303,23 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             js::call(&live, "openSessionEditor", &[]);
             call("home", "setPrimary", &["session-edit"]);
         }
-        ["sessions"] => call("home", "setPrimary", &["chats"]),
+        ["sessions"] => {
+            crate::components::group_editor::deselect();
+            call("home", "setPrimary", &["chats"])
+        }
+        ["sessions", "group", name] => {
+            call("home", "setPrimary", &["chats"]);
+            let draft = mjs::store_ref("groupDraft");
+            let already = js::get_bool(&draft, "open") && js::get_str(&draft, "name") == *name;
+            if !already {
+                let live = mjs::store_ref("live");
+                js::call(
+                    &live,
+                    "openGroupEditor",
+                    &[JsValue::from_str(name), JsValue::from_str("live")],
+                );
+            }
+        }
         ["sessions", session] => {
             call("home", "setPrimary", &[""]);
             let live = mjs::store_ref("live");

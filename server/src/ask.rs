@@ -105,7 +105,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "status": r.get::<_, String>(5)?,
         "answeredBy": r.get::<_, Option<String>>(6)?,
         "createdAt": r.get::<_, String>(7)?,
-        "answeredAt": r.get::<_, String>(8)?,
+        "answeredAt": r.get::<_, Option<String>>(8)?,
     }))
 }
 

@@ -194,6 +194,24 @@ pub fn apply_payload(payload: &mut Map<String, Value>, acl: &Value) -> Result<()
     Ok(())
 }
 
+pub fn apply_to_def(def: &mut angela::agent_loader::AgentDef, acl: &Value) -> Result<(), String> {
+    let mut payload = Map::new();
+    apply_payload(&mut payload, acl)?;
+    if let Some(v) = payload.get("mcp") {
+        def.mcp = list_of(v);
+    }
+    if let Some(v) = payload.get("toolsEnabled") {
+        def.tools_enabled = Some(list_of(v));
+    }
+    if let Some(v) = payload.get("allowlist").and_then(Value::as_str) {
+        def.allowlist = v.to_string();
+    }
+    if let Some(v) = payload.get("aliases").and_then(Value::as_str) {
+        def.aliases = v.to_string();
+    }
+    Ok(())
+}
+
 pub fn extra_included(allow_text: &str, name: &str) -> bool {
     for raw in allow_text.lines() {
         let line = raw.trim();

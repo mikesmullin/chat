@@ -34,26 +34,22 @@ fn guess_mime(name: &str) -> &'static str {
     }
 }
 
-/// Resolve an attachment argument to a host path.
-///
-/// `/work/...` paths are sandbox paths: they always refer to the checkout mounted at
-/// `/work` inside the sandbox (`mount`, e.g. the session's worktree) — map them onto that.
-/// Absolute host paths are used as-is; relative paths resolve against `mount`.
-pub fn resolve_path(mount: Option<&Path>, raw: &str) -> String {
+pub fn resolve_path(mount: Option<&Path>, raw: &str) -> Result<String, ApiError> {
     let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix("/work/") {
-        return match mount {
-            Some(root) => root.join(rest).to_string_lossy().to_string(),
-            None => trimmed.to_string(),
-        };
+    let root = mount.ok_or_else(|| ApiError::validation(format!("attachment '{trimmed}': no checkout is mounted for this branch")))?;
+    let rel = match trimmed.strip_prefix("/work/") {
+        Some(rest) => rest,
+        None if Path::new(trimmed).is_absolute() => {
+            return Err(ApiError::validation(format!("attachment '{trimmed}': only paths under /work (the checkout) can be attached")));
+        }
+        None => trimmed,
+    };
+    let base = root.canonicalize().map_err(|e| ApiError::validation(format!("attachment '{trimmed}': checkout is not readable: {e}")))?;
+    let full = base.join(rel).canonicalize().map_err(|e| ApiError::validation(format!("attachment '{trimmed}' is not readable: {e}")))?;
+    if !full.starts_with(&base) {
+        return Err(ApiError::validation(format!("attachment '{trimmed}' resolves outside the checkout")));
     }
-    if Path::new(trimmed).is_absolute() {
-        return trimmed.to_string();
-    }
-    match mount {
-        Some(root) => root.join(trimmed).to_string_lossy().to_string(),
-        None => trimmed.to_string(),
-    }
+    Ok(full.to_string_lossy().to_string())
 }
 
 fn safe_name(raw: &str) -> String {
