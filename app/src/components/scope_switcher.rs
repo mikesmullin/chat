@@ -30,6 +30,7 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .ss-search:focus { outline: none; border-color: var(--accent); }
 :is(#sb, #home) .ss-team { font-size: 10.5px; color: var(--gray-dim); padding: 6px 6px 2px; text-transform: uppercase; letter-spacing: .04em; }
+:is(#sb, #home) .ss-activity { font-size: 10px; color: var(--gray-dim); padding: 2px 6px 3px; text-transform: uppercase; letter-spacing: .04em; opacity: .75; }
 :is(#sb, #home) .ss-factory {
   display: flex; align-items: center; gap: 6px; width: 100%;
   padding: 5px 8px; border: 0; border-radius: 7px;
@@ -79,6 +80,7 @@ pub fn widget(st: &str) -> Node {
                     .key("t.key")
                     .kids(vec![
                         m("div").class("ss-team").text("t.name"),
+                        m("div").class("ss-activity").child(lit("activity")),
                         m("div")
                             .for_each("f in t.factories")
                             .key("f.id")

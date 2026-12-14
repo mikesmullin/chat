@@ -90,6 +90,13 @@ pub fn team_upsert(name: &str, member: &str) -> Result<String, String> {
     call("team_upsert", &json!({ "name": name, "member": member }))
 }
 
+/// Upsert the activity grouping a factory's sessions belong to under `team`.
+/// The harness labels its second navigation level "activity"; a factory's slug
+/// is the label it replicates.
+pub fn activity_upsert(team: &str, name: &str) -> Result<String, String> {
+    call("activity_upsert", &json!({ "team": team, "name": name }))
+}
+
 pub fn create_session(title: &str, from: &str) -> Result<String, String> {
     let text = call("session_create", &json!({ "title": title, "from": from }))?;
     parse_id(&text).ok_or_else(|| format!("the harness returned no session id: {text}"))
@@ -98,7 +105,7 @@ pub fn create_session(title: &str, from: &str) -> Result<String, String> {
 pub fn prompt_session(session_id: &str, prompt: &str, from: &str, agent: &str) -> Result<String, String> {
     call_with(
         "chat_session_prompt",
-        &json!({ "sessionId": session_id, "prompt": prompt, "from": from, "agent": agent }),
+        &json!({ "sessionId": session_id, "prompt": prompt, "from": from, "agent": agent, "direct": true }),
         PROMPT_TIMEOUT,
     )
 }
@@ -117,6 +124,24 @@ pub fn session_errored(session_id: &str) -> bool {
         .and_then(Value::as_str)
         .or_else(|| value.pointer("/session/status").and_then(Value::as_str));
     status == Some("error")
+}
+
+/// The finish reason of the session's last assistant message, as the harness
+/// records it: `Some("stop")` when the last turn ended cleanly, a tool/limit
+/// reason otherwise.
+pub fn finish_reason(session_id: &str) -> Option<String> {
+    let value = read_session(session_id).ok()?;
+    let messages = value.get("messages").and_then(Value::as_array)?;
+    messages.iter().rev().find_map(|m| {
+        if m.get("kind").and_then(Value::as_str) != Some("assistant") {
+            return None;
+        }
+        m.get("finishReason")
+            .and_then(Value::as_str)
+            .or_else(|| m.pointer("/telemetry/finish_reason").and_then(Value::as_str))
+            .map(str::to_string)
+            .filter(|s| !s.is_empty())
+    })
 }
 
 fn parse_id(text: &str) -> Option<String> {

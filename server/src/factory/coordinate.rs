@@ -6,8 +6,6 @@ use serde_json::{json, Value};
 use super::tasks::{self, RunCtx};
 use crate::jobs::orchestrator::{finalize_run, journal, set_run, set_stage};
 
-const MAX_NUDGES: u32 = 2;
-
 fn leaf_name(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_string()
 }
@@ -68,17 +66,6 @@ fn wake_text(ctx: &RunCtx, root: &Path, run_id: i64, event: &Value) -> String {
     out
 }
 
-fn nudge_text(ctx: &RunCtx, root: &Path, run_id: i64) -> String {
-    let opts = tasks::options(&ctx.bp, &tasks::position(root, run_id));
-    format!(
-        "The run is waiting on you. Route it now: call `{}` with one of the stages below (or `end` when the blueprint is done), \
-         `chat__ask` if a human decision is needed, or `{}` with success=false to fail the run.\n{}",
-        tasks::TOOL_TRANSIT,
-        tasks::TOOL_OUTCOME,
-        tasks::options_text(&opts)
-    )
-}
-
 fn session_failed(session: &str) -> bool {
     crate::api::angela(0)
         .state
@@ -86,6 +73,55 @@ fn session_failed(session: &str) -> bool {
         .load(session)
         .and_then(|m| m.get("status").and_then(Value::as_str).map(|s| s == "error"))
         .unwrap_or(false)
+}
+
+fn errored(remote: bool, session: &str) -> bool {
+    if remote {
+        crate::harness::session_errored(session)
+    } else {
+        session_failed(session)
+    }
+}
+
+/// The finish reason of the session's last assistant turn: the harness's record
+/// for a remote session, the local transcript otherwise.
+fn finish_reason(remote: bool, session: &str) -> Option<String> {
+    if remote {
+        return crate::harness::finish_reason(session);
+    }
+    let store = &crate::api::angela(0).state.store;
+    crate::api::chat_messages(store, session).into_iter().rev().find_map(|m| {
+        if m.get("kind").and_then(Value::as_str) != Some("assistant") {
+            return None;
+        }
+        m.get("finishReason")
+            .and_then(Value::as_str)
+            .or_else(|| m.pointer("/telemetry/finish_reason").and_then(Value::as_str))
+            .map(str::to_string)
+            .filter(|s| !s.is_empty())
+    })
+}
+
+fn end_is_next(ctx: &RunCtx, root: &Path, run_id: i64) -> bool {
+    tasks::options(&ctx.bp, &tasks::position(root, run_id))
+        .iter()
+        .any(|o| o.path == tasks::END)
+}
+
+/// Complete the run: the pending `end` task succeeds along with every stage
+/// still marked running, then the run is finalized.
+fn finish_end(root: &Path, run_id: i64, task: &Value) {
+    tasks::set_task(root, task["id"].as_i64().unwrap_or(0), "success", None, true, true);
+    crate::db::with(root, |c| {
+        for row in crate::jobs::store::stage_rows(c, run_id) {
+            if row["state"] == "running" {
+                let _ = crate::jobs::store::update_stage(c, run_id, row["name"].as_str().unwrap_or_default(), "success", None, None, None, false, true);
+            }
+        }
+        Ok::<(), String>(())
+    })
+    .ok();
+    finalize_run(root, run_id, "success", None);
 }
 
 fn run_task(root: &Path, ctx: &RunCtx, run_id: i64, task: &Value, aborted: &Arc<Mutex<bool>>, coordinator: &str) -> Value {
@@ -111,21 +147,21 @@ fn run_task(root: &Path, ctx: &RunCtx, run_id: i64, task: &Value, aborted: &Arc<
     if !request.trim().is_empty() {
         text.push_str(&format!("\n\n## The original request\n{}", request.trim()));
     }
-    let agent = super::run::qualified(&ctx.factory, &worker);
-    let mut nudges = 0;
-    loop {
+    let remote = crate::harness::endpoint().is_some();
+    if remote {
+        text.push_str(&format!("\n\n{}", tasks::task_guide(task["stageTitle"].as_str().unwrap_or("stage"), ctx.run["title"].as_str().unwrap_or("Run"))));
+        if let Err(e) = crate::harness::prompt_session(&session, &text, coordinator, &worker) {
+            journal(root, run_id, Some(&name), "error", "error", &format!("the worker's turn failed: {e}"), &json!({ "task": id, "worker": worker }));
+        }
+    } else {
+        let agent = super::run::qualified(&ctx.factory, &worker);
         crate::jobs::drivers::agent_step_as(root, run_id, &name, &session, Some(&agent), "", &text, None, None, Arc::clone(aborted), coordinator);
         super::run::refresh(&session);
-        if *aborted.lock().unwrap() || tasks::outcome(root, &session).is_some() || session_failed(&session) || nudges >= MAX_NUDGES {
-            break;
-        }
-        nudges += 1;
-        text = format!("Finish this stage now: report to your supervisor with `{}` if you have not, then call `{}(success, err)`.", tasks::TOOL_NOTIFY, tasks::TOOL_OUTCOME);
     }
     let (state, error) = match tasks::outcome(root, &session) {
         _ if *aborted.lock().unwrap() => ("fail".to_string(), "stopped".to_string()),
         Some((s, e)) => (s, e),
-        None if session_failed(&session) => ("fail".into(), "the worker's session hit an error".into()),
+        None if errored(remote, &session) => ("fail".into(), "the worker's session hit an error".into()),
         None => ("fail".into(), "the worker never reported an outcome".into()),
     };
     tasks::set_task(root, id, &state, if error.is_empty() { None } else { Some(&error) }, false, true);
@@ -191,7 +227,6 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
         text.push_str(&format!("\n\n{guide}"));
     }
     let mut from = env.get("RUN_REQUESTER").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| super::run::request_from(&run));
-    let mut nudges = 0;
     loop {
         if *aborted.lock().unwrap() {
             finalize_run(root, run_id, "aborted", Some("stopped"));
@@ -216,8 +251,7 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
             finalize_run(root, run_id, if ok { "success" } else { "failure" }, if ok { None } else { Some(&err) });
             return;
         }
-        let errored = if remote { crate::harness::session_errored(&run_session) } else { session_failed(&run_session) };
-        if errored {
+        if errored(remote, &run_session) {
             finalize_run(root, run_id, "failure", Some("the coordinating worker's session hit an error"));
             return;
         }
@@ -240,23 +274,11 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
             }
             from = crate::ask::get(root, &ask_id).and_then(|a| a["answeredBy"].as_str().map(str::to_string)).unwrap_or_else(|| "operator".into());
             text = answer;
-            nudges = 0;
             continue;
         }
         if let Some(task) = tasks::pending(root, run_id) {
-            nudges = 0;
             if task["stage"] == tasks::END {
-                tasks::set_task(root, task["id"].as_i64().unwrap_or(0), "success", None, true, true);
-                crate::db::with(root, |c| {
-                    for row in crate::jobs::store::stage_rows(c, run_id) {
-                        if row["state"] == "running" {
-                            let _ = crate::jobs::store::update_stage(c, run_id, row["name"].as_str().unwrap_or_default(), "success", None, None, None, false, true);
-                        }
-                    }
-                    Ok::<(), String>(())
-                })
-                .ok();
-                finalize_run(root, run_id, "success", None);
+                finish_end(root, run_id, &task);
                 return;
             }
             let event = run_task(root, &ctx, run_id, &task, &aborted, &coordinator_worker);
@@ -264,12 +286,26 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
             from = "blueprint".into();
             continue;
         }
-        nudges += 1;
-        if nudges > MAX_NUDGES {
-            finalize_run(root, run_id, "failure", Some("the coordinating worker stopped routing the run"));
+        // The coordinator's turn left no outcome, no ask to answer and no task
+        // pending: the run is over. A turn that finished cleanly ends the run
+        // by transit when the blueprint has an `end` to reach; anything else is
+        // a coordinator that stopped routing.
+        if end_is_next(&ctx, root, run_id) && finish_reason(remote, &run_session).as_deref() == Some("stop") {
+            if let Err(e) = tasks::end_task(root, run_id, "the coordinating worker finished the blueprint") {
+                journal(root, run_id, None, "error", "error", &format!("the run could not be ended: {e}"), &json!({}));
+                finalize_run(root, run_id, "failure", Some("the run could not be ended"));
+                return;
+            }
+            match tasks::pending(root, run_id) {
+                Some(task) if task["stage"] == tasks::END => {
+                    journal(root, run_id, None, "note", "info", "the coordinating worker finished the blueprint; the run is complete", &json!({}));
+                    finish_end(root, run_id, &task);
+                }
+                _ => finalize_run(root, run_id, "failure", Some("the run could not be ended")),
+            }
             return;
         }
-        text = nudge_text(&ctx, root, run_id);
-        from = "blueprint".into();
+        finalize_run(root, run_id, "failure", Some("the coordinating worker stopped routing the run"));
+        return;
     }
 }

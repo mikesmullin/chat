@@ -299,6 +299,22 @@ pub fn coordinator_guide(ctx: &RunCtx) -> String {
     )
 }
 
+/// Queue the blueprint's final task. Transiting to `end` from a coordinator
+/// call and the auto-end rule both come through here, so the run completes one
+/// way: this row, then the pending-`end` handling in the coordinator loop.
+pub fn end_task(root: &Path, run_id: i64, prompt: &str) -> Result<(), String> {
+    crate::db::with(root, |c| {
+        c.execute(
+            "INSERT INTO run_tasks (run_id, stage_path, stage_title, prompt, state, created_at) VALUES (?1, 'end', 'End', ?2, 'idle', ?3)",
+            rusqlite::params![run_id, prompt, crate::db::now_iso()],
+        )
+        .map_err(|e| e.to_string())
+        .map(|_| ())
+    })??;
+    crate::events::bump_jobs();
+    Ok(())
+}
+
 fn transit(root: &Path, run_id: i64, args: &Value) -> Result<String, String> {
     let ctx = run_ctx(root, run_id).ok_or("the run is gone")?;
     let state = ctx.run["state"].as_str().unwrap_or_default();
@@ -320,26 +336,26 @@ fn transit(root: &Path, run_id: i64, args: &Value) -> Result<String, String> {
         .ok_or_else(|| format!("`{wanted}` is not a transition from {}. Choose one of:\n{}", if from.is_empty() { "the start".to_string() } else { format!("`{from}`") }, options_text(&opts)))?;
     let now = crate::db::now_iso();
     if pick.path == END {
-        crate::db::with(root, |c| {
-            c.execute(
-                "INSERT INTO run_tasks (run_id, stage_path, stage_title, prompt, state, created_at) VALUES (?1, 'end', 'End', ?2, 'idle', ?3)",
-                rusqlite::params![run_id, prompt, now],
-            )
-        })
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+        end_task(root, run_id, &prompt)?;
         return Ok(json!({ "end": true, "note": "The run will complete now." }).to_string());
     }
     if prompt.is_empty() {
         return Err("give the worker a `prompt` (its brief)".into());
     }
-    let agent = super::run::qualified(&ctx.factory, &pick.worker);
     let title = format!("{} · {}", ctx.run["title"].as_str().unwrap_or("Run"), pick.title);
-    let session = crate::jobs::drivers::seated_session(&agent, &pick.worker, &title)?;
+    let session = if crate::harness::endpoint().is_some() {
+        // The stage worker lives in the harness too; the run drives it over MCP
+        // like it drives its coordinator.
+        crate::harness::create_session(&title, &super::run::request_from(&ctx.run))?
+    } else {
+        let agent = super::run::qualified(&ctx.factory, &pick.worker);
+        let session = crate::jobs::drivers::seated_session(&agent, &pick.worker, &title)?;
+        let mut meta = serde_json::Map::new();
+        meta.insert("soulAppendage".into(), json!(task_guide(&pick.title, ctx.run["title"].as_str().unwrap_or("Run"))));
+        crate::api::angela(0).state.store.update_meta(&session, meta);
+        session
+    };
     let _ = crate::db::with(root, |c| super::store::attach_session(c, &ctx.factory.id, &ctx.factory.team_id, &session));
-    let mut meta = serde_json::Map::new();
-    meta.insert("soulAppendage".into(), json!(task_guide(&pick.title, ctx.run["title"].as_str().unwrap_or("Run"))));
-    crate::api::angela(0).state.store.update_meta(&session, meta);
     let id = crate::db::with(root, |c| {
         c.execute(
             "INSERT INTO run_tasks (run_id, stage_path, stage_title, worker, prompt, session_id, state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'idle', ?7)",

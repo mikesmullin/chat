@@ -70,6 +70,23 @@ pub fn team_by_slug(c: &Connection, slug: &str) -> Option<Value> {
     .ok()
 }
 
+pub fn team_by_name(c: &Connection, name: &str) -> Option<Value> {
+    c.query_row(
+        "SELECT id, name, slug, created_at, updated_at FROM teams WHERE name = ?1",
+        [name],
+        |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "name": r.get::<_, String>(1)?,
+                "slug": r.get::<_, String>(2)?,
+                "createdAt": r.get::<_, String>(3)?,
+                "updatedAt": r.get::<_, String>(4)?,
+            }))
+        },
+    )
+    .ok()
+}
+
 pub fn insert_team(c: &Connection, name: &str, slug: &str) -> Result<Value, String> {
     let now = crate::db::now_iso();
     c.execute(

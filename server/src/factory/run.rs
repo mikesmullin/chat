@@ -198,8 +198,9 @@ fn upsert_agents(f: &Factory) {
 }
 
 /// Upsert this factory's team in the harness, with the acting user as a
-/// member, so the run's session is visible to them there.
-fn upsert_team(root: &Path, f: &Factory, member: &str) {
+/// member, so the run's session is visible to them there. Returns the team name
+/// the harness now knows it by.
+fn upsert_team(root: &Path, f: &Factory, member: &str) -> String {
     let name = crate::db::with(root, |c| {
         super::store::team_by_slug(c, &f.team)
             .and_then(|t| t["name"].as_str().map(str::to_string))
@@ -209,6 +210,16 @@ fn upsert_team(root: &Path, f: &Factory, member: &str) {
     .unwrap_or_else(|| f.team.clone());
     if let Err(e) = crate::harness::team_upsert(&name, member) {
         eprintln!("factory: harness upsert team {name}: {e}");
+    }
+    name
+}
+
+/// Upsert the activity the run's sessions group under in harness: a factory's
+/// slug is its activity label there. A harness without the tool yet logs and
+/// carries on; the run does not depend on the grouping existing.
+fn upsert_activity(team: &str, slug: &str) {
+    if let Err(e) = crate::harness::activity_upsert(team, slug) {
+        eprintln!("factory: harness upsert activity {team}/{slug}: {e}");
     }
 }
 
@@ -225,7 +236,8 @@ fn open_run_session(root: &Path, f: &Factory, run_id: i64, title: &str, req: &Re
         return None;
     }
     upsert_agents(f);
-    upsert_team(root, f, &from);
+    let team = upsert_team(root, f, &from);
+    upsert_activity(&team, &f.slug);
     let session = remote_session(title, &from)?;
     crate::db::with(root, |c| {
         let _ = super::store::attach_session(c, &f.id, &f.team_id, &session);
