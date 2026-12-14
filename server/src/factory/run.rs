@@ -588,6 +588,48 @@ pub fn stop_for_session(root: &Path, session: &str) {
     }
 }
 
+/// Delete a run's record (stages and journal go with it via FK cascade).
+/// An active run is stopped first so the orchestrator stops writing to a row
+/// that is about to disappear. Scoped to the factory: a run id from another
+/// factory is a 404, not a delete.
+pub fn delete(root: &Path, team: &str, slug: &str, body: &Value) -> Result<Value, ApiError> {
+    let run_id = body
+        .get("runId")
+        .or_else(|| body.get("id"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if run_id <= 0 {
+        return Err(ApiError::validation("run-delete needs a runId"));
+    }
+    let state: String = crate::db::with(root, |c| {
+        let factory_id = super::store::factory_id(c, team, slug)
+            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
+        c.query_row(
+            "SELECT state FROM runs WHERE id = ?1 AND factory_id = ?2",
+            rusqlite::params![run_id, factory_id],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(|_| ApiError::not_found("run_not_found", format!("run {run_id} not found")))
+    })??;
+    if crate::jobs::store::active_run_states().contains(&state.as_str()) {
+        let _ = crate::jobs::orchestrator::stop(root, run_id, true);
+    }
+    crate::db::with(root, |c| {
+        let factory_id = super::store::factory_id(c, team, slug)
+            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
+        let n = c
+            .execute(
+                "DELETE FROM runs WHERE id = ?1 AND factory_id = ?2",
+                rusqlite::params![run_id, factory_id],
+            )
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        if n == 0 {
+            return Err(ApiError::not_found("run_not_found", format!("run {run_id} not found")));
+        }
+        Ok(json!({ "deleted": run_id }))
+    })?
+}
+
 pub fn prune_orphans(root: &Path) {
     // When a harness is configured, sessions live in harness, not the local
     // conversation table — pruning on local absence would delete every

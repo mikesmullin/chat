@@ -2535,10 +2535,12 @@ fn inert(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn ask_delete(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let ids = js_sys::Array::new();
-    for row in js_sys::Array::from(&js::get(&s, "sessions")).iter().take(3) {
-        let id = js::get_str(&row, "id");
-        if !id.is_empty() {
-            ids.push(&JsValue::from_str(&id));
+    for row in js_sys::Array::from(&js::get(&s, "runsSample")).iter() {
+        if js::get_str(&row, "kind") == "run" {
+            let key = js::get_str(&row, "key");
+            if !key.is_empty() {
+                ids.push(&JsValue::from_str(&key));
+            }
         }
     }
     let prompt = mjs::store_ref("confirmDelete");

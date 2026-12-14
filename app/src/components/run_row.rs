@@ -9,11 +9,19 @@ pub const CSS: &str = r#"
   padding: 6px 8px; border-radius: 8px; cursor: pointer;
 }
 :is(#sb, #home) .run-row:hover { background: var(--panel-2); }
+:is(#sb, #home) .run-row.is-selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+:is(#sb, #home) .run-row.is-selected:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
 :is(#sb, #home) .rr-title {
-  flex: 1 1 auto; min-width: 0;
+  flex: 0 1 auto; min-width: 0;
   font-size: 12.5px; color: var(--fg);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  cursor: pointer;
 }
+:is(#sb, #home) .rr-spacer { flex: 1 1 0; }
 :is(#sb, #home) .rr-chip {
   flex: 0 0 auto; font-size: 10.5px; padding: 1px 6px;
   border-radius: 6px; border: 1px solid var(--border); color: var(--gray);
@@ -31,9 +39,24 @@ pub const CSS: &str = r#"
 
 pub fn parts(st: &str, v: &str) -> Vec<Node> {
     vec![m("div")
-        .class("run-row")
-        .attr("title", "open run")
-        .on("click", &format!("{st}.openRunRow({v}.sessionId, {v}.runId)"))
+        .bind(
+            "class",
+            &format!(
+                "'run-row' + ({v}.kind === 'run' && $store.factory.selRuns.includes({v}.key) ? ' is-selected' : '')"
+            ),
+        )
+        .on(
+            "click",
+            &format!(
+                "({v}.kind === 'run' ? \
+                    ($event.shiftKey ? $store.factory.rangeSelectRun({v}.key, {st}.runRows()) \
+                        : $event.metaKey || $event.ctrlKey ? $store.factory.toggleRunSel({v}.key) \
+                        : ($store.factory.selRuns.includes({v}.key) \
+                            ? $store.factory.deselectRuns() \
+                            : $store.factory.replaceSelectRun({v}.key))) \
+                    : {st}.openRunRow({v}.sessionId, {v}.runId))"
+            ),
+        )
         .kids(vec![
             Node::host(session_state::NAME, &[])
                 .bind(
@@ -43,7 +66,15 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
                     ),
                 )
                 .bind("title", &format!("{v}.status")),
-            m("span").class("rr-title").text(&format!("{v}.title")),
+            m("span")
+                .class("rr-title")
+                .attr("title", "open run")
+                .on(
+                    "click",
+                    &format!("$event.stopPropagation(); {st}.openRunRow({v}.sessionId, {v}.runId)"),
+                )
+                .text(&format!("{v}.title")),
+            m("div").class("rr-spacer"),
             m("span")
                 .class("rr-chip")
                 .show(&format!("{v}.currentStage || {v}.runState"))

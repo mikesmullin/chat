@@ -251,6 +251,7 @@ pub fn handle(
             scorers::score(root, &team, &slug, &actor_of("scorer"), &actor_of("session"))?
         }
         "run-start" => run::dispatch(root, &defs::resolve(root, &team, &slug)?, &run::Request::from_body(body, "manual", actor))?,
+        "run-delete" => run::delete(root, &team, &slug, body)?,
         "stage-retry" => {
             require_member(root, actor, &team)?;
             let by_id = body.get("runId").or_else(|| body.get("id")).and_then(Value::as_i64).unwrap_or(0);

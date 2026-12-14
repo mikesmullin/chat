@@ -1,4 +1,4 @@
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 
 use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
@@ -1005,6 +1005,142 @@ fn running_run(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::obj().into()
 }
 
+fn replace_select_run(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let key = js::arg_str(&args, 0);
+    if key.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let s = mjs::store_ref(STORE);
+    let arr = js_sys::Array::new();
+    arr.push(&JsValue::from_str(&key));
+    js::set(&s, "selRuns", &arr.into());
+    js::set_str(&s, "runAnchor", &key);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn toggle_run_sel(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let key = js::arg_str(&args, 0);
+    if key.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let s = mjs::store_ref(STORE);
+    let next = js_sys::Array::new();
+    let mut found = false;
+    for row in js_sys::Array::from(&js::get(&s, "selRuns")).iter() {
+        if row.as_string().unwrap_or_default() == key {
+            found = true;
+        } else {
+            next.push(&row);
+        }
+    }
+    if !found {
+        next.push(&JsValue::from_str(&key));
+    }
+    js::set(&s, "selRuns", &next.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn range_select_run(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let target = js::arg_str(&args, 0);
+    if target.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let rows = js::arg(&args, 1)
+        .dyn_into::<js_sys::Array>()
+        .unwrap_or_else(|_| js_sys::Array::new());
+    let mut keys: Vec<String> = Vec::new();
+    for row in rows.iter() {
+        if js::get_str(&row, "kind") == "run" {
+            let key = js::get_str(&row, "key");
+            if !key.is_empty() {
+                keys.push(key);
+            }
+        }
+    }
+    let s = mjs::store_ref(STORE);
+    let anchor = js::get_str(&s, "runAnchor");
+    let anchor_idx = if anchor.is_empty() { None } else { keys.iter().position(|k| *k == anchor) };
+    let selected = js_sys::Array::new();
+    match (keys.iter().position(|k| *k == target), anchor_idx) {
+        (Some(t), Some(a)) => {
+            let (lo, hi) = (a.min(t), a.max(t));
+            for i in lo..=hi {
+                selected.push(&JsValue::from_str(&keys[i]));
+            }
+        }
+        _ => {
+            selected.push(&JsValue::from_str(&target));
+            js::set_str(&s, "runAnchor", &target);
+        }
+    }
+    js::set(&s, "selRuns", &selected.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn deselect_runs(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set(&s, "selRuns", &js_sys::Array::new().into());
+    js::set_str(&s, "runAnchor", "");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn delete_runs(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let keys: Vec<String> = js::arg(&args, 0)
+        .dyn_into::<js_sys::Array>()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let run_ids: Vec<i64> = keys
+        .iter()
+        .filter_map(|k| k.strip_prefix("run:").and_then(|n| n.parse().ok()))
+        .collect();
+    if run_ids.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let s = mjs::store_ref(STORE);
+    let keep = js_sys::Array::new();
+    for row in js_sys::Array::from(&js::get(&s, "runs")).iter() {
+        let key = js::get_str(&row, "key");
+        if !keys.iter().any(|k| *k == key) {
+            keep.push(&row);
+        }
+    }
+    js::set(&s, "runs", &keep.into());
+    js::set(&s, "selRuns", &js_sys::Array::new().into());
+    js::set_str(&s, "runAnchor", "");
+    mjs::redraw();
+    let team = js::get_str(&s, "team");
+    let slug = js::get_str(&s, "slug");
+    let left = std::rc::Rc::new(std::cell::Cell::new(run_ids.len() as u32));
+    for id in run_ids {
+        let payload = js::obj();
+        js::set_str(&payload, "team", &team);
+        js::set_str(&payload, "slug", &slug);
+        js::set_num(&payload, "runId", id as f64);
+        let left = std::rc::Rc::clone(&left);
+        api::factory_post("run-delete", &payload, move |_| {
+            let pending = left.get();
+            if pending > 0 {
+                left.set(pending - 1);
+            }
+            if pending == 1 {
+                let s = mjs::store_ref(STORE);
+                load_runs(&js::get_str(&s, "team"), &js::get_str(&s, "slug"));
+                mjs::redraw();
+            }
+        });
+    }
+    JsValue::UNDEFINED
+}
+
 fn attach(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let team = js::get_str(&s, "team");
@@ -1058,6 +1194,8 @@ pub fn register() {
         .num("bpPanY", 10.0)
         .str("metricTab", "spend")
         .str("metricRange", "90d")
+        .val("selRuns", &js_sys::Array::new().into())
+        .str("runAnchor", "")
         .method("load", load)
         .method("refresh", refresh)
         .method("setTab", set_tab)
@@ -1097,6 +1235,11 @@ pub fn register() {
         .method("workerList", bp_workers)
         .method("runAge", bp_run_age)
         .method("openRunRow", open_run_row)
+        .method("replaceSelectRun", replace_select_run)
+        .method("toggleRunSel", toggle_run_sel)
+        .method("rangeSelectRun", range_select_run)
+        .method("deselectRuns", deselect_runs)
+        .method("deleteRuns", delete_runs)
         .method("setMetricTab", set_metric_tab)
         .method("setMetricRange", set_metric_range)
         .method("metricsStack", metrics_stack)

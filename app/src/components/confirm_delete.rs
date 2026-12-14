@@ -65,7 +65,7 @@ pub fn dialog() -> Node {
             m("p")
                 .class("cdel-body")
                 .child(lit(
-                    "These conversations and their turns are removed for good. This can't be undone.",
+                    "These runs and their stage history are removed for good. This can't be undone.",
                 )),
             m("div").class("cdel-actions").kids(vec![
                 m("button")
@@ -137,14 +137,14 @@ fn ids_in(store: &JsValue, field: &str) -> Vec<String> {
 }
 
 pub fn selected_ids() -> Vec<String> {
-    ids_in(&mjs::store_ref("ptree"), "selected")
+    ids_in(&mjs::store_ref("factory"), "selRuns")
 }
 
 fn plural(n: usize) -> &'static str {
     if n == 1 {
-        "session"
+        "run"
     } else {
-        "sessions"
+        "runs"
     }
 }
 
@@ -208,27 +208,15 @@ fn confirm(_this: JsValue, _args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     drop_from_selection(&ids);
-    let live = mjs::store_ref("live");
-    js::call(&live, "deleteSessions", &[to_js(&ids)]);
+    let factory = mjs::store_ref("factory");
+    js::call(&factory, "deleteRuns", &[to_js(&ids)]);
     JsValue::UNDEFINED
 }
 
-fn drop_from_selection(ids: &[String]) {
-    let store = mjs::store_ref("ptree");
-    let keep = js_sys::Array::new();
-    for row in js_sys::Array::from(&js::get(&store, "selected")).iter() {
-        if let Some(id) = row.as_string() {
-            if !ids.iter().any(|gone| gone == &id) {
-                keep.push(&row);
-            }
-        }
-    }
-    js::set(&store, "selected", &keep.into());
-    if let Some(anchor) = js::get(&store, "anchor").as_string() {
-        if ids.iter().any(|gone| gone == &anchor) {
-            js::set_str(&store, "anchor", "");
-        }
-    }
+fn drop_from_selection(_ids: &[String]) {
+    let store = mjs::store_ref("factory");
+    js::set(&store, "selRuns", &js_sys::Array::new().into());
+    js::set_str(&store, "runAnchor", "");
 }
 
 fn on_keydown(_this: JsValue, args: js_sys::Array) {
@@ -282,7 +270,7 @@ pub fn register() {
     d.val("ids", &js_sys::Array::new().into())
         .bool("open", false)
         .num("count", 0.0)
-        .str("title", "Delete sessions?")
+        .str("title", "Delete runs?")
         .str("confirmLabel", "Delete")
         .method("prompt", prompt)
         .method("cancel", cancel)
