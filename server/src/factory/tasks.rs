@@ -315,6 +315,20 @@ pub fn end_task(root: &Path, run_id: i64, prompt: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn stage_session(ctx: &RunCtx, title: &str, worker: &str) -> Result<String, String> {
+    if crate::harness::endpoint().is_some() {
+        let project = ctx.tree.factory().get("harnessProject").and_then(Value::as_str).map(str::to_string);
+        crate::harness::create_session(title, &super::run::request_from(&ctx.run), project.as_deref(), ctx.run["sessionId"].as_str())
+    } else {
+        let agent = super::run::qualified(&ctx.factory, worker);
+        let session = crate::jobs::drivers::seated_session(&agent, worker, title)?;
+        let mut meta = serde_json::Map::new();
+        meta.insert("soulAppendage".into(), json!(task_guide(worker, ctx.run["title"].as_str().unwrap_or("Run"))));
+        crate::api::angela(0).state.store.update_meta(&session, meta);
+        Ok(session)
+    }
+}
+
 fn transit(root: &Path, run_id: i64, args: &Value) -> Result<String, String> {
     let ctx = run_ctx(root, run_id).ok_or("the run is gone")?;
     let state = ctx.run["state"].as_str().unwrap_or_default();
@@ -343,18 +357,7 @@ fn transit(root: &Path, run_id: i64, args: &Value) -> Result<String, String> {
         return Err("give the worker a `prompt` (its brief)".into());
     }
     let title = format!("{} · {}", ctx.run["title"].as_str().unwrap_or("Run"), pick.title);
-    let session = if crate::harness::endpoint().is_some() {
-        // The stage worker lives in the harness too; the run drives it over MCP
-        // like it drives its coordinator.
-        crate::harness::create_session(&title, &super::run::request_from(&ctx.run))?
-    } else {
-        let agent = super::run::qualified(&ctx.factory, &pick.worker);
-        let session = crate::jobs::drivers::seated_session(&agent, &pick.worker, &title)?;
-        let mut meta = serde_json::Map::new();
-        meta.insert("soulAppendage".into(), json!(task_guide(&pick.title, ctx.run["title"].as_str().unwrap_or("Run"))));
-        crate::api::angela(0).state.store.update_meta(&session, meta);
-        session
-    };
+    let session = stage_session(&ctx, &title, &pick.worker)?;
     let _ = crate::db::with(root, |c| super::store::attach_session(c, &ctx.factory.id, &ctx.factory.team_id, &session));
     let id = crate::db::with(root, |c| {
         c.execute(

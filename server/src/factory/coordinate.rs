@@ -124,6 +124,24 @@ fn finish_end(root: &Path, run_id: i64, task: &Value) {
     finalize_run(root, run_id, "success", None);
 }
 
+fn stop_sandboxes(root: &Path, run_id: i64, name: &str, task: i64, remote: bool, session: &str) {
+    if session.is_empty() {
+        return;
+    }
+    let stopped = if remote {
+        crate::harness::call("session_sandboxes_stop", &json!({ "sessionId": session }))
+            .and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string()))
+            .map(|v| v["stopped"].as_u64().unwrap_or(0) as usize)
+    } else {
+        Ok(angela::sandbox::destroy_for_session(&crate::api::angela(0).state.store, session))
+    };
+    match stopped {
+        Ok(0) => {}
+        Ok(n) => journal(root, run_id, Some(name), "note", "info", &format!("shut down {n} sandbox{} left by the stage", if n == 1 { "" } else { "es" }), &json!({ "task": task, "session": session, "stopped": n })),
+        Err(e) => journal(root, run_id, Some(name), "error", "error", &format!("could not shut down the stage's sandboxes: {e}"), &json!({ "task": task, "session": session })),
+    }
+}
+
 fn run_task(root: &Path, ctx: &RunCtx, run_id: i64, task: &Value, aborted: &Arc<Mutex<bool>>, coordinator: &str) -> Value {
     let id = task["id"].as_i64().unwrap_or(0);
     let session = task["sessionId"].as_str().unwrap_or_default().to_string();
@@ -136,6 +154,10 @@ fn run_task(root: &Path, ctx: &RunCtx, run_id: i64, task: &Value, aborted: &Arc<
         set_stage(root, run_id, &a, "running", None, None, None, true, false);
     }
     set_stage(root, run_id, &name, "running", None, Some(&session), None, true, false);
+    let run_session = crate::db::with(root, |c| crate::jobs::store::run_by_id(c, run_id)).ok().flatten().and_then(|r| r["sessionId"].as_str().map(str::to_string)).unwrap_or_default();
+    if !run_session.is_empty() {
+        let _ = crate::harness::call("stage_activity", &json!({"sessionId": run_session, "stage": {"session": session, "title": task["stageTitle"], "worker": worker, "startedAt": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64}}));
+    }
     journal(root, run_id, Some(&name), "stage_start", "info", &format!("task for '{path}' started: {}", task["prompt"].as_str().unwrap_or_default()), &json!({ "task": id, "session": session, "worker": worker, "path": path }));
     let stage = tasks::stage_at(&ctx.bp, &path);
     let stage_prompt = stage.map(|s| super::plan::prompt_text(&ctx.tree, &s.raw)).unwrap_or_default();
@@ -165,6 +187,8 @@ fn run_task(root: &Path, ctx: &RunCtx, run_id: i64, task: &Value, aborted: &Arc<
         None => ("fail".into(), "the worker never reported an outcome".into()),
     };
     tasks::set_task(root, id, &state, if error.is_empty() { None } else { Some(&error) }, false, true);
+    if !run_session.is_empty() { let _ = crate::harness::call("stage_activity", &json!({"sessionId": run_session, "stage": null})); }
+    stop_sandboxes(root, run_id, &name, id, remote, &session);
     set_stage(root, run_id, &name, if state == "success" { "success" } else { "failure" }, None, Some(&session), if error.is_empty() { None } else { Some(&error) }, false, true);
     journal(root, run_id, Some(&name), "stage_end", if state == "success" { "info" } else { "error" }, &format!("task for '{path}' {state}{}", if error.is_empty() { String::new() } else { format!(": {error}") }), &json!({ "task": id, "state": state }));
     let messages = tasks::take_messages(root, &session);
@@ -192,6 +216,19 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
     };
     let _ = factory;
     let aborted = crate::jobs::orchestrator::abort_flag(run_id);
+    let mut run = run;
+    for _ in 0..120 {
+        if run["sessionId"].as_str().is_some_and(|s| !s.is_empty()) {
+            break;
+        }
+        if *aborted.lock().unwrap() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if let Some(fresh) = crate::db::with(root, |c| crate::jobs::store::run_by_id(c, run_id)).ok().flatten() {
+            run = fresh;
+        }
+    }
     let Some(run_session) = run["sessionId"].as_str().map(str::to_string) else {
         finalize_run(root, run_id, "failure", Some("the run has no session"));
         return;
@@ -227,6 +264,15 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
         text.push_str(&format!("\n\n{guide}"));
     }
     let mut from = env.get("RUN_REQUESTER").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| super::run::request_from(&run));
+    if let Some(task) = tasks::pending(root, run_id) {
+        if task["stage"] == tasks::END {
+            finish_end(root, run_id, &task);
+            return;
+        }
+        let event = run_task(root, &ctx, run_id, &task, &aborted, &coordinator_worker);
+        text = wake_text(&ctx, root, run_id, &event);
+        from = "blueprint".into();
+    }
     loop {
         if *aborted.lock().unwrap() {
             finalize_run(root, run_id, "aborted", Some("stopped"));
@@ -308,4 +354,42 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
         finalize_run(root, run_id, "failure", Some("the coordinating worker stopped routing the run"));
         return;
     }
+}
+
+pub fn retry_stage(root: &Path, run_id: i64, stage: &str) -> Result<Value, String> {
+    let ctx = tasks::run_ctx(root, run_id).ok_or("the run is gone")?;
+    if tasks::pending(root, run_id).is_some() {
+        return Err("a stage is already pending for this run".into());
+    }
+    let leaf = stage.rsplit('/').next().unwrap_or(stage);
+    let last = tasks::tasks(root, run_id)
+        .into_iter()
+        .rev()
+        .find(|t| {
+            let s = t["stage"].as_str().unwrap_or_default();
+            s == stage || s.rsplit('/').next().unwrap_or(s) == leaf
+        })
+        .ok_or_else(|| format!("stage `{stage}` has not run in this run"))?;
+    if last["stage"] == tasks::END {
+        return Err("the end stage cannot be retried".into());
+    }
+    let title = format!("{} · {}", ctx.run["title"].as_str().unwrap_or("Run"), last["stageTitle"].as_str().unwrap_or(stage));
+    let worker = last["worker"].as_str().unwrap_or_default().to_string();
+    let session = tasks::stage_session(&ctx, &title, &worker)?;
+    let _ = crate::db::with(root, |c| super::store::attach_session(c, &ctx.factory.id, &ctx.factory.team_id, &session));
+    let prompt = last["prompt"].as_str().unwrap_or_default().to_string();
+    let id = crate::db::with(root, |c| {
+        c.execute(
+            "INSERT INTO run_tasks (run_id, stage_path, stage_title, worker, prompt, session_id, state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'idle', ?7)",
+            rusqlite::params![run_id, last["stage"].as_str().unwrap_or(stage), last["stageTitle"].as_str().unwrap_or(stage), worker, prompt, session, crate::db::now_iso()],
+        )
+        .map(|_| c.last_insert_rowid())
+    })
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    crate::db::with(root, |c| crate::jobs::store::set_run_state(c, run_id, "queued", None, false, false))
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    crate::events::bump_jobs();
+    Ok(json!({ "taskId": id, "sessionId": session, "stage": last["stage"] }))
 }

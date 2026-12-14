@@ -1312,25 +1312,23 @@ fn start_run(_this: JsValue, _args: Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     let Some(payload) = body() else { return JsValue::UNDEFINED };
+    let team = js::get_str(&s, "team");
+    let slug = js::get_str(&s, "slug");
     js::set_str(&payload, "prompt", &prompt);
     js::set_bool(&s, "runBusy", true);
     js::set_str(&s, "runError", "");
     mjs::redraw();
-    api::factory_post("run-start", &payload, |v| {
+    api::factory_post("run-start", &payload, move |v| {
         let s = store();
         js::set_bool(&s, "runBusy", false);
-        let id = js::get(&v, "runId");
-        let id = match id.as_f64() {
-            Some(n) => format!("{}", n as i64),
-            None => id.as_string().unwrap_or_default(),
-        };
+        let session = js::get_str(&v, "sessionId");
         match error_of(&v) {
             Some(msg) => js::set_str(&s, "runError", &msg),
-            None if id.is_empty() => js::set_str(&s, "runError", "the server started no run"),
+            None if session.is_empty() => js::set_str(&s, "runError", "The run was created but its coordinator session could not be started."),
             None => {
                 js::set_str(&s, "runPrompt", "");
                 js::set_bool(&s, "runPromptOpen", false);
-                js::call(&mjs::store_ref("jobs"), "openRun", &[JsValue::from_str(&id)]);
+                js::call(&mjs::store_ref("scope"), "showRunBlueprint", &[JsValue::from_str(&session), JsValue::from_str(&team), JsValue::from_str(&slug)]);
             }
         }
         mjs::redraw();

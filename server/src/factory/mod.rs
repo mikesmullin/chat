@@ -128,7 +128,11 @@ pub fn handle(
             "factory-files" => registry::files(root, &team, &slug)?,
             "factory-file" => registry::read_file(root, &team, &slug, &path)?,
             "runs" => registry::runs(root, &team, &slug)?,
-            "blueprint" => registry::blueprint(root, &team, &slug)?,
+            "blueprint" => {
+                let run = crate::factory::query::query_value(query, "run");
+                let run = if run.is_empty() { None } else { Some(run.as_str()) };
+                registry::blueprint_view(root, &team, &slug, run)?
+            }
             "webhooks" => registry::list_webhooks(root, &team, &slug)?,
             "runners" => registry::runners(root, &team, &slug)?,
             "scorers" => scorers::list(root, &team, &slug)?,
@@ -247,6 +251,25 @@ pub fn handle(
             scorers::score(root, &team, &slug, &actor_of("scorer"), &actor_of("session"))?
         }
         "run-start" => run::dispatch(root, &defs::resolve(root, &team, &slug)?, &run::Request::from_body(body, "manual", actor))?,
+        "stage-retry" => {
+            require_member(root, actor, &team)?;
+            let by_id = body.get("runId").or_else(|| body.get("id")).and_then(Value::as_i64).unwrap_or(0);
+            let by_session = body
+                .get("session")
+                .or_else(|| body.get("run"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .and_then(|s| {
+                    crate::db::with(root, |c| crate::jobs::store::run_for_session(c, s))
+                        .ok()
+                        .flatten()
+                        .and_then(|r| r["id"].as_i64())
+                })
+                .unwrap_or(0);
+            let run_id = if by_id > 0 { by_id } else { by_session };
+            let stage = body.get("stage").and_then(Value::as_str).unwrap_or_default();
+            coordinate::retry_stage(root, run_id, stage).map_err(ApiError::validation)?
+        }
         "factory-commit" => registry::commit(root, body, actor.unwrap_or("chat"))?,
         "factory-discard" => registry::discard(root, body)?,
         "factory-file-delete" => registry::delete_file(root, body)?,

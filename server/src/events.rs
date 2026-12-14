@@ -7,8 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 struct Snapshot {
-    values: [Option<Value>; 10],
-    versions: [u64; 10],
+    values: [Option<Value>; 12],
+    versions: [u64; 12],
     turns: HashMap<u64, Turn>,
     turn_version: u64,
     read_version: u64,
@@ -54,6 +54,87 @@ pub fn bump_queues() {
 
 pub fn bump_jobs() {
     publish(5, crate::api::jobs_topic(0));
+    bump_blueprint();
+    publish(11, factory_runs_topic());
+}
+
+fn factory_runs_topic() -> Value {
+    let root = crate::api::project_root();
+    let factories = crate::db::with(&root, |c| crate::factory::store::list_factories(c, None)).unwrap_or_default();
+    let mut teams = serde_json::Map::new();
+    for factory in factories {
+        let team = factory["teamSlug"].as_str().unwrap_or_default();
+        let slug = factory["slug"].as_str().unwrap_or_default();
+        if let Ok(value) = crate::factory::registry::runs(&root, team, slug) {
+            let factories = teams.entry(team.to_string()).or_insert_with(|| json!({}));
+            factories[slug] = value["runs"].clone();
+        }
+    }
+    Value::Object(teams)
+}
+
+fn factory_runs_visible_to(viewer: Option<i64>, value: &Value) -> Value {
+    let Some(uid) = viewer else { return value.clone() };
+    let Some(user) = crate::api::angela(0).state.store.identity().user_by_id(uid) else { return json!({}) };
+    let root = crate::api::project_root();
+    let allowed = crate::db::with(&root, |c| {
+        value.as_object().into_iter().flat_map(|m| m.iter()).filter(|(team, _)| {
+            crate::factory::store::team_by_slug(c, team).is_some_and(|t| crate::factory::store::is_member(c, t["id"].as_str().unwrap_or_default(), &user.name))
+        }).map(|(team, rows)| (team.clone(), rows.clone())).collect()
+    }).unwrap_or_default();
+    Value::Object(allowed)
+}
+
+pub fn bump_blueprint() {
+    publish(10, blueprint_topic());
+}
+
+fn blueprint_topic() -> Value {
+    let root = crate::api::project_root();
+    let mut runs = serde_json::Map::new();
+    for run in crate::db::with(&root, |c| {
+        crate::jobs::store::list_runs(c, None, "all", 60)
+    })
+    .unwrap_or_default()
+    {
+        let Some(session) = run["sessionId"].as_str().filter(|s| !s.is_empty()) else { continue };
+        let id = run["id"].as_i64().unwrap_or(0);
+        let states = crate::factory::registry::run_stage_states(&root, id);
+        let tasks = crate::factory::tasks::tasks(&root, id);
+        let mut staged = std::collections::HashMap::new();
+        for task in &tasks {
+            let path = task["stage"].as_str().unwrap_or_default().to_string();
+            if !path.is_empty() && path != "end" {
+                let leaf = path.rsplit('/').next().unwrap_or(&path).to_string();
+                staged.insert(leaf, true);
+                staged.insert(path, true);
+            }
+        }
+        let mut stages = serde_json::Map::new();
+        for (name, state) in states {
+            let retryable = staged.contains_key(&name);
+            stages.insert(name.clone(), json!({ "state": state, "retryable": retryable, "runs": crate::factory::registry::stage_task_sessions(&tasks, &name) }));
+        }
+        for name in staged.keys() {
+            if !stages.contains_key(name) {
+                stages.insert(name.clone(), json!({ "state": "idle", "retryable": true, "runs": crate::factory::registry::stage_task_sessions(&tasks, name) }));
+            }
+        }
+        runs.insert(
+            session.to_string(),
+            json!({
+                "runId": id,
+                "number": run["number"],
+                "title": run["title"],
+                "state": run["state"],
+                "error": run["error"],
+                "currentStage": run["currentStage"],
+                "live": matches!(run["state"].as_str(), Some("queued" | "running" | "blocked" | "posting" | "stopping")),
+                "stages": stages,
+            }),
+        );
+    }
+    json!({ "runs": Value::Object(runs) })
 }
 
 pub(crate) fn publish_models(value: Value) {
@@ -243,6 +324,8 @@ pub fn start(state: Arc<State>) {
             publish(4, crate::api::queues_topic(state.config.port));
             if jobs_at.elapsed() >= Duration::from_secs(2) {
                 publish(5, crate::api::jobs_topic(state.config.port));
+                publish(10, blueprint_topic());
+                publish(11, factory_runs_topic());
                 jobs_at = Instant::now();
             }
             let mut pending = serde_json::Map::new();
@@ -354,9 +437,8 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
         return;
     }
     let f = feed();
-    let mut seen = [0; 10];
-    let mut previous: [Option<Value>; 10] =
-        [None, None, None, None, None, None, None, None, None, None];
+    let mut seen = [0; 12];
+    let mut previous: [Option<Value>; 12] = std::array::from_fn(|_| None);
     let mut turns_seen: HashMap<u64, usize> = HashMap::new();
     let mut turn_version = 0;
     let mut read_version = 0;
@@ -382,6 +464,8 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
         "inbox",
         "runtime",
         "metrics",
+        "blueprint",
+        "factory-runs",
     ]
     .iter()
     .enumerate()
@@ -403,6 +487,10 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
                         "queues" => (
                             previous[i].as_ref().map(|p| queues_visible_to(viewer, p)),
                             queues_visible_to(viewer, value),
+                        ),
+                        "factory-runs" => (
+                            previous[i].as_ref().map(|p| factory_runs_visible_to(viewer, p)),
+                            factory_runs_visible_to(viewer, value),
                         ),
                         _ => (previous[i].clone(), value.clone()),
                     };

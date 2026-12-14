@@ -153,8 +153,25 @@ pub fn dispatch(root: &Path, f: &Factory, req: &Request) -> Result<Value, ApiErr
     })??;
     let run_id = created["runId"].as_i64().unwrap_or(0);
     let mut created = created;
-    if let Some(session) = open_run_session(root, f, run_id, &title, req, &params, coordinated) {
-        created["sessionId"] = json!(session);
+    match open_run_session(root, f, run_id, &title, req, &params, coordinated) {
+        Some(session) => {
+            created["sessionId"] = json!(session);
+            let _ = crate::db::with(root, |c| {
+                crate::jobs::store::set_run_state(c, run_id, "queued", None, false, false)
+            });
+        }
+        None => {
+            let _ = crate::db::with(root, |c| {
+                crate::jobs::store::set_run_state(
+                    c,
+                    run_id,
+                    "failure",
+                    Some("no harness session could be created"),
+                    false,
+                    true,
+                )
+            });
+        }
     }
     crate::events::bump_jobs();
     Ok(created)
@@ -162,8 +179,8 @@ pub fn dispatch(root: &Path, f: &Factory, req: &Request) -> Result<Value, ApiErr
 
 /// Create the run's session in the harness, which then owns it; the run uses
 /// the id its MCP tool hands back.
-fn remote_session(title: &str, from: &str) -> Option<String> {
-    match crate::harness::create_session(title, from) {
+fn remote_session(title: &str, from: &str, project: Option<&str>) -> Option<String> {
+    match crate::harness::create_session(title, from, project, None) {
         Ok(id) => Some(id),
         Err(e) => {
             eprintln!("factory: harness did not create a session: {e}");
@@ -184,14 +201,27 @@ fn upsert_agents(f: &Factory) {
         let model = w.get("model").and_then(Value::as_str).unwrap_or_default();
         let soul = w.get("prompt").and_then(Value::as_str).unwrap_or_default();
         // Appropriate tools for a factory worker: the factory's own loop tools
-        // and the operator-ask tool are always-on; everything else defaults to none.
-        let tool_acl = json!({
+        let mut tool_acl = json!({
             "factory__transit_blueprint": "always",
             "factory__notify_supervisor": "always",
             "factory__stage_outcome": "always",
-            "chat__ask": "always",
         });
-        if let Err(e) = crate::harness::upsert_agent(name, model, soul, &tool_acl) {
+        if w.get("workerRole").and_then(Value::as_str) == Some("foreman") {
+            tool_acl["chat__ask"] = json!("always");
+        }
+        if let (Some(extra), Some(obj)) = (w.get("toolAcl").and_then(Value::as_object), tool_acl.as_object_mut()) {
+            for (k, v) in extra {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+        if w.get("workerRole").and_then(Value::as_str) != Some("foreman") {
+            if let Some(obj) = tool_acl.as_object_mut() {
+                obj.remove("chat__ask");
+            }
+        }
+        let isolation = w.get("isolation").and_then(Value::as_str).unwrap_or_default();
+        let containerfile = w.get("containerFile").and_then(Value::as_str).unwrap_or_default();
+        if let Err(e) = crate::harness::upsert_agent(name, model, soul, &tool_acl, isolation, containerfile) {
             eprintln!("factory: harness upsert agent {name}: {e}");
         }
     }
@@ -238,7 +268,12 @@ fn open_run_session(root: &Path, f: &Factory, run_id: i64, title: &str, req: &Re
     upsert_agents(f);
     let team = upsert_team(root, f, &from);
     upsert_activity(&team, &f.slug);
-    let session = remote_session(title, &from)?;
+    let project = super::defs::committed(&f.dir)
+        .factory()
+        .get("harnessProject")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let session = remote_session(title, &from, project.as_deref())?;
     crate::db::with(root, |c| {
         let _ = super::store::attach_session(c, &f.id, &f.team_id, &session);
         let _ = crate::jobs::store::set_run_session(c, run_id, &session);

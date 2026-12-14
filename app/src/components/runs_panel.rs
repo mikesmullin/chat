@@ -50,12 +50,6 @@ fn head(st: &str) -> Node {
             .attr("title", "Start a run of this factory's blueprint")
             .on("click", &format!("{st}.toggleRunPrompt()"))
             .kids(vec![Node::icon("plus"), m("span").child(lit("New run"))]),
-        m("button")
-            .class("rp-btn")
-            .attr("type", "button")
-            .attr("title", "refresh")
-            .on("click", &format!("{st}.refresh()"))
-            .child(Node::icon("arrows-clockwise")),
     ])
 }
 

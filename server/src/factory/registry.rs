@@ -655,6 +655,114 @@ pub fn graph_state(root: &Path, team: &str, slug: &str, state: Option<&Value>) -
     Ok(std::fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({})))
 }
 
+pub fn run_stage_states(root: &Path, run_id: i64) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    let rows = crate::db::with(root, |c| crate::jobs::store::stage_rows(c, run_id)).unwrap_or_default();
+    let mut latest: std::collections::HashMap<String, (i64, String)> = std::collections::HashMap::new();
+    for row in rows {
+        let name = row["name"].as_str().unwrap_or_default().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let state = row["state"].as_str().unwrap_or("idle").to_string();
+        let pos = row["position"].as_i64().unwrap_or(0);
+        let rank = match state.as_str() {
+            "success" => 3,
+            "failure" | "fail" => 2,
+            "blocked" => 1,
+            _ => 0,
+        };
+        let entry = latest.entry(name).or_insert((-1, "idle".to_string()));
+        if pos >= entry.0 || rank > 0 {
+            *entry = (pos, state);
+        }
+    }
+    for (name, (_, state)) in latest {
+        out.insert(name.clone(), state);
+    }
+    out
+}
+
+pub fn stage_task_sessions(tasks: &[Value], path: &str) -> Vec<Value> {
+    tasks.iter().filter(|task| task["stage"].as_str() == Some(path))
+        .filter(|task| task["sessionId"].as_str().is_some_and(|s| !s.is_empty()))
+        .map(|task| json!({
+            "runId": task["runId"], "sessionId": task["sessionId"],
+            "title": task["stageTitle"], "state": task["state"],
+            "startedAt": task["startedAt"]
+        })).collect()
+}
+
+pub fn blueprint_view(root: &Path, team: &str, slug: &str, run_session: Option<&str>) -> Result<Value, ApiError> {
+    let mut view = blueprint(root, team, slug)?;
+    let harness_url = std::env::var("CHAT").ok().filter(|s| !s.trim().is_empty())
+        .or_else(|| crate::harness::endpoint().and_then(|url| url.strip_suffix("/mcp").map(str::to_string)))
+        .unwrap_or_default();
+    view["harnessUrl"] = json!(harness_url.trim_end_matches('/'));
+    let Some(session) = run_session.filter(|s| !s.is_empty()) else {
+        view["run"] = Value::Null;
+        return Ok(view);
+    };
+    let run = crate::db::with(root, |c| crate::jobs::store::run_for_session(c, session))
+        .ok()
+        .flatten();
+    let Some(run) = run else {
+        view["run"] = Value::Null;
+        return Ok(view);
+    };
+    let run_id = run["id"].as_i64().unwrap_or(0);
+    let states = run_stage_states(root, run_id);
+    let tasks = super::tasks::tasks(root, run_id);
+    let mut running_task: Option<Value> = None;
+    let mut latest_task: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    for task in &tasks {
+        let path = task["stage"].as_str().unwrap_or_default().to_string();
+        if path.is_empty() {
+            continue;
+        }
+        latest_task.insert(path.rsplit('/').next().unwrap_or(&path).to_string(), task.clone());
+        if task["state"] == "running" {
+            running_task = Some(task.clone());
+        }
+    }
+    if let Some(nodes) = view.get_mut("nodes").and_then(Value::as_array_mut) {
+        for node in nodes.iter_mut() {
+            let path = node["path"].as_str().unwrap_or_default().to_string();
+            let leaf = path.rsplit('/').next().unwrap_or(&path).to_string();
+            let sessions = stage_task_sessions(&tasks, &path);
+            node["runCount"] = json!(sessions.len());
+            node["runs"] = json!(sessions);
+            let state = node["reserved"].as_bool().unwrap_or(false)
+                .then(|| {
+                    if leaf == "end" && run["state"] == "success" { Some("success".to_string()) } else { None }
+                })
+                .flatten()
+                .or_else(|| states.get(&path).cloned())
+                .or_else(|| states.get(&leaf).cloned());
+            node["state"] = match &state {
+                Some(s) => json!(s),
+                None if path.starts_with("start") => json!("success"),
+                None => json!("idle"),
+            };
+            let task = latest_task.get(&leaf);
+            node["retryable"] = json!(task.is_some() && leaf != "end");
+            node["lastPrompt"] = task.map(|t| t["prompt"].clone()).unwrap_or(Value::Null);
+            node["taskId"] = task.map(|t| t["id"].clone()).unwrap_or(Value::Null);
+        }
+    }
+    view["run"] = json!({
+        "id": run_id,
+        "number": run["number"],
+        "title": run["title"],
+        "state": run["state"],
+        "error": run["error"],
+        "sessionId": session,
+        "live": matches!(run["state"].as_str(), Some("queued" | "running" | "blocked" | "posting" | "stopping")),
+        "currentStage": running_task.as_ref().and_then(|t| t["stage"].as_str()).map(str::to_string),
+    });
+    Ok(view)
+}
+
 pub fn blueprint(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
     let f = defs::resolve(root, team, slug)?;
     let tree = defs::committed(&f.dir);

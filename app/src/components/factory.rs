@@ -8,12 +8,22 @@ use crate::api;
 pub const STORE: &str = "factory";
 pub const EXPR: &str = "$store.factory";
 
+thread_local! {
+    static RUNS_TOPIC: std::cell::RefCell<JsValue> = const { std::cell::RefCell::new(JsValue::UNDEFINED) };
+    static RUNS_REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn set_runs(list: js_sys::Array) {
     let s = mjs::store_ref(STORE);
     js::set(&s, "runs", &list.into());
 }
 
 fn load_runs(team: &str, slug: &str) {
+    let revision = RUNS_REVISION.with(|v| v.get());
+    RUNS_TOPIC.with(|topic| {
+        let list = js::get(&js::get(&topic.borrow(), team), slug);
+        if js_sys::Array::is_array(&list) { set_runs(js_sys::Array::from(&list)); }
+    });
     let query = format!("team={team}&slug={slug}");
     let (team, slug) = (team.to_string(), slug.to_string());
     api::factory_get("runs", &query, move |v| {
@@ -21,10 +31,22 @@ fn load_runs(team: &str, slug: &str) {
         if js::get_str(&s, "team") != team || js::get_str(&s, "slug") != slug {
             return;
         }
+        if RUNS_REVISION.with(|v| v.get()) != revision { return; }
         let runs = js::get(&v, "runs");
         let list = js_sys::Array::try_from(runs).unwrap_or_default();
         set_runs(list);
     });
+}
+
+pub fn apply_runs_topic(value: &JsValue) {
+    RUNS_REVISION.with(|v| v.set(v.get().wrapping_add(1)));
+    RUNS_TOPIC.with(|topic| *topic.borrow_mut() = value.clone());
+    let s = mjs::store_ref(STORE);
+    let list = js::get(&js::get(value, &js::get_str(&s, "team")), &js::get_str(&s, "slug"));
+    if js_sys::Array::is_array(&list) {
+        set_runs(js_sys::Array::from(&list));
+        mjs::redraw();
+    }
 }
 
 fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -55,11 +77,7 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
             js::set_str(&s, "slug", &slug);
             js::set_str(&s, "pathDraft", &js::get_str(&first, "sourcePath"));
             load_runs(&team, &slug);
-            let q = format!("team={team}&slug={slug}");
-            api::factory_get("blueprint", &q, |v| {
-                let s = mjs::store_ref(STORE);
-                apply_blueprint(&s, &v);
-            });
+            load_run_blueprint();
             reload_scope();
         }
     });
@@ -259,11 +277,7 @@ pub fn reload_scope() {
         return;
     }
     load_runs(&team, &slug);
-    let q = format!("team={team}&slug={slug}");
-    api::factory_get("blueprint", &q, |v| {
-        let s = mjs::store_ref(STORE);
-        apply_blueprint(&s, &v);
-    });
+    load_run_blueprint();
     crate::components::live::reload_run_detail();
     load_scorers(JsValue::UNDEFINED, js_sys::Array::new());
     load_suggestions(JsValue::UNDEFINED, js_sys::Array::new());
@@ -826,6 +840,109 @@ fn bp_graph(_this: JsValue, _args: js_sys::Array) -> JsValue {
     crate::components::blueprint_graph::layout_of(STORE, "blueprint").into()
 }
 
+std::thread_local! {
+    static RUN_SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+fn run_seq_next() -> u64 {
+    RUN_SEQ.with(|s| { let n = s.get() + 1; s.set(n); n })
+}
+fn run_seq() -> u64 {
+    RUN_SEQ.with(|s| s.get())
+}
+
+fn load_run_blueprint() {
+    let s = mjs::store_ref(STORE);
+    let team = js::get_str(&s, "team");
+    let slug = js::get_str(&s, "slug");
+    let run = js::get_str(&s, "blueprintRun");
+    if team.is_empty() || slug.is_empty() {
+        return;
+    }
+    let q = if run.is_empty() {
+        format!("team={team}&slug={slug}")
+    } else {
+        format!("team={team}&slug={slug}&run={run}")
+    };
+    let seq = run_seq_next();
+    let want = run.clone();
+    api::factory_get("blueprint", &q, move |v| {
+        if seq != run_seq() || want != js::get_str(&mjs::store_ref(STORE), "blueprintRun") {
+            return;
+        }
+        let s = mjs::store_ref(STORE);
+        apply_blueprint(&s, &v);
+    });
+}
+
+pub fn apply_blueprint_topic(v: &JsValue) {
+    let s = mjs::store_ref(STORE);
+    let runs = js::get(v, "runs");
+    let want = js::get_str(&s, "blueprintRun");
+    if !want.is_empty() {
+        let row = js::get(&runs, &want);
+        if !js::is_missing(&row) {
+            let bp = js::get(&s, "blueprint");
+            let nodes_value = js::get(&bp, "nodes");
+            if js_sys::Array::is_array(&nodes_value) {
+                let nodes = js_sys::Array::from(&nodes_value);
+                for node in nodes.iter() {
+                    let path = js::get_str(&node, "path");
+                    let leaf = path.rsplit('/').next().unwrap_or(&path).to_string();
+                    let stages = js::get(&row, "stages");
+                    let mut entry = js::get(&stages, &path);
+                    if js::is_missing(&entry) || entry.is_undefined() {
+                        entry = js::get(&stages, &leaf);
+                    }
+                    let state = js::get_str(&entry, "state");
+                    if !state.is_empty() {
+                        js::set_str(&node, "state", &state);
+                    }
+                    js::set_bool(&node, "retryable", js::get_bool(&entry, "retryable"));
+                    let runs = js::get(&entry, "runs");
+                    if !js::is_missing(&runs) {
+                        js::set(&node, "runs", &runs);
+                        let rows = js_sys::Array::from(&runs);
+                        js::set_num(&node, "runCount", rows.length() as f64);
+                    }
+                }
+            }
+            js::set(&bp, "run", &row);
+            mjs::redraw();
+        }
+    }
+}
+
+fn set_blueprint_run(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let run = js::arg_str(&args, 0);
+    js::set_str(&mjs::store_ref(STORE), "blueprintRun", &run);
+    load_run_blueprint();
+    JsValue::UNDEFINED
+}
+
+fn retry_stage(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let stage = js::arg_str(&args, 0);
+    let s = mjs::store_ref(STORE);
+    let run = js::get_str(&s, "blueprintRun");
+    if run.is_empty() || stage.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let payload = js::obj();
+    js::set_str(&payload, "team", &js::get_str(&s, "team"));
+    js::set_str(&payload, "slug", &js::get_str(&s, "slug"));
+    js::set_str(&payload, "session", &run);
+    js::set_str(&payload, "stage", &stage);
+    api::factory_post("stage-retry", &payload.into(), |v| {
+        let s = mjs::store_ref(STORE);
+        let failed = js::get(&v, "ok").as_bool() == Some(false);
+        let err = if failed { js::get_str(&v, "error") } else { String::new() };
+        js::set_str(&s, "runError", &err);
+        load_run_blueprint();
+        load_runs(&js::get_str(&s, "team"), &js::get_str(&s, "slug"));
+        mjs::redraw();
+    });
+    JsValue::UNDEFINED
+}
+
 fn workers(_this: JsValue, _args: js_sys::Array) -> JsValue {
     crate::components::samples::unique_workers(&mjs::store_ref(STORE), "blueprint")
 }
@@ -930,6 +1047,7 @@ pub fn register() {
         .str("selectedStage", "")
         .str("bpHovered", "")
         .str("bpGraphEdge", "")
+        .str("blueprintRun", "")
         .str("bpHoverEdge", "")
         .str("bpHoverStage", "")
         .str("bpHoverWorker", "")
@@ -946,6 +1064,9 @@ pub fn register() {
         .method("setKindTab", set_kind_tab)
         .method("runRows", rows)
         .method("blueprintGraph", bp_graph)
+        .method("setBlueprintRun", set_blueprint_run)
+        .method("loadRunBlueprint", |_t, _a| { load_run_blueprint(); JsValue::UNDEFINED })
+        .method("retryStage", retry_stage)
         .method("stageAppearance", stage_appearance)
         .method("iconOf", worker_icon)
         .method("accentOf", worker_accent)

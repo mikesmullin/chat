@@ -18,6 +18,14 @@ pub const CSS: &str = r#"
   flex: 0 0 auto; font-size: 10.5px; padding: 1px 6px;
   border-radius: 6px; border: 1px solid var(--border); color: var(--gray);
 }
+:is(#sb, #home) .rr-blueprint {
+  display: none; align-items: center; justify-content: center;
+  width: 20px; height: 18px; flex: none;
+  border: 0; border-radius: 6px; background: transparent; color: var(--gray-dim);
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+:is(#sb, #home) .run-row:hover .rr-blueprint { display: inline-flex; }
+:is(#sb, #home) .rr-blueprint:hover { background: var(--panel-2); color: var(--accent); }
 .run-row-demo { width: min(420px, 100%); display: flex; flex-direction: column; gap: 4px; }
 "#;
 
@@ -41,6 +49,13 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
                 .show(&format!("{v}.currentStage || {v}.runState"))
                 .text(&format!("{v}.currentStage || {v}.runState")),
             Node::host(reltime::NAME, &[]).bind("at", &format!("{v}.updatedAt")),
+            m("button")
+                .class("rr-blueprint")
+                .attr("type", "button")
+                .attr("title", "See this run on the blueprint")
+                .show(&format!("{v}.sessionId"))
+                .on("click", &format!("$event.stopPropagation(); $store.scope.showRunBlueprint({v}.sessionId)"))
+                .child(Node::icon("blueprint")),
         ])]
 }
 

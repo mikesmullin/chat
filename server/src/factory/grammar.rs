@@ -57,6 +57,7 @@ const FACTORY_KEYS: &[&str] = &[
     "selfImprovement",
     "blueprint",
     "coordinatorAgent",
+    "harnessProject",
 ];
 
 const AGENT_KEYS: &[&str] = &[

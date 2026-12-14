@@ -66,7 +66,7 @@ fn runs_list(st: &str, runs: &str) -> Node {
             m("div")
                 .class("bp-run is-clickable")
                 .for_each(&format!("r in {runs}"))
-                .key("r.runId")
+                .key("r.sessionId")
                 .on("click", &format!("{st}.openRunRow(r.sessionId, r.runId)"))
                 .kids(vec![
                     m("span")

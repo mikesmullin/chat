@@ -198,6 +198,27 @@ fn open_item(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn show_run_blueprint(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let session = js::arg_str(&args, 0);
+    if session.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let s = mjs::store_ref(STORE);
+    let requested_team = js::arg_str(&args, 1);
+    let requested_slug = js::arg_str(&args, 2);
+    let team = if requested_team.is_empty() { js::get_str(&s, "team") } else { requested_team };
+    let slug = if requested_slug.is_empty() { js::get_str(&s, "slug") } else { requested_slug };
+    if team.is_empty() || slug.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let enc = |v: &str| js_sys::encode_uri_component(v).as_string().unwrap_or_default();
+    let path = format!("/factory/{}/{}/blueprint/{}", enc(&team), enc(&slug), enc(&session));
+    mjs::router_set(&path);
+    apply_uri(&path, true);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn go(_this: JsValue, args: js_sys::Array) -> JsValue {
     let section = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
@@ -322,7 +343,15 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             crate::components::factory_defs::clear_pending();
             let file = crate::permalink::query_param("file");
             let is_edit = rest.get(3) == Some(&"edit");
-            if section == "runs" && !item.is_empty() && is_edit {
+            if section == "blueprint" && !item.is_empty() && !is_edit {
+                call("home", "setPrimary", &["blueprint"]);
+                let f = mjs::store_ref("factory");
+                js::call(&f, "setBlueprintRun", &[JsValue::from_str(item)]);
+            } else if section == "blueprint" && item.is_empty() {
+                call("home", "setPrimary", &["blueprint"]);
+                let f = mjs::store_ref("factory");
+                js::call(&f, "setBlueprintRun", &[JsValue::from_str("")]);
+            } else if section == "runs" && !item.is_empty() && is_edit {
                 let live = mjs::store_ref("live");
                 if navigated && js::get_str(&live, "activeId") != *item {
                     crate::components::live::open_session_by_id(item);
@@ -422,6 +451,7 @@ pub fn register() {
         .method("toggle", toggle)
         .method("search", set_filter)
         .method("go", go)
+        .method("showRunBlueprint", show_run_blueprint)
         .method("openItem", open_item)
         .method("route", route)
         .method("syncRoute", sync_route)

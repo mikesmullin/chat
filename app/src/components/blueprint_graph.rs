@@ -39,6 +39,38 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .bp-node.is-reserved .bp-node-id { font-size: 11px; font-weight: 600; }
 :is(#sb, #home) .bp-node.is-on { background: var(--panel-2); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 :is(#sb, #home) .bp-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(#sb, #home) .bp-node.st-pending { border: 1px dashed color-mix(in srgb, var(--gray-dim) 65%, transparent); }
+:is(#sb, #home) .bp-node.st-idle, :is(#sb, #home) .bp-node.st-skipped { border: 1px solid var(--gray-dim); }
+:is(#sb, #home) .bp-node.st-aborted { border: 1.5px solid #d9534f; }
+:is(#sb, #home) .bp-si-skipped { color: var(--gray-dim); }
+:is(#sb, #home) .bp-si-skipped::before { content: '−'; }
+:is(#sb, #home) .bp-si-aborted { color: #d9534f; }
+:is(#sb, #home) .bp-si-aborted::before { content: '✕'; }
+:is(#sb, #home) .bp-si-pending { color: var(--gray-dim); }
+:is(#sb, #home) .bp-si-pending::before { content: '○'; }
+:is(#sb, #home) .bp-node.st-running { border: 1.5px solid var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+:is(#sb, #home) .bp-node.st-blocked { border: 1.5px solid #d9a441; }
+:is(#sb, #home) .bp-node.st-fail, :is(#sb, #home) .bp-node.st-failure { border: 1.5px solid #d9534f; }
+:is(#sb, #home) .bp-node.st-success { border: 1.5px solid #3fb950; }
+:is(#sb, #home) .bp-state-icon { margin-left: auto; font-size: 13px; line-height: 1; }
+:is(#sb, #home) .bp-si-running { color: var(--accent); }
+:is(#sb, #home) .bp-si-blocked { color: #d9a441; }
+:is(#sb, #home) .bp-si-fail, :is(#sb, #home) .bp-si-failure { color: #d9534f; }
+:is(#sb, #home) .bp-si-idle { color: var(--gray-dim); }
+:is(#sb, #home) .bp-si-success { color: #3fb950; }
+:is(#sb, #home) .bp-si-idle::before { content: '○'; }
+:is(#sb, #home) .bp-si-success::before { content: '✓'; }
+:is(#sb, #home) .bp-si-running::before { content: '◔'; }
+:is(#sb, #home) .bp-si-blocked::before { content: '⏸'; }
+:is(#sb, #home) .bp-si-fail::before, :is(#sb, #home) .bp-si-failure::before { content: '✕'; }
+:is(#sb, #home) .bp-si-running.is-spin { animation: bp-spin 1.1s linear infinite; }
+@keyframes bp-spin { from { transform: rotate(0) } to { transform: rotate(360deg) } }
+:is(#sb, #home) .bp-retry {
+  position: absolute; right: 4px; bottom: -22px; display: none; align-items: center; gap: 4px;
+  padding: 2px 6px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--panel); color: var(--gray); font: inherit; font-size: 10px; cursor: pointer;
+}
+:is(#sb, #home) .bp-node:hover .bp-retry { display: inline-flex; }
 :is(#sb, #home) .bp-node-id { display: flex; align-items: center; gap: 5px; font-weight: 700; font-size: 12px; }
 :is(#sb, #home) .bp-stage-icon { display: inline-flex; flex: none; font-size: 14px; line-height: 1; }
 :is(#sb, #home) .bp-node-worker { overflow: hidden; white-space: nowrap; line-height: 16px; }
@@ -511,14 +543,15 @@ pub fn stage_icon(st: &str, path: &str) -> Node {
 
 pub fn parts(st: &str, field: &str) -> Vec<Node> {
     let graph = format!("{st}.{field}Graph()");
-    let node = m("button")
+    let node = m("div")
         .for_each(&format!("item in {graph}.nodes"))
         .key("item.node.path")
         .bind("style", "'left:' + item.x + 'px; top:' + item.y + 'px'")
         .attr("data-bp-node", "")
         .bind("data-path", "item.node.path")
         .class("bp-node")
-        .attr("type", "button")
+        .attr("role", "button")
+        .attr("tabindex", "0")
         .bind(
             "class",
             &format!(
@@ -526,6 +559,7 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
                  + (item.node.scope ? ' is-scope' : '') \
                  + (item.node.reserved ? ' is-reserved' : '') \
                  + ({st}.selectedStage === item.node.path ? ' is-on' : '') \
+                 + (item.node.state ? ' st-' + item.node.state : '') \
                  + (({st}.bpHoverStage && {st}.bpHoverStage !== item.node.path) || ({st}.bpHoverWorker && {st}.bpHoverWorker !== item.node.worker) ? ' is-dim' : ''))"
             ),
         )
@@ -539,12 +573,24 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
             m("div").class("bp-node-id").kids(vec![
                 stage_icon(st, "item.node.path"),
                 m("span").text("item.node.title"),
+                m("i")
+                    .class("bp-state-icon")
+                    .iff("item.node.state")
+                    .bind("class", "'bp-state-icon bp-si-' + item.node.state + (item.node.state === 'running' ? ' is-spin' : '')")
+                    .bind("title", "item.node.state"),
             ]),
             m("div")
                 .class("bp-node-worker")
                 .show("item.node.worker")
                 .child(crate::components::name_tag::inline(st, "item.node.worker")),
             m("div").class("bp-gate").show("item.node.gates.length > 0"),
+            m("button")
+                .class("bp-retry")
+                .attr("type", "button")
+                .attr("title", "Retry this stage with the same brief")
+                .show("item.node.retryable")
+                .on("click", &format!("$event.stopPropagation(); {st}.retryStage(item.node.path)"))
+                .kids(vec![Node::icon("arrows-clockwise"), m("span").child(lit("Retry"))]),
         ]);
     let scopes = m("div")
         .class("bp-scope")
