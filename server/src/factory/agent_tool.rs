@@ -1,9 +1,9 @@
 use serde_json::{json, Value};
 
-pub const TOOL_SCORERS: &str = "chat__factory_scorers";
-pub const TOOL_SESSIONS: &str = "chat__scoring_sessions";
-pub const TOOL_SESSION_READ: &str = "chat__scoring_session_read";
-pub const TOOL_SUGGEST: &str = "chat__self_improvement_suggest";
+pub const TOOL_SCORERS: &str = "factory__factory_scorers";
+pub const TOOL_SESSIONS: &str = "factory__scoring_sessions";
+pub const TOOL_SESSION_READ: &str = "factory__scoring_session_read";
+pub const TOOL_SUGGEST: &str = "factory__self_improvement_suggest";
 
 pub const SCORERS_DESC: &str = "List this factory's scorers with their verdict counts and pass rates. Use it to see which checks are failing.";
 pub const SESSIONS_DESC: &str = "List recent scoring sessions (verdicts) for this factory: scorer, judged run, score, classification, pass/fail. Pass `failing_only: true` to see only runs that scored below their scorer's passing threshold.";
@@ -63,7 +63,7 @@ pub fn session_read_schema() -> Value {
         "properties": {
             "source_session": {
                 "type": "string",
-                "description": "the judged run's session id (from chat__scoring_sessions)"
+                "description": "the judged run's session id (from factory__scoring_sessions)"
             }
         },
         "required": ["source_session"]

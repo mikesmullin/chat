@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::firewall::Firewall;
 
-pub const COOKIE: &str = "chat_session";
+pub const COOKIE: &str = "factory_session";
 
 static PERIMETER: std::sync::OnceLock<std::sync::Arc<Perimeter>> = std::sync::OnceLock::new();
 

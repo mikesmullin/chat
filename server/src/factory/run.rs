@@ -183,7 +183,15 @@ fn upsert_agents(f: &Factory) {
         }
         let model = w.get("model").and_then(Value::as_str).unwrap_or_default();
         let soul = w.get("prompt").and_then(Value::as_str).unwrap_or_default();
-        if let Err(e) = crate::harness::upsert_agent(name, model, soul) {
+        // Appropriate tools for a factory worker: the factory's own loop tools
+        // and the operator-ask tool are always-on; everything else defaults to none.
+        let tool_acl = json!({
+            "factory__transit_blueprint": "always",
+            "factory__notify_supervisor": "always",
+            "factory__stage_outcome": "always",
+            "chat__ask": "always",
+        });
+        if let Err(e) = crate::harness::upsert_agent(name, model, soul, &tool_acl) {
             eprintln!("factory: harness upsert agent {name}: {e}");
         }
     }

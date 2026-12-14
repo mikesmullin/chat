@@ -338,7 +338,7 @@ fn rows() -> Vec<Row> {
             kind: "tool_result",
             handle: "fish",
             turn: true,
-            name: "chat__transit_blueprint",
+            name: "factory__transit_blueprint",
             text: r#"{"task":{"id":1,"sessionId":"samples","stage":"delivery/triage","stageTitle":"Triage","worker":"triage","prompt":"Add Klarna as a payment method"}}"#,
             ..BLANK
         },

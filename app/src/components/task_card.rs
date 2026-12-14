@@ -5,7 +5,7 @@ use wasm_bindgen::JsValue;
 use crate::components::{fold_card, samples, session};
 use crate::css;
 
-pub const TOOL: &str = "chat__transit_blueprint";
+pub const TOOL: &str = "factory__transit_blueprint";
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .task-row {

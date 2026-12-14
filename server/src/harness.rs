@@ -77,8 +77,11 @@ pub fn call(tool: &str, args: &Value) -> Result<String, String> {
     call_with(tool, args, CALL_TIMEOUT)
 }
 
-pub fn upsert_agent(name: &str, model: &str, soul: &str) -> Result<String, String> {
-    call("agent_upsert", &json!({ "name": name, "model": model, "soul": soul }))
+pub fn upsert_agent(name: &str, model: &str, soul: &str, tool_acl: &Value) -> Result<String, String> {
+    call(
+        "agent_upsert",
+        &json!({ "name": name, "model": model, "soul": soul, "toolAcl": tool_acl }),
+    )
 }
 
 /// Create or update the team in the harness and ensure the acting user is one

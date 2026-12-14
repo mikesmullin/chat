@@ -17,6 +17,25 @@ mod toolfns;
 
 use rustex1_devserver::{args_to_config, Config, Server};
 
+/// Clicking a run should land on its chat session, which lives in harness.
+/// Redirect /sessions/<id> here to {CHAT}/sessions/<id>.
+fn session_redirect(
+    _state: &std::sync::Arc<rustex1_devserver::State>,
+    req: &rustex1_devserver::Request,
+    out: &mut rustex1_devserver::Stream<'_>,
+) {
+    let base = std::env::var("CHAT").unwrap_or_default();
+    let base = base.trim().trim_end_matches('/').to_string();
+    let rest = req.path.trim_start_matches("/sessions/").trim_matches('/');
+    if !base.is_empty() && !rest.is_empty() {
+        let loc = format!("{base}/sessions/{rest}");
+        let _ = out.start(302, &[("location", loc.as_str())]);
+        let _ = out.finish();
+    } else {
+        let _ = out.json(404, &serde_json::json!({ "error": "no harness (CHAT) configured" }));
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = std::env::current_dir().expect("current dir");
@@ -49,6 +68,7 @@ fn main() {
         .raw("/media/", api::handle_api)
         .raw("/wh/", api::handle_api)
         .raw("/mcp", mcp::handle)
+        .raw("/sessions/", session_redirect)
         .on_start(|state| {
             events::start(state);
             automations::start();

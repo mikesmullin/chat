@@ -16,12 +16,12 @@ fn prompt(factory: &str, scorer: &str, failing: usize) -> String {
         "You are the foreman of the factory `{factory}` running a \
          self-improvement pass.\n\n\
          {scope} There are {failing} failed verdict(s) right now.\n\n\
-         1. Call `chat__factory_scorers` to see the scorers and their pass rates.\n\
-         2. Call `chat__scoring_sessions` with failing_only=true to list the runs \
-         that failed, then `chat__scoring_session_read` on the ones that look \
+         1. Call `factory__factory_scorers` to see the scorers and their pass rates.\n\
+         2. Call `factory__scoring_sessions` with failing_only=true to list the runs \
+         that failed, then `factory__scoring_session_read` on the ones that look \
          representative — read what the worker actually did, not just the score.\n\
          3. File one to three concrete suggestions with \
-         `chat__self_improvement_suggest`. Each needs an imperative title, a body \
+         `factory__self_improvement_suggest`. Each needs an imperative title, a body \
          that names the pattern you found and cites the runs by their ids, a \
          `scorer`, a `fails` count and a `target`: `code` when the fix is in the \
          application, `definition` when it is in the factory's own agent prompts \

@@ -5,9 +5,9 @@ use serde_json::{json, Value};
 
 use super::plan::{Scope, Stage};
 
-pub const TOOL_TRANSIT: &str = "chat__transit_blueprint";
-pub const TOOL_NOTIFY: &str = "chat__notify_supervisor";
-pub const TOOL_OUTCOME: &str = "chat__stage_outcome";
+pub const TOOL_TRANSIT: &str = "factory__transit_blueprint";
+pub const TOOL_NOTIFY: &str = "factory__notify_supervisor";
+pub const TOOL_OUTCOME: &str = "factory__stage_outcome";
 pub const END: &str = "end";
 
 pub enum Role {

@@ -781,9 +781,10 @@ fn bp_workers(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn open_run_row(_this: JsValue, args: js_sys::Array) -> JsValue {
     let session = js::arg_str(&args, 0);
     if !session.is_empty() {
-        let call = js_sys::Array::new();
-        call.push(&session.into());
-        crate::components::live::open_session_public(call);
+        // The run's session lives in harness; open it there (new tab keeps factory open).
+        let url = format!("/sessions/{session}");
+        let loc = js::get(&js::global(), "location");
+        js::set(&loc, "href", &JsValue::from_str(&url));
         return JsValue::UNDEFINED;
     }
     let raw = js::arg(&args, 1);
