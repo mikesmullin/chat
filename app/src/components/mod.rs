@@ -122,7 +122,6 @@ pub mod target_form;
 pub mod task_list;
 pub mod text_area;
 pub mod text_input;
-pub mod thinking;
 pub mod thread;
 pub mod toggle_button;
 pub mod ui_duration;
@@ -205,7 +204,6 @@ pub fn register() {
     task_list::register();
     text_area::register();
     text_input::register();
-    thinking::register();
     thread::register();
     roster::register();
     toggle_button::register();

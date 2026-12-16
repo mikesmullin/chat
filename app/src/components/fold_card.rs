@@ -91,13 +91,11 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .fold-lv.is-collapsed { height: var(--lh); overflow: hidden; }
 :is(#sb, #home) .fold-lv.is-expanded, :is(#sb, #home) .fold-lv.is-expanded .fold-pre { height: auto; max-height: none; overflow: visible; }
 :is(#sb, #home) .fold-lv.is-partial { overflow: hidden; }
-:is(#sb, #home) .fold-lv.is-partial.is-running { height: calc(var(--lh) * 9); }
 :is(#sb, #home) .fold-lv.is-partial > :not(.fold-head) { margin-top: 6px; }
 :is(#sb, #home) .fold-lv.is-partial .fold-pre {
   max-height: calc(var(--lh) * 5); overflow: hidden;
   line-height: var(--lh); white-space: pre; text-overflow: ellipsis;
 }
-:is(#sb, #home) .fold-lv.is-partial.is-running .fold-pre { height: calc(var(--lh) * 5); }
 :is(#sb, #home) .fold-lv.is-partial .tool-facts { height: var(--lh); line-height: var(--lh); overflow: hidden; }
 
 .fold-card-demo { width: min(560px, 100%); }
@@ -154,7 +152,7 @@ pub fn fold_as(st: &str, v: &str, class: &str, extra: &str, head: Vec<Node>, bod
 }
 
 pub fn lvl(v: &str) -> String {
-    format!("({v}.level || ({v}.nested ? 'expanded' : (($store.mode.advanced && {v}.running) ? 'partial' : 'collapsed')))")
+    format!("({v}.level || (($store.mode.advanced && {v}.running) ? 'partial' : ({v}.nested ? 'expanded' : 'collapsed')))")
 }
 
 pub fn more(count_expr: &str) -> Node {

@@ -108,7 +108,6 @@ use crate::components::{
     live_status_bar,
     state_tabs,
     text_input,
-    thinking,
     toggle_button,
     tool_bash_card,
     tool_browser_evaluate_card,
@@ -754,9 +753,6 @@ pub fn register(rt: &mut Runtime) {
             "Confirm Delete",
             confirm_delete::demo(),
         )
-    });
-    rt.route("/storybook/thinking", "Thinking", |_| {
-        route_def("route /storybook/thinking", "Thinking", thinking::demo())
     });
     rt.route("/storybook/task-list", "Task List", |_| {
         route_def("route /storybook/task-list", "Task List", task_list::demo())

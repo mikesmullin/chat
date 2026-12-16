@@ -4,7 +4,7 @@ use wasm_bindgen::JsValue;
 
 use crate::components::{
     approval_card, ask_card, assistant_card, decision_card, error_card, prompt_card, queued_card,
-    reasoning_card, stage_event_card, system_card, task_card, thinking, thread, tool_bash_card,
+    reasoning_card, stage_event_card, system_card, task_card, thread, tool_bash_card,
     tool_browser_evaluate_card, tool_browser_open_card, tool_call_card, tool_codemode_card,
     thought_group_card, tool_group_card, tool_vcs_pr_card, user_card, work_group_card,
 };
@@ -27,6 +27,12 @@ pub const CSS: &str = r#"
 .mjs-chat .messages > .turn-row,
 .mjs-chat .messages > .msg-block,
 .mjs-chat .messages > .thread-row { flex: 0 0 auto; }
+.mjs-chat .messages > .stop-note {
+  align-self: flex-start;
+  color: var(--mjs-dim);
+  font-size: 13px;
+  padding: 4px 0;
+}
 
 :is(#sb, #home) .turn-row {
   display: flex;
@@ -511,10 +517,10 @@ pub fn find_row(roots: &JsValue, id: &str) -> Option<JsValue> {
 pub fn toggle_level(row: &JsValue) {
     let advanced = js::get_bool(&mjs::store_ref("mode"), "advanced");
     let running = js::get_bool(row, "running");
-    let default = if js::get_bool(row, "nested") {
-        "expanded"
-    } else if advanced && running {
+    let default = if advanced && running {
         "partial"
+    } else if js::get_bool(row, "nested") {
+        "expanded"
     } else {
         "collapsed"
     };
@@ -679,11 +685,7 @@ pub fn messages_threaded(st: &str) -> Node {
                 .child(
                     streaming_answer(),
                 ),
-            m("div")
-                .class("msg-block thinking-block")
-                .show(&format!("{st}.waiting && !{st}.stopping && !{st}.stopUnconfirmed"))
-                .child(thinking::thinking()),
-            m("div").class("thinking").show(&format!("{st}.waiting && ({st}.stopping || {st}.stopUnconfirmed)"))
+            m("div").class("stop-note").show(&format!("{st}.waiting && ({st}.stopping || {st}.stopUnconfirmed)"))
                 .text(&format!("({st}.stopping ? 'Stopping…' : 'Stop not confirmed. Try again.')")),
         ]
         .into_iter()
@@ -743,11 +745,7 @@ pub fn messages(st: &str) -> Node {
                     streaming_answer(),
                 ),
             ]),
-        m("div")
-            .class("msg-block thinking-block")
-            .show(&format!("{st}.waiting && !{st}.stopping && !{st}.stopUnconfirmed"))
-            .child(thinking::thinking()),
-        m("div").class("thinking").show(&format!("{st}.waiting && ({st}.stopping || {st}.stopUnconfirmed)"))
+        m("div").class("stop-note").show(&format!("{st}.waiting && ({st}.stopping || {st}.stopUnconfirmed)"))
             .text(&format!("({st}.stopping ? 'Stopping…' : 'Stop not confirmed. Try again.')")),
     ]
     .into_iter()

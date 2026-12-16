@@ -1,20 +1,5 @@
 # AGENTS.md — how to work in this repo
 
-## The phrase: "start the server"
-
-When the user says **"start the server"**, ensure **both** services are
-running: this repo's web service on :3020, and `../sbox-b` on :3000. The
-commands, the health checks and the environment they need (`AIGW_URL`
-included) live in [README.md → Run it](README.md#run-it) and
-[README.md → Environment](README.md#environment) — read those for the cmds.
-
-Start the ones that aren't up, leave the ones that are — check first, don't
-restart a healthy server — and always background them, so a long-running
-server never blocks the session. Confirm both are listening afterwards and
-report what started.
-
----
-
 The one rule everything else follows:
 
 > **The UI is a composable hierarchy of reusable parts. Every component is

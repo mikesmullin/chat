@@ -10,7 +10,7 @@ pub const CSS: &str = r#"
 .reasoning-demo .mjs-chat.mode-sidebar { border-left: 0; }
 :is(#sb, #home) .fold-reasoning .fold-body { font-family: var(--mjs-sans); }
 :is(#sb, #home) .fold-stream.is-partial .fold-stream-body {
-  height: calc(var(--lh) * 5); overflow: hidden; line-height: var(--lh);
+  max-height: calc(var(--lh) * 5); overflow: hidden; line-height: var(--lh);
   display: flex; flex-direction: column; justify-content: flex-end;
 }
 :is(#sb, #home) .fold-gist { font-weight: 400; opacity: .7; }
