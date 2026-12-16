@@ -20,6 +20,13 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .group-head .fold-label {
   min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
+/* Head shimmer is a "still working" cue only while collapsed. Once the card is
+   partial/expanded its running children shimmer on their own, so revert the head
+   label to normal text instead of doubling the effect. */
+:is(#sb, #home) .group-card:not(.is-collapsed) .group-head .fold-label.shimmer {
+  animation: none; background: none;
+  color: inherit; -webkit-text-fill-color: currentColor;
+}
 :is(#sb, #home) .group-card:not(.is-collapsed) > .group-head .group-digest { display: none; }
 :is(#sb, #home) .group-digest { margin-left: -0.27em; }
 :is(#sb, #home) .group-digest:empty { display: none; }

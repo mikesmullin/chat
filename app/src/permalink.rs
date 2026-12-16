@@ -85,6 +85,18 @@ fn parse_current_url() -> View {
             new_agent: get("new") == "1",
         });
     }
+    // On the agents page the editor's identity lives in the path
+    // (`/agents/<name>`, `/agents/new`), which wins over the query.
+    let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match segs.as_slice() {
+        ["agents", "new"] => {
+            view.aside = Some(AsideSpec { panel: "agent".into(), new_agent: true, ..Default::default() })
+        }
+        ["agents", id] => {
+            view.aside = Some(AsideSpec { panel: "agent".into(), id: decode(id).unwrap_or_default(), ..Default::default() })
+        }
+        _ => {}
+    }
     view
 }
 
@@ -194,8 +206,13 @@ fn schedule_capture() {
 pub fn capture() {
     if !ARMED.with(|a| a.get()) { return; }
     // Only the chat page carries a session in the path; a factory page keeps
-    // its own URL while the aside spec rides along in the query.
+    // its own URL while the aside spec rides along in the query. The agents
+    // page carries the editor's identity in the path (`/agents/<name>`), so
+    // it never rides a query string.
     let uri = mjs::router_uri();
+    if uri == "/agents" || uri.starts_with("/agents/") {
+        return;
+    }
     // `/runs/job/<id>` is a pipeline run page, not a session — it must not be
     // rewritten to the active session's permalink.
     let chat = uri == "/" || crate::components::scope::session_in_path(&uri).is_some();

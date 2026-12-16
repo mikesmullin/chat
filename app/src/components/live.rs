@@ -489,6 +489,9 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
     apply_cached_approvals();
     pin_to_bottom();
     mjs::redraw();
+    // Submitting should jump to the newest content (the queued prompt): re-arm
+    // stickiness (pin_to_bottom) and let the virtualizer re-page + follow down.
+    schedule_virtual();
 
     let payload = js::obj();
     js::set_str(&payload, "tabId", "1");
@@ -663,7 +666,7 @@ fn pin_stream_if_due() {
         if js::is_missing(&js::get(&node, "offsetParent")) { continue; }
         let rect = js::call(&node, "getBoundingClientRect", &[]);
         if js::get_num(&rect, "height") > 0.0 {
-            js::set(&node, "scrollTop", &js::get(&node, "scrollHeight"));
+            set_scroll_top(&node, js::get_num(&node, "scrollHeight"));
             break;
         }
     }
@@ -1541,6 +1544,11 @@ fn close_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 const STICK_SLACK_PX: f64 = 48.0;
 
+// How long after a genuine user scroll input (wheel / touch / scroll key /
+// scrollbar drag) we still treat scroll events as user-driven. Outside this
+// window, scroll deltas are assumed DOM/programmatic and never clear stickiness.
+const USER_SCROLL_WINDOW_MS: f64 = 250.0;
+
 const VIRT_PAGE_MULTIPLE: f64 = 3.0;
 const VIRT_OVERSCAN_PX: f64 = 900.0;
 const VIRT_MAX_ROWS: usize = 200;
@@ -1700,11 +1708,19 @@ thread_local! {
     static VIRT: std::cell::RefCell<VirtState> = std::cell::RefCell::new(VirtState::default());
     static VIRT_GEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static SCROLL_OWN: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
+    static USER_SCROLL_AT: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NEG_INFINITY) };
+    static SCROLL_WATCH_LISTENERS: std::cell::RefCell<Vec<JsValue>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn set_scroll_top(el: &JsValue, value: f64) {
-    SCROLL_OWN.with(|f| f.set(value));
-    js::set_num(el, "scrollTop", value);
+    // The browser clamps scrollTop to scrollHeight - clientHeight. Record the
+    // clamped value so scroll_is_own() matches the position we actually land on
+    // (otherwise every follow-bottom scroll is misread as a non-own scroll).
+    let height = js::get_num(el, "scrollHeight");
+    let client = js::get_num(el, "clientHeight");
+    let clamped = value.min((height - client).max(0.0));
+    SCROLL_OWN.with(|f| f.set(clamped));
+    js::set_num(el, "scrollTop", clamped);
 }
 
 fn scroll_is_own(top: f64) -> bool {
@@ -1712,6 +1728,70 @@ fn scroll_is_own(top: f64) -> bool {
         let want = f.replace(f64::NAN);
         want.is_finite() && (want - top).abs() < 1.0
     })
+}
+
+fn is_scroll_key(key: &str) -> bool {
+    matches!(key, "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown" | "Home" | "End")
+}
+
+fn messages_under(ev: &JsValue) -> Option<JsValue> {
+    let target = js::get(ev, "target");
+    if js::is_missing(&target) {
+        return None;
+    }
+    let el = js::call(&target, "closest", &[JsValue::from_str(".messages")]);
+    if js::is_missing(&el) {
+        None
+    } else {
+        Some(el)
+    }
+}
+
+fn pointer_on_scrollbar(ev: &JsValue) -> bool {
+    let Some(el) = messages_under(ev) else { return false };
+    let gutter = js::get_num(&el, "offsetWidth") - js::get_num(&el, "clientWidth");
+    if gutter <= 0.0 {
+        return false;
+    }
+    let rect = js::call(&el, "getBoundingClientRect", &[]);
+    js::get_num(ev, "clientX") >= js::get_num(&rect, "right") - gutter
+}
+
+// Records the timestamp of genuine user scroll input. on_scroll only interprets
+// scroll deltas as user intent while this is recent, so DOM-induced scroll
+// events (scroll anchoring, virtualizer re-paging, scrollTop clamping) can't
+// masquerade as "user scrolled up" and kill sticky scrolling.
+fn record_user_scroll_input(ev: &JsValue) {
+    let record = match js::get_str(ev, "type").as_str() {
+        "wheel" | "touchstart" | "touchmove" => messages_under(ev).is_some(),
+        "keydown" => messages_under(ev).is_some() && is_scroll_key(&js::get_str(ev, "key")),
+        "pointerdown" | "mousedown" => pointer_on_scrollbar(ev),
+        _ => false,
+    };
+    if record {
+        USER_SCROLL_AT.with(|c| c.set(js_sys::Date::now()));
+    }
+}
+
+pub(crate) fn start_scroll_watch() {
+    let doc: JsValue = js::document().into();
+    let token = rustex1_kit::lifecycle::token();
+    for event in ["wheel", "touchstart", "touchmove", "pointerdown", "keydown"] {
+        let tok = token.clone();
+        let callback = wasm_bindgen::closure::Closure::wrap(Box::new(move |ev: JsValue| {
+            if !rustex1_kit::lifecycle::am_current_token(&tok) {
+                return;
+            }
+            record_user_scroll_input(&ev);
+        }) as Box<dyn FnMut(JsValue)>)
+        .into_js_value();
+        js::call(
+            &doc,
+            "addEventListener",
+            &[JsValue::from_str(event), callback.clone(), JsValue::FALSE],
+        );
+        SCROLL_WATCH_LISTENERS.with(|l| l.borrow_mut().push(callback));
+    }
 }
 
 fn virt_generation() -> u32 {
@@ -2073,12 +2153,26 @@ fn on_scroll(_this: JsValue, args: js_sys::Array) -> JsValue {
     let height = js::get(&el, "scrollHeight").as_f64().unwrap_or(0.0);
     let client = js::get(&el, "clientHeight").as_f64().unwrap_or(0.0);
     let at_bottom = height - (top + client) <= STICK_SLACK_PX;
-    let scrolled_up = !own && top < prev - 0.5;
     let s = mjs::store_ref(STORE);
-    let stick = at_bottom && !scrolled_up;
-    if js::get_bool(&s, "stickBottom") != stick {
-        js::set_bool(&s, "stickBottom", stick);
+    let stick = js::get_bool(&s, "stickBottom");
+    let user_driving =
+        js_sys::Date::now() - USER_SCROLL_AT.with(|c| c.get()) < USER_SCROLL_WINDOW_MS;
+
+    if user_driving {
+        // Genuine user input: interpret the delta. Only an upward scroll clears
+        // stickiness; scrolling back to the bottom re-arms it.
+        if top < prev - 0.5 {
+            if stick {
+                js::set_bool(&s, "stickBottom", false);
+            }
+        } else if at_bottom && !stick {
+            js::set_bool(&s, "stickBottom", true);
+        }
+    } else if stick && !at_bottom {
+        // DOM/programmatic scroll moved us off the bottom while sticky: re-pin.
+        follow_bottom(&el);
     }
+
     if at_bottom {
         let active_id = js::get_str(&s, "activeId");
         if !active_id.is_empty() {
@@ -2224,7 +2318,7 @@ fn toggle_browser_collapsed(_this: JsValue, _args: js_sys::Array) -> JsValue {
                 for i in 0..js::get_num(&nodes, "length") as u32 {
                     let node = js_sys::Reflect::get(&nodes, &JsValue::from(i)).unwrap_or(JsValue::UNDEFINED);
                     if !js::is_missing(&js::get(&node, "offsetParent")) {
-                        js::set(&node, "scrollTop", &js::get(&node, "scrollHeight"));
+                        set_scroll_top(&node, js::get_num(&node, "scrollHeight"));
                     }
                 }
             }

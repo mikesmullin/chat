@@ -10,6 +10,30 @@ pub const DEFAULT_ACCENT: &str = "#a78bfa";
 
 pub const DEFAULT_ICON: &str = "robot";
 
+/// The agents page carries the editor's identity in the path
+/// (`/agents/<name>`, `/agents/new`) instead of a query string.
+fn on_agents_page() -> bool {
+    let path = js::get_str(&js::get(&js::global(), "location"), "pathname");
+    path == "/agents" || path.starts_with("/agents/")
+}
+
+fn agent_path(name: &str) -> String {
+    format!(
+        "/agents/{}",
+        js_sys::encode_uri_component(name).as_string().unwrap_or_default()
+    )
+}
+
+/// Navigate to the editor's path when the agents page owns the URL; elsewhere
+/// (rail menu, storybook) the editor just opens in place.
+fn goto_editor(path: &str) {
+    if on_agents_page()
+        && js::get_str(&js::get(&js::global(), "location"), "pathname") != path
+    {
+        mjs::router_set(path);
+    }
+}
+
 fn pick_option(_this: JsValue, args: js_sys::Array) -> JsValue {
     let key = js::arg_str(&args, 0);
     if key == "model" || key == "reasoningEffort" {
@@ -94,15 +118,24 @@ fn dep_text(dep: &JsValue) -> String {
     js::get_str(dep, "ref")
 }
 
+/// `Array.from` throws on undefined/null, and a dep may be a plain string
+/// (no `fallback` field at all) — treat a missing field as empty.
+fn dep_list(v: &JsValue) -> js_sys::Array {
+    if js::is_missing(v) {
+        return js_sys::Array::new();
+    }
+    js_sys::Array::from(v)
+}
+
 fn dep_fallbacks(dep: &JsValue) -> String {
-    let rows = js_sys::Array::from(&js::get(dep, "fallback"));
+    let rows = dep_list(&js::get(dep, "fallback"));
     let list: Vec<String> = rows.iter().filter_map(|r| r.as_string()).collect();
     list.join(", ")
 }
 
 fn draft_deps(a: &JsValue) -> JsValue {
     let out = js_sys::Array::new();
-    for dep in js_sys::Array::from(&js::get(a, "models")).iter() {
+    for dep in dep_list(&js::get(a, "models")).iter() {
         let row = js::obj();
         js::set_str(&row, "ref", &dep_text(&dep));
         js::set_str(&row, "fallback", &dep_fallbacks(&dep));
@@ -285,6 +318,7 @@ fn select(_this: JsValue, args: js_sys::Array) -> JsValue {
     let Some(a) = found else {
         return JsValue::UNDEFINED;
     };
+    goto_editor(&agent_path(&name));
     crate::components::aside_panels::close();
     js::set_str(&s, "editing", &name);
     js::set(&s, "draft", &to_draft(&a));
@@ -311,6 +345,8 @@ fn toggle(_this: JsValue, args: js_sys::Array) -> JsValue {
     if was_open {
         js::set_bool(&s, "confirmDelete", false);
         close(_this, js_sys::Array::new());
+        // Closing the editor on the agents page leaves its path too.
+        goto_editor("/agents");
         return JsValue::UNDEFINED;
     }
     return select(_this, args);
@@ -319,6 +355,7 @@ fn toggle(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn new_agent(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     crate::components::aside_panels::close();
+    goto_editor("/agents/new");
     js::set(&s, "draft", &blank_draft());
     js::set(&s, "toolAcl", &js::obj().into());
     js::set_str(&s, "editing", "");

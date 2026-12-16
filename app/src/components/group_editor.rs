@@ -92,6 +92,28 @@ pub fn deselect() {
     js::set_bool(&draft, "confirmDelete", false);
     let live = mjs::store_ref("live");
     js::set_str(&live, "activeProject", "");
+    clear_group_url();
+}
+
+fn current_path() -> String {
+    js::get_str(&js::get(&js::global(), "location"), "pathname")
+}
+
+// Keep the URL in sync with the editor: /sessions/group/<name> while open,
+// back to /sessions/ once closed. Guarded so a navigation that is already
+// driving the URL (apply_uri / open_item) doesn't push a duplicate entry.
+fn set_group_url(name: &str) {
+    let enc = js_sys::encode_uri_component(name).as_string().unwrap_or_default();
+    let target = format!("/sessions/group/{enc}");
+    if current_path() != target {
+        mjs::router_set(&target);
+    }
+}
+
+fn clear_group_url() {
+    if current_path().starts_with("/sessions/group/") {
+        mjs::router_set("/sessions/");
+    }
 }
 
 pub fn open(_this: JsValue, args: js_sys::Array) -> JsValue {
@@ -111,6 +133,7 @@ pub fn open(_this: JsValue, args: js_sys::Array) -> JsValue {
         js::call(&draft, "seed", &[JsValue::from_str(&name), live, JsValue::from_str(&source_name)]);
         crate::components::aside_panels::close();
         js::set_bool(&draft, "open", true);
+        set_group_url(&name);
     }
     mjs::redraw();
     JsValue::UNDEFINED

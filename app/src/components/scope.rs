@@ -103,9 +103,12 @@ fn pick(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     pick_impl(&s, &team, &activity);
     js::set_bool(&s, "open", false);
-    let on_factory_page = js::get_str(&js::get(&js::global(), "location"), "pathname").starts_with("/factory/");
+    let on_standalone_page = {
+        let path = js::get_str(&js::get(&js::global(), "location"), "pathname");
+        path.starts_with("/factory/") || path == "/agents"
+    };
     let section = js::get_str(&s, "section");
-    let section = if on_factory_page && !section.is_empty() { section } else { "runs".to_string() };
+    let section = if on_standalone_page && !section.is_empty() { section } else { "runs".to_string() };
     go(JsValue::UNDEFINED, js_sys::Array::of1(&JsValue::from_str(&section)));
     JsValue::UNDEFINED
 }
@@ -209,8 +212,19 @@ fn go(_this: JsValue, args: js_sys::Array) -> JsValue {
     let _ = (team, slug);
     if section == "chats" {
         // Chat lives at /sessions/ in harness: put it in the history so a
-        // refresh stays on the chats page.
+        // refresh stays on the chats page. Close any open group editor so the
+        // rail returns to the session listing.
         mjs::router_set("/sessions/");
+        crate::components::group_editor::deselect();
+    } else if section == "agents" {
+        // Agents is a standalone page: give it its own permalink so a refresh
+        // (or a shared link) lands back on the grid. The grid is the listing —
+        // no editor belongs to it, so close whatever the aside was showing.
+        mjs::router_set("/agents");
+        let agents = mjs::store_ref("agents");
+        if js::get_bool(&agents, "open") {
+            js::call(&agents, "close", &[]);
+        }
     } else if let Some(path) = factory_path(&section, "") {
         mjs::router_set(&path);
     }
@@ -327,6 +341,28 @@ pub fn apply_uri(uri: &str, navigated: bool) {
                 let args = js_sys::Array::new();
                 args.push(&JsValue::from_str(session));
                 crate::components::live::open_session_public(args);
+            }
+        }
+        ["agents"] => {
+            call("home", "setPrimary", &["agents"]);
+            // The grid is the listing; no editor belongs to it.
+            let agents = mjs::store_ref("agents");
+            if js::get_bool(&agents, "open") {
+                js::call(&agents, "close", &[]);
+            }
+        }
+        ["agents", "new"] => {
+            call("home", "setPrimary", &["agents"]);
+            let agents = mjs::store_ref("agents");
+            if !(js::get_bool(&agents, "open") && js::get_bool(&agents, "creating")) {
+                js::call(&agents, "newAgent", &[]);
+            }
+        }
+        ["agents", id] => {
+            call("home", "setPrimary", &["agents"]);
+            let agents = mjs::store_ref("agents");
+            if !(js::get_bool(&agents, "open") && js::get_str(&agents, "editing") == *id) {
+                js::call(&agents, "select", &[JsValue::from_str(id)]);
             }
         }
         ["prs", "new"] => call("vcs", "showPrForm", &[""]),

@@ -21,6 +21,7 @@ pub const CSS: &str = r#"
   flex-direction: column;
   gap: 4px;
   overscroll-behavior: contain;
+  overflow-anchor: none;
 }
 .mjs-chat.mode-sidebar .messages { padding: 10px; }
 .mjs-chat .messages > .vpad { flex: 0 0 auto; width: 100%; }

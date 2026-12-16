@@ -32,6 +32,7 @@ impl App for Chat {
         permalink::start();
         components::scope::follow_history();
         shortcuts::start();
+        components::live::start_scroll_watch();
         components::notification_toggle::start();
         components::live::load_models();
         events::start();
