@@ -125,42 +125,65 @@ fn read_members_file(path: &Path) -> Vec<(String, String)> {
     out
 }
 
-fn write_members_file(root: &Path, team: &str, activity: &str, members: &[(String, String)]) -> Result<(), String> {
-    let dir = teams_root(root).join(team).join(activity);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+/// Write every team as a multi-document `kind: Team` bundle at the top-level
+/// `.factory/teams.yaml`. This is the canonical write target; legacy
+/// per-activity `teams/<team>/<activity>/teams.yaml` files are pruned so they
+/// cannot shadow the top-level definition on the next read.
+fn write_top_level_teams(root: &Path, teams: &[TeamDef]) -> Result<(), String> {
+    let path = data_dir(root).join("teams.yaml");
+    let mut list: Vec<&TeamDef> = teams.iter().collect();
+    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     let mut out = String::new();
-    out.push_str("apiVersion: chat/v1\nkind: Team\nmetadata:\n");
-    out.push_str(&format!("  team: {}\n", scalar(team)));
-    out.push_str(&format!("  activity: {}\n", scalar(activity)));
-    out.push_str("spec:\n  activities:\n");
-    out.push_str(&format!("    - {}\n", scalar(activity)));
-    if members.is_empty() {
-        out.push_str("  members: []\n");
-    } else {
-        out.push_str("  members:\n");
-        for (user, role) in members {
-            out.push_str(&format!("    - user: {}\n      role: {}\n", scalar(user), scalar(role)));
+    for (i, t) in list.iter().enumerate() {
+        if i > 0 {
+            out.push_str("---\n");
+        }
+        out.push_str("apiVersion: chat/v1\nkind: Team\nmetadata:\n");
+        out.push_str(&format!("  team: {}\n", scalar(&t.name)));
+        out.push_str("spec:\n");
+        if t.activities.is_empty() {
+            out.push_str("  activities: []\n");
+        } else {
+            out.push_str("  activities:\n");
+            for a in &t.activities {
+                out.push_str(&format!("    - {}\n", scalar(a)));
+            }
+        }
+        if t.members.is_empty() {
+            out.push_str("  members: []\n");
+        } else {
+            out.push_str("  members:\n");
+            for (user, role) in &t.members {
+                out.push_str(&format!("    - user: {}\n      role: {}\n", scalar(user), scalar(role)));
+            }
         }
     }
-    std::fs::write(dir.join("teams.yaml"), out).map_err(|e| e.to_string())
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, out).map_err(|e| e.to_string())?;
+    prune_legacy_team_files(root);
+    Ok(())
 }
 
-fn write_team_pending(root: &Path, team: &str, members: &[(String, String)]) -> Result<(), String> {
-    let dir = teams_root(root).join(team);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let mut out = String::new();
-    out.push_str("apiVersion: chat/v1\nkind: Team\nmetadata:\n");
-    out.push_str(&format!("  team: {}\n", scalar(team)));
-    out.push_str("spec:\n  activities: []\n");
-    if members.is_empty() {
-        out.push_str("  members: []\n");
-    } else {
-        out.push_str("  members:\n");
-        for (user, role) in members {
-            out.push_str(&format!("    - user: {}\n      role: {}\n", scalar(user), scalar(role)));
+fn prune_legacy_team_files(root: &Path) {
+    let base = teams_root(root);
+    let Ok(teams) = std::fs::read_dir(&base) else { return };
+    for team_entry in teams.flatten() {
+        let tdir = team_entry.path();
+        if !tdir.is_dir() {
+            continue;
+        }
+        let _ = std::fs::remove_file(tdir.join("teams.yaml"));
+        if let Ok(children) = std::fs::read_dir(&tdir) {
+            for child in children.flatten() {
+                let adir = child.path();
+                if adir.is_dir() {
+                    let _ = std::fs::remove_file(adir.join("teams.yaml"));
+                }
+            }
         }
     }
-    std::fs::write(dir.join("teams.yaml"), out).map_err(|e| e.to_string())
 }
 
 fn legacy_scopes(root: &Path) -> Vec<ScopeDef> {
@@ -337,11 +360,11 @@ pub fn upsert_team(root: &Path, name: &str) -> Result<Value, String> {
         return Err("`name` is required".into());
     }
     let slug = validate_part(name, true)?;
-    let dir = teams_root(root).join(&slug);
-    let created = !dir.exists();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut teams = load(root);
+    let created = !teams.iter().any(|t| slug_of(&t.name) == slug);
     if created {
-        write_team_pending(root, &slug, &[])?;
+        teams.push(TeamDef { name: slug.clone(), activities: Vec::new(), members: Vec::new() });
+        write_top_level_teams(root, &teams)?;
         replicate("team_upsert", json!({ "name": name }));
     }
     let team = team_by_slug(root, &slug).unwrap_or(TeamDef {
@@ -362,16 +385,14 @@ pub fn upsert_activity(root: &Path, team: &str, name: &str) -> Result<Value, Str
     }
     let act_slug = validate_part(name, false)?;
     let team_slug = slug_of(want);
-    let team_dir = teams_root(root).join(&team_slug);
-    if !team_dir.is_dir() {
+    let mut teams = load(root);
+    let Some(t) = teams.iter_mut().find(|t| slug_of(&t.name) == team_slug) else {
         return Err(format!("no team `{team}`"));
-    }
-    let adir = team_dir.join(&act_slug);
-    let created = !adir.join("teams.yaml").is_file();
+    };
+    let created = !t.activities.iter().any(|a| slug_of(a) == act_slug);
     if created {
-        let pending = read_members_file(&team_dir.join("teams.yaml"));
-        write_members_file(root, &team_slug, &act_slug, &pending)?;
-        let _ = std::fs::remove_file(team_dir.join("teams.yaml"));
+        t.activities.push(name.trim().to_string());
+        write_top_level_teams(root, &teams)?;
         replicate("activity_upsert", json!({ "team": team_slug, "name": name }));
     }
     Ok(json!({
@@ -392,7 +413,6 @@ pub fn upsert_team_member(root: &Path, name: &str, member: &str) -> Result<(), S
     let team = match teams.iter_mut().find(|t| slug_of(&t.name) == slug) {
         Some(t) => t,
         None => {
-            std::fs::create_dir_all(teams_root(root).join(&slug)).map_err(|e| e.to_string())?;
             teams.push(TeamDef { name: slug.clone(), activities: Vec::new(), members: Vec::new() });
             teams.last_mut().unwrap()
         }
@@ -401,22 +421,14 @@ pub fn upsert_team_member(root: &Path, name: &str, member: &str) -> Result<(), S
     if !member.is_empty() && !team.members.iter().any(|(u, _)| u.eq_ignore_ascii_case(member)) {
         team.members.push((member.to_string(), "member".to_string()));
     }
-    let members = team.members.clone();
-    let activities = team.activities.clone();
-    if activities.is_empty() {
-        write_team_pending(root, &slug, &members)?;
-    } else {
-        for a in activities {
-            write_members_file(root, &slug, &slug_of(&a), &members)?;
-        }
-    }
+    write_top_level_teams(root, &teams)?;
     sync_cache(root);
     Ok(())
 }
 
 pub fn scope_pairs(root: &Path) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
-    for s in scan_scopes(root) {
+    for s in scan_scopes(root).into_iter().chain(docs_scopes(root)) {
         if s.activity.is_empty() {
             continue;
         }
@@ -434,46 +446,25 @@ pub fn members_of(root: &Path, team: &str) -> Vec<(String, String)> {
 
 pub fn add_member(root: &Path, team: &str, user: &str, role: &str) -> Result<(), String> {
     let slug = slug_of(team);
-    let members = members_of(root, team);
-    let mut next: Vec<(String, String)> = members
-        .into_iter()
-        .filter(|(u, _)| !u.eq_ignore_ascii_case(user))
-        .collect();
-    next.push((user.to_string(), role.to_string()));
-    let teams = load(root);
-    let Some(t) = teams.iter().find(|t| slug_of(&t.name) == slug) else {
+    let mut teams = load(root);
+    let Some(t) = teams.iter_mut().find(|t| slug_of(&t.name) == slug) else {
         return Err(format!("team `{team}` not found"));
     };
-    if t.activities.is_empty() {
-        write_team_pending(root, &slug, &next)?;
-    } else {
-        for a in &t.activities {
-            write_members_file(root, &slug, &slug_of(a), &next)?;
-        }
-    }
+    t.members.retain(|(u, _)| !u.eq_ignore_ascii_case(user));
+    t.members.push((user.to_string(), role.to_string()));
+    write_top_level_teams(root, &teams)?;
     sync_cache(root);
     Ok(())
 }
 
 pub fn remove_member(root: &Path, team: &str, user: &str) -> Result<(), String> {
     let slug = slug_of(team);
-    let teams = load(root);
-    let Some(t) = teams.iter().find(|t| slug_of(&t.name) == slug) else {
+    let mut teams = load(root);
+    let Some(t) = teams.iter_mut().find(|t| slug_of(&t.name) == slug) else {
         return Ok(());
     };
-    let next: Vec<(String, String)> = t
-        .members
-        .iter()
-        .filter(|(u, _)| !u.eq_ignore_ascii_case(user))
-        .cloned()
-        .collect();
-    if t.activities.is_empty() {
-        write_team_pending(root, &slug, &next)?;
-    } else {
-        for a in &t.activities {
-            write_members_file(root, &slug, &slug_of(a), &next)?;
-        }
-    }
+    t.members.retain(|(u, _)| !u.eq_ignore_ascii_case(user));
+    write_top_level_teams(root, &teams)?;
     sync_cache(root);
     Ok(())
 }
