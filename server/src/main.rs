@@ -353,6 +353,7 @@ fn init(data: &Path) -> ! {
 !**/*.md
 !**/state.json
 !bin/**
+!.gitignore
 media/
 vcs/
 worktrees/
