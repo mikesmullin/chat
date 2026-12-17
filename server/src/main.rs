@@ -120,16 +120,22 @@ fn main() {
     }
 
     let dev = dev_tree(&cwd);
-    let asset_root = if dev {
-        cwd.clone()
+    let mut config = if dev {
+        Config::discover(&cwd)
     } else {
         if std::env::var_os("RUSTEX1_NO_BUILD").is_none() {
             std::env::set_var("RUSTEX1_NO_BUILD", "1");
         }
-        assets::root(&data)
+        // Production: no source tree on disk — build the config from the
+        // embedded rustex1.json and serve static assets from the binary.
+        match Config::from_json_str(assets::rustex1_json(), &data) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("chat: cannot parse embedded rustex1.json: {e}");
+                std::process::exit(1);
+            }
+        }
     };
-
-    let mut config = Config::discover(&asset_root);
     if let Some(port) = config_port(&data) {
         config.port = port;
     }
@@ -138,10 +144,11 @@ fn main() {
         config_args.retain(|a| a != "server" && a != "start" && a != "-fg" && a != "--fg");
     }
     let (mut config, rebuild) = args_to_config(&config_args, config);
-    config.root = asset_root;
+    config.root = if dev { cwd.clone() } else { data.clone() };
     if !dev {
         config.app.watch.clear();
         config.server.watch.clear();
+        config.static_watch.clear();
     }
 
     angela::chat_tools::set_extra_tools(std::sync::Arc::new(
@@ -203,6 +210,11 @@ fn main() {
             });
             factory::intake::start(&api::project_root());
         });
+    if !dev {
+        for dir in assets::embedded_roots() {
+            server = server.embedded_static(dir);
+        }
+    }
     if rebuild {
         server = server.rebuild_on_start();
     }
