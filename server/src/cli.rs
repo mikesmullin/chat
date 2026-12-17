@@ -19,6 +19,29 @@ fn fmt_uptime(secs: u64) -> String {
     else { format!("{s}s") }
 }
 
+pub fn print_help() {
+    println!(
+        "chat — merged chat + factory server
+
+usage:
+  chat                                  print this help
+  chat init                             create the data dir (.factory) and config
+  chat server start [-fg]               start the server (background by default)
+  chat server stop                      stop the running server
+  chat server status                    show server status
+  chat get <resource|all> [-o fmt]      print resource tables (md, json, yaml)
+
+options:
+  --root <dir>    data root (default: .factory under cwd or $ANGELA_ROOT)
+  -fg, --fg       run the server in the foreground
+  -h, --help      print this help
+
+resources:
+  chats, agents, sandboxes, repos, worktrees, pullreqs, crons, webhooks,
+  queues, jobs, blueprints, cycles, workers, scorers, si, benches, mcps"
+    );
+}
+
 pub fn lock_path(data: &Path) -> PathBuf {
     data.join(".lock")
 }

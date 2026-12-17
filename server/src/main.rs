@@ -36,6 +36,15 @@ use rustex1_devserver::{args_to_config, Config, Server};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Bare `chat` (or an explicit help flag) prints help instead of starting
+    // the server; check before any data-dir side effects.
+    if args.is_empty()
+        || args.iter().any(|a| a == "-h" || a == "--help")
+        || args.first().map(String::as_str) == Some("help")
+    {
+        cli::print_help();
+        std::process::exit(0);
+    }
     if std::env::var("ANGELA_DATA_DIRNAME").ok().is_none_or(|v| v.trim().is_empty()) {
         std::env::set_var("ANGELA_DATA_DIRNAME", ".factory");
     }
@@ -304,6 +313,10 @@ fn init(data: &Path) -> ! {
     }
     if let Ok(exe) = std::env::current_exe() {
         let dest = data.join("bin").join("chat");
+        // bin/chat is refreshed to the current executable on every init (it
+        // is not user data); everything else in the data dir is left alone,
+        // so re-init is safe. The `same` check avoids copying the binary
+        // onto itself when running init from .factory/bin/chat.
         let same = std::fs::canonicalize(&exe).ok()
             == std::fs::canonicalize(&dest).ok();
         if !same {
