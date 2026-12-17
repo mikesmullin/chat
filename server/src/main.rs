@@ -343,6 +343,24 @@ fn init(data: &Path) -> ! {
             eprintln!("chat init: cannot write {}: {e}", config.display());
         }
     }
+    // .factory/.gitignore keeps the data dir out of version control except
+    // for definition files (yaml/md/state.json) and the pinned binary.
+    // Overwritten on every init so it stays current with the latest ruleset.
+    const FACTORY_GITIGNORE: &str = "\
+**
+!**/
+!**/*.yaml
+!**/*.md
+!**/state.json
+!bin/**
+media/
+vcs/
+worktrees/
+";
+    let gitignore = data.join(".gitignore");
+    if let Err(e) = std::fs::write(&gitignore, FACTORY_GITIGNORE) {
+        eprintln!("chat init: cannot write {}: {e}", gitignore.display());
+    }
     println!("chat: data dir {}", data.display());
     std::process::exit(0);
 }
