@@ -125,36 +125,53 @@ fn read_members_file(path: &Path) -> Vec<(String, String)> {
     out
 }
 
-/// Write every team as a multi-document `kind: Team` bundle at the top-level
-/// `.factory/teams.yaml`. This is the canonical write target; legacy
-/// per-activity `teams/<team>/<activity>/teams.yaml` files are pruned so they
-/// cannot shadow the top-level definition on the next read.
+/// Write every team as a single `kind: Team` document at the top-level
+/// `.factory/teams.yaml`:
+///
+/// ```yaml
+/// apiVersion: chat/v1
+/// kind: Team
+/// metadata:
+/// spec:
+///   teams:
+///   - team: abroad
+///     activities:
+///       - traveling
+///     members:
+///       - user: Mike
+///         role: admin
+/// ```
+///
+/// This is the canonical write target; legacy per-activity
+/// `teams/<team>/<activity>/teams.yaml` files are pruned so they cannot shadow
+/// the top-level definition on the next read.
 fn write_top_level_teams(root: &Path, teams: &[TeamDef]) -> Result<(), String> {
     let path = data_dir(root).join("teams.yaml");
     let mut list: Vec<&TeamDef> = teams.iter().collect();
     list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     let mut out = String::new();
-    for (i, t) in list.iter().enumerate() {
-        if i > 0 {
-            out.push_str("---\n");
-        }
-        out.push_str("apiVersion: chat/v1\nkind: Team\nmetadata:\n");
-        out.push_str(&format!("  team: {}\n", scalar(&t.name)));
-        out.push_str("spec:\n");
-        if t.activities.is_empty() {
-            out.push_str("  activities: []\n");
-        } else {
-            out.push_str("  activities:\n");
-            for a in &t.activities {
-                out.push_str(&format!("    - {}\n", scalar(a)));
+    out.push_str("apiVersion: chat/v1\nkind: Team\nmetadata:\nspec:\n");
+    if list.is_empty() {
+        out.push_str("  teams: []\n");
+    } else {
+        out.push_str("  teams:\n");
+        for t in &list {
+            out.push_str(&format!("  - team: {}\n", scalar(&t.name)));
+            if t.activities.is_empty() {
+                out.push_str("    activities: []\n");
+            } else {
+                out.push_str("    activities:\n");
+                for a in &t.activities {
+                    out.push_str(&format!("      - {}\n", scalar(a)));
+                }
             }
-        }
-        if t.members.is_empty() {
-            out.push_str("  members: []\n");
-        } else {
-            out.push_str("  members:\n");
-            for (user, role) in &t.members {
-                out.push_str(&format!("    - user: {}\n      role: {}\n", scalar(user), scalar(role)));
+            if t.members.is_empty() {
+                out.push_str("    members: []\n");
+            } else {
+                out.push_str("    members:\n");
+                for (user, role) in &t.members {
+                    out.push_str(&format!("      - user: {}\n        role: {}\n", scalar(user), scalar(role)));
+                }
             }
         }
     }
@@ -215,6 +232,35 @@ fn docs_scopes(root: &Path) -> Vec<ScopeDef> {
     let mut out: Vec<ScopeDef> = Vec::new();
     for r in crate::resources::kind(root, "Team") {
         let doc = &r.doc;
+        // Multi-team bundle: `spec.teams` is a list of team entries.
+        if let Some(entries) = crate::resources::field(doc, "teams").and_then(Value::as_array) {
+            for entry in entries {
+                let Some(team) = entry
+                    .get("team")
+                    .or_else(|| entry.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                else {
+                    continue;
+                };
+                let members = parse_members(entry);
+                let activities: Vec<String> = entry
+                    .get("activities")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())
+                    .unwrap_or_default();
+                if activities.is_empty() {
+                    out.push(ScopeDef { team, activity: String::new(), members });
+                } else {
+                    for a in activities {
+                        out.push(ScopeDef { team: team.clone(), activity: a, members: members.clone() });
+                    }
+                }
+            }
+            continue;
+        }
         let team = crate::resources::meta(doc, "team")
             .map(str::to_string)
             .or_else(|| crate::resources::meta(doc, "name").map(str::to_string))
