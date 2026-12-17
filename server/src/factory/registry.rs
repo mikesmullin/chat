@@ -309,13 +309,25 @@ pub fn runs(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
         let mut rows: Vec<Value> = crate::jobs::store::factory_runs(c, &id, 200)
             .into_iter()
             .map(|r| {
-                let stages = crate::jobs::store::stage_rows(c, r["id"].as_i64().unwrap_or(0));
-                let current = stages
-                    .iter()
-                    .filter(|s| matches!(s["state"].as_str(), Some("running" | "blocked" | "provisioning")))
-                    .map(|s| s["name"].as_str().unwrap_or_default().to_string())
-                    .next()
+                let rid = r["id"].as_i64().unwrap_or(0);
+                let stages = crate::jobs::store::stage_rows(c, rid);
+                let task_current: String = c
+                    .query_row(
+                        "SELECT stage_path FROM run_tasks WHERE run_id = ?1 AND state = 'running' ORDER BY id DESC LIMIT 1",
+                        rusqlite::params![rid],
+                        |r| r.get::<_, String>(0),
+                    )
                     .unwrap_or_default();
+                let current = if !task_current.is_empty() {
+                    task_current
+                } else {
+                    stages
+                        .iter()
+                        .filter(|s| matches!(s["state"].as_str(), Some("running" | "blocked" | "provisioning")))
+                        .map(|s| s["name"].as_str().unwrap_or_default().to_string())
+                        .next()
+                        .unwrap_or_default()
+                };
                 let mut sessions: Vec<String> = stages.iter().filter_map(|s| s["sessionId"].as_str().map(str::to_string)).collect();
                 let run_session = r["sessionId"].as_str().unwrap_or_default().to_string();
                 if !run_session.is_empty() {
@@ -334,6 +346,7 @@ pub fn runs(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
                     "runId": r["id"],
                     "number": r["number"],
                     "title": r["title"].as_str().filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Run #{}", r["number"])),
+                    "prompt": r["env"].get("RUN_REQUEST").and_then(Value::as_str).unwrap_or(""),
                     "status": r["state"],
                     "runState": r["state"],
                     "source": r["triggerSource"],
@@ -691,26 +704,67 @@ pub fn stage_task_sessions(tasks: &[Value], path: &str) -> Vec<Value> {
         })).collect()
 }
 
+pub fn question_node(root: &Path, run_id: i64, session: &str, tasks: &[Value]) -> Option<String> {
+    let ask_session: Option<String> = crate::db::with(root, |c| {
+        c.query_row(
+            "SELECT session_id FROM asks WHERE status = 'pending' AND (run_id = ?1 OR session_id = ?2 OR session_id IN (SELECT session_id FROM run_tasks WHERE run_id = ?1)) ORDER BY created_at DESC LIMIT 1",
+            rusqlite::params![run_id, session],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+    })
+    .ok()
+    .flatten();
+    let ask_session = ask_session?;
+    if ask_session == session {
+        return Some("start".to_string());
+    }
+    if let Some(task) = tasks.iter().rev().find(|task| task["sessionId"].as_str() == Some(ask_session.as_str())) {
+        let stage = task["stage"].as_str().unwrap_or_default();
+        if !stage.is_empty() {
+            return Some(stage.to_string());
+        }
+    }
+    let stage = crate::db::with(root, |c| {
+        c.query_row(
+            "SELECT name FROM run_stages WHERE run_id = ?1 AND session_id = ?2 LIMIT 1",
+            rusqlite::params![run_id, ask_session],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+    })
+    .ok()
+    .flatten();
+    stage.or_else(|| Some("start".to_string()))
+}
+
 pub fn blueprint_view(root: &Path, team: &str, slug: &str, run_session: Option<&str>) -> Result<Value, ApiError> {
     let mut view = blueprint(root, team, slug)?;
     let harness_url = std::env::var("CHAT").ok().filter(|s| !s.trim().is_empty())
         .or_else(|| crate::harness::endpoint().and_then(|url| url.strip_suffix("/mcp").map(str::to_string)))
         .unwrap_or_default();
     view["harnessUrl"] = json!(harness_url.trim_end_matches('/'));
-    let Some(session) = run_session.filter(|s| !s.is_empty()) else {
+    let Some(run_ref) = run_session.filter(|s| !s.is_empty()) else {
         view["run"] = Value::Null;
         return Ok(view);
     };
-    let run = crate::db::with(root, |c| crate::jobs::store::run_for_session(c, session))
-        .ok()
-        .flatten();
+    let run = crate::db::with(root, |c| {
+        if let Some(run) = crate::jobs::store::run_for_session(c, run_ref) {
+            return Some(run);
+        }
+        run_ref.parse::<i64>().ok().and_then(|id| crate::jobs::store::run_by_id(c, id))
+    })
+    .ok()
+    .flatten();
     let Some(run) = run else {
         view["run"] = Value::Null;
         return Ok(view);
     };
     let run_id = run["id"].as_i64().unwrap_or(0);
+    let session = run["sessionId"].as_str().filter(|s| !s.is_empty()).unwrap_or(run_ref).to_string();
     let states = run_stage_states(root, run_id);
     let tasks = super::tasks::tasks(root, run_id);
+    let ask_stage = question_node(root, run_id, &session, &tasks);
     let mut running_task: Option<Value> = None;
     let mut latest_task: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
     for task in &tasks {
@@ -746,6 +800,7 @@ pub fn blueprint_view(root: &Path, team: &str, slug: &str, run_session: Option<&
             node["retryable"] = json!(task.is_some() && leaf != "end");
             node["lastPrompt"] = task.map(|t| t["prompt"].clone()).unwrap_or(Value::Null);
             node["taskId"] = task.map(|t| t["id"].clone()).unwrap_or(Value::Null);
+            node["question"] = json!(ask_stage.as_deref().is_some_and(|s| s == path || s.rsplit('/').next() == Some(leaf.as_str())));
         }
     }
     view["run"] = json!({
@@ -754,9 +809,13 @@ pub fn blueprint_view(root: &Path, team: &str, slug: &str, run_session: Option<&
         "title": run["title"],
         "state": run["state"],
         "error": run["error"],
+        "runId": run_id,
         "sessionId": session,
         "live": matches!(run["state"].as_str(), Some("queued" | "running" | "blocked" | "posting" | "stopping")),
         "currentStage": running_task.as_ref().and_then(|t| t["stage"].as_str()).map(str::to_string),
+        "askStage": ask_stage,
+        "request": run["env"].get("RUN_REQUEST").and_then(Value::as_str).unwrap_or(""),
+        "startedAt": run["startedAt"],
     });
     Ok(view)
 }
@@ -982,6 +1041,21 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
     if !run_session.is_empty() {
         sessions.insert(0, run_session.clone());
     }
+    let tasks = super::tasks::tasks(root, run["id"].as_i64().unwrap_or(0));
+    for stage in &stages {
+        if let Some(sid) = stage["sessionId"].as_str().filter(|s| !s.is_empty()) {
+            if !sessions.iter().any(|s| s == sid) {
+                sessions.push(sid.to_string());
+            }
+        }
+    }
+    for task in &tasks {
+        if let Some(sid) = task["sessionId"].as_str().filter(|s| !s.is_empty()) {
+            if !sessions.iter().any(|s| s == sid) {
+                sessions.push(sid.to_string());
+            }
+        }
+    }
     let usage: Vec<Value> = crate::db::with(root, |c| {
         let mut rows = Vec::new();
         for sid in &sessions {
@@ -1015,10 +1089,43 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
     })
     .unwrap_or_default();
     let cost: f64 = usage.iter().filter_map(|u| u["cost"].as_f64()).sum();
-    let prs: Vec<Value> = stages
+    let mut prs: Vec<Value> = stages
         .iter()
         .flat_map(|s| s["artifacts"].as_array().cloned().unwrap_or_default())
         .collect();
+    let tool_prs: Vec<Value> = crate::db::with(root, |c| {
+        let mut out = Vec::new();
+        for sid in &sessions {
+            let author = format!("agent:{sid}");
+            let mut stmt = match c.prepare(
+                "SELECT COALESCE(r.name, ''), p.number, p.title, p.state
+                 FROM prs p LEFT JOIN repos r ON r.id = p.repo_id
+                 WHERE p.author = ?1 ORDER BY p.number",
+            ) {
+                Ok(stmt) => stmt,
+                Err(_) => continue,
+            };
+            let rows = stmt.query_map([&author], |row| {
+                Ok(json!({
+                    "repo": row.get::<_, String>(0)?,
+                    "number": row.get::<_, i64>(1)?,
+                    "title": row.get::<_, String>(2)?,
+                    "state": row.get::<_, String>(3)?,
+                }))
+            });
+            if let Ok(rows) = rows {
+                out.extend(rows.flatten());
+            }
+        }
+        out
+    })
+    .unwrap_or_default();
+    for pr in tool_prs {
+        let key = (pr["repo"].as_str().unwrap_or_default().to_string(), pr["number"].as_i64().unwrap_or(0));
+        if !prs.iter().any(|p| p["repo"].as_str().unwrap_or_default() == key.0 && p["number"].as_i64().unwrap_or(0) == key.1) {
+            prs.push(pr);
+        }
+    }
     let factory = run["factoryId"].as_str().and_then(|id| super::defs::by_id(root, id));
     if factory.as_ref().map(|f| f.team.as_str()) != Some(team) {
         return Err(ApiError::new(403, "forbidden", format!("that run does not belong to team '{team}'")));
@@ -1048,7 +1155,7 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
             "createdAt": run["createdAt"], "startedAt": run["startedAt"], "endedAt": run["endedAt"],
         },
         "viewing": if session == run_session { "run" } else { "worker" },
-        "tasks": super::tasks::tasks(root, run["id"].as_i64().unwrap_or(0)),
+        "tasks": tasks,
         "timeline": visits,
         "artifacts": { "prs": prs, "sessions": sessions.iter().skip(if run_session.is_empty() { 0 } else { 1 }).collect::<Vec<_>>() },
         "metadata": {

@@ -4,6 +4,7 @@ use wasm_bindgen::JsValue;
 use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::js;
 
+use crate::components::pr_state_pill;
 use crate::components::run_timeline::duration;
 use crate::css;
 
@@ -33,8 +34,16 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .rd-section { display: flex; flex-direction: column; gap: 4px; }
 :is(#sb, #home) .rd-empty { margin: 0; font-size: 11.5px; color: var(--gray-dim); }
-:is(#sb, #home) .rd-pr { display: flex; gap: 6px; font-size: 12px; color: var(--fg); }
-:is(#sb, #home) .rd-pr-num { font-family: var(--mono, ui-monospace, monospace); color: var(--gray); }
+:is(#sb, #home) .rd-pr {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel-2); color: var(--fg); font: inherit; font-size: 12px;
+  text-align: left; cursor: pointer;
+}
+:is(#sb, #home) .rd-pr:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel-2)); }
+:is(#sb, #home) .rd-pr-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#sb, #home) .rd-pr > .ph { flex: none; font-size: 14px; line-height: 1; color: var(--muted); }
+:is(#sb, #home) .rd-pr .pr-pill > .ph { display: none; }
 :is(#sb, #home) .rd-link {
   display: flex; align-items: center; gap: 6px; padding: 3px 0; border: 0; background: transparent;
   color: var(--accent); font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px;
@@ -172,9 +181,13 @@ pub fn view(detail: &JsValue) -> JsValue {
     let prs = Array::new();
     for pr in Array::try_from(js::get(&artifacts, "prs")).unwrap_or_default().iter() {
         let o = js::obj();
-        let num = format!("{}#{}", js::get_str(&pr, "repo"), text(&js::get(&pr, "number")));
+        let repo = js::get_str(&pr, "repo");
+        let number = text(&js::get(&pr, "number"));
+        let num = format!("{repo}#{number}");
         js::set_str(&o, "key", &num);
         js::set_str(&o, "num", &num);
+        js::set_str(&o, "repo", &repo);
+        js::set_str(&o, "number", &number);
         js::set_str(&o, "title", &js::get_str(&pr, "title"));
         js::set_str(&o, "state", &js::get_str(&pr, "state"));
         prs.push(&o.into());
@@ -197,14 +210,18 @@ fn artifacts(st: &str) -> Node {
     let v = format!("{st}.runInfo");
     m("div").class("rd-section").show(&format!("{st}.runTab === 'artifacts'")).kids(vec![
         m("div").class("rd-head").child(lit("Pull requests")),
-        m("div")
+        m("button")
             .class("rd-pr")
+            .attr("type", "button")
             .for_each(&format!("p in {v}.prs"))
             .key("p.key")
+            .on("click", &format!("$store.vcs.openPr(p.repo, p.number)"))
             .kids(vec![
-                m("span").class("rd-pr-num").text("p.num"),
-                m("span").text("p.title"),
-                m("span").class("rd-chip").text("p.state"),
+                Node::icon("git-pull-request"),
+                m("span")
+                    .class("rd-pr-title")
+                    .text(&format!("('#' + p.number + ' ' + p.title)")),
+                Node::host(pr_state_pill::NAME, &[]).bind("state", "p.state"),
             ]),
         m("p")
             .class("rd-empty")
@@ -217,7 +234,7 @@ fn artifacts(st: &str) -> Node {
             .for_each(&format!("s in {v}.sessions"))
             .key("s")
             .on("click", &format!("{st}.openSession(s)"))
-            .kids(vec![Node::icon("chat-circle-text"), m("span").text("s")]),
+            .kids(vec![Node::icon("chat-circle"), m("span").text("s")]),
         m("p")
             .class("rd-empty")
             .show(&format!("!{v}.sessions || {v}.sessions.length === 0"))

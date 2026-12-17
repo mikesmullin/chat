@@ -1325,10 +1325,33 @@ pub fn stop(root: &Path, run_id: i64, force: bool) -> Result<Value, ApiError> {
         let park = park_for(run_id);
         park.0.lock().unwrap().stopped = true;
         park.1.notify_all();
+        let mut sessions: Vec<String> = Vec::new();
+        if let Some(session) = run["sessionId"].as_str().filter(|s| !s.is_empty()) {
+            sessions.push(session.to_string());
+        }
         for stage in crate::db::with(root, |c| store::stage_rows(c, run_id)).unwrap_or_default() {
-            if let Some(session) = stage.get("sessionId").and_then(Value::as_str) {
-                drivers::abort_session(root, session);
+            if let Some(session) = stage.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                if !sessions.iter().any(|s| s == session) {
+                    sessions.push(session.to_string());
+                }
             }
+        }
+        let task_sessions: Vec<String> = crate::db::with(root, |c| {
+            c.prepare("SELECT session_id FROM run_tasks WHERE run_id = ?1 AND session_id IS NOT NULL")
+                .and_then(|mut st| {
+                    st.query_map([run_id], |r| r.get::<_, String>(0))
+                        .map(|it| it.flatten().collect())
+                })
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+        for session in task_sessions {
+            if !session.is_empty() && !sessions.iter().any(|s| s == &session) {
+                sessions.push(session);
+            }
+        }
+        for session in sessions {
+            drivers::abort_session(root, &session);
         }
         set_run(root, run_id, "stopping", None, false, false);
         if force {

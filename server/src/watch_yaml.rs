@@ -11,7 +11,7 @@ const POLL: Duration = Duration::from_millis(400);
 const SETTLE: Duration = Duration::from_millis(120);
 
 fn is_skipped_dir(name: &str) -> bool {
-    matches!(name, "media" | "worktrees" | "bin") || name.starts_with('.')
+    matches!(name, "media" | "worktrees" | "bin" | "vcs") || name.starts_with('.')
 }
 
 fn walk(dir: &Path, out: &mut BTreeMap<PathBuf, (u64, u64)>) {

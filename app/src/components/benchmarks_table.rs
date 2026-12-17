@@ -37,7 +37,7 @@ pub const CSS: &str = r#"
 
 pub fn table(st: &str, field: &str) -> Vec<Node> {
     vec![
-        page::title("Benchmarks", "chart-bar").kids(vec![
+        page::title("Benchmarks", "flag-checkered").kids(vec![
             m("span")
                 .class("bn-head-count")
                 .text(&format!("{st}.{field}.length + ' suites'")),
@@ -78,6 +78,7 @@ pub fn table(st: &str, field: &str) -> Vec<Node> {
     ]
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     m("div")
         .class("bn-table")

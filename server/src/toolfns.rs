@@ -140,6 +140,13 @@ fn builtin_groups(state: &Arc<AppState>) -> BTreeMap<String, Vec<ToolInfo>> {
             }),
         });
     }
+    for tool in crate::factory::tasks::tools() {
+        out.entry("factory".to_string()).or_default().push(ToolInfo {
+            name: tool.name.to_string(),
+            description: tool.description.to_string(),
+            params: (tool.schema)(),
+        });
+    }
     out
 }
 

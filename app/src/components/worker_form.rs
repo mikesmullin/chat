@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use rustex1_kit::h::{lit, m, Node};
 
 use crate::components::{form_toolbar, text_area, text_input};

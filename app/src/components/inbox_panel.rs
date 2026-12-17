@@ -1,4 +1,4 @@
-use rustex1_kit::h::{lit, m, Node};
+use rustex1_kit::h::{m, Node};
 
 use crate::components::page;
 use crate::css;
@@ -10,6 +10,7 @@ pub fn panel(st: &str) -> Node {
         .kids(vec![page::title("Edit queue", "tray")])
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     panel(crate::components::samples::EXPR)
 }

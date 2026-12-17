@@ -242,7 +242,7 @@ pub fn agent_editor() -> Node {
             ]),
             page::title_expr(
                 &format!("({ST}.creating ? 'New ' + {ST}.kind.toLowerCase() : 'Edit ' + {ST}.kind.toLowerCase())"),
-                "'robot'",
+                &format!("({ST}.kind === 'Worker' ? 'hard-hat' : 'robot')"),
             ),
             validation_info::error(&format!("{ST}.error")),
             m("div").class("ae-field").kids(vec![

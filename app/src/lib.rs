@@ -1,4 +1,5 @@
-use rustex1_kit::{self as kit, App, Runtime};
+use rustex1_kit::{self as kit, js, App, Runtime};
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
 mod api;
@@ -15,6 +16,15 @@ struct Chat;
 
 impl App for Chat {
     fn register_components(&self, _rt: &mut Runtime) {
+        let short = Closure::wrap(Box::new(|id: JsValue| -> JsValue {
+            let raw = id.as_string().unwrap_or_default();
+            if raw.len() == 32 && raw.chars().all(|c| c.is_ascii_hexdigit()) {
+                JsValue::from_str(&raw[..6])
+            } else {
+                JsValue::from_str(&raw)
+            }
+        }) as Box<dyn FnMut(JsValue) -> JsValue>);
+        js::set(&js::global(), "chatShortSession", &short.into_js_value());
         components::register();
     }
 

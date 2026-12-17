@@ -58,7 +58,7 @@ pub fn table(st: &str, field: &str, tab: &str) -> Vec<Node> {
     let rows = format!("{st}.{field}");
     vec![
         m("div").class("sg").kids(vec![
-            page::title("Self-improvement", "arrows-clockwise").kids(vec![
+            page::title("Self-improvement", "lightbulb-filament").kids(vec![
                 page::action("Run now", "play", "primary", "launch a pass now")
                     .on("click", &format!("{st}.runSelfImprovement()")),
             ]),
@@ -137,6 +137,7 @@ pub fn table(st: &str, field: &str, tab: &str) -> Vec<Node> {
     ]
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     m("div").kids(table(
         crate::components::samples::EXPR,

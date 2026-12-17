@@ -130,7 +130,7 @@ pub fn panel(st: &str) -> Node {
                     m("iframe")
                         .class("bp-frame")
                         .attr("title", "sandbox desktop")
-                        .attr("allow", "autoplay")
+                        .attr("allow", "autoplay; clipboard-read; clipboard-write")
                         .bind("src", &format!("{st}.browserViewerUrl"))
                         .iff(&format!("{st}.browserViewerUrl !== ''")),
                     m("div").class("bp-empty").kids(vec![

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use super::defs::{self, Factory, Tree};
+use super::defs::{self, Factory};
 use super::plan;
 use crate::err::ApiError;
 
@@ -492,6 +492,34 @@ fn backfill_one(root: &Path, run_id: i64, factory_id: &str, title: &str, state: 
         crate::jobs::store::set_run_session(c, run_id, &session)
     })??;
     Ok(())
+}
+
+pub fn stop(root: &Path, team: &str, slug: &str, body: &Value) -> Result<Value, ApiError> {
+    let run_id = body
+        .get("runId")
+        .or_else(|| body.get("cycleId"))
+        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+        .unwrap_or(0);
+    if run_id <= 0 {
+        return Err(ApiError::validation("cycle-stop needs a cycle id"));
+    }
+    crate::db::with(root, |c| -> Result<(), ApiError> {
+        let factory_id = super::store::factory_id(c, team, slug)
+            .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
+        let found = c
+            .query_row(
+                "SELECT 1 FROM runs WHERE id = ?1 AND factory_id = ?2",
+                rusqlite::params![run_id, factory_id],
+                |_| Ok(()),
+            )
+            .is_ok();
+        if !found {
+            return Err(ApiError::not_found("run_not_found", format!("cycle {run_id} not found in '{slug}'")));
+        }
+        Ok(())
+    })
+    .map_err(ApiError::internal)??;
+    crate::jobs::orchestrator::stop(root, run_id, true)
 }
 
 pub fn stop_for_session(root: &Path, session: &str) {

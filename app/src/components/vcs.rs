@@ -670,6 +670,7 @@ fn leave_repo_edit() {
     }
 }
 
+#[allow(dead_code)]
 pub fn leave_repo_edit_from_live() {
     leave_repo_edit();
 }

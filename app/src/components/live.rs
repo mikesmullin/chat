@@ -124,6 +124,31 @@ pub fn open_session_by_id(id: &str) {
             },
         );
         let meta = js::get(&v, "session");
+        let actual = js::get_str(&meta, "id");
+        let canonical = if actual.is_empty() { want.clone() } else { actual.clone() };
+        if !actual.is_empty() && actual != want {
+            let mut ids: Vec<String> = read_open_ids()
+                .into_iter()
+                .map(|x| if x == want { actual.clone() } else { x })
+                .collect();
+            if !ids.iter().any(|x| x == &actual) {
+                ids.push(actual.clone());
+            }
+            write_open_ids(&ids);
+            if read_preview_id() == want {
+                write_preview_id(&actual);
+            }
+            if js::get_str(&s, "activeId") == want {
+                set_active(&s, &actual);
+            }
+            rebuild_tabs(&s);
+            let loc = js::get(&js::global(), "location");
+            let path = js::get_str(&loc, "pathname");
+            if path.contains("/sessions/") {
+                let target = format!("{}{}", crate::components::scope::session_path(&actual), js::get_str(&loc, "search"));
+                js::call(&js::get(&js::global(), "history"), "replaceState", &[JsValue::NULL, JsValue::from_str(""), JsValue::from_str(&target)]);
+            }
+        }
         js::set_str(&s, "projectId", &js::get_str(&meta, "project"));
         store_metrics(&s, &session_metrics(&msgs));
         clear_stream(&s);
@@ -140,11 +165,11 @@ pub fn open_session_by_id(id: &str) {
         refresh_browser_sandbox(JsValue::UNDEFINED, js_sys::Array::new());
         SESSION_LOADING.with(|v| v.borrow_mut().clear());
         crate::permalink::restore_deferred_aside();
-        load_run_detail(&want, RUN_POLL.with(|n| { n.set(n.get() + 1); n.get() }));
-        let turn_done = replay_active_turn(&want);
+        load_run_detail(&canonical, RUN_POLL.with(|n| { n.set(n.get() + 1); n.get() }));
+        let turn_done = replay_active_turn(&canonical);
         mjs::redraw();
         if turn_done {
-            open_session_by_id(&want);
+            open_session_by_id(&canonical);
             return;
         }
         load_view(JsValue::UNDEFINED, js_sys::Array::new());
@@ -1108,7 +1133,49 @@ fn edit_webhook_live(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+const LS_RUN_TIMELINE: &str = "chat.session.runTimeline";
+const LS_RUN_SIDEBAR: &str = "chat.session.runSidebar";
+const LS_RUN_TAB: &str = "chat.session.runSidebarTab";
+
+fn stored_bool(key: &str, default: bool) -> bool {
+    let storage = js::get(&js::global(), "localStorage");
+    if js::is_missing(&storage) {
+        return default;
+    }
+    let v = js::call(&storage, "getItem", &[JsValue::from_str(key)]);
+    match v.as_string().as_deref() {
+        Some("1") | Some("true") => true,
+        Some("0") | Some("false") => false,
+        _ => default,
+    }
+}
+
+fn stored_str(key: &str) -> String {
+    let storage = js::get(&js::global(), "localStorage");
+    if js::is_missing(&storage) {
+        return String::new();
+    }
+    js::call(&storage, "getItem", &[JsValue::from_str(key)])
+        .as_string()
+        .unwrap_or_default()
+}
+
+fn remember_stored(key: &str, value: &str) {
+    let storage = js::get(&js::global(), "localStorage");
+    if js::is_missing(&storage) {
+        return;
+    }
+    js::call(&storage, "setItem", &[JsValue::from_str(key), JsValue::from_str(value)]);
+}
+
 pub fn register() {
+    let timeline_on = stored_bool(LS_RUN_TIMELINE, false);
+    let sidebar_open = stored_bool(LS_RUN_SIDEBAR, false);
+    let tab_last = {
+        let t = stored_str(LS_RUN_TAB);
+        if t.is_empty() { "artifacts".to_string() } else { t }
+    };
+    let run_tab = if sidebar_open { tab_last.clone() } else { String::new() };
     let mut d = Def::new().named("store live");
     d.val("sessions", &js_sys::Array::new().into())
         .val("models", &default_models())
@@ -1147,9 +1214,9 @@ pub fn register() {
         .val("asks", &js::obj().into())
         .val("askDrafts", &js::obj().into())
         .str("stageVarsFor", "")
-        .bool("runTimeline", false)
-        .str("runTab", "")
-        .str("runTabLast", "artifacts")
+        .bool("runTimeline", timeline_on)
+        .str("runTab", &run_tab)
+        .str("runTabLast", &tab_last)
         .val("mcps", &js_sys::Array::new().into())
         .str("mcpBusy", "")
         .str("mcpError", "")
@@ -1208,6 +1275,7 @@ pub fn register() {
         .method("openSession", open_session)
         .method("toggleRunTimeline", toggle_run_timeline)
         .method("toggleRunDetails", toggle_run_details)
+        .method("reloadRunDetail", |_t, _a| { reload_run_detail(); JsValue::UNDEFINED })
         .method("setRunTab", set_run_tab)
         .method("runTimelineLayout", run_timeline_layout)
         .method("toggleNotifications", crate::components::notification_toggle::toggle)
@@ -3897,7 +3965,9 @@ fn load_run_detail(id: &str, seq: u32) {
 
 fn toggle_run_timeline(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    js::set_bool(&s, "runTimeline", !js::get_bool(&s, "runTimeline"));
+    let next = !js::get_bool(&s, "runTimeline");
+    js::set_bool(&s, "runTimeline", next);
+    remember_stored(LS_RUN_TIMELINE, if next { "1" } else { "0" });
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -3907,17 +3977,27 @@ fn toggle_run_details(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let tab = js::get_str(&s, "runTab");
     if tab.is_empty() {
         let last = js::get_str(&s, "runTabLast");
-        js::set_str(&s, "runTab", if last.is_empty() { "artifacts" } else { &last });
+        let last = if last.is_empty() { "artifacts".to_string() } else { last };
+        js::set_str(&s, "runTab", &last);
+        remember_stored(LS_RUN_TAB, &last);
+        remember_stored(LS_RUN_SIDEBAR, "1");
     } else {
         js::set_str(&s, "runTabLast", &tab);
         js::set_str(&s, "runTab", "");
+        remember_stored(LS_RUN_TAB, &tab);
+        remember_stored(LS_RUN_SIDEBAR, "0");
     }
     mjs::redraw();
     JsValue::UNDEFINED
 }
 
 fn set_run_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
-    js::set_str(&mjs::store_ref(STORE), "runTab", &js::arg_str(&args, 0));
+    let s = mjs::store_ref(STORE);
+    let tab = js::arg_str(&args, 0);
+    js::set_str(&s, "runTab", &tab);
+    js::set_str(&s, "runTabLast", &tab);
+    remember_stored(LS_RUN_TAB, &tab);
+    remember_stored(LS_RUN_SIDEBAR, "1");
     mjs::redraw();
     JsValue::UNDEFINED
 }

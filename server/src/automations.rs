@@ -1,10 +1,8 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use angela::http::{Request as ARequest, ResponseSink};
-use angela::serve::Server as AngelaServer;
 use serde_json::{json, Map, Value};
 
 fn now_ms() -> u64 {
@@ -75,7 +73,7 @@ fn load_file(path: &Path) -> Option<(Value, String)> {
     Some((front, body))
 }
 
-struct Entry {
+pub(crate) struct Entry {
     id: String,
     team: String,
     activity: String,

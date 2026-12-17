@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 mod agents_files;
 mod api;
 mod ask;
@@ -197,7 +198,6 @@ fn main() {
         server = server.rebuild_on_start();
     }
     server.run();
-    cli::remove_lock(&data);
 }
 
 fn fail_interrupted_sessions() {

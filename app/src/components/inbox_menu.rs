@@ -14,6 +14,7 @@ pub fn page(_st: &str) -> Node {
         ])
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     page(crate::components::samples::EXPR)
 }

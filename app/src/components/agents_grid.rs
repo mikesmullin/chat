@@ -1,4 +1,4 @@
-use rustex1_kit::h::{lit, m, Node};
+use rustex1_kit::h::{m, Node};
 
 use crate::components::page;
 use crate::css;

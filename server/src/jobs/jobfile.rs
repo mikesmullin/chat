@@ -697,7 +697,7 @@ pub struct LoadedJobfile {
 pub fn load_jobfile_text(
     text: &str,
     base_dir: Option<&str>,
-    origin_path: Option<&str>,
+    _origin_path: Option<&str>,
 ) -> Result<LoadedJobfile, crate::err::ApiError> {
     let mut collect = Collector::new();
     let parsed = yaml::parse(text).map_err(|e| {

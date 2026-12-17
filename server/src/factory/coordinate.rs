@@ -279,6 +279,7 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
         text = wake_text(&ctx, root, run_id, &event);
         from = "blueprint".into();
     }
+    let mut nudged = false;
     loop {
         if *aborted.lock().unwrap() {
             finalize_run(root, run_id, "aborted", Some("stopped"));
@@ -339,23 +340,21 @@ pub fn execute(root: &Path, run_id: i64, run: Value, factory: super::defs::Facto
             continue;
         }
         // The coordinator's turn left no outcome, no ask to answer and no task
-        // pending: the run is over. A turn that finished cleanly ends the run
-        // by transit when the blueprint has an `end` to reach; anything else is
-        // a coordinator that stopped routing.
-        if end_is_next(&ctx, root, run_id) && finish_reason(remote, &run_session).as_deref() == Some("stop") {
-            if let Err(e) = tasks::end_task(root, run_id, "the coordinating worker finished the blueprint") {
-                journal(root, run_id, None, "error", "error", &format!("the run could not be ended: {e}"), &json!({}));
-                finalize_run(root, run_id, "failure", Some("the run could not be ended"));
-                return;
-            }
-            match tasks::pending(root, run_id) {
-                Some(task) if task["stage"] == tasks::END => {
-                    journal(root, run_id, None, "note", "info", "the coordinating worker finished the blueprint; the run is complete", &json!({}));
-                    finish_end(root, run_id, &task);
-                }
-                _ => finalize_run(root, run_id, "failure", Some("the run could not be ended")),
-            }
-            return;
+        // pending. If it ended with finish_reason stop without calling a
+        // transition tool, nudge it once; if it still doesn't transition,
+        // fail the cycle.
+        if finish_reason(remote, &run_session).as_deref() == Some("stop") && !nudged {
+            nudged = true;
+            let opts = tasks::options(&ctx.bp, &tasks::position(root, run_id));
+            journal(root, run_id, None, "note", "info", "coordinator stopped without a transition; sending one nudge", &json!({ "nudge": true }));
+            text = format!(
+                "You ended your turn without calling `{}`. You are expected to call the `{}` tool now to choose the next transition:\n{}",
+                tasks::TOOL_TRANSIT,
+                tasks::TOOL_TRANSIT,
+                tasks::options_text(&opts),
+            );
+            from = "blueprint".into();
+            continue;
         }
         finalize_run(root, run_id, "failure", Some("the coordinating worker stopped routing the run"));
         return;

@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use rustex1_kit::h::{lit, m, Node};
 
 use crate::css;

@@ -135,6 +135,7 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
     ])]
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     m("div").kids(parts(crate::components::samples::EXPR, "scorerSample"))
 }

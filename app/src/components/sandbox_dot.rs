@@ -27,6 +27,7 @@ pub fn mount(id_expr: &str) -> Node {
     Node::host(NAME, &[]).bind("id", id_expr)
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     m("div")
         .class("sbx-dot-demo")

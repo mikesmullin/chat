@@ -63,7 +63,7 @@ pub fn head(st: &str, field: &str) -> Vec<Node> {
             .child(lit(label))
     };
     vec![
-        page::title("Metrics", "gauge").kids(vec![
+        page::title("Metrics", "chart-donut").kids(vec![
             m("div").class("mx-tabs").kids(vec![
                 tab("Spend", "spend"),
                 tab("Efficiency", "efficiency"),
@@ -172,6 +172,7 @@ pub fn tables(st: &str, field: &str) -> Vec<Node> {
     ]
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     m("div").class("mx").kids({
         let mut nodes = head(crate::components::samples::EXPR, "metricsSample");

@@ -2938,6 +2938,12 @@ pub fn register() {
         .str("runError", "")
         .method("toggleRunPrompt", |_, _| flip("runPromptOpen"))
         .method("setRunPrompt", |_, a| set_from_arg("runPrompt", &a))
+        .method("cloneRunPrompt", |_, a| {
+            set_from_arg("runPrompt", &a);
+            js::set_bool(&mjs::store_ref(STORE), "runPromptOpen", true);
+            mjs::redraw();
+            JsValue::UNDEFINED
+        })
         .method("startRun", inert)
         .method("chatRows", chat_rows)
         .val("mcps", &sample_mcps())
@@ -2947,12 +2953,18 @@ pub fn register() {
         .bool("toolEnabledOnly", crate::components::tool_access::stored_flag("toolEnabledOnly", false))
         .bool("toolDescriptions", crate::components::tool_access::stored_flag("toolDescriptions", true))
         .bool("toolParams", crate::components::tool_access::stored_flag("toolParams", false))
+        .str("toolFilterInput", "")
+        .str("toolSearch", "")
         .method("toggleToolAcl", crate::components::tool_access::toggle_acl(STORE))
         .method("toggleGroupAcl", crate::components::tool_access::toggle_group_acl(STORE))
         .method("toggleToolEnabled", crate::components::tool_access::toggle_enabled(STORE))
         .method("hasEnabled", crate::components::tool_access::has_enabled(STORE))
         .method("toggleToolDescriptions", crate::components::tool_access::toggle_descriptions(STORE))
         .method("toggleToolParams", crate::components::tool_access::toggle_params(STORE))
+        .method("onToolSearch", crate::components::tool_access::set_search(STORE))
+        .method("toolMatch", crate::components::tool_access::tool_match(STORE))
+        .method("toolGroupMatch", crate::components::tool_access::group_match(STORE))
+        .method("anyToolMatch", crate::components::tool_access::any_match(STORE))
         .str("activeProject", "")
         .val("projects", &targets(PROJECTS))
         .val("worktrees", &targets(WORKTREES))
@@ -3020,6 +3032,7 @@ pub fn register() {
         .str("bpHoverWorker", "")
         .str("inspectorTab", "overview")
         .str("stageTab", "overview")
+        .bool("inspectorCollapsed", false)
         .num("bpZoom", 1.0)
         .num("bpPanX", 10.0)
         .num("bpPanY", 10.0)
@@ -3027,6 +3040,7 @@ pub fn register() {
         .method("clearStage", bp_clear_sample)
         .method("setInspectorTab", bp_inspector_tab_sample)
         .method("setStageTab", bp_stage_tab_sample)
+        .method("toggleInspector", bp_toggle_inspector_sample)
         .method("zoomIn", zoom_sample)
         .method("zoomOut", zoom_sample)
         .method("fitGraph", inert)
@@ -3049,6 +3063,7 @@ pub fn register() {
         .str("tab", "all")
                 .method("runRows", runs_rows)
         .method("openRunRow", inert)
+        .method("stopCycle", inert)
         .method("openSessionEditor", inert)
         .method("setTab", runs_set_tab)
         .str("kindTab", "all")
@@ -3596,6 +3611,13 @@ fn bp_inspector_tab_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn bp_stage_tab_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_str(&s, "stageTab", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn bp_toggle_inspector_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_bool(&s, "inspectorCollapsed", !js::get_bool(&s, "inspectorCollapsed"));
     mjs::redraw();
     JsValue::UNDEFINED
 }

@@ -142,7 +142,7 @@ pub fn panel() -> Node {
             m("div").kids(input_prompt::parts(st)),
             m("section").class("run-card").kids(vec![
                 m("h2").class("run-card-title").kids(vec![
-                    Node::icon("path"),
+                    Node::icon("pipe"),
                     m("span").child(lit("Pipeline")),
                 ]),
                 m("div").kids(pipeline_graph::parts(st, &stages)),
@@ -162,6 +162,7 @@ pub fn panel() -> Node {
         ])
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     m("div").class("run-panel-demo").child(panel())
 }

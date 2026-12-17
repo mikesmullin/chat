@@ -201,7 +201,7 @@ fn chips(v: &str) -> Node {
             .class("pg-chip")
             .show(&format!("{v}.sessionId"))
             .attr("title", "agent session ref")
-            .kids(vec![m("i").class("ph ph-cpu"), m("span").text(&format!("{v}.sessionId"))]),
+            .kids(vec![m("i").class("ph ph-cpu"), m("span").text(&format!("chatShortSession({v}.sessionId)"))]),
         m("span")
             .class("pg-chip pg-chip-link")
             .for_each(&format!("a in {v}.artifacts"))

@@ -43,27 +43,30 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .bp-node.st-idle, :is(#sb, #home) .bp-node.st-skipped { border: 1px solid var(--gray-dim); }
 :is(#sb, #home) .bp-node.st-aborted { border: 1.5px solid #d9534f; }
 :is(#sb, #home) .bp-si-skipped { color: var(--gray-dim); }
-:is(#sb, #home) .bp-si-skipped::before { content: '−'; }
 :is(#sb, #home) .bp-si-aborted { color: #d9534f; }
-:is(#sb, #home) .bp-si-aborted::before { content: '✕'; }
+
 :is(#sb, #home) .bp-si-pending { color: var(--gray-dim); }
-:is(#sb, #home) .bp-si-pending::before { content: '○'; }
 :is(#sb, #home) .bp-node.st-running { border: 1.5px solid var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 :is(#sb, #home) .bp-node.st-blocked { border: 1.5px solid #d9a441; }
 :is(#sb, #home) .bp-node.st-fail, :is(#sb, #home) .bp-node.st-failure { border: 1.5px solid #d9534f; }
 :is(#sb, #home) .bp-node.st-success { border: 1.5px solid #3fb950; }
-:is(#sb, #home) .bp-state-icon { margin-left: auto; font-size: 13px; line-height: 1; }
+:is(#sb, #home) .bp-state-icon { margin-left: auto; flex: none; width: 13px; height: 13px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; line-height: 1; }
+:is(#sb, #home) .bp-node-question { margin-left: 4px; flex: none; font-size: 13px; line-height: 1; color: #d9a441; }
 :is(#sb, #home) .bp-si-running { color: var(--accent); }
 :is(#sb, #home) .bp-si-blocked { color: #d9a441; }
 :is(#sb, #home) .bp-si-fail, :is(#sb, #home) .bp-si-failure { color: #d9534f; }
 :is(#sb, #home) .bp-si-idle { color: var(--gray-dim); }
 :is(#sb, #home) .bp-si-success { color: #3fb950; }
-:is(#sb, #home) .bp-si-idle::before { content: '○'; }
+:is(#sb, #home) .bp-si-running {
+  box-sizing: border-box;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: bp-spin 1s linear infinite;
+}
+:is(#sb, #home) .bp-si-running::before { content: none; }
 :is(#sb, #home) .bp-si-success::before { content: '✓'; }
-:is(#sb, #home) .bp-si-running::before { content: '◔'; }
 :is(#sb, #home) .bp-si-blocked::before { content: '⏸'; }
-:is(#sb, #home) .bp-si-fail::before, :is(#sb, #home) .bp-si-failure::before { content: '✕'; }
-:is(#sb, #home) .bp-si-running.is-spin { animation: bp-spin 1.1s linear infinite; }
 @keyframes bp-spin { from { transform: rotate(0) } to { transform: rotate(360deg) } }
 :is(#sb, #home) .bp-retry {
   position: absolute; right: 4px; bottom: -22px; display: none; align-items: center; gap: 4px;
@@ -576,8 +579,12 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
                 m("i")
                     .class("bp-state-icon")
                     .iff("item.node.state")
-                    .bind("class", "'bp-state-icon bp-si-' + item.node.state + (item.node.state === 'running' ? ' is-spin' : '')")
+                    .bind("class", "'bp-state-icon bp-si-' + item.node.state + (item.node.state === 'running' ? ' is-spin' : '') + ((item.node.state === 'pending' || item.node.state === 'idle' || item.node.state === 'skipped') ? ' ph ph-circle' : '') + ((item.node.state === 'fail' || item.node.state === 'failure' || item.node.state === 'aborted') ? ' ph ph-x' : '')")
                     .bind("title", "item.node.state"),
+                m("i")
+                    .class("ph ph-seal-question bp-node-question")
+                    .attr("title", "Waiting on a question")
+                    .iff("item.node.question"),
             ]),
             m("div")
                 .class("bp-node-worker")

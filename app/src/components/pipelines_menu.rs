@@ -65,6 +65,7 @@ pub fn page() -> Node {
         ])
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     page()
 }

@@ -474,6 +474,26 @@ fn metrics_chart(_this: JsValue, _args: js_sys::Array) -> JsValue {
 }
 
 fn apply_blueprint(s: &JsValue, bp: &JsValue) {
+    let run = js::get(bp, "run");
+    let run_id = js::get_num(&run, "runId");
+    let run_session = js::get_str(&run, "sessionId");
+    let cycle_id = if run_id > 0.0 { format!("{}", run_id as i64) } else { run_session }; 
+    if !cycle_id.is_empty() && js::get_str(s, "blueprintRun") != cycle_id {
+        js::set_str(s, "blueprintRun", &cycle_id);
+    }
+    if !cycle_id.is_empty() {
+        let loc = js::get(&js::global(), "location");
+        let path = js::get_str(&loc, "pathname");
+        if path.contains("/blueprint/") || path.contains("/cycles/") {
+            let team = js::get_str(s, "team");
+            let slug = js::get_str(s, "slug");
+            if !team.is_empty() && !slug.is_empty() && !path.ends_with(&format!("/{cycle_id}")) {
+                let enc = |v: &str| js_sys::encode_uri_component(v).as_string().unwrap_or_default();
+                let target = format!("/team/{}/activity/{}/cycles/{}", enc(&team), enc(&slug), enc(&cycle_id));
+                js::call(&js::get(&js::global(), "history"), "replaceState", &[wasm_bindgen::JsValue::NULL, wasm_bindgen::JsValue::from_str(""), wasm_bindgen::JsValue::from_str(&target)]);
+            }
+        }
+    }
     js::set(s, "blueprint", bp);
     SAVE_SEQ.with(|seq| seq.set(seq.get() + 1));
     let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
@@ -572,6 +592,13 @@ fn set_inspector_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn set_stage_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_str(&s, "stageTab", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn toggle_inspector(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_bool(&s, "inspectorCollapsed", !js::get_bool(&s, "inspectorCollapsed"));
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -784,9 +811,34 @@ fn bp_stage_node(_this: JsValue, _args: js_sys::Array) -> JsValue {
 }
 
 fn bp_stage_runs(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let path = js::get_str(&s, "selectedStage");
     let node = bp_stage_node(JsValue::UNDEFINED, js_sys::Array::new());
     let runs = js::get(&node, "runs");
-    if js::is_missing(&runs) { js_sys::Array::new().into() } else { runs }
+    let out = js_sys::Array::new();
+    if path == "start" || path.ends_with("/start") {
+        let bp = js::get(&s, "blueprint");
+        let run = js::get(&bp, "run");
+        let session = js::get_str(&run, "sessionId");
+        let run_id = js::get_num(&run, "runId");
+        if !session.is_empty() && !js::is_missing(&run) && !run.is_null() {
+            let row = js::obj();
+            js::set_str(&row, "key", &format!("run:{}", run_id as i64));
+            js::set_str(&row, "sessionId", &session);
+            js::set_num(&row, "runId", run_id);
+            let title = js::get_str(&run, "title");
+            js::set_str(&row, "title", &if title.is_empty() { crate::components::scope::short_session(&session) } else { title });
+            js::set_str(&row, "state", &js::get_str(&run, "state"));
+            js::set_str(&row, "startedAt", &js::get_str(&run, "startedAt"));
+            out.push(&row.into());
+        }
+    }
+    if js_sys::Array::is_array(&runs) {
+        for row in js_sys::Array::from(&runs).iter() {
+            out.push(&row);
+        }
+    }
+    out.into()
 }
 
 fn bp_stage_incoming(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -818,24 +870,28 @@ fn bp_workers(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
 /// A cycle row from the blueprint's Cycles tab: open the session when the stage ran
 /// in one (its permalink is /runs/<session>), otherwise the pipeline run page.
-fn open_run_row(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let session = js::arg_str(&args, 0);
-    if !session.is_empty() {
-        // A cycle links to the Blueprint page with that run selected (nodes
-        // showing their progress for the run), like the retired factory UI.
-        js::call(
-            &mjs::store_ref("scope"),
-            "showRunBlueprint",
-            &[JsValue::from_str(&session)],
-        );
+fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
+    if js::arg_str(&args, 0).is_empty() {
         return JsValue::UNDEFINED;
     }
+    crate::components::live::open_session_public(args);
+    JsValue::UNDEFINED
+}
+
+fn open_run_row(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let session = js::arg_str(&args, 0);
     let raw = js::arg(&args, 1);
     let run_id = match raw.as_f64() {
         Some(n) => format!("{}", n as i64),
         None => js::arg_str(&args, 1),
     };
-    if run_id.is_empty() || run_id == "0" {
+    if !session.is_empty() || (!run_id.is_empty() && run_id != "0") {
+        let target = if !run_id.is_empty() && run_id != "0" { run_id } else { session };
+        js::call(
+            &mjs::store_ref("scope"),
+            "showRunBlueprint",
+            &[JsValue::from_str(&target)],
+        );
         return JsValue::UNDEFINED;
     }
     let jobs = mjs::store_ref("jobs");
@@ -908,15 +964,30 @@ pub fn apply_blueprint_topic(v: &JsValue) {
     let runs = js::get(v, "runs");
     let want = js::get_str(&s, "blueprintRun");
     if !want.is_empty() {
-        let row = js::get(&runs, &want);
-        if !js::is_missing(&row) {
+        let mut row = js::get(&runs, &want);
+        if js::is_missing(&row) || row.is_undefined() {
+            if let Ok(id) = want.parse::<i64>() {
+                let vals = js::call_global("Object.values", &[runs.clone()]);
+                for item in js_sys::Array::from(&vals).iter() {
+                    if js::get_num(&item, "runId") as i64 == id {
+                        row = item;
+                        break;
+                    }
+                }
+            }
+        }
+        if !js::is_missing(&row) && !row.is_undefined() {
             let bp = js::get(&s, "blueprint");
             let nodes_value = js::get(&bp, "nodes");
             if js_sys::Array::is_array(&nodes_value) {
                 let nodes = js_sys::Array::from(&nodes_value);
+                let ask_stage = js::get_str(&row, "askStage");
                 for node in nodes.iter() {
                     let path = js::get_str(&node, "path");
                     let leaf = path.rsplit('/').next().unwrap_or(&path).to_string();
+                    let question = !ask_stage.is_empty()
+                        && (path == ask_stage || ask_stage.rsplit('/').next() == Some(leaf.as_str()));
+                    js::set_bool(&node, "question", question);
                     let stages = js::get(&row, "stages");
                     let mut entry = js::get(&stages, &path);
                     if js::is_missing(&entry) || entry.is_undefined() {
@@ -948,17 +1019,53 @@ fn set_blueprint_run(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn stop_cycle(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let raw = js::arg(&args, 0);
+    let run_id = raw
+        .as_f64()
+        .map(|n| format!("{}", n as i64))
+        .or_else(|| raw.as_string())
+        .unwrap_or_default();
+    if run_id.is_empty() || run_id == "0" {
+        return JsValue::UNDEFINED;
+    }
+    let s = mjs::store_ref(STORE);
+    let payload = js::obj();
+    js::set_str(&payload, "team", &js::get_str(&s, "team"));
+    js::set_str(&payload, "slug", &js::get_str(&s, "slug"));
+    js::set_str(&payload, "runId", &run_id);
+    js::set_str(&s, "runError", "");
+    api::factory_post("cycle-stop", &payload.into(), move |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get(&v, "ok").as_bool() == Some(false) {
+            js::set_str(&s, "runError", &js::get_str(&v, "error"));
+        }
+        let team = js::get_str(&s, "team");
+        let slug = js::get_str(&s, "slug");
+        load_run_blueprint();
+        load_runs(&team, &slug);
+        mjs::redraw();
+    });
+    JsValue::UNDEFINED
+}
+
 fn retry_stage(_this: JsValue, args: js_sys::Array) -> JsValue {
     let stage = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
-    let run = js::get_str(&s, "blueprintRun");
-    if run.is_empty() || stage.is_empty() {
+    let bp_run = js::get(&js::get(&s, "blueprint"), "run");
+    let run_id = js::get_num(&bp_run, "runId");
+    let run_session = js::get_str(&bp_run, "sessionId");
+    if stage.is_empty() || (run_id <= 0.0 && run_session.is_empty()) {
         return JsValue::UNDEFINED;
     }
     let payload = js::obj();
     js::set_str(&payload, "team", &js::get_str(&s, "team"));
     js::set_str(&payload, "slug", &js::get_str(&s, "slug"));
-    js::set_str(&payload, "session", &run);
+    if run_id > 0.0 {
+        js::set_num(&payload, "runId", run_id);
+    } else {
+        js::set_str(&payload, "session", &run_session);
+    }
     js::set_str(&payload, "stage", &stage);
     api::factory_post("stage-retry", &payload.into(), |v| {
         let s = mjs::store_ref(STORE);
@@ -1218,6 +1325,7 @@ pub fn register() {
         .str("bpHoverWorker", "")
         .str("inspectorTab", "overview")
         .str("stageTab", "overview")
+        .bool("inspectorCollapsed", false)
         .num("bpZoom", 1.0)
         .num("bpPanX", 10.0)
         .num("bpPanY", 10.0)
@@ -1234,6 +1342,7 @@ pub fn register() {
         .method("setBlueprintRun", set_blueprint_run)
         .method("loadRunBlueprint", |_t, _a| { load_run_blueprint(); JsValue::UNDEFINED })
         .method("retryStage", retry_stage)
+        .method("stopCycle", stop_cycle)
         .method("stageAppearance", stage_appearance)
         .method("iconOf", worker_icon)
         .method("accentOf", worker_accent)
@@ -1247,6 +1356,7 @@ pub fn register() {
         .method("clearStage", clear_stage)
         .method("setInspectorTab", set_inspector_tab)
         .method("setStageTab", set_stage_tab)
+        .method("toggleInspector", toggle_inspector)
         .method("zoomIn", zoom_in)
         .method("zoomOut", zoom_out)
         .method("fitGraph", fit_graph_user)
@@ -1264,6 +1374,7 @@ pub fn register() {
         .method("workerList", bp_workers)
         .method("runAge", bp_run_age)
         .method("openRunRow", open_run_row)
+        .method("openSession", open_session)
         .method("replaceSelectRun", replace_select_run)
         .method("toggleRunSel", toggle_run_sel)
         .method("rangeSelectRun", range_select_run)

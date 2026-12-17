@@ -31,6 +31,7 @@ fn item(icon: &str, label: &str, section: &str, active: &str, primary: &str) -> 
             &format!("('page-nav-item' + ({active} == '{primary}' ? ' is-active' : ''))"),
         )
         .attr("type", "button")
+        .attr("title", label)
         .on("click", &format!("$store.scope.go('{section}')"))
         .kids(vec![Node::icon(icon), m("span").child(lit(label))])
 }
@@ -52,12 +53,12 @@ pub fn list() -> Vec<Node> {
         item("briefcase", "Jobs", "jobs", "$store.home.primary", "jobs"),
         m("div").class("page-nav-group").child(lit("Factory")),
         item("blueprint", "Blueprint", "blueprint", "$store.home.primary", "blueprint"),
-        item("play", "Cycles", "cycles", "$store.home.primary", "runs"),
-        item("robot", "Workers", "workers", "$store.home.primary", "workers"),
-        item("check-circle", "Scorers", "scorers", "$store.home.primary", "scorers"),
-        item("arrows-clockwise", "Self-Improvement", "self-improvement", "$store.home.primary", "self-improvement"),
-        item("chart-bar", "Benchmarks", "benchmarks", "$store.home.primary", "benchmarks"),
-        item("gauge", "Metrics", "metrics", "$store.home.primary", "metrics"),
+        item("fan", "Cycles", "cycles", "$store.home.primary", "runs"),
+        item("hard-hat", "Workers", "workers", "$store.home.primary", "workers"),
+        item("gavel", "Scorers", "scorers", "$store.home.primary", "scorers"),
+        item("lightbulb-filament", "Self-Improvement", "self-improvement", "$store.home.primary", "self-improvement"),
+        item("flag-checkered", "Benchmarks", "benchmarks", "$store.home.primary", "benchmarks"),
+        item("chart-donut", "Metrics", "metrics", "$store.home.primary", "metrics"),
         m("div").class("page-nav-group").child(lit("Global")),
         item("plugs", "MCPs", "mcps", "$store.home.primary", "mcps"),
     ]

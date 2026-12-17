@@ -61,10 +61,11 @@ fn normalize(args: &Value) -> Result<Vec<Value>, String> {
 pub fn create(root: &Path, session: &str, args: &Value) -> Result<String, String> {
     let questions = normalize(args)?;
     let id = format!("ask-{}-{}", chrono_ms(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let run = crate::db::with(root, |c| crate::jobs::store::run_for_session(c, session).and_then(|r| r["id"].as_i64())).map_err(|e| e.to_string())?;
     crate::db::with(root, |c| {
         c.execute(
-            "INSERT INTO asks (id, session_id, run_id, questions, status, created_at) VALUES (?1, ?2, NULL, ?3, 'pending', ?4)",
-            rusqlite::params![id, session, Value::Array(questions.clone()).to_string(), crate::db::now_iso()],
+            "INSERT INTO asks (id, session_id, run_id, questions, status, created_at) VALUES (?1, ?2, ?3, ?4, 'pending', ?5)",
+            rusqlite::params![id, session, run, Value::Array(questions.clone()).to_string(), crate::db::now_iso()],
         )
     })
     .map_err(|e| e.to_string())?

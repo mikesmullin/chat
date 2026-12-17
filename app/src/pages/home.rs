@@ -227,9 +227,10 @@ pub const CSS: &str = r#"
   .home-aside {
     position: fixed; top: 10px; right: 10px; bottom: 10px;
     width: min(340px, calc(100vw - 100px));
-    margin: 0; z-index: 60;
+    margin: 0; z-index: 120;
     box-shadow: 0 16px 48px rgba(0, 0, 0, .55);
   }
+  .home-aside .tabs-toggle.for-aside { position: relative; z-index: 130; }
 }
 "#;
 

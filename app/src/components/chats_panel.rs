@@ -1,4 +1,4 @@
-use rustex1_kit::h::{lit, m, Node};
+use rustex1_kit::h::{m, Node};
 
 use crate::components::{group_editor, page, project_tree};
 use crate::css;

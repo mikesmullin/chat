@@ -958,6 +958,7 @@ pub fn load_webhooks(_this: JsValue, _args: Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+#[allow(dead_code)]
 pub fn close_forms() {
     let s = store();
     for key in ["automationFormOpen", "automationConfirmDelete", "webhookFormOpen", "workerFormOpen", "workerConfirmDelete"] {
@@ -1306,6 +1307,20 @@ fn set_run_prompt(_this: JsValue, args: Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn clone_run_prompt(_this: JsValue, args: Array) -> JsValue {
+    let s = store();
+    js::set_str(&s, "runPrompt", &js::arg_str(&args, 0));
+    js::set_bool(&s, "runPromptOpen", true);
+    js::set_str(&s, "runError", "");
+    mjs::redraw();
+    later(0.0, || {
+        if let Some(el) = js::query("#home .runs-page-prompt input") {
+            js::call(&el, "focus", &[]);
+        }
+    });
+    JsValue::UNDEFINED
+}
+
 fn start_run(_this: JsValue, _args: Array) -> JsValue {
     let s = store();
     let prompt = js::get_str(&s, "runPrompt").trim().to_string();
@@ -1329,7 +1344,9 @@ fn start_run(_this: JsValue, _args: Array) -> JsValue {
             None => {
                 js::set_str(&s, "runPrompt", "");
                 js::set_bool(&s, "runPromptOpen", false);
-                js::call(&mjs::store_ref("scope"), "showRunBlueprint", &[JsValue::from_str(&session), JsValue::from_str(&team), JsValue::from_str(&slug)]);
+                let run_id = js::get_num(&v, "runId");
+                let target = if run_id > 0.0 { format!("{}", run_id as i64) } else { session };
+                js::call(&mjs::store_ref("scope"), "showRunBlueprint", &[JsValue::from_str(&target), JsValue::from_str(&team), JsValue::from_str(&slug)]);
             }
         }
         mjs::redraw();
@@ -1440,5 +1457,6 @@ pub fn extend(d: &mut Def) {
         .method("deleteWorker", delete_worker)
         .method("toggleRunPrompt", toggle_run_prompt)
         .method("setRunPrompt", set_run_prompt)
+        .method("cloneRunPrompt", clone_run_prompt)
         .method("startRun", start_run);
 }

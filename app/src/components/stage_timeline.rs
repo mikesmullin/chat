@@ -92,7 +92,7 @@ pub fn parts(st: &str, stages: &str) -> Vec<Node> {
                                 .class("pg-chip")
                                 .show("s.sessionId")
                                 .attr("title", "agent session ref")
-                                .kids(vec![m("i").class("ph ph-cpu"), m("span").text("s.sessionId")]),
+                                .kids(vec![m("i").class("ph ph-cpu"), m("span").text("chatShortSession(s.sessionId)")]),
                             m("span")
                                 .class("pg-chip pg-chip-link")
                                 .for_each("a in s.artifacts")

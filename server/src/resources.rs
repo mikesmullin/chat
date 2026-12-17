@@ -47,6 +47,9 @@ fn walk_yaml(dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         }
         if path.is_dir() {
+            if matches!(name, "media" | "worktrees" | "bin" | "vcs") {
+                continue;
+            }
             walk_yaml(&path, out);
         } else {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");

@@ -88,6 +88,7 @@ pub fn parts(st: &str) -> Vec<Node> {
     ])]
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     m("div").class("fd-demo").kids(parts(crate::components::samples::EXPR))
 }

@@ -58,14 +58,14 @@ pub fn roster(st: &str) -> Node {
                         &format!("'{}'", presence::USER_ICON),
                         &format!("'{}'", presence::USER_ACCENT),
                         "false",
-                        &format!("({st}.activeOthers.length + 100)"),
+                        &format!("({st}.activeOthers.length + 1)"),
                     ),
                     presence::seat(
                         "p.handle",
                         &format!("{st}.iconOf(p.handle)"),
                         &format!("{st}.accentOf(p.handle)"),
                         "!p.active",
-                        "(100 - i)",
+                        &format!("({st}.activeOthers.length - i)"),
                     )
                     .for_each(&format!("(p, i) in {st}.activeOthers"))
                     .key("p.id"),

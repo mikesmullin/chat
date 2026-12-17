@@ -1,5 +1,8 @@
+use std::cell::Cell;
+
 use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::{js, mjs};
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsValue;
 
 use crate::css;
@@ -8,6 +11,17 @@ use crate::helpers::{highlight_json, markdown_to_html};
 pub const CSS: &str = r#"
 :is(#sb, #home) .tool-access { display: flex; flex-direction: column; gap: 10px; }
 :is(#sb, #home) .ta-flags { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+:is(#sb, #home) .ta-search {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--panel-2);
+  padding: 2px 7px; min-width: 190px;
+}
+:is(#sb, #home) .ta-search:focus-within { border-color: var(--accent); }
+:is(#sb, #home) .ta-search .ph { font-size: 12px; color: var(--gray-dim); }
+:is(#sb, #home) .ta-search input {
+  flex: 1 1 auto; min-width: 0; border: 0; background: transparent; color: var(--fg);
+  font: inherit; font-size: 11px; outline: none; padding: 2px 0;
+}
 :is(#sb, #home) .ta-flag {
   display: inline-flex; align-items: center; gap: 6px;
   color: var(--gray-dim); font-size: 11px; line-height: 18px; cursor: pointer;
@@ -161,13 +175,22 @@ pub fn table(st: &str) -> Node {
                 "params",
                 "show the tool's parameter schema",
             ),
+            m("label").class("ta-search").kids(vec![
+                Node::icon("magnifying-glass"),
+                m("input")
+                    .attr("type", "text")
+                    .attr("placeholder", "Search fns…")
+                    .attr("aria-label", "Search functions")
+                    .bind("value", &format!("{st}.toolFilterInput"))
+                    .on("input", &format!("{st}.onToolSearch($event.target.value)")),
+            ]),
         ]),
         m("div").class("ta-groups").kids(vec![
             m("div")
                 .class("ta-group")
                 .for_each(&format!("(g, gi) in {st}.toolGroups"))
                 .key("g.group")
-                .show(&format!("(!{st}.toolEnabledOnly || {st}.hasEnabled(g))"))
+                .show(&format!("(!{st}.toolEnabledOnly || {st}.hasEnabled(g)) && {st}.toolGroupMatch(g)"))
                 .kids(vec![
                     m("div")
                         .class("ta-group-head")
@@ -189,7 +212,7 @@ pub fn table(st: &str) -> Node {
                             .class("ta-row")
                             .for_each("(t, ti) in g.tools")
                             .key("t.name")
-                            .show(&format!("(!{st}.toolEnabledOnly || (({st}.toolAcl[t.name] || 'none') !== 'none'))"))
+                            .show(&format!("(!{st}.toolEnabledOnly || (({st}.toolAcl[t.name] || 'none') !== 'none')) && {st}.toolMatch(t)"))
                             .kids(vec![
                                 m("div").class("ta-fn").kids(vec![
                                     m("code").class("ta-name").text("t.name"),
@@ -210,6 +233,10 @@ pub fn table(st: &str) -> Node {
                 .class("ta-empty")
                 .show(&format!("{st}.toolGroups.length === 0"))
                 .child(lit("No tools available.")),
+            m("p")
+                .class("ta-empty")
+                .show(&format!("{st}.toolGroups.length > 0 && !{st}.anyToolMatch()"))
+                .child(lit("No matching fns.")),
         ]),
     ])
 }
@@ -359,6 +386,73 @@ pub fn has_enabled(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) ->
 
 pub fn toggle_params(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) -> JsValue {
     move |_this, _args| flip(store, "toolParams")
+}
+
+thread_local! {
+    static SEARCH_SEQ: Cell<u32> = const { Cell::new(0) };
+}
+
+pub fn set_search(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) -> JsValue {
+    move |_this, args| {
+        let query = js::arg_str(&args, 0);
+        let seq = SEARCH_SEQ.with(|c| {
+            let next = c.get().wrapping_add(1);
+            c.set(next);
+            next
+        });
+        let s = mjs::store_ref(store);
+        js::set_str(&s, "toolFilterInput", &query);
+        let cb = Closure::once_into_js(move || {
+            if SEARCH_SEQ.with(|c| c.get()) != seq {
+                return;
+            }
+            let s = mjs::store_ref(store);
+            js::set_str(&s, "toolSearch", &query);
+            mjs::redraw();
+        });
+        js::call_global("setTimeout", &[cb, JsValue::from_f64(500.0)]);
+        JsValue::UNDEFINED
+    }
+}
+
+fn matches_query(s: &JsValue, tool: &JsValue) -> bool {
+    let q = js::get_str(s, "toolSearch").trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    if js::get_str(tool, "name").to_lowercase().contains(&q) {
+        return true;
+    }
+    js::get_str(tool, "description").to_lowercase().contains(&q)
+}
+
+pub fn tool_match(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) -> JsValue {
+    move |_this, args| {
+        let s = mjs::store_ref(store);
+        JsValue::from_bool(matches_query(&s, &args.get(0)))
+    }
+}
+
+pub fn group_match(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) -> JsValue {
+    move |_this, args| {
+        let s = mjs::store_ref(store);
+        let group = args.get(0);
+        let tools = js_sys::Array::from(&js::get(&group, "tools"));
+        let any = tools.iter().any(|tool| matches_query(&s, &tool));
+        JsValue::from_bool(any)
+    }
+}
+
+pub fn any_match(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) -> JsValue {
+    move |_this, _args| {
+        let s = mjs::store_ref(store);
+        let groups = js_sys::Array::from(&js::get(&s, "toolGroups"));
+        let any = groups.iter().any(|group| {
+            let tools = js_sys::Array::from(&js::get(&group, "tools"));
+            tools.iter().any(|tool| matches_query(&s, &tool))
+        });
+        JsValue::from_bool(any)
+    }
 }
 
 pub fn toggle_acl(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) -> JsValue {

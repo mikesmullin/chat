@@ -224,7 +224,8 @@ pub fn panel(st: &str) -> Node {
             ]),
             m("div")
                 .class("ae-id-text")
-                .text(&format!("({ST}.id)")),
+                .attr("title", &format!("({ST}.id)"))
+                .text(&format!("chatShortSession({ST}.id)")),
         ]),
         field(
             "Title",

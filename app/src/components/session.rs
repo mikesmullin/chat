@@ -145,7 +145,7 @@ pub fn tool_kind(name: &str) -> &'static str {
 }
 
 pub fn is_leveled(kind: &str) -> bool {
-    kind == "reasoning" || TOOL_KINDS.contains(&kind) || GROUP_KINDS.contains(&kind)
+    kind == "reasoning" || kind == "user" || TOOL_KINDS.contains(&kind) || GROUP_KINDS.contains(&kind)
 }
 
 fn is_work(kind: &str) -> bool {

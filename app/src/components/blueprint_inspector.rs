@@ -4,7 +4,13 @@ use crate::css;
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .bp-inspector-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-:is(#sb, #home) .bp-insp-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+:is(#sb, #home) .bp-insp-head { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; user-select: none; }
+:is(#sb, #home) .bp-insp-head:hover .bp-insp-title { color: var(--accent); }
+:is(#sb, #home) .bp-insp-caret { margin-left: auto; flex: none; font-size: 14px; color: var(--gray-dim); }
+:is(#sb, #home) .bp-insp-content {
+  display: flex; flex-direction: column; gap: 10px;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+}
 :is(#sb, #home) .bp-insp-crumb { font-size: 10.5px; color: var(--gray-dim); }
 :is(#sb, #home) .bp-insp-title { font-size: 13px; font-weight: 700; color: var(--fg); }
 :is(#sb, #home) .bp-insp-tabs { display: flex; gap: 4px; }
@@ -67,7 +73,7 @@ fn runs_list(st: &str, runs: &str) -> Node {
                 .class("bp-run is-clickable")
                 .for_each(&format!("r in {runs}"))
                 .key("r.sessionId")
-                .on("click", &format!("{st}.openRunRow(r.sessionId, r.runId)"))
+                .on("click", &format!("r.sessionId && {st}.openSession(r.sessionId)"))
                 .kids(vec![
                     m("span")
                         .bind(
@@ -291,14 +297,19 @@ fn stage_config(st: &str) -> Node {
                     stage_label(st, "e.to", "e.toTitle"),
                 ]),
         ]),
-        m("div").class("bp-insp-section").show(&format!("!{node}.reserved")).kids(vec![
-            m("div").class("bp-insp-title-row").kids(vec![
-                m("span").class("bp-insp-label").child(lit("Prompt")),
+        m("div")
+            .class("bp-insp-section")
+            .show(&format!("!{node}.reserved || {node}.path === 'start' || {node}.path.endsWith('/start')"))
+            .kids(vec![
+                m("div").class("bp-insp-title-row").kids(vec![
+                    m("span")
+                        .class("bp-insp-label")
+                        .text(&format!("({node}.path === 'start' || {node}.path.endsWith('/start') ? 'User Input' : 'Prompt')")),
+                ]),
+                m("pre")
+                    .class("bp-insp-prompt")
+                    .text(&format!("({node}.path === 'start' || {node}.path.endsWith('/start')) ? ((({st}.blueprint.run && {st}.blueprint.run.request) || '')) : ({node}.promptText !== undefined ? {node}.promptText : ({node}.prompt || ''))")),
             ]),
-            m("pre")
-                .class("bp-insp-prompt")
-                .text(&format!("{node}.promptText !== undefined ? {node}.promptText : ({node}.prompt || '')")),
-        ]),
     ])
 }
 
@@ -322,15 +333,28 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
     let stage_runs_gate = format!("{st}.selectedStage !== '' && {st}.stageTab === 'runs'");
 
     vec![
-        m("div").class("bp-insp-head").kids(vec![
-            m("span")
-                .class("bp-insp-crumb")
-                .show(&format!("{st}.selectedStage !== ''"))
-                .text(&format!("{node}.path")),
-            m("span")
-                .class("bp-insp-title")
-                .text(&format!("{st}.selectedStage !== '' ? {node}.title : 'Blueprint'")),
-        ]),
+        m("div")
+            .class("bp-insp-head")
+            .attr("title", "Toggle inspector")
+            .bind("aria-expanded", &format!("(!{st}.inspectorCollapsed ? 'true' : 'false')"))
+            .on("click", &format!("{st}.toggleInspector()"))
+            .kids(vec![
+                m("span")
+                    .class("bp-insp-crumb")
+                    .show(&format!("{st}.selectedStage !== ''"))
+                    .text(&format!("{node}.path")),
+                m("span")
+                    .class("bp-insp-title")
+                    .text(&format!("{st}.selectedStage !== '' ? {node}.title : 'Blueprint'")),
+                m("i").bind(
+                    "class",
+                    &format!("'ph bp-insp-caret ' + ({st}.inspectorCollapsed ? 'ph-caret-right' : 'ph-caret-down')"),
+                ),
+            ]),
+        m("div")
+            .class("bp-insp-content")
+            .show(&format!("!{st}.inspectorCollapsed"))
+            .kids(vec![
         m("div").class("bp-insp-tabs").kids(vec![
             m("button")
                 .class("bp-tab")
@@ -377,9 +401,11 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
         stage_overview(st).show(&stage_overview_gate),
         stage_config(st).show(&stage_config_gate),
         stage_runs_body(st).show(&stage_runs_gate),
+            ]),
     ]
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     m("div").kids(parts(crate::components::samples::EXPR, "blueprintSample"))
 }

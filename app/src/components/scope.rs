@@ -231,8 +231,16 @@ pub fn adopt(team: &str, activity: &str, session: &str) {
     mjs::redraw();
 }
 
+pub fn short_session(id: &str) -> String {
+    if id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit()) {
+        id[..6].to_string()
+    } else {
+        id.to_string()
+    }
+}
+
 pub fn session_path(id: &str) -> String {
-    let enc_id = js_sys::encode_uri_component(id).as_string().unwrap_or_default();
+    let enc_id = js_sys::encode_uri_component(&short_session(id)).as_string().unwrap_or_default();
     let s = mjs::store_ref(STORE);
     let team = js::get_str(&s, "team");
     let slug = js::get_str(&s, "slug");
@@ -334,7 +342,7 @@ fn show_run_blueprint(_this: JsValue, args: js_sys::Array) -> JsValue {
     }
     let enc = |v: &str| js_sys::encode_uri_component(v).as_string().unwrap_or_default();
     let path = format!(
-        "/team/{}/activity/{}/blueprint/{}",
+        "/team/{}/activity/{}/cycles/{}",
         enc(&team),
         enc(&activity),
         enc(&session)
@@ -590,6 +598,8 @@ pub fn apply_uri(uri: &str, navigated: bool) {
                 let args = js_sys::Array::new();
                 args.push(&JsValue::from_str(session));
                 crate::components::live::open_session_public(args);
+            } else {
+                js::call(&live, "reloadRunDetail", &[]);
             }
         }
         ["agents"] => {
@@ -703,7 +713,7 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             js::call(&inbox, "loadFolders", &[]);
             js::call(&inbox, "loadItems", &[]);
         }
-        ["queues", id] | ["inbox", id] | ["inboxes", id] => {
+        ["queues", _] | ["inbox", _] | ["inboxes", _] => {
             call("home", "setPrimary", &["inbox"]);
             js::set_str(&mjs::store_ref(STORE), "section", "queues");
             let inbox = mjs::store_ref("inbox");
@@ -802,7 +812,7 @@ pub fn apply_uri(uri: &str, navigated: bool) {
         ["prs", "new", repo] => call("vcs", "showPrForm", &[repo]),
         ["prs", repo, number] => call("vcs", "showPr", &[repo, number]),
         ["settings"] => call("settings", "openPanel", &[]),
-        [s @ ("sandboxes" | "repos" | "worktrees" | "prs" | "jobs" | "inbox" | "inboxes" | "queues" | "mcps" | "automations" | "crons" | "webhooks" | "runs" | "cycles" | "blueprint" | "workers" | "scorers" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "definition")] => {
+        [s @ ("worktrees" | "prs" | "mcps" | "automations" | "cycles" | "blueprint" | "scorers" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "definition")] => {
             call("home", "setPrimary", &[primary_of(s)]);
             js::set_str(&mjs::store_ref(STORE), "section", s);
             crate::components::factory_defs::reset_section(s);
@@ -813,10 +823,11 @@ pub fn apply_uri(uri: &str, navigated: bool) {
                 js::call(&mjs::store_ref("factory"), "setBlueprintRun", &[JsValue::from_str("")]);
             }
         }
-        [section, item] if matches!(*section, "blueprint" | "workers" | "scorers" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "definition") => {
+        [section, item] if matches!(*section, "blueprint" | "cycles" | "workers" | "scorers" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "definition") => {
+            let section = if *section == "cycles" { "blueprint" } else { section };
             call("home", "setPrimary", &[primary_of(section)]);
             js::set_str(&mjs::store_ref(STORE), "section", section);
-            if *section == "blueprint" {
+            if section == "blueprint" {
                 let f = mjs::store_ref("factory");
                 js::call(&f, "load", &[]);
                 js::call(&f, "setBlueprintRun", &[JsValue::from_str(item)]);
@@ -851,6 +862,14 @@ pub fn follow_history() {
     }) as Box<dyn FnMut(JsValue)>)
     .into_js_value();
     js::call(&js::global(), "addEventListener", &[JsValue::from_str("popstate"), on_pop]);
+    let on_show = wasm_bindgen::closure::Closure::wrap(Box::new(move |_ev: JsValue| {
+        if !rustex1_kit::lifecycle::am_current() {
+            return;
+        }
+        apply_uri(&current_path(), true);
+    }) as Box<dyn FnMut(JsValue)>)
+    .into_js_value();
+    js::call(&js::global(), "addEventListener", &[JsValue::from_str("pageshow"), on_show]);
 }
 
 pub fn register() {

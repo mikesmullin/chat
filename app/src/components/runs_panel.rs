@@ -39,7 +39,7 @@ pub const CSS: &str = r#"
 "#;
 
 fn head(st: &str) -> Node {
-    page::title("Cycles", "play").kids(vec![
+    page::title("Cycles", "fan").kids(vec![
         page::action("New cycle", "plus", "primary", "Start a cycle of this factory's blueprint")
             .on("click", &format!("{st}.toggleRunPrompt()")),
     ])
@@ -91,6 +91,7 @@ pub fn page(st: &str) -> Node {
     ])
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     m("div").class("runs-page-demo").child(page(crate::components::samples::EXPR))
 }

@@ -1,6 +1,6 @@
 use wasm_bindgen::JsValue;
 
-use rustex1_kit::h::{lit, m, Node};
+use rustex1_kit::h::{m, Node};
 use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
@@ -258,6 +258,7 @@ pub fn panel() -> Node {
         ])
 }
 
+#[allow(dead_code)]
 pub fn demo() -> Node {
     panel()
 }

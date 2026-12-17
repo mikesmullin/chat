@@ -780,7 +780,121 @@ fn shape_agent_body(body: &mut Value, catalog: &crate::toolfns::Catalog) {
     }
 }
 
+fn is_session_prefix(raw: &str) -> bool {
+    let raw = raw.trim();
+    raw.len() >= 4 && raw.len() < 32 && raw.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn resolve_session_ref(root: &std::path::Path, raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    let aliased = crate::db::with(root, |c| {
+        c.query_row("SELECT new_id FROM session_id_alias WHERE old_id = ?1", [raw], |r| r.get::<_, String>(0))
+            .ok()
+    })
+    .ok()
+    .flatten();
+    if let Some(new_id) = aliased {
+        return new_id;
+    }
+    if !is_session_prefix(raw) {
+        return raw.to_string();
+    }
+    crate::db::with(root, |c| {
+        if c.query_row("SELECT 1 FROM conversation WHERE id = ?1", [raw], |_| Ok(())).is_ok() {
+            return raw.to_string();
+        }
+        let pat = format!("{raw}%");
+        let ids: Vec<String> = c
+            .prepare("SELECT id FROM conversation WHERE id LIKE ?1 LIMIT 2")
+            .and_then(|mut st| {
+                st.query_map([&pat], |r| r.get::<_, String>(0))
+                    .map(|it| it.flatten().collect())
+            })
+            .unwrap_or_default();
+        if ids.len() == 1 {
+            ids[0].clone()
+        } else {
+            raw.to_string()
+        }
+    })
+    .unwrap_or_else(|_| raw.to_string())
+}
+
+fn normalize_request_sessions(req: &Request) -> Request {
+    let root = project_root();
+    let mut out = req.clone();
+    if let Some(rest) = out.path.strip_prefix("/api/sessions/") {
+        let (id, tail) = match rest.split_once('/') {
+            Some((id, tail)) => (id, Some(tail)),
+            None => (rest, None),
+        };
+        let full = resolve_session_ref(&root, id);
+        if full != id {
+            out.path = match tail {
+                Some(tail) => format!("/api/sessions/{full}/{tail}"),
+                None => format!("/api/sessions/{full}"),
+            };
+        }
+    }
+    if !out.query.is_empty() {
+        let run = out.path.starts_with("/api/factory/blueprint");
+        let pairs: Vec<String> = out
+            .query
+            .split('&')
+            .map(|pair| {
+                let Some((key, value)) = pair.split_once('=') else {
+                    return pair.to_string();
+                };
+                if key != "session" && key != "sessionId" && !(run && key == "run") {
+                    return pair.to_string();
+                }
+                let full = resolve_session_ref(&root, value);
+                if full == value {
+                    pair.to_string()
+                } else {
+                    format!("{key}={full}")
+                }
+            })
+            .collect();
+        out.query = pairs.join("&");
+    }
+    let json_body = out.path == "/api/chat"
+        || out.path.starts_with("/api/factory/")
+        || out.path.starts_with("/api/session/")
+        || out.path.starts_with("/api/sessions/");
+    if json_body && !out.body.is_empty() {
+        if let Ok(mut value) = serde_json::from_slice::<Value>(&out.body) {
+            let mut changed = false;
+            if let Some(obj) = value.as_object_mut() {
+                let mut keys = vec!["sessionId", "session"];
+                if out.path == "/api/session/delete-if-empty" {
+                    keys.push("id");
+                }
+                for key in keys {
+                    if let Some(raw) = obj.get(key).and_then(Value::as_str) {
+                        let full = resolve_session_ref(&root, raw);
+                        if full != raw {
+                            obj.insert(key.to_string(), Value::String(full));
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if changed {
+                if let Ok(bytes) = serde_json::to_vec(&value) {
+                    out.body = bytes;
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
+    let req = &normalize_request_sessions(req);
     let mut pre_processed_body: Option<Vec<u8>> = None;
     if req.path == "/api/profile" && req.method == "POST" {
         let Some(u) = crate::auth::current_user(req) else {
@@ -2367,7 +2481,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                 }
             }
         }
-        let before_rename_scope = if action == "rename" {
+        let _before_rename_scope = if action == "rename" {
             project_scope_map(&root).get(&field("from")).cloned()
         } else {
             None

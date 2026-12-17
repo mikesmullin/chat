@@ -21,6 +21,12 @@ pub const CSS: &str = r#"
   border-color: color-mix(in srgb, #2dd4bf 35%, transparent);
   border-radius: 14px 14px 14px 4px;
 }
+:is(#sb, #home) .bubble-user.is-collapsed,
+:is(#sb, #home) .bubble-user.is-partial { cursor: pointer; }
+:is(#sb, #home) .bubble-user.is-collapsed .md-body,
+:is(#sb, #home) .bubble-user.is-partial .md-body { overflow: hidden; }
+:is(#sb, #home) .bubble-user.is-collapsed .md-body { max-height: calc(1.45em * 1); }
+:is(#sb, #home) .bubble-user.is-partial .md-body { max-height: calc(1.45em * 5); }
 
 .user-demo { width: min(560px, 100%); }
 .user-demo .mjs-chat.mode-sidebar { border-left: 0; }
@@ -32,7 +38,15 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
         m("div")
             .class("bubble-user")
             .iff(&format!("{v}.kind === 'user'"))
-            .bind("class", &format!("({other} ? 'from-other' : '')"))
+            .attr("title", "Click to expand or collapse")
+            .bind(
+                "class",
+                &format!("(({other} ? 'from-other ' : '') + 'is-' + {})", crate::components::fold_card::lvl(v)),
+            )
+            .on(
+                "click",
+                &format!("($event.target.closest && $event.target.closest('a,button')) ? null : {st}.toggleCard({v}.id)"),
+            )
             .child(m("div").class("md-body").inner_html(&format!("{v}.html"))),
         name_tag::user_byline_as(
             st,

@@ -321,10 +321,7 @@ pub fn set_draft(st: &JsValue, text: &str) {
 pub fn draft_input(st: &JsValue, args: js_sys::Array) -> JsValue {
     let event = js::arg(&args, 0);
     let value = js::get_str(&js::get(&event, "target"), "value");
-    let was_empty = js::get_str(st, "draft").trim().is_empty();
-    if was_empty != value.trim().is_empty() {
-        js::set_str(st, "draft", &value);
-    }
+    js::set_str(st, "draft", &value);
     JsValue::UNDEFINED
 }
 

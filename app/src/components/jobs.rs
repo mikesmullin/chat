@@ -575,7 +575,8 @@ fn error_message(v: &JsValue) -> String {
     }
     if err.is_object() {
         let errors = js::get(&js::get(&err, "detail"), "errors");
-        if let Ok(rows) = js_sys::Array::try_from(errors) {
+        if js_sys::Array::is_array(&errors) {
+            let rows = js_sys::Array::from(&errors);
             for row in rows.iter() {
                 let path = js::get_str(&row, "path");
                 let message = js::get_str(&row, "message");
