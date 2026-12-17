@@ -20,33 +20,39 @@ pub const CSS: &str = r#"
   display: flex; flex-direction: column; gap: 6px; text-align: left;
   padding: 12px; border: 1px solid var(--border); border-radius: 12px;
   background: var(--panel); color: var(--fg); cursor: pointer; font: inherit;
-  border-left: 3px solid var(--agent-accent, var(--accent));
 }
 :is(#sb, #home) .agent-card:hover { background: var(--panel-2); }
 :is(#sb, #home) .agent-card.is-selected { border-color: var(--accent); }
-:is(#sb, #home) .agent-card-name { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; }
+:is(#sb, #home) .agent-card-name {
+  display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700;
+  color: var(--agent-accent, var(--accent));
+}
 :is(#sb, #home) .agent-card-desc { font-size: 11.5px; color: var(--gray-dim); }
 :is(#sb, #home) .agent-card-meta { display: flex; flex-wrap: wrap; gap: 4px; }
 :is(#sb, #home) .agent-card-chip {
-  font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
-  border: 1px solid var(--border); color: var(--gray); white-space: nowrap;
+  font-size: 10.5px; color: var(--gray); white-space: nowrap;
 }
 :is(#sb, #home) .agents-grid-empty { grid-column: 1 / -1; font-size: 12px; color: var(--gray-dim); }
 "#;
 
-pub fn grid(st: &str) -> Vec<Node> {
+pub fn grid_with(kind: &str, st: &str) -> Vec<Node> {
+    let _ = kind;
+    let init = format!("{st}.loadAgents()");
     vec![
         m("div").class("agents-head").kids(vec![
-            m("span").class("agents-title").child(lit("Agents")),
+            m("span").class("agents-title").text(&format!("({st}.kind === 'Worker' ? 'Workers' : 'Agents')")),
             m("button")
                 .class("agents-new")
                 .attr("type", "button")
                 .on("click", &format!("{st}.newAgent()"))
-                .kids(vec![Node::icon("plus"), m("span").child(lit("New agent"))]),
+                .kids(vec![
+                    Node::icon("plus"),
+                    m("span").text(&format!("({st}.kind === 'Worker' ? 'New worker' : 'New agent')")),
+                ]),
         ]),
         m("div")
             .class("agents-grid")
-            .init(&format!("{st}.loadAgents()"))
+            .init(&init)
             .kids(vec![
                 m("div")
                     .for_each(&format!("a in {st}.agents"))
@@ -61,7 +67,7 @@ pub fn grid(st: &str) -> Vec<Node> {
                     .bind("style", "'--agent-accent: ' + (a.accentColor || '#a78bfa')")
                     .kids(vec![
                         m("div").class("agent-card-name").kids(vec![
-                            Node::icon_dyn("(a.icon || 'robot')"),
+                            Node::icon_dyn("((a.icon === 'hard-hats' ? 'hard-hat' : a.icon) || 'robot')"),
                             m("span").text("a.name"),
                         ]),
                         m("div")
@@ -69,16 +75,19 @@ pub fn grid(st: &str) -> Vec<Node> {
                             .show("a.description")
                             .text("a.description"),
                         m("div").class("agent-card-meta").kids(vec![
-                            m("span").class("agent-card-chip").show("a.model").text("a.model"),
-                            m("span").class("agent-card-chip").show("a.engagement").text("a.engagement"),
+                            m("span").class("agent-card-chip").text("(a.model || 'default')"),
                         ]),
                     ]),
                 m("p")
                     .class("agents-grid-empty")
                     .show(&format!("{st}.agents.length === 0"))
-                    .child(lit("No agents defined yet.")),
+                    .text(&format!("({st}.kind === 'Worker' ? 'No workers defined yet.' : 'No agents defined yet.')")),
             ]),
     ]
+}
+
+pub fn grid(st: &str) -> Vec<Node> {
+    grid_with("", st)
 }
 
 pub fn demo() -> Node {

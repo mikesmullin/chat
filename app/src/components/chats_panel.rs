@@ -34,7 +34,7 @@ pub fn page(st: &str) -> Node {
             .class("runs-page-head")
             .show("!$store.scope.groupView")
             .kids(vec![
-                m("span").class("runs-page-title").child(lit("Chat")),
+                m("span").class("runs-page-title").child(lit("Chats")),
             m("button")
                 .class("rp-btn")
                 .attr("type", "button")

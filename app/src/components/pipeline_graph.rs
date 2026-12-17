@@ -8,6 +8,7 @@ pub const CSS: &str = r#"
   display: flex; align-items: stretch; gap: 0; flex-wrap: wrap;
   row-gap: 8px;
 }
+:is(#sb, #home) .pipe-item { display: flex; align-items: stretch; }
 :is(#sb, #home) .pipe-node {
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   min-width: 84px; padding: 7px 10px;
@@ -40,21 +41,22 @@ fn node(st: &str, v: &str) -> Node {
             m("span").class("pipe-node-name").text(&format!("{v}.name")),
             Node::host(run_state_badge::NAME, &[]).bind("state", &format!("{v}.state")),
         ])
-        .on("click", &format!("{st}.openRun('' + {st}.runId)"))
 }
 
 pub fn parts(st: &str, stages: &str) -> Vec<Node> {
-    vec![m("div")
-        .class("pipe-graph")
-        .for_each(&format!("s in {stages}"))
-        .key("s.name")
-        .kids(vec![
-            node(st, "s"),
-            m("span")
-                .class("pipe-edge")
-                .show(&format!("s.position < {stages}.length - 1"))
-                .attr("aria-hidden", "true"),
-        ])]
+    vec![m("div").class("pipe-graph").kids(vec![
+        m("div")
+            .class("pipe-item")
+            .for_each(&format!("s in {stages}"))
+            .key("s.name")
+            .kids(vec![
+                node(st, "s"),
+                m("span")
+                    .class("pipe-edge")
+                    .show(&format!("s.position < {stages}.length - 1"))
+                    .attr("aria-hidden", "true"),
+            ]),
+    ])]
 }
 
 pub fn demo() -> Node {

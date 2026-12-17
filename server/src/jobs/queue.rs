@@ -94,7 +94,7 @@ pub fn enqueue(
         })?;
         let job_id = job.get("id").and_then(Value::as_i64).unwrap_or(0);
         if let Some(key) = dedupe_key {
-            if store::trigger_seen(c, job_id, key) {
+            if store::dedupe_seen(c, Some(job_id), None, key) {
                 return Ok(json!({ "deduplicated": true, "job": job_name }));
             }
         }
@@ -103,7 +103,7 @@ pub fn enqueue(
         let (env, repo_id, _repo_name, _branch) =
             resolve_env(root, &definition, &job_env, payload, repo_hint, branch_hint);
         let number = store::next_run_number(c, job_id);
-        let queue_item = store::insert_queue_item(c, job_id, source, &payload.to_string())?;
+        let queue_item = store::insert_job_queue_item(c, job_id, source, &payload.to_string(), dedupe_key)?;
         let run_id = store::insert_run(
             c,
             job_id,
@@ -114,15 +114,6 @@ pub fn enqueue(
             &env,
             repo_id.as_deref(),
             pr_id,
-        )?;
-        store::insert_trigger(
-            c,
-            job_id,
-            job_name,
-            source,
-            dedupe_key,
-            &payload.to_string(),
-            queue_item,
         )?;
         Ok(json!({
             "runId": run_id,
@@ -137,20 +128,23 @@ pub fn queue_view(root: &Path) -> Result<Value, ApiError> {
     crate::db::with(root, |c| {
         let rows: Vec<Value> = c
             .prepare(
-                "SELECT id, job_id, source, payload, state, created_at, claimed_at, updated_at
-                 FROM job_queue_items ORDER BY id DESC LIMIT 100",
+                "SELECT id, kind, job_id, factory_id, source, dedupe_key, payload, state, created_at, claimed_at, updated_at
+                 FROM run_queue_items ORDER BY id DESC LIMIT 100",
             )
             .unwrap()
             .query_map([], |row| {
                 Ok(json!({
                     "id": row.get::<_, i64>(0)?,
-                    "jobId": row.get::<_, i64>(1)?,
-                    "source": row.get::<_, String>(2)?,
-                    "payload": crate::db::parse_json(&row.get::<_, String>(3)?),
-                    "state": row.get::<_, String>(4)?,
-                    "createdAt": row.get::<_, String>(5)?,
-                    "claimedAt": row.get::<_, Option<String>>(6)?,
-                    "updatedAt": row.get::<_, String>(7)?,
+                    "kind": row.get::<_, String>(1)?,
+                    "jobId": row.get::<_, Option<i64>>(2)?,
+                    "factoryId": row.get::<_, Option<String>>(3)?,
+                    "source": row.get::<_, String>(4)?,
+                    "dedupeKey": row.get::<_, Option<String>>(5)?,
+                    "payload": crate::db::parse_json(&row.get::<_, String>(6)?),
+                    "state": row.get::<_, String>(7)?,
+                    "createdAt": row.get::<_, String>(8)?,
+                    "claimedAt": row.get::<_, Option<String>>(9)?,
+                    "updatedAt": row.get::<_, String>(10)?,
                 }))
             })
             .unwrap()
@@ -158,7 +152,7 @@ pub fn queue_view(root: &Path) -> Result<Value, ApiError> {
             .collect();
         let counts = |state: &str| -> i64 {
             c.query_row(
-                "SELECT COUNT(*) FROM job_queue_items WHERE state = ?1",
+                "SELECT COUNT(*) FROM run_queue_items WHERE state = ?1",
                 [state],
                 |r| r.get(0),
             )

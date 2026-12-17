@@ -4,6 +4,7 @@ pub mod diff;
 pub mod engine;
 pub mod git;
 pub mod merge;
+pub mod repos_yaml;
 pub mod store;
 
 use std::path::{Path, PathBuf};
@@ -130,20 +131,39 @@ fn repo_add(root: &Path, body: &Value) -> Result<Value, ApiError> {
         .to_string();
     git::validate_branch_field("defaultBranch", &default_branch)?;
 
+    let (team, activity) = crate::scope::from_body(body);
+    let def = repos_yaml::RepoDef {
+        team: team.clone(),
+        activity: activity.clone(),
+        name: name.clone(),
+        path: path_s.clone(),
+        description: description.clone(),
+        default_branch: default_branch.clone(),
+    };
     crate::db::with(root, |c| {
-        if store::repo_by_name(c, &name).is_some() {
+        if crate::scope::is_set(&team, &activity) {
+            if store::repo_by_name_scoped(c, &team, &activity, &name).is_some() {
+                return Err(ApiError::conflict(
+                    "repo_exists",
+                    format!("repo '{name}' already exists in this activity"),
+                ));
+            }
+        } else if store::repo_by_name(c, &name).is_some() {
             return Err(ApiError::conflict(
                 "repo_exists",
                 format!("repo '{name}' already exists"),
             ));
         }
-        if store::repo_by_id(c, &id).is_some() {
-            return Err(ApiError::conflict(
-                "repo_exists",
-                format!("repo at '{path_s}' is already tracked"),
-            ));
-        }
-        store::insert_repo(c, &id, &name, &path_s, &description, &default_branch)?;
+        repos_yaml::ensure(root, def.clone())?;
+        repos_yaml::sync(c, root);
+        let row = if crate::scope::is_set(&team, &activity) {
+            store::repo_by_name_scoped(c, &team, &activity, &name)
+        } else {
+            store::repo_by_name(c, &name)
+        };
+        let id = row
+            .and_then(|r| r.get("id").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or(id);
         Ok(json!({
             "id": id,
             "name": name,
@@ -161,9 +181,20 @@ fn repo_update(root: &Path, body: &Value) -> Result<Value, ApiError> {
         .cloned()
         .unwrap_or_default();
     crate::db::with(root, |c| {
-        store::repo_by_id(c, id)
+        let repo = store::repo_by_id(c, id)
             .ok_or_else(|| ApiError::not_found("repo_not_found", format!("repo '{id}' not found")))?;
         store::update_repo(c, id, &patch)?;
+        let team = repo.get("team").and_then(Value::as_str).unwrap_or("");
+        let activity = repo.get("activity").and_then(Value::as_str).unwrap_or("");
+        let name = repo.get("name").and_then(Value::as_str).unwrap_or("");
+        let _ = repos_yaml::update(
+            root,
+            team,
+            activity,
+            name,
+            patch.get("description").and_then(Value::as_str),
+            patch.get("defaultBranch").and_then(Value::as_str),
+        );
         Ok(json!({ "repo": store::repo_by_id(c, id) }))
     })?
 }
@@ -180,6 +211,10 @@ fn repo_remove(root: &Path, body: &Value) -> Result<Value, ApiError> {
                 format!("repo has {open} open pr(s); resolve them before removing"),
             ));
         }
+        let team = repo.get("team").and_then(Value::as_str).unwrap_or("").to_string();
+        let activity = repo.get("activity").and_then(Value::as_str).unwrap_or("").to_string();
+        let name = repo.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let _ = repos_yaml::remove(root, &team, &activity, &name);
         store::delete_repo(c, id)?;
         let worktree_ids: Vec<String> = store::list_worktrees(c)
             .into_iter()
@@ -320,6 +355,7 @@ fn pr_merge(root: &Path, body: &Value, merged_by: Option<&str>) -> Result<Value,
 }
 
 fn pr_get(root: &Path, query: &str, body: &Value, status: bool) -> Result<Value, ApiError> {
+    let (q_team, q_activity) = crate::scope::from_query(query);
     let repo_name = body
         .get("repo")
         .and_then(Value::as_str)
@@ -339,6 +375,13 @@ fn pr_get(root: &Path, query: &str, body: &Value, status: bool) -> Result<Value,
         let repo = store::repo_by_name(c, &repo_name).ok_or_else(|| {
             ApiError::not_found("repo_not_found", format!("repo '{repo_name}' not found"))
         })?;
+        if crate::scope::is_set(&q_team, &q_activity) {
+            let rt = repo.get("team").and_then(Value::as_str).unwrap_or("");
+            let ra = repo.get("activity").and_then(Value::as_str).unwrap_or("");
+            if rt != q_team || ra != q_activity {
+                return Err(ApiError::not_found("repo_not_found", format!("repo '{repo_name}' not found")));
+            }
+        }
         let path = PathBuf::from(repo.get("path").and_then(Value::as_str).unwrap_or_default());
         if status {
             engine::get_status(c, &path, &repo_name, &number)
@@ -372,7 +415,12 @@ fn pr_list(root: &Path, query: &str, body: &Value) -> Result<Value, ApiError> {
         .unwrap_or(0);
     crate::db::with(root, |c| {
         if repo_name.is_empty() {
-            let prs = store::list_all_prs(c, &state, limit);
+            let (team, activity) = crate::scope::from_query(query);
+            let prs = if crate::scope::is_set(&team, &activity) {
+                store::list_all_prs_scoped(c, &state, limit, &team, &activity)
+            } else {
+                store::list_all_prs(c, &state, limit)
+            };
             let total = prs.len() as i64;
             return Ok(json!({ "prs": prs, "count": total, "total": total }));
         }
@@ -609,9 +657,20 @@ pub fn handle(
 ) -> Result<(u16, Value), ApiError> {
     if method == "GET" {
         let value = match action {
-            "repos" => crate::db::with(root, |c| {
-                json!({ "repos": store::list_repos(c), "worktrees": store::list_worktrees(c) })
-            })?,
+            "repos" => {
+                let (team, activity) = crate::scope::from_query(query);
+                crate::db::with(root, |c| {
+                    repos_yaml::sync(c, root);
+                    if crate::scope::is_set(&team, &activity) {
+                        json!({
+                            "repos": store::list_repos_scoped(c, &team, &activity),
+                            "worktrees": store::list_worktrees_scoped(c, &team, &activity),
+                        })
+                    } else {
+                        json!({ "repos": store::list_repos(c), "worktrees": store::list_worktrees(c) })
+                    }
+                })?
+            },
             "branches" => branches_json(root, body, query)?,
             "prs" => pr_list(root, query, body)?,
             "pr" => pr_get(root, query, body, false)?,

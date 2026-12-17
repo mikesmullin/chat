@@ -19,8 +19,6 @@ pub const CSS: &str = r#"
 .page-nav-demo { width: min(320px, 100%); }
 "#;
 
-/// One rail item per page. The section name is the URL segment (warp's
-/// vocabulary); `scope.go` maps it to the page that renders it and navigates.
 fn item(icon: &str, label: &str, section: &str, active: &str, primary: &str) -> Node {
     m("button")
         .class("page-nav-item")
@@ -35,18 +33,29 @@ fn item(icon: &str, label: &str, section: &str, active: &str, primary: &str) -> 
 
 pub fn list() -> Vec<Node> {
     vec![
-        m("div").class("page-nav-group").child(lit("Harness")),
-        item("chat-circle", "Chat", "chats", "$store.home.primary", "chats"),
+        m("div").class("page-nav-group").child(lit("Inference")),
+        item("chat-circle", "Chats", "chats", "$store.home.primary", "chats"),
         item("robot", "Agents", "agents", "$store.home.primary", "agents"),
         item("cube", "Sandboxes", "sandboxes", "$store.home.primary", "sandboxes"),
+        m("div").class("page-nav-group").child(lit("Version Control")),
         item("github-logo", "Repos", "repos", "$store.home.primary", "repos"),
         item("git-fork", "Worktrees", "worktrees", "$store.home.primary", "worktrees"),
         item("git-pull-request", "Pull Requests", "prs", "($store.home.primary == 'pr' ? 'prs' : $store.home.primary)", "prs"),
-        item("path", "Pipelines", "pipelines", "$store.home.primary", "pipelines"),
-        item("wrench", "Jobs", "jobs", "$store.home.primary", "jobs"),
-        item("tray", "Inbox", "inbox", "$store.home.primary", "inbox"),
+        m("div").class("page-nav-group").child(lit("Automation")),
+        item("tray", "Queues", "queues", "$store.home.primary", "inbox"),
+        item("clock", "Crons", "crons", "$store.home.primary", "crons"),
+        item("webhooks-logo", "Webhooks", "webhooks", "$store.home.primary", "webhooks"),
+        item("briefcase", "Jobs", "jobs", "$store.home.primary", "jobs"),
+        m("div").class("page-nav-group").child(lit("Factory")),
+        item("blueprint", "Blueprint", "blueprint", "$store.home.primary", "blueprint"),
+        item("play", "Cycles", "cycles", "$store.home.primary", "runs"),
+        item("robot", "Workers", "workers", "$store.home.primary", "workers"),
+        item("check-circle", "Scorers", "scorers", "$store.home.primary", "scorers"),
+        item("arrows-clockwise", "Self-Improvement", "self-improvement", "$store.home.primary", "self-improvement"),
+        item("chart-bar", "Benchmarks", "benchmarks", "$store.home.primary", "benchmarks"),
+        item("gauge", "Metrics", "metrics", "$store.home.primary", "metrics"),
+        m("div").class("page-nav-group").child(lit("Global")),
         item("plugs", "MCPs", "mcps", "$store.home.primary", "mcps"),
-        item("lightning", "Automations", "automations", "$store.home.primary", "automations"),
     ]
 }
 

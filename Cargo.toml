@@ -23,3 +23,8 @@ codegen-units = 4
 [profile.dev]
 opt-level = 1
 debug = 1
+
+# Blaze build sandbox: the kit's build script prints RUSTC_VERSION/BUILD_TIME,
+# which a sandboxed build script may not — run it outside the sandbox.
+[workspace.metadata.blaze.sandbox]
+unsandboxed-build-scripts = ["rustex1-kit"]

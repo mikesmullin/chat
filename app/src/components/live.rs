@@ -17,9 +17,21 @@ pub(crate) fn apply_sessions(v: JsValue) {
         let s = mjs::store_ref(STORE);
         let rows = js::get(&v, "sessions");
         if !js_sys::Array::is_array(&rows) { return; }
-        crate::components::notification_toggle::reconcile_unread(&s, &js_sys::Array::from(&rows));
-        if same_json(&js::get(&s, "sessions"), &js::get(&v, "sessions")) && js::get_str(&s, "projectRoot") == js::get_str(&v, "projectRoot") { return; }
-        js::set(&s, "sessions", &js::get(&v, "sessions"));
+        let scope = mjs::store_ref("scope");
+        let scope_team = js::get_str(&scope, "team");
+        let scope_activity = js::get_str(&scope, "slug");
+        let filtered: JsValue = if !scope_team.is_empty() && !scope_activity.is_empty() {
+            let out = js_sys::Array::new();
+            for row in js_sys::Array::from(&rows).iter() {
+                if js::get_str(&row, "team") == scope_team && js::get_str(&row, "activity") == scope_activity {
+                    out.push(&row);
+                }
+            }
+            out.into()
+        } else { rows };
+        crate::components::notification_toggle::reconcile_unread(&s, &js_sys::Array::from(&filtered));
+        if same_json(&js::get(&s, "sessions"), &filtered) && js::get_str(&s, "projectRoot") == js::get_str(&v, "projectRoot") { return; }
+        js::set(&s, "sessions", &filtered);
         js::set_str(&s, "projectRoot", &js::get_str(&v, "projectRoot"));
         rebuild_tabs(&s);
         let pending = crate::permalink::take_pending();
@@ -60,6 +72,7 @@ pub(crate) fn apply_sessions(v: JsValue) {
                 }
             }
         }
+        mjs::redraw();
     }
 
 fn session_dependent(spec: &crate::permalink::AsideSpec) -> bool {
@@ -337,6 +350,16 @@ fn new_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let payload = js::obj();
     let project = target_project();
     js::set_str(&payload, "project", &project);
+    // Stamp the active scope so the new session lands within it.
+    let scope = mjs::store_ref("scope");
+    let scope_team = js::get_str(&scope, "team");
+    let scope_activity = js::get_str(&scope, "slug");
+    if !scope_team.is_empty() {
+        js::set_str(&payload, "team", &scope_team);
+    }
+    if !scope_activity.is_empty() {
+        js::set_str(&payload, "activity", &scope_activity);
+    }
     api::new_session(&payload.into(), |v| {
         let s = mjs::store_ref(STORE);
         if js::get(&v, "ok").as_bool() == Some(false) {
@@ -1048,6 +1071,42 @@ fn decide_approval(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn edit_automation_live(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let name = js::arg_str(&args, 0);
+    if name.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    js::call(
+        &mjs::store_ref("resedit"),
+        "openResource",
+        &[JsValue::from_str("Cron"), JsValue::from_str(&name)],
+    );
+    JsValue::UNDEFINED
+}
+
+fn new_cron_live(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::call(&mjs::store_ref("resedit"), "openNew", &[JsValue::from_str("Cron")]);
+    JsValue::UNDEFINED
+}
+
+fn new_webhook_live(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::call(&mjs::store_ref("resedit"), "openNew", &[JsValue::from_str("Webhook")]);
+    JsValue::UNDEFINED
+}
+
+fn edit_webhook_live(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let name = js::arg_str(&args, 0);
+    if name.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    js::call(
+        &mjs::store_ref("resedit"),
+        "openResource",
+        &[JsValue::from_str("Webhook"), JsValue::from_str(&name)],
+    );
+    JsValue::UNDEFINED
+}
+
 pub fn register() {
     let mut d = Def::new().named("store live");
     d.val("sessions", &js_sys::Array::new().into())
@@ -1077,6 +1136,8 @@ pub fn register() {
         .val("repoBranches", &js_sys::Array::new().into())
         .val("repos", &js_sys::Array::new().into())
         .val("automations", &js_sys::Array::new().into())
+        .val("crons", &js_sys::Array::new().into())
+        .val("webhooks", &js_sys::Array::new().into())
         .val("runDetail", &js::obj().into())
         .val("runInfo", &js::obj().into())
         .str("runDetailFor", "")
@@ -1182,8 +1243,15 @@ pub fn register() {
         .method("loadProjects", load_projects)
         .method("loadTargets", load_targets)
         .method("loadAutomations", load_automations)
+        .method("loadCrons", load_crons)
+        .method("loadWebhooks", load_webhooks)
+        .method("editAutomation", edit_automation_live)
+        .method("newAutomation", new_cron_live)
+        .method("editWebhook", edit_webhook_live)
+        .method("newWebhook", new_webhook_live)
         .method("loadMcps", load_mcps)
         .method("toggleMcp", toggle_mcp)
+        .method("toggleMcpEnabled", toggle_mcp_enabled)
         .method("saveTarget", save_target)
         .method("dropSession", drop_session)
         .method("saveProject", save_project)
@@ -2215,6 +2283,30 @@ fn load_automations(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn load_crons(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    api::crons(|v| {
+        let s = mjs::store_ref(STORE);
+        let list = js::get(&v, "crons");
+        if !list.is_undefined() && !list.is_null() && !same_json(&js::get(&s, "crons"), &list) {
+            js::set(&s, "crons", &list);
+            mjs::redraw();
+        }
+    });
+    JsValue::UNDEFINED
+}
+
+fn load_webhooks(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    api::webhooks(|v| {
+        let s = mjs::store_ref(STORE);
+        let list = js::get(&v, "webhooks");
+        if !list.is_undefined() && !list.is_null() && !same_json(&js::get(&s, "webhooks"), &list) {
+            js::set(&s, "webhooks", &list);
+            mjs::redraw();
+        }
+    });
+    JsValue::UNDEFINED
+}
+
 fn apply_automations(v: &JsValue) {
     let s = mjs::store_ref(STORE);
     let list = js::get(v, "automations");
@@ -2267,6 +2359,54 @@ fn toggle_mcp(_this: JsValue, args: js_sys::Array) -> JsValue {
             crate::components::validation_info::note(STORE, "mcpError", &text);
         }
         load_mcps(JsValue::UNDEFINED, js_sys::Array::new());
+    });
+    JsValue::UNDEFINED
+}
+
+/// Toggle whether an MCP server is enabled for the *current* team->activity
+/// scope (writes mcps.yaml via POST /api/mcp/scope). This is separate from the
+/// global connected state toggled by `toggleMcp`.
+fn toggle_mcp_enabled(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::arg_str(&args, 0);
+    if name.is_empty() || js::get_str(&s, "mcpBusy") == name {
+        return JsValue::UNDEFINED;
+    }
+    let scope = mjs::store_ref("scope");
+    let team = js::get_str(&scope, "team");
+    let activity = js::get_str(&scope, "slug");
+    if team.is_empty() || activity.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let mut enabled = false;
+    for row in js_sys::Array::from(&js::get(&s, "mcps")).iter() {
+        if js::get_str(&row, "name") == name {
+            enabled = js::get_bool(&row, "enabled");
+            break;
+        }
+    }
+    js::set_str(&s, "mcpBusy", &name);
+    js::set_str(&s, "mcpError", "");
+    mjs::redraw();
+    let payload = js::obj();
+    js::set_str(&payload, "name", &name);
+    js::set_str(&payload, "team", &team);
+    js::set_str(&payload, "activity", &activity);
+    js::set_bool(&payload, "enabled", !enabled);
+    api::mcp_post("scope", &payload.into(), move |v| {
+        let s = mjs::store_ref(STORE);
+        js::set_str(&s, "mcpBusy", "");
+        if js::get(&v, "ok").as_bool() == Some(false) {
+            let error = js::get_str(&v, "error");
+            let text = if error.is_empty() {
+                format!("could not update the scope for `{name}`")
+            } else {
+                error
+            };
+            crate::components::validation_info::note(STORE, "mcpError", &text);
+        }
+        load_mcps(JsValue::UNDEFINED, js_sys::Array::new());
+        mjs::redraw();
     });
     JsValue::UNDEFINED
 }
@@ -2415,8 +2555,20 @@ fn sbox_remove(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 fn apply_targets(v: &JsValue) {
     let s = mjs::store_ref(STORE);
+    let scope = mjs::store_ref("scope");
+    let scope_team = js::get_str(&scope, "team");
+    let scope_activity = js::get_str(&scope, "slug");
     for key in ["sandboxes", "repos", "repoBranches", "worktrees", "automations"] {
-        let list = js::get(v, key);
+        let mut list = js::get(v, key);
+        if key == "sandboxes" && !scope_team.is_empty() && !scope_activity.is_empty() && js_sys::Array::is_array(&list) {
+            let out = js_sys::Array::new();
+            for row in js_sys::Array::from(&list).iter() {
+                if js::get_str(&row, "team") == scope_team && js::get_str(&row, "activity") == scope_activity {
+                    out.push(&row);
+                }
+            }
+            list = out.into();
+        }
         if key == "sandboxes" && js::get(v, "sboxUp").as_bool() == Some(false)
             && (js::is_missing(&list) || js_sys::Array::from(&list).length() == 0) { continue; }
         if !list.is_undefined() && !list.is_null() && !same_json(&js::get(&s, key), &list) {
@@ -2449,8 +2601,12 @@ fn save_target(_this: JsValue, args: js_sys::Array) -> JsValue {
         if js::get(&v, "ok").as_bool().unwrap_or(false) {
             apply_targets(&v);
             if same_form {
+                let was_sandbox = js::get_str(&form, "kind") == "sandbox";
                 js::set_bool(&form, "busy", false);
                 js::set_bool(&form, "open", false);
+                if was_sandbox {
+                    crate::components::target_form::leave_sandbox_edit();
+                }
             }
         } else if same_form {
             js::set_bool(&form, "busy", false);
@@ -3549,7 +3705,14 @@ fn has_selection() -> bool {
 
 
 fn defined_agent_field(handle: &str, field: &str) -> String {
-    js_sys::Array::from(&js::get(&mjs::store_ref("agents"), "agents")).iter()
+    let ag = mjs::store_ref("agents");
+    let choices = js::get(&ag, "choices");
+    let list = if js_sys::Array::is_array(&choices) {
+        js_sys::Array::from(&choices)
+    } else {
+        js_sys::Array::from(&js::get(&ag, "agents"))
+    };
+    list.iter()
         .find(|agent| js::get_str(agent, "name") == handle)
         .map(|agent| js::get_str(&agent, field))
         .unwrap_or_default()
@@ -3686,6 +3849,11 @@ pub fn stage_vars(bp: &JsValue) -> String {
     out
 }
 
+pub fn reload_run_detail() {
+    let id = js::get_str(&mjs::store_ref(STORE), "activeId");
+    load_run_detail(&id, RUN_POLL.with(|n| { n.set(n.get() + 1); n.get() }));
+}
+
 fn load_run_detail(id: &str, seq: u32) {
     clear_run_detail(id);
     if id.is_empty() {
@@ -3693,7 +3861,7 @@ fn load_run_detail(id: &str, seq: u32) {
     }
     let q = format!("session={}", js_sys::encode_uri_component(id));
     let want = id.to_string();
-    api::factory_get("run-detail", &q, move |v| {
+    api::factory_get("cycle-detail", &q, move |v| {
         let s = mjs::store_ref(STORE);
         if js::get_str(&s, "activeId") != want || RUN_POLL.with(|n| n.get()) != seq {
             return;

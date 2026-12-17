@@ -41,23 +41,14 @@ pub fn page(st: &str) -> Node {
     m("div")
         .class("jobs-menu")
         .kids(vec![
-            rail_head::head(
-                "Jobs",
-                "wrench",
-                Some((
-                    "Track Jobfile",
-                    &format!("{js}.openJobForm()"),
-                    "$store.ident.can('job.manage')",
-                )),
-                None,
-            ),
+            rail_head::head("Jobs", "briefcase", None, None),
             m("div")
                 .class("jobs-list")
                 .kids(vec![
                     m("div").for_each(&format!("b in {js}.basedirs()")).key(&format!("'job' + b")).kids(vec![
                         m("div")
                             .class("jobs-group")
-                            .show(&format!("{js}.jobsForBasedir(b).length > 0"))
+                            .show(&format!("{js}.jobsForBasedir(b).length > 0 && b !== 'jobs'"))
                             .text("b"),
                         m("div")
                             .class("jobs-group-rows")

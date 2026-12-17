@@ -34,6 +34,68 @@ pub fn register(rt: &mut Runtime) {
         d.tree(home::shell());
         d.finish()
     });
+    // Scoped permalinks: /team/:team/activity/:activity/<resource...>. The route
+    // renders the shell; apply_uri syncs the store from the URL's scope and
+    // dispatches the resource.
+    let scoped = [
+        ("/team/:team/activity/:activity/sessions", "Sessions"),
+        ("/team/:team/activity/:activity/sessions/:id", "Session"),
+        ("/team/:team/activity/:activity/sessions/:id/edit", "Session Edit"),
+        ("/team/:team/activity/:activity/sessions/group/:name", "Edit group"),
+        ("/team/:team/activity/:activity/agents", "Agents"),
+        ("/team/:team/activity/:activity/agents/:id", "Agent"),
+        ("/team/:team/activity/:activity/sandboxes", "Sandboxes"),
+        ("/team/:team/activity/:activity/sandboxes/:id", "Sandbox"),
+        ("/team/:team/activity/:activity/repos", "Repos"),
+        ("/team/:team/activity/:activity/repos/:id", "Repo"),
+        ("/team/:team/activity/:activity/worktrees", "Worktrees"),
+        ("/team/:team/activity/:activity/prs", "Pull Requests"),
+        ("/team/:team/activity/:activity/prs/new", "New Pull Request"),
+        ("/team/:team/activity/:activity/prs/new/:repo", "New Pull Request"),
+        ("/team/:team/activity/:activity/prs/:repo/:number", "Pull Request"),
+        ("/team/:team/activity/:activity/jobs", "Jobs"),
+        ("/team/:team/activity/:activity/jobs/:id", "Job"),
+        ("/team/:team/activity/:activity/inbox", "Inbox"),
+        ("/team/:team/activity/:activity/inboxes", "Inboxes"),
+        ("/team/:team/activity/:activity/queues", "Queues"),
+        ("/team/:team/activity/:activity/queues/:id/items/:item", "Queue Item"),
+        ("/team/:team/activity/:activity/queues/:id/new", "New Queue Item"),
+        ("/team/:team/activity/:activity/queues/:id", "Queue Folder"),
+        ("/team/:team/activity/:activity/mcps", "MCPs"),
+        ("/team/:team/activity/:activity/automations", "Automations"),
+        ("/team/:team/activity/:activity/crons", "Crons"),
+        ("/team/:team/activity/:activity/crons/:id", "Cron"),
+        ("/team/:team/activity/:activity/webhooks", "Webhooks"),
+        ("/team/:team/activity/:activity/webhooks/:id", "Webhook"),
+        ("/team/:team/activity/:activity/runs", "Runs"),
+        ("/team/:team/activity/:activity/cycles", "Cycles"),
+        ("/team/:team/activity/:activity/cycles/:id", "Cycle"),
+        ("/team/:team/activity/:activity/blueprint", "Blueprint"),
+        ("/team/:team/activity/:activity/blueprint/:id", "Blueprint Run"),
+        ("/team/:team/activity/:activity/workers", "Workers"),
+        ("/team/:team/activity/:activity/workers/:id", "Worker"),
+        ("/team/:team/activity/:activity/scorers", "Scorers"),
+        ("/team/:team/activity/:activity/scorers/:id", "Scorer"),
+        ("/team/:team/activity/:activity/self-improvement", "Self-Improvement"),
+        ("/team/:team/activity/:activity/benchmarks", "Benchmarks"),
+        ("/team/:team/activity/:activity/benchmarks/:id", "Benchmark"),
+        ("/team/:team/activity/:activity/metrics", "Metrics"),
+        ("/team/:team/activity/:activity/metrics/:id", "Metrics"),
+        ("/team/:team/activity/:activity/dashboard", "Metrics"),
+        ("/team/:team/activity/:activity/dashboard/:id", "Metrics"),
+    ];
+    for (uri, title) in scoped {
+        rt.route(uri, title, |_params| {
+            let mut d = Def::new().named("route scoped");
+            d.tree(home::shell());
+            d.finish()
+        });
+    }
+    rt.route("/runs/job/:id", "Job Run", |_params| {
+        let mut d = Def::new().named("route /runs/job/:id");
+        d.tree(home::shell());
+        d.finish()
+    });
     rt.route("/agents", "Agents", |_params| {
         let mut d = Def::new().named("route /agents");
         d.tree(home::shell());

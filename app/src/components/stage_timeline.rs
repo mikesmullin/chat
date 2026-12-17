@@ -44,15 +44,13 @@ pub const CSS: &str = r#"
 
 pub fn parts(st: &str, stages: &str) -> Vec<Node> {
     let _ = st;
-    vec![m("div")
-        .class("stage-timeline")
-        .for_each(&format!("s in {stages}"))
-        .key("s.name")
-        .kids(vec![
-            m("div")
-                .class("st-row")
-                .bind("class", "('st-row st-' + s.state)")
-                .kids(vec![
+    vec![m("div").class("stage-timeline").kids(vec![
+        m("div")
+            .class("st-row")
+            .for_each(&format!("s in {stages}"))
+            .key("s.name")
+            .bind("class", "('st-row st-' + s.state)")
+            .kids(vec![
                     m("span").class("st-dot"),
                     m("span").class("st-name").text("s.name"),
                     m("span").class("st-group").show("s.group").text("s.group"),
@@ -72,8 +70,8 @@ pub fn parts(st: &str, stages: &str) -> Vec<Node> {
                         .key(&format!("s.name + (a.number || '')"))
                         .on("click", "$event.stopPropagation(); $store.vcs.openPr(a.repo, '' + a.number)")
                         .text("'PR #' + a.number"),
-                ]),
-        ])]
+            ]),
+    ])]
 }
 
 pub fn demo() -> Node {

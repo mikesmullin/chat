@@ -35,14 +35,14 @@ pub fn page() -> Node {
     m("div")
         .class("pipelines-menu")
         .kids(vec![
-            rail_head::head("Pipelines", "path", None, None),
+            rail_head::head("Job Runs", "person-simple-run", None, None),
             m("div")
                 .class("pipe-list")
                 .kids(vec![
                     m("div").for_each(&format!("b in {st}.basedirs()")).key(&format!("'pipe' + b")).kids(vec![
                         m("div")
                             .class("pipe-group")
-                            .show(&format!("{st}.runsForBasedir(b).length > 0"))
+                            .show(&format!("{st}.runsForBasedir(b).length > 0 && b !== 'jobs'"))
                             .text("b"),
                         m("button")
                             .class("pipe-row")
@@ -60,7 +60,7 @@ pub fn page() -> Node {
                     m("p")
                         .class("pipe-empty")
                         .show(&format!("{st}.runs.length === 0"))
-                        .child(lit("No pipeline runs yet.")),
+                        .child(lit("No job runs yet.")),
                 ]),
         ])
 }

@@ -27,7 +27,7 @@ pub fn mod_label(run: &Value) -> String {
             .unwrap_or_default()
     })
     .unwrap_or_default();
-    if basedir.is_empty() {
+    if basedir.is_empty() || basedir == "jobs" {
         format!("{job_name}#{number}")
     } else {
         format!("{basedir}:{job_name}#{number}")
@@ -131,7 +131,10 @@ pub fn handle(
 ) -> Result<(u16, Value), ApiError> {
     if method == "GET" {
         let value = match action {
-            "jobs" => registry::list(root)?,
+            "jobs" => {
+                let (team, activity) = crate::scope::from_query(query);
+                registry::list_scoped(root, &team, &activity)?
+            }
             "job" => {
                 let name = super::vcs::query_value(query, "name");
                 let name = body
@@ -150,11 +153,14 @@ pub fn handle(
                     .parse()
                     .unwrap_or(50);
                 let job = if job.is_empty() { None } else { Some(job) };
+                let (team, activity) = crate::scope::from_query(query);
                 crate::db::with(root, |c| {
-                    let runs: Vec<Value> = store::list_runs(c, job.as_deref(), state, limit)
-                        .into_iter()
-                        .map(with_label)
-                        .collect();
+                    let raw = if crate::scope::is_set(&team, &activity) {
+                        store::list_runs_scoped(c, job.as_deref(), state, limit, &team, &activity)
+                    } else {
+                        store::list_runs(c, job.as_deref(), state, limit)
+                    };
+                    let runs: Vec<Value> = raw.into_iter().map(with_label).collect();
                     json!({ "runs": runs, "count": runs.len(), "total": runs.len() })
                 })?
             }
@@ -166,10 +172,27 @@ pub fn handle(
                 let journal: i64 = super::vcs::query_value(query, "journal")
                     .parse()
                     .unwrap_or(20);
+                let (q_team, q_activity) = crate::scope::from_query(query);
                 crate::db::with(root, |c| {
                     let run = store::run_by_id(c, id).ok_or_else(|| {
                         ApiError::not_found("run_not_found", format!("run {id} not found"))
                     })?;
+                    if crate::scope::is_set(&q_team, &q_activity) {
+                        let ok = if run.get("kind").and_then(Value::as_str) == Some("cycle") {
+                            run.get("factoryId")
+                                .and_then(Value::as_str)
+                                .and_then(|fid| c.query_row("SELECT team_id FROM factories WHERE id = ?1", [fid], |r| r.get::<_, String>(0)).ok())
+                                .is_some_and(|t| t == q_team)
+                        } else {
+                            run.get("jobId")
+                                .and_then(Value::as_i64)
+                                .and_then(|jid| c.query_row("SELECT team, activity FROM jobs WHERE id = ?1", [jid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok())
+                                .is_some_and(|(t, a)| t == q_team && a == q_activity)
+                        };
+                        if !ok {
+                            return Err(ApiError::not_found("run_not_found", format!("run {id} not found")));
+                        }
+                    }
                     let mut run = with_label(run);
                     run["stages"] = json!(store::stage_rows(c, id));
                     run["pendingQuestion"] = store::pending_question(c, id).unwrap_or(Value::Null);
@@ -180,6 +203,29 @@ pub fn handle(
                     };
                     Ok::<Value, ApiError>(json!({ "run": run, "journalTail": tail }))
                 })??
+            }
+            "jobfile" => {
+                let name = super::vcs::query_value(query, "name");
+                let name = if name.is_empty() {
+                    body.get("name").and_then(Value::as_str).unwrap_or_default().to_string()
+                } else {
+                    name
+                };
+                if name.trim().is_empty() {
+                    return Err(ApiError::validation("a job name is required"));
+                }
+                let job = registry::get(root, &name)?;
+                let path = job.pointer("/job/sourcePath").and_then(Value::as_str).unwrap_or_default().to_string();
+                let text = if path.is_empty() {
+                    String::new()
+                } else {
+                    std::fs::read_to_string(&path).map_err(|e| ApiError::validation(format!("cannot read Jobfile at '{path}': {e}")))?
+                };
+                let display_path = std::path::Path::new(&path)
+                    .strip_prefix(crate::paths::data_dir(root))
+                    .map(|p| format!(".factory/{}", p.to_string_lossy()))
+                    .unwrap_or_else(|_| path.clone());
+                json!({ "name": name, "path": display_path, "fullPath": path, "text": text, "job": job.get("job").cloned().unwrap_or(Value::Null) })
             }
             "queue" => queue::queue_view(root)?,
             "triggers" => {
@@ -201,7 +247,10 @@ pub fn handle(
     }
 
     let value = match action {
-        "job-register" => registry::register(root, body)?,
+        "job-register" => {
+            let (q_team, q_activity) = crate::scope::from_query(query);
+            registry::register(root, body, &q_team, &q_activity)?
+        }
         "job-delete" => {
             let name = body.get("name").and_then(Value::as_str).unwrap_or_default();
             registry::remove(root, name)?

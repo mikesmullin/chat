@@ -15,7 +15,6 @@ fn close_field(store: &str, field: &str) {
 }
 
 pub fn close() {
-    close_open("agents");
     close_open("settings");
     close_open("tform");
     close_open("sessionDraft");
@@ -23,8 +22,6 @@ pub fn close() {
     close_field("ident", "panelOpen");
     close_field("vcs", "repoPanelOpen");
     close_field("jobs", "runOpen");
-    close_field("jobs", "jobOpen");
-    close_field("jobs", "jobFormOpen");
     close_field("inbox", "folderOpen");
     close_field("inbox", "folderFormOpen");
     close_field("inbox", "itemFormOpen");

@@ -25,17 +25,31 @@ fn notice(s: &JsValue, text: &str) {
 }
 
 pub fn load_repos(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    api::vcs_get("repos", "", |v| {
+    api::vcs_get("repos", &api::scope_query(), |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "repos", &js::get(&v, "repos"));
         js::set(&s, "worktrees", &js::get(&v, "worktrees"));
+        if js::get_bool(&s, "repoPanelOpen") {
+            let name = js::get_str(&s, "repoOpen");
+            if !name.is_empty() && js::get_str(&s, "repoLoadedFor") != name {
+                for repo in js_sys::Array::from(&js::get(&v, "repos")).iter() {
+                    if js::get_str(&repo, "name") == name {
+                        js::set_str(&s, "repoDesc", &js::get_str(&repo, "description"));
+                        js::set_str(&s, "repoBranch", &js::get_str(&repo, "defaultBranch"));
+                        js::set_str(&s, "repoLoadedFor", &name);
+                        break;
+                    }
+                }
+            }
+        }
+        redraw();
     });
     JsValue::UNDEFINED
 }
 
 fn load_prs(_this: JsValue, _args: js_sys::Array) -> JsValue {
     // The server fetches everything; the pill row filters client-side.
-    api::vcs_get("prs", "state=all&limit=100", |v| {
+    api::vcs_get("prs", &api::scoped_query("state=all&limit=100"), |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "prs", &js::get(&v, "prs"));
     });
@@ -85,7 +99,7 @@ fn toggle_all_pr_states(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn fetch_pr_detail(repo: &str, number: &str) {
     let repo_q = repo.to_string();
     let number_q = number.to_string();
-    api::vcs_get("pr", &format!("repo={repo}&number={number}"), move |v| {
+    api::vcs_get("pr", &api::scoped_query(&format!("repo={repo}&number={number}")), move |v| {
         let s = mjs::store_ref(STORE);
         let pr = js::get(&v, "pr");
         if js::get_str(&s, "prRepo") == repo_q && js::get_str(&s, "prNumber") == number_q {
@@ -97,7 +111,7 @@ fn fetch_pr_detail(repo: &str, number: &str) {
     });
     let repo_q = repo.to_string();
     let number_q = number.to_string();
-    api::vcs_get("pr-status", &format!("repo={repo}&number={number}"), move |v| {
+    api::vcs_get("pr-status", &api::scoped_query(&format!("repo={repo}&number={number}")), move |v| {
         let s = mjs::store_ref(STORE);
         if js::get_str(&s, "prRepo") == repo_q && js::get_str(&s, "prNumber") == number_q {
             js::set(&s, "status", &js::get(&v, "status"));
@@ -223,7 +237,7 @@ fn open_pr_form(this: JsValue, args: js_sys::Array) -> JsValue {
 
 fn load_branches_of(repo: &str) {
     let repo_owned = repo.to_string();
-    api::vcs_get("branches", &format!("repo={repo_owned}"), move |v| {
+    api::vcs_get("branches", &api::scoped_query(&format!("repo={repo_owned}")), move |v| {
         let s = mjs::store_ref(STORE);
         if js::get_str(&s, "formRepo") != repo_owned {
             return;
@@ -568,6 +582,8 @@ fn repo_remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
             return;
         }
         js::set_bool(&s, "repoPanelOpen", false);
+        js::set_str(&s, "repoOpen", "");
+        leave_repo_edit();
         notice(&s, "untracked — the repo on disk is untouched");
         load_repos(JsValue::UNDEFINED, js_sys::Array::new());
     });
@@ -613,22 +629,69 @@ fn repo_label(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::from_str(&name)
 }
 
+fn enc_repo(v: &str) -> String {
+    js_sys::encode_uri_component(v).as_string().unwrap_or_default()
+}
+
+fn repo_path(s: &JsValue) -> String {
+    let team = if mjs::has_store("scope") { js::get_str(&mjs::store_ref("scope"), "team") } else { String::new() };
+    let slug = if mjs::has_store("scope") { js::get_str(&mjs::store_ref("scope"), "slug") } else { String::new() };
+    if !team.is_empty() && !slug.is_empty() {
+        format!("/team/{}/activity/{}/repos", enc_repo(&team), enc_repo(&slug))
+    } else {
+        let _ = s;
+        "/repos".to_string()
+    }
+}
+
+fn repo_edit_path(s: &JsValue, name: &str) -> String {
+    format!("{}/{}", repo_path(s), enc_repo(name))
+}
+
+fn set_repo_route(path: &str) {
+    let current = js::get_str(&js::get(&js::global(), "location"), "pathname");
+    if current != path {
+        mjs::router_set(path);
+    }
+}
+
+fn leave_repo_edit() {
+    let path = js::get_str(&js::get(&js::global(), "location"), "pathname");
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let tail: &[&str] = if parts.len() >= 4 && parts[0] == "team" && parts[2] == "activity" {
+        &parts[4..]
+    } else {
+        &parts[..]
+    };
+    if matches!(tail, ["repos", _]) {
+        let s = mjs::store_ref(STORE);
+        let target = repo_path(&s);
+        set_repo_route(&target);
+    }
+}
+
+pub fn leave_repo_edit_from_live() {
+    leave_repo_edit();
+}
+
 fn open_repo(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    crate::components::aside_panels::close();
     let name = js::arg_str(&args, 0);
     js::set_str(&s, "repoOpen", &name);
     js::set_bool(&s, "repoPanelOpen", true);
     js::set_str(&s, "removeArmed", "");
+    js::set_str(&s, "repoLoadedFor", "");
     for repo in js_sys::Array::from(&js::get(&s, "repos")).iter() {
         if js::get_str(&repo, "name") == name {
             js::set_str(&s, "repoDesc", &js::get_str(&repo, "description"));
             js::set_str(&s, "repoBranch", &js::get_str(&repo, "defaultBranch"));
+            js::set_str(&s, "repoLoadedFor", &name);
             break;
         }
     }
     js::set_str(&s, "repoError", "");
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    let path = repo_edit_path(&s, &name);
+    set_repo_route(&path);
     redraw();
     JsValue::UNDEFINED
 }
@@ -643,6 +706,7 @@ fn toggle_repo(_this: JsValue, args: js_sys::Array) -> JsValue {
         js::set_bool(&s, "repoPanelOpen", false);
         js::set_str(&s, "repoOpen", "");
         js::set_str(&s, "removeArmed", "");
+        leave_repo_edit();
         redraw();
         return JsValue::UNDEFINED;
     }
@@ -653,6 +717,7 @@ fn close_repo(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_bool(&s, "repoPanelOpen", false);
     js::set_str(&s, "removeArmed", "");
+    leave_repo_edit();
     redraw();
     JsValue::UNDEFINED
 }
@@ -860,9 +925,34 @@ pub fn apply_topic(v: JsValue) {
     if !js_sys::Array::is_array(&repos) {
         return;
     }
-    js::set(&s, "repos", &repos);
-    js::set(&s, "worktrees", &js::get(&v, "worktrees"));
-    js::set(&s, "prs", &prs);
+    let scope = mjs::store_ref("scope");
+    let (team, activity) = (js::get_str(&scope, "team"), js::get_str(&scope, "slug"));
+    if team.is_empty() || activity.is_empty() {
+        js::set(&s, "repos", &repos);
+        js::set(&s, "worktrees", &js::get(&v, "worktrees"));
+        js::set(&s, "prs", &prs);
+    } else {
+        let keep = js_sys::Array::new();
+        let ids = js_sys::Array::new();
+        for r in js_sys::Array::from(&repos).iter() {
+            if js::get_str(&r, "team") == team && js::get_str(&r, "activity") == activity {
+                ids.push(&JsValue::from_str(&js::get_str(&r, "id")));
+                keep.push(&r);
+            }
+        }
+        let has = |id: &str| ids.iter().any(|v| v.as_string().as_deref() == Some(id));
+        let wts = js_sys::Array::new();
+        for w in js_sys::Array::from(&js::get(&v, "worktrees")).iter() {
+            if has(&js::get_str(&w, "repoId")) { wts.push(&w); }
+        }
+        let pkeep = js_sys::Array::new();
+        for p in js_sys::Array::from(&prs).iter() {
+            if has(&js::get_str(&p, "repoId")) { pkeep.push(&p); }
+        }
+        js::set(&s, "repos", &keep.into());
+        js::set(&s, "worktrees", &wts.into());
+        js::set(&s, "prs", &pkeep.into());
+    }
     if js::get_bool(&s, "prOpen") {
         let repo = js::get_str(&s, "prRepo");
         let number = js::get_str(&s, "prNumber");
@@ -906,6 +996,7 @@ pub fn register() {
         .str("repoDesc", "")
         .str("repoBranch", "")
         .str("repoError", "")
+        .str("repoLoadedFor", "")
         .str("removeArmed", "")
         .bool("repoPanelOpen", false)
         .str("deleteArmed", "")

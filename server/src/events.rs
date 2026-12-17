@@ -229,7 +229,8 @@ pub fn start(state: Arc<State>) {
         let mut last = json!([]);
         loop {
             let up = match angela::sandbox::list_for_menu(&server.state.store) {
-                Ok(rows) => {
+                Ok(mut rows) => {
+                    crate::api::attach_sandbox_scopes(&crate::api::project_root(), &mut rows);
                     last = rows;
                     true
                 }

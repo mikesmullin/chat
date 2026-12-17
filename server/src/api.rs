@@ -27,6 +27,29 @@ pub(crate) fn angela(port: u16) -> &'static AngelaServer {
         state.queue_sender = Some(Arc::new(|| {
             crate::events::bump_queues();
         }));
+        let gate: angela::serve::McpGate = Arc::new(|session: &str, mcp: &mut Vec<String>| {
+            let root = project_root();
+            let scope = crate::db::with(&root, |c| {
+                c.query_row(
+                    "SELECT team, activity FROM conversation WHERE id = ?1",
+                    [session],
+                    |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+                )
+                .ok()
+            })
+            .ok()
+            .flatten();
+            if let Some((Some(team), Some(activity))) = scope {
+                if crate::scope::is_set(&team, &activity) {
+                    let enabled = crate::mcps_yaml::enabled_for(&root, &team, &activity);
+                    // Builtin sandbox server is not a configurable mcp.json entry;
+                    // keep it so sandbox isolation keeps working.
+                    mcp.retain(|n| n == "sandbox" || enabled.iter().any(|e| e == n));
+                }
+            }
+        });
+        angela::serve::MCP_GATE.get_or_init(|| gate.clone());
+        state.mcp_gate = Some(gate);
         angela::sandbox::set_backend(Box::new(crate::sbox::SboxBackend {
             root: root.clone(),
         }));
@@ -74,7 +97,26 @@ struct DevSink<'s, 'a> {
     port: u16,
     assistant_filter: crate::assistant_text::StreamFilter,
     claim_owner: Option<i64>,
+    claim_scope: Option<(String, String)>,
     viewer: Option<i64>,
+}
+
+/// Stamp a freshly-created session with its team->activity scope.
+fn scopes_get(
+    map: &std::collections::HashMap<String, (String, String)>,
+    id: &str,
+) -> Option<(String, String)> {
+    map.get(id).cloned()
+}
+
+fn stamp_session_scope(sid: &str, team: &str, activity: &str) {
+    let root = crate::api::project_root();
+    let _ = crate::db::with(&root, |c| {
+        c.execute(
+            "UPDATE conversation SET team = ?1, activity = ?2 WHERE id = ?3",
+            rusqlite::params![team, activity, sid],
+        )
+    });
 }
 
 impl DevSink<'_, '_> {
@@ -106,16 +148,23 @@ impl DevSink<'_, '_> {
 impl<'s, 'a> ResponseSink for DevSink<'s, 'a> {
     fn json(&mut self, status: u16, body: &Value) {
         let mut body = body.clone();
-        if let (Some(owner), Some(sid)) = (
-            self.claim_owner,
-            body.get("id").and_then(Value::as_str),
-        ) {
-            let _ = angela(self.port)
-                .state
-                .store
-                .identity()
-                .ensure_resource("session", sid, owner);
-            self.claim_owner = None;
+        let new_sid = body
+            .get("session")
+            .and_then(|s| s.get("id"))
+            .and_then(Value::as_str)
+            .or_else(|| body.get("id").and_then(Value::as_str));
+        if let Some(sid) = new_sid.filter(|s| !s.is_empty()) {
+            if let Some(owner) = self.claim_owner {
+                let _ = angela(self.port)
+                    .state
+                    .store
+                    .identity()
+                    .ensure_resource("session", sid, owner);
+                self.claim_owner = None;
+            }
+            if let Some((team, activity)) = self.claim_scope.take() {
+                stamp_session_scope(sid, &team, &activity);
+            }
         }
         if body.get("messages").and_then(Value::as_array).is_some() {
             if let Some(id) = body.pointer("/session/id").and_then(Value::as_str).map(str::to_owned) {
@@ -222,8 +271,26 @@ pub(crate) fn sessions(port: u16) -> Value {
         add_latest_events(&mut data, &conn);
         add_token_counts(&mut data, &conn);
         add_seat_counts(&mut data, &conn);
+        add_session_scopes(&mut data, &conn);
     }
     data
+}
+
+
+fn add_session_scopes(data: &mut Value, db: &rusqlite::Connection) {
+    let Some(rows) = data.get_mut("sessions").and_then(Value::as_array_mut) else { return; };
+    let Ok(mut query) = db.prepare_cached(
+        "SELECT COALESCE(team, ''), COALESCE(activity, '') FROM conversation WHERE id = ?1"
+    ) else { return; };
+    for row in rows {
+        let Some(id) = row.get("id").and_then(Value::as_str).map(str::to_string) else { continue; };
+        if let Ok((team, activity)) = query.query_row([&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            if let Some(obj) = row.as_object_mut() {
+                obj.insert("team".into(), Value::String(team));
+                obj.insert("activity".into(), Value::String(activity));
+            }
+        }
+    }
 }
 
 fn add_seat_counts(data: &mut Value, db: &rusqlite::Connection) {
@@ -270,6 +337,30 @@ fn add_token_counts(data: &mut Value, db: &rusqlite::Connection) {
     }
 }
 
+
+pub fn attach_sandbox_scopes(root: &std::path::Path, rows: &mut Value) {
+    let Some(list) = rows.as_array_mut() else { return; };
+    let scopes: std::collections::HashMap<String, (String, String)> = crate::db::with(root, |c| {
+        let mut map = std::collections::HashMap::new();
+        if let Ok(mut st) = c.prepare("SELECT id, COALESCE(team, ''), COALESCE(activity, '') FROM conversation WHERE team IS NOT NULL AND activity IS NOT NULL") {
+            if let Ok(it) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))) {
+                for (id, t, a) in it.flatten() {
+                    map.insert(id, (t, a));
+                }
+            }
+        }
+        map
+    }).unwrap_or_default();
+    for row in list.iter_mut() {
+        let sid = row.get("session").and_then(Value::as_str).unwrap_or("").to_string();
+        let sc = scopes.get(&sid);
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("team".into(), serde_json::json!(sc.map(|s| s.0.clone())));
+            obj.insert("activity".into(), serde_json::json!(sc.map(|s| s.1.clone())));
+        }
+    }
+}
+
 pub fn jobs_topic(_port: u16) -> Value {
     let root = project_root();
     let mut jobs = crate::db::with(&root, |c| crate::jobs::store::list_jobs(c)).unwrap_or_default();
@@ -299,11 +390,7 @@ pub fn jobs_topic(_port: u16) -> Value {
 }
 
 pub fn inbox_topic(_port: u16) -> Value {
-    let root = project_root();
-    match crate::inbox::list_folders(&root) {
-        Ok(folders) => serde_json::json!({ "folders": folders }),
-        Err(_) => serde_json::json!({ "folders": [] }),
-    }
+    serde_json::json!({ "folders": [], "items": [] })
 }
 
 pub fn prs_topic(_port: u16) -> Value {
@@ -408,6 +495,95 @@ fn visible_sandboxes(viewer: Option<i64>, rows: Value) -> Value {
     )
 }
 
+
+fn project_scope_map(root: &std::path::Path) -> std::collections::HashMap<String, (String, String)> {
+    crate::db::with(root, |c| {
+        let mut map = std::collections::HashMap::new();
+        if let Ok(mut st) = c.prepare("SELECT name, COALESCE(team, ''), COALESCE(activity, '') FROM projects") {
+            if let Ok(rows) = st.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            }) {
+                for (name, team, activity) in rows.flatten() {
+                    map.insert(name, (team, activity));
+                }
+            }
+        }
+        map
+    })
+    .unwrap_or_default()
+}
+
+fn filter_projects_to_scope(root: &std::path::Path, body: &mut Value, team: &str, activity: &str) {
+    if !crate::scope::is_set(team, activity) {
+        return;
+    }
+    let scopes = project_scope_map(root);
+    if let Some(rows) = body.get_mut("projects").and_then(Value::as_array_mut) {
+        rows.retain(|row| {
+            let name = row.get("name").and_then(Value::as_str).unwrap_or("");
+            scopes
+                .get(name)
+                .is_some_and(|(t, a)| t == team && a == activity)
+        });
+    }
+}
+
+
+fn filter_projects_on_disk(root: &std::path::Path, body: &mut Value) {
+    let names: std::collections::HashSet<String> = crate::projects_disk::load(root)
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    if let Some(rows) = body.get_mut("projects").and_then(Value::as_array_mut) {
+        rows.retain(|row| {
+            row.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| names.contains(n))
+        });
+    }
+}
+
+fn set_project_scope(root: &std::path::Path, name: &str, team: &str, activity: &str) -> Result<(), String> {
+    if name.is_empty() || !crate::scope::is_set(team, activity) {
+        return Ok(());
+    }
+    let now = crate::db::now_iso();
+    crate::db::with(root, |c| {
+        let n = c
+            .execute(
+                "UPDATE projects SET team = ?2, activity = ?3 WHERE name = ?1",
+                rusqlite::params![name, team, activity],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            c.execute(
+                "INSERT INTO projects (name, created_at, settings, team, activity) VALUES (?1, ?2, '{}', ?3, ?4)",
+                rusqlite::params![name, now, team, activity],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok::<(), String>(())
+    })?
+}
+
+fn session_scope(root: &std::path::Path, sid: &str) -> Option<(String, String)> {
+    crate::db::with(root, |c| {
+        c.query_row(
+            "SELECT COALESCE(team, ''), COALESCE(activity, '') FROM conversation WHERE id = ?1",
+            [sid],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .ok()
+    })
+    .ok()
+    .flatten()
+    .filter(|(t, a)| crate::scope::is_set(t, a))
+}
+
 fn visible_projects(req: &Request, store: &angela::conv_store::ConvStore) -> Value {
     let mut body = store.projects_detail();
     if let Some(user) = crate::auth::current_user(req) {
@@ -450,10 +626,15 @@ fn required_capability(req: &Request) -> Option<&'static str> {
     if p == "/api/session/new" {
         return Some("session.create");
     }
-    if p == "/api/agents" || p.starts_with("/api/agents/") {
+    if p == "/api/agents" || p.starts_with("/api/agents/")
+        || p == "/api/workers" || p.starts_with("/api/workers/")
+    {
         return Some("agent.create");
     }
     if p.starts_with("/api/automations/") {
+        return Some("automation.create");
+    }
+    if p.starts_with("/api/crons/") || p.starts_with("/api/webhooks/") {
         return Some("automation.create");
     }
     if p.starts_with("/api/sessions/") && p.ends_with("/participants") {
@@ -474,14 +655,6 @@ fn required_capability(req: &Request) -> Option<&'static str> {
         return match action {
             "job-register" | "job-delete" | "job-enable" => Some("job.manage"),
             "run-enqueue" | "run-answer" | "run-stop" => Some("job.trigger"),
-            _ => None,
-        };
-    }
-    if p.starts_with("/api/inbox/") {
-        let action = p.trim_start_matches("/api/inbox/").trim_matches('/');
-        return match action {
-            "folder-create" | "folder-update" | "folder-delete" | "folder-token"
-            | "item-add" | "item-play" | "item-update" | "item-delete" => Some("inbox.manage"),
             _ => None,
         };
     }
@@ -582,12 +755,18 @@ fn agent_request(req: &Request, body: Vec<u8>) -> ARequest {
     }
 }
 
-fn agent_route(path: &str) -> bool {
-    path == "/api/agents"
-        || path
-            .strip_prefix("/api/agents/")
-            .map(|tail| !tail.is_empty() && !tail.contains('/'))
-            .unwrap_or(false)
+fn agent_kind_route(path: &str) -> Option<(&'static str, Option<String>)> {
+    for (base, kind) in [("/api/agents", crate::agents_files::KIND_AGENT), ("/api/workers", crate::agents_files::KIND_WORKER)] {
+        if path == base {
+            return Some((kind, None));
+        }
+        if let Some(tail) = path.strip_prefix(base).and_then(|t| t.strip_prefix('/')) {
+            if !tail.is_empty() && !tail.contains('/') {
+                return Some((kind, Some(percent_decode(tail))));
+            }
+        }
+    }
+    None
 }
 
 fn shape_agent_body(body: &mut Value, catalog: &crate::toolfns::Catalog) {
@@ -993,31 +1172,255 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         return;
     }
 
-    if agent_route(&req.path) {
-        let mut body = req.body.clone();
+    if let Some((kind, path_name)) = agent_kind_route(&req.path) {
+        let root = project_root();
+        let catalog = crate::toolfns::catalog(&angela(state.config.port).state);
+        let qteam = query_str(req, "team");
+        let qactivity = query_str(req, "activity");
+
+        if req.method == "GET" {
+            if let Some(name) = path_name {
+                let found = crate::agents_files::find_in(&root, kind, &qteam, &name)
+                    .or_else(|| crate::agents_files::find_in(&root, kind, &qactivity, &name))
+                    .or_else(|| crate::agents_files::find(&root, kind, &name));
+                match found {
+                    Some(r) => {
+                        let mut agent = crate::agents_files::resource_to_agent_json(&r);
+                        crate::tool_acl::shape_agent(&mut agent, &catalog);
+                        let _ = out.json(200, &serde_json::json!({ "agent": agent }));
+                    }
+                    None => {
+                        let _ = out.json(404, &serde_json::json!({
+                            "error": format!("no {} named {name:?}", kind.to_lowercase())
+                        }));
+                    }
+                }
+                return;
+            }
+            let all_kinds = query_str(req, "kind") == "all"
+                || query_str(req, "includeWorkers") == "1"
+                || query_str(req, "include") == "workers";
+            let kinds: Vec<&str> = if kind == crate::agents_files::KIND_WORKER {
+                vec![crate::agents_files::KIND_WORKER]
+            } else if all_kinds {
+                vec![crate::agents_files::KIND_AGENT, crate::agents_files::KIND_WORKER]
+            } else {
+                vec![crate::agents_files::KIND_AGENT]
+            };
+            let mut agents: Vec<Value> = Vec::new();
+            for k in kinds {
+                for r in crate::agents_files::list_for(&root, k, &qteam, &qactivity) {
+                    let mut agent = crate::agents_files::resource_to_agent_json(&r);
+                    crate::tool_acl::shape_agent(&mut agent, &catalog);
+                    agents.push(agent);
+                }
+            }
+            agents.sort_by(|a, b| {
+                let an = a.get("name").and_then(Value::as_str).unwrap_or("");
+                let bn = b.get("name").and_then(Value::as_str).unwrap_or("");
+                an.cmp(bn)
+            });
+            let mut mcp_presets = angela::mcp_presets::names();
+            mcp_presets.push(angela::chat_tools::PREFIX.to_string());
+            mcp_presets.push(angela::harness::SANDBOX_SERVER.to_string());
+            mcp_presets.sort();
+            mcp_presets.dedup();
+            let _ = out.json(200, &serde_json::json!({
+                "projectRoot": root.to_string_lossy(),
+                "agents": agents,
+                "engagements": angela::agent_loader::ENGAGEMENTS,
+                "isolations": ["host", "sandbox"],
+                "mcpPresets": mcp_presets,
+            }));
+            return;
+        }
+
+        if req.method == "DELETE" {
+            let Some(name) = path_name else {
+                let _ = out.json(400, &serde_json::json!({ "error": "an agent name is required" }));
+                return;
+            };
+            let found = crate::agents_files::find_in(&root, kind, &qteam, &name)
+                .or_else(|| crate::agents_files::find(&root, kind, &name));
+            let Some(r) = found else {
+                let _ = out.json(404, &serde_json::json!({
+                    "error": format!("no {} named {name:?}", kind.to_lowercase())
+                }));
+                return;
+            };
+            let (team, activity) = crate::agents_files::resource_scope(&r);
+            let seated = angela(state.config.port)
+                .state
+                .store
+                .agents()
+                .delete(&name)
+                .unwrap_or(0);
+            crate::agents_files::remove_for(&root, kind, &team, &activity, &name);
+            let _ = out.json(200, &serde_json::json!({ "ok": true, "name": name, "seated": seated }));
+            return;
+        }
+
         if req.method == "POST" {
             let mut value: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-            if let Some(obj) = value.as_object_mut() {
-                let acl = obj.remove("toolAcl").unwrap_or(Value::Null);
-                let acl = if acl.is_null() { Value::Object(Default::default()) } else { acl };
-                if let Err(error) = crate::tool_acl::apply_payload(obj, &acl) {
-                    let _ = out.json(400, &serde_json::json!({ "ok": false, "error": error }));
+            let Some(obj) = value.as_object_mut() else {
+                let _ = out.json(400, &serde_json::json!({ "error": "request body must be an object" }));
+                return;
+            };
+            let body_name = obj
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let target_name = path_name.clone().unwrap_or_else(|| body_name.clone());
+            if target_name.is_empty() {
+                let _ = out.json(400, &serde_json::json!({ "error": "an agent needs a name" }));
+                return;
+            }
+            let existing = if path_name.is_some() {
+                crate::agents_files::find_in(&root, kind, &qteam, &target_name)
+                    .or_else(|| crate::agents_files::find(&root, kind, &target_name))
+            } else {
+                None
+            };
+            if path_name.is_some() && existing.is_none() {
+                let _ = out.json(404, &serde_json::json!({
+                    "error": format!("no {} named {target_name:?}", kind.to_lowercase())
+                }));
+                return;
+            }
+            if path_name.is_none() {
+                let other_kind = if kind == crate::agents_files::KIND_AGENT {
+                    crate::agents_files::KIND_WORKER
+                } else {
+                    crate::agents_files::KIND_AGENT
+                };
+                if crate::agents_files::find(&root, kind, &target_name).is_some()
+                    || crate::agents_files::find(&root, other_kind, &target_name).is_some()
+                {
+                    let _ = out.json(400, &serde_json::json!({
+                        "error": format!("an agent named \"{target_name}\" already exists")
+                    }));
                     return;
                 }
             }
-            body = serde_json::to_vec(&value).unwrap_or_default();
-        }
-        let mut capture = CaptureSink::default();
-        angela(state.config.port).dispatch(&agent_request(req, body), &mut capture);
-        if capture.status == 200 {
-            let catalog = if crate::tool_acl::needs_catalog(&capture.body) {
-                crate::toolfns::catalog(&angela(state.config.port).state)
-            } else {
-                crate::toolfns::Catalog::default()
+            let (default_team, default_activity) = crate::teams::scope_pairs(&root)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| ("home".into(), "random".into()));
+            let (existing_team, existing_activity, old_name) = match &existing {
+                Some(r) => {
+                    let (t, a) = crate::agents_files::resource_scope(r);
+                    (t, a, crate::agents_files::resource_name(r))
+                }
+                None => (String::new(), String::new(), target_name.clone()),
             };
-            shape_agent_body(&mut capture.body, &catalog);
+            let body_team = obj.get("team").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let body_activity = obj.get("activity").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let team = if !qteam.is_empty() { qteam.clone() }
+                else if !body_team.is_empty() { body_team }
+                else if !existing_team.is_empty() { existing_team.clone() }
+                else { default_team };
+            let activity = if !qactivity.is_empty() { qactivity.clone() }
+                else if !body_activity.is_empty() { body_activity }
+                else if !existing_activity.is_empty() { existing_activity.clone() }
+                else { default_activity };
+
+            let acl = obj
+                .remove("toolAcl")
+                .or_else(|| obj.remove("tools"))
+                .unwrap_or(Value::Null);
+            let acl = if acl.is_null() { Value::Object(Default::default()) } else { acl };
+            if !obj.contains_key("bash_allowlist") {
+                if let Some(bash) = existing
+                    .as_ref()
+                    .and_then(|r| r.doc.get("spec"))
+                    .and_then(|s| s.get("bash_allowlist"))
+                {
+                    obj.insert("bash_allowlist".into(), bash.clone());
+                }
+            }
+            if let Err(error) = crate::tool_acl::apply_payload(obj, &acl) {
+                let _ = out.json(400, &serde_json::json!({ "ok": false, "error": error }));
+                return;
+            }
+            let requested_tools = acl
+                .as_object()
+                .map(|m| Value::Object(m.clone()))
+                .unwrap_or_else(|| Value::Object(Default::default()));
+            obj.insert("team".into(), serde_json::json!(team));
+            obj.insert("activity".into(), serde_json::json!(activity));
+            let body = serde_json::to_vec(&value).unwrap_or_default();
+            let dispatch_path = if existing.is_some() {
+                format!("/api/agents/{old_name}")
+            } else {
+                "/api/agents".to_string()
+            };
+            let mut ar = agent_request(req, body);
+            ar.path = dispatch_path;
+            let mut capture = CaptureSink::default();
+            angela(state.config.port).dispatch(&ar, &mut capture);
+            if capture.status == 200 {
+                shape_agent_body(&mut capture.body, &catalog);
+                let saved = capture
+                    .body
+                    .pointer("/agent/name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !saved.is_empty() {
+                    if let Some(agent) = capture.body.get("agent").cloned() {
+                        let mut agent = agent;
+                        if let Some(obj) = agent.as_object_mut() {
+                            obj.insert("toolAcl".into(), requested_tools.clone());
+                        }
+                        let description = agent
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let existing_spec = existing
+                            .as_ref()
+                            .and_then(|r| r.doc.get("spec"))
+                            .and_then(Value::as_object);
+                        crate::agents_files::write_from_agent_json(
+                            &root,
+                            kind,
+                            &team,
+                            &activity,
+                            &saved,
+                            &description,
+                            &agent,
+                            existing_spec,
+                        );
+                    }
+                    if existing.is_some()
+                        && (old_name != saved
+                            || existing_team != team
+                            || existing_activity != activity)
+                    {
+                        crate::agents_files::remove_for(
+                            &root,
+                            kind,
+                            &existing_team,
+                            &existing_activity,
+                            &old_name,
+                        );
+                    }
+                    let _ = crate::db::with(&root, |c| {
+                        c.execute(
+                            "UPDATE agents SET kind = ?2, team = ?3, activity = ?4 WHERE name = ?1",
+                            rusqlite::params![saved, kind, team, activity],
+                        )
+                    });
+                }
+            }
+            let _ = out.json(capture.status, &capture.body);
+            return;
         }
-        let _ = out.json(capture.status, &capture.body);
+
+        let _ = out.json(405, &serde_json::json!({ "error": "method not allowed" }));
         return;
     }
 
@@ -1132,6 +1535,44 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         return;
     }
 
+    if req.path.starts_with("/api/factory/") {
+        let root = project_root();
+        let action = req
+            .path
+            .trim_start_matches("/api/factory/")
+            .trim_matches('/')
+            .to_string();
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let actor = crate::auth::current_user(req).map(|u| u.name.clone());
+        match crate::factory::handle(&root, &req.method, &action, &req.query, &body, actor.as_deref()) {
+            Ok((status, value)) => {
+                let _ = out.json(status, &value);
+            }
+            Err(e) => {
+                let _ = out.json(e.status, &e.to_json());
+            }
+        }
+        return;
+    }
+
+    if req.path.starts_with("/wh/") {
+        let root = project_root();
+        let rest = req.path.trim_start_matches("/wh/").trim_matches('/');
+        let mut parts = rest.splitn(2, '/');
+        let team = parts.next().unwrap_or_default().to_string();
+        let name = parts.next().unwrap_or_default().to_string();
+        let reply = match crate::factory::intake::deliver(&root, &team, &name, &req.method, &req.headers, &req.query, &req.body) {
+            r if r.status == 404 => crate::automations::deliver_webhook(&root, &team, &name, &req.method, &req.headers, &req.query, &req.body).unwrap_or(r),
+            r => r,
+        };
+        let mut headers: Vec<(&str, &str)> = vec![("content-type", "application/json")];
+        headers.extend(reply.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        let _ = out.start(reply.status, &headers);
+        let _ = out.chunk(reply.body.to_string().as_bytes());
+        let _ = out.finish();
+        return;
+    }
+
     if req.path == "/api/asks" && req.method == "GET" {
         let _ = out.json(200, &serde_json::json!({ "asks": crate::ask::list(&project_root(), &query_str(req, "session")) }));
         return;
@@ -1143,44 +1584,6 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         match crate::ask::answer(&project_root(), &id, &body, &by) {
             Ok(v) => {
                 let _ = out.json(200, &v);
-            }
-            Err(e) => {
-                let _ = out.json(e.status, &e.to_json());
-            }
-        }
-        return;
-    }
-
-    if req.path.starts_with("/api/inbox/") {
-        let root = project_root();
-        let action = req
-            .path
-            .trim_start_matches("/api/inbox/")
-            .trim_matches('/')
-            .to_string();
-        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-        let result = if action == "ingest" {
-            // The webhook carries no device cookie; the per-folder bearer
-            // token is the credential and the handler enforces it.
-            let token = req
-                .headers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
-                .map(|(_, v)| {
-                    v.trim()
-                        .strip_prefix("Bearer ")
-                        .or_else(|| v.trim().strip_prefix("bearer "))
-                        .unwrap_or("")
-                        .to_string()
-                })
-                .unwrap_or_default();
-            crate::inbox::ingest(&root, &body, &token)
-        } else {
-            crate::inbox::handle(&root, &req.method, &action, &req.query, &body)
-        };
-        match result {
-            Ok((status, value)) => {
-                let _ = out.json(status, &value);
             }
             Err(e) => {
                 let _ = out.json(e.status, &e.to_json());
@@ -1241,13 +1644,25 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         }
     }
     if req.method == "GET" && req.path.starts_with("/api/sessions/") {
+        let id = req
+            .path
+            .trim_start_matches("/api/sessions/")
+            .split('/')
+            .next()
+            .unwrap_or("");
+        if !id.is_empty() && id != "new" {
+            let (q_team, q_activity) = crate::scope::from_query(&req.query);
+            if crate::scope::is_set(&q_team, &q_activity) {
+                let sc = session_scope(&project_root(), id);
+                if sc.as_ref().map(|(t, a)| t != &q_team || a != &q_activity).unwrap_or(true) {
+                    let _ = out.json(403, &serde_json::json!({
+                        "ok": false, "error": "no such conversation",
+                    }));
+                    return;
+                }
+            }
+        }
         if let Some(u) = crate::auth::current_user(req) {
-            let id = req
-                .path
-                .trim_start_matches("/api/sessions/")
-                .split('/')
-                .next()
-                .unwrap_or("");
             if !id.is_empty() && id != "new" && !session_open_to(Some(u.id), id, "read") {
                 let _ = out.json(403, &serde_json::json!({
                     "ok": false, "error": "no such conversation",
@@ -1322,6 +1737,43 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
     }
     if req.path == "/api/sessions" && req.method == "GET" {
         let mut body = sessions(state.config.port);
+        // Scope filter: ?team=&activity= restricts the listing to the sessions
+        // that belong to that team->activity (conversation rows carry team/activity).
+        let mut q_team = String::new();
+        let mut q_activity = String::new();
+        for pair in req.query.split('&') {
+            let mut it = pair.splitn(2, '=');
+            if let (Some(k), Some(v)) = (it.next(), it.next()) {
+                if k == "team" {
+                    q_team = v.to_string();
+                } else if k == "activity" {
+                    q_activity = v.to_string();
+                }
+            }
+        }
+        if !q_team.is_empty() && !q_activity.is_empty() {
+            let db = angela::db::data_dir(&project_root()).join("conversations.db");
+            if let Ok(conn) = rusqlite::Connection::open_with_flags(
+                db,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            ) {
+                if let Ok(mut st) = conn.prepare("SELECT id FROM conversation WHERE team = ?1 AND activity = ?2") {
+                    let ids: std::collections::HashSet<String> = st
+                        .query_map(rusqlite::params![q_team, q_activity], |r| r.get::<_, String>(0))
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|r| r.ok())
+                        .collect();
+                    if let Some(rows) = body.get_mut("sessions").and_then(Value::as_array_mut) {
+                        rows.retain(|s| {
+                            s.get("id")
+                                .and_then(Value::as_str)
+                                .is_some_and(|id| ids.contains(id))
+                        });
+                    }
+                }
+            }
+        }
         if let Some(u) = crate::auth::current_user(req) {
             if !u.is_admin() {
                 if let Some(rows) = body.get_mut("sessions").and_then(Value::as_array_mut) {
@@ -1392,8 +1844,90 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         };
         if let Value::Object(m) = &mut body {
             let viewer = crate::auth::current_user(req).map(|u| u.id);
-            m.insert("sandboxes".into(), visible_sandboxes(viewer, sandboxes));
+            let mut sandboxes = visible_sandboxes(viewer, sandboxes);
+            // Sandboxes belong to the scope of the session that owns them.
+            let scopes: std::collections::HashMap<String, (String, String)> =
+                crate::db::with(&root, |c| {
+                    let mut map = std::collections::HashMap::new();
+                    if let Ok(mut st) = c.prepare(
+                        "SELECT id, team, activity FROM conversation WHERE team IS NOT NULL AND activity IS NOT NULL",
+                    ) {
+                        if let Ok(it) = st.query_map([], |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, Option<String>>(1)?,
+                                r.get::<_, Option<String>>(2)?,
+                            ))
+                        }) {
+                            for (id, t, a) in it.flatten() {
+                                if let (Some(t), Some(a)) = (t, a) {
+                                    map.insert(id, (t, a));
+                                }
+                            }
+                        }
+                    }
+                    map
+                })
+                .unwrap_or_default();
+            if let Some(rows) = sandboxes.as_array_mut() {
+                for row in rows.iter_mut() {
+                    let sid = row.get("session").and_then(Value::as_str).unwrap_or("").to_string();
+                    let sc = scopes_get(&scopes, &sid);
+                    if let Some(obj) = row.as_object_mut() {
+                        obj.insert("team".into(), serde_json::json!(sc.as_ref().map(|s| s.0.clone())));
+                        obj.insert("activity".into(), serde_json::json!(sc.as_ref().map(|s| s.1.clone())));
+                    }
+                }
+                let (q_team, q_activity) = crate::scope::from_query(&req.query);
+                if crate::scope::is_set(&q_team, &q_activity) {
+                    rows.retain(|r| {
+                        r.get("team").and_then(Value::as_str) == Some(q_team.as_str())
+                            && r.get("activity").and_then(Value::as_str) == Some(q_activity.as_str())
+                    });
+                }
+            }
+            m.insert("sandboxes".into(), sandboxes);
             m.insert("sboxUp".into(), serde_json::json!(up));
+            let (q_team, q_activity) = crate::scope::from_query(&req.query);
+            if crate::scope::is_set(&q_team, &q_activity) {
+                let (repos, worktrees) = crate::db::with(&root, |c| {
+                    (
+                        crate::vcs::store::list_repos_scoped(c, &q_team, &q_activity),
+                        crate::vcs::store::list_worktrees_scoped(c, &q_team, &q_activity),
+                    )
+                })
+                .unwrap_or_default();
+                let repo_ids: std::collections::HashSet<String> = repos
+                    .iter()
+                    .filter_map(|r| r.get("id").and_then(Value::as_str).map(str::to_string))
+                    .collect();
+                let repo_paths: std::collections::HashSet<String> = repos
+                    .iter()
+                    .filter_map(|r| r.get("path").and_then(Value::as_str).map(str::to_string))
+                    .collect();
+                let wt_paths: std::collections::HashSet<String> = worktrees
+                    .iter()
+                    .filter_map(|w| w.get("path").and_then(Value::as_str).map(str::to_string))
+                    .collect();
+                if let Some(rows) = m.get_mut("repos").and_then(Value::as_array_mut) {
+                    rows.retain(|r| {
+                        let id = r.get("id").and_then(Value::as_str).unwrap_or("");
+                        let path = r.get("path").and_then(Value::as_str).unwrap_or("");
+                        repo_ids.contains(id) || repo_paths.contains(path)
+                    });
+                }
+                if let Some(rows) = m.get_mut("repoBranches").and_then(Value::as_array_mut) {
+                    rows.retain(|b| {
+                        b.get("id")
+                            .and_then(Value::as_str)
+                            .and_then(|id| id.split_once(':').map(|(repo, _)| repo.to_string()))
+                            .is_some_and(|repo| repo_ids.contains(&repo))
+                    });
+                }
+                if let Some(rows) = m.get_mut("worktrees").and_then(Value::as_array_mut) {
+                    rows.retain(|w| w.get("path").and_then(Value::as_str).is_some_and(|p| wt_paths.contains(p)));
+                }
+            }
         }
         let _ = out.json(200, &body);
         return;
@@ -1409,6 +1943,12 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         };
         let flag = |k: &str, dflt: bool| body.get(k).and_then(Value::as_bool).unwrap_or(dflt);
         let action = req.path.trim_start_matches("/api/targets/").trim_matches('/');
+        let (mut scope_team, mut scope_activity) = crate::scope::from_body(&body);
+        if !crate::scope::is_set(&scope_team, &scope_activity) {
+            let (qt, qa) = crate::scope::from_query(&req.query);
+            scope_team = qt;
+            scope_activity = qa;
+        }
         if action == "sandbox-remove" {
             let viewer = crate::auth::current_user(req).map(|u| u.id);
             let id = f("id");
@@ -1443,6 +1983,18 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         };
         match result {
             Ok(mut v) => {
+                if action == "repo-add" {
+                    if let Some(id) = v.get("id").and_then(Value::as_str) {
+                        if crate::scope::is_set(&scope_team, &scope_activity) {
+                            let _ = crate::db::with(&root, |c| {
+                                c.execute(
+                                    "UPDATE repos SET team = ?2, activity = ?3 WHERE id = ?1",
+                                    rusqlite::params![id, scope_team, scope_activity],
+                                )
+                            });
+                        }
+                    }
+                }
                 if let Value::Object(map) = &mut v {
                     map.insert("ok".into(), serde_json::json!(true));
                     if let Value::Object(all) = crate::hostgit::everything(&root) {
@@ -1465,8 +2017,165 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         return;
     }
 
+    if req.method == "GET" && req.path == "/api/crons" {
+        let root = project_root();
+        let (q_team, q_activity) = crate::scope::from_query(&req.query);
+        let mut rows: Vec<Value> = Vec::new();
+        for r in crate::resources::kind(&root, "Cron") {
+            let team = crate::resources::meta(&r.doc, "team").map(str::to_string).or_else(|| r.team.clone()).unwrap_or_default();
+            let activity = crate::resources::meta(&r.doc, "activity").map(str::to_string).or_else(|| r.slot.clone()).unwrap_or_default();
+            if crate::scope::is_set(&q_team, &q_activity) && (team != q_team || activity != q_activity) {
+                continue;
+            }
+            let name = crate::resources::name_of(&r.doc, &r.stem());
+            let description = crate::resources::meta(&r.doc, "description").map(str::to_string).unwrap_or_default();
+            let spec = r.doc.get("spec").and_then(Value::as_object).cloned().unwrap_or_default();
+            let schedule = spec.get("schedule").or_else(|| spec.get("cron"))
+                .and_then(Value::as_str).map(str::to_string)
+                .or_else(|| spec.get("triggers").and_then(Value::as_array).into_iter().flatten().find_map(|t| t.pointer("/schedule/cron").and_then(Value::as_str).map(str::to_string)))
+                .unwrap_or_default();
+            let mut row = spec.clone();
+            row.insert("id".into(), serde_json::json!(name));
+            row.insert("name".into(), serde_json::json!(name));
+            row.insert("displayName".into(), serde_json::json!(if description.is_empty() { name.clone() } else { description.clone() }));
+            row.insert("description".into(), serde_json::json!(description));
+            row.insert("team".into(), serde_json::json!(team));
+            row.insert("activity".into(), serde_json::json!(activity));
+            row.insert("path".into(), serde_json::json!(r.path.to_string_lossy()));
+            row.insert("enabled".into(), serde_json::json!(spec.get("enabled").and_then(Value::as_bool).unwrap_or(true)));
+            row.insert("cron".into(), serde_json::json!(schedule));
+            row.insert("triggerLabels".into(), serde_json::json!(if schedule.is_empty() { Vec::<String>::new() } else { vec![format!("Schedule: {schedule}")] }));
+            row.insert("triggerDetail".into(), serde_json::json!(if schedule.is_empty() { String::new() } else { format!("Schedule: {schedule}") }));
+            rows.push(Value::Object(row));
+        }
+        let _ = out.json(200, &serde_json::json!({ "crons": rows }));
+        return;
+    }
+    if req.method == "GET" && req.path == "/api/webhooks" {
+        let root = project_root();
+        let (q_team, q_activity) = crate::scope::from_query(&req.query);
+        let mut rows: Vec<Value> = Vec::new();
+        for r in crate::resources::kind(&root, "Webhook") {
+            let team = crate::resources::meta(&r.doc, "team").map(str::to_string).or_else(|| r.team.clone()).unwrap_or_default();
+            let activity = crate::resources::meta(&r.doc, "activity").map(str::to_string).or_else(|| r.slot.clone()).unwrap_or_default();
+            if crate::scope::is_set(&q_team, &q_activity) && (team != q_team || activity != q_activity) {
+                continue;
+            }
+            let name = crate::resources::name_of(&r.doc, &r.stem());
+            let spec = r.doc.get("spec").and_then(Value::as_object).cloned().unwrap_or_default();
+            let enabled = crate::resources::field(&r.doc, "enabled").and_then(Value::as_bool).unwrap_or(true);
+            let secret = crate::resources::field(&r.doc, "secretName").and_then(Value::as_str).unwrap_or_default().to_string();
+            let mut row = spec.clone();
+            row.insert("name".into(), serde_json::json!(name));
+            row.insert("team".into(), serde_json::json!(team));
+            row.insert("activity".into(), serde_json::json!(activity));
+            row.insert("enabled".into(), serde_json::json!(enabled));
+            row.insert("secretName".into(), serde_json::json!(secret));
+            row.insert("authMode".into(), serde_json::json!(if secret.is_empty() { "anonymous" } else { "token" }));
+            row.insert("path".into(), serde_json::json!(r.path.to_string_lossy()));
+            row.insert("url".into(), serde_json::json!(format!("/wh/{}/{}", team, name)));
+            row.insert("deliveries".into(), serde_json::json!(0));
+            row.insert("boundTo".into(), serde_json::json!(""));
+            rows.push(Value::Object(row));
+        }
+        let _ = out.json(200, &serde_json::json!({ "webhooks": rows }));
+        return;
+    }
+    if req.path.starts_with("/api/crons/") || req.path.starts_with("/api/webhooks/") {
+        let root = project_root();
+        let (base, tail) = if let Some(t) = req.path.strip_prefix("/api/crons/") {
+            ("crons", t)
+        } else {
+            ("webhooks", req.path.strip_prefix("/api/webhooks/").unwrap_or(""))
+        };
+        let kind = if base == "crons" { "Cron" } else { "Webhook" };
+        let action = percent_decode(tail.trim_matches('/'));
+        let (q_team, q_activity) = crate::scope::from_query(&req.query);
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let field = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        if req.method == "GET" {
+            if action.is_empty() {
+                let _ = out.json(404, &serde_json::json!({"error": "resource name required"}));
+                return;
+            }
+            let found = crate::resources::kind(&root, kind).into_iter().find(|r| {
+                let (t, a) = crate::agents_files::resource_scope(r);
+                crate::resources::name_of(&r.doc, &r.stem()) == action
+                    && (q_team.is_empty() || t == q_team)
+                    && (q_activity.is_empty() || a == q_activity)
+            });
+            match found {
+                Some(r) => {
+                    let text = std::fs::read_to_string(&r.path).unwrap_or_default();
+                    let (team, activity) = crate::agents_files::resource_scope(&r);
+                    let rel = r.path.strip_prefix(crate::paths::data_dir(&root)).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| r.path.to_string_lossy().to_string());
+                    let _ = out.json(200, &serde_json::json!({
+                        "name": action, "team": team, "activity": activity,
+                        "path": rel, "text": text,
+                    }));
+                }
+                None => {
+                    let _ = out.json(404, &serde_json::json!({"error": format!("no {kind} named {action}")}));
+                }
+            }
+            return;
+        }
+        if req.method == "POST" && action == "save" {
+            let text = field("text");
+            let original = field("original");
+            let parsed = match crate::jobs::yaml::parse(&text) {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = out.json(400, &serde_json::json!({"ok": false, "error": format!("YAML parse error: {e}")}));
+                    return;
+                }
+            };
+            let Some(obj) = parsed.as_object() else {
+                let _ = out.json(400, &serde_json::json!({"ok": false, "error": "document must be a YAML mapping"}));
+                return;
+            };
+            if obj.get("apiVersion").and_then(Value::as_str) != Some(crate::resources::API_VERSION) {
+                let _ = out.json(400, &serde_json::json!({"ok": false, "error": format!("apiVersion must be '{}'", crate::resources::API_VERSION)}));
+                return;
+            }
+            if obj.get("kind").and_then(Value::as_str) != Some(kind) {
+                let _ = out.json(400, &serde_json::json!({"ok": false, "error": format!("kind must be '{kind}'")}));
+                return;
+            }
+            let meta = obj.get("metadata").and_then(Value::as_object);
+            let name = meta.and_then(|m| m.get("name")).and_then(Value::as_str).unwrap_or(&original).trim().to_string();
+            let team = meta.and_then(|m| m.get("team")).and_then(Value::as_str).map(str::to_string).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| if !q_team.is_empty() { q_team.clone() } else { field("team") });
+            let activity = meta.and_then(|m| m.get("activity")).and_then(Value::as_str).map(str::to_string).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| if !q_activity.is_empty() { q_activity.clone() } else { field("activity") });
+            if name.is_empty() || team.is_empty() || activity.is_empty() {
+                let _ = out.json(400, &serde_json::json!({"ok": false, "error": "metadata.name, metadata.team and metadata.activity are required"}));
+                return;
+            }
+            let dir = crate::paths::data_dir(&root).join("teams").join(&team).join(&activity).join(base);
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                let _ = out.json(500, &serde_json::json!({"ok": false, "error": e.to_string()}));
+                return;
+            }
+            let path = dir.join(format!("{name}.yaml"));
+            if let Err(e) = std::fs::write(&path, &text) {
+                let _ = out.json(500, &serde_json::json!({"ok": false, "error": e.to_string()}));
+                return;
+            }
+            if !original.is_empty() && original != name {
+                let _ = std::fs::remove_file(dir.join(format!("{original}.yaml")));
+            }
+            crate::events::bump_jobs();
+            let rel = path.strip_prefix(crate::paths::data_dir(&root)).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| path.to_string_lossy().to_string());
+            let _ = out.json(200, &serde_json::json!({
+                "ok": true, "name": name, "team": team, "activity": activity, "path": rel, "text": text,
+            }));
+            return;
+        }
+        let _ = out.json(405, &serde_json::json!({"error": "method not allowed"}));
+        return;
+    }
     if req.path == "/api/automations" && req.method == "GET" {
-        let mut body = crate::automations::list(&project_root());
+        let (q_team, q_activity) = crate::scope::from_query(&req.query);
+        let mut body = crate::automations::list_scoped(&project_root(), &q_team, &q_activity);
         if let Some(u) = crate::auth::current_user(req) {
             if !u.is_admin() {
                 let ident = angela(state.config.port).state.store.identity();
@@ -1490,7 +2199,14 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
     }
     if req.path.starts_with("/api/automations/") && req.method == "POST" {
         let root = project_root();
-        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let mut body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let (qt, qa) = crate::scope::from_query(&req.query);
+        if crate::scope::is_set(&qt, &qa) {
+            if let Some(obj) = body.as_object_mut() {
+                obj.entry("team").or_insert_with(|| serde_json::json!(qt));
+                obj.entry("activity").or_insert_with(|| serde_json::json!(qa));
+            }
+        }
         let f = |k: &str| {
             body.get(k)
                 .and_then(Value::as_str)
@@ -1546,12 +2262,15 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
 
     if req.path.starts_with("/api/projects") {
         let root = project_root();
-        let Ok(store) = angela::conv_store::ConvStore::new(root) else {
+        let _ = crate::projects_disk::sync(&root);
+        let Ok(store) = angela::conv_store::ConvStore::new(root.clone()) else {
             let _ = out.json(500, &serde_json::json!({"error": "no conversation store"}));
             return;
         };
         if req.method == "GET" {
-            let body = visible_projects(req, &store);
+            let mut body = visible_projects(req, &store);
+            let (q_team, q_activity) = crate::scope::from_query(&req.query);
+            filter_projects_to_scope(&root, &mut body, &q_team, &q_activity);
             let _ = out.json(200, &body);
             return;
         }
@@ -1571,9 +2290,54 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             .trim_start_matches("/api/projects")
             .trim_matches('/')
             .to_string();
+        let (mut scope_team, mut scope_activity) = crate::scope::from_body(&body);
+        if !crate::scope::is_set(&scope_team, &scope_activity) {
+            let (qt, qa) = crate::scope::from_query(&req.query);
+            scope_team = qt;
+            scope_activity = qa;
+        }
+        let target_project = field("name");
+        if crate::scope::is_set(&scope_team, &scope_activity)
+            && matches!(action.as_str(), "settings" | "rename" | "delete" | "assign")
+        {
+            let check_name = if action == "rename" { field("from") } else if action == "assign" { field("project") } else { target_project.clone() };
+            if !check_name.is_empty() {
+                let scopes = project_scope_map(&root);
+                if let Some((t, a)) = scopes.get(&check_name) {
+                    if !t.is_empty() && !a.is_empty() && (t != &scope_team || a != &scope_activity) {
+                        let _ = out.json(403, &serde_json::json!({"ok": false, "error": "that project belongs to another team->activity"}));
+                        return;
+                    }
+                }
+            }
+        }
+        if action == "assign" && crate::scope::is_set(&scope_team, &scope_activity) {
+            let sid = field("sessionId");
+            let proj = field("project");
+            if !proj.is_empty() {
+                if let Some((t, a)) = session_scope(&root, &sid) {
+                    let scopes = project_scope_map(&root);
+                    if let Some((pt, pa)) = scopes.get(&proj) {
+                        if !pt.is_empty() && !pa.is_empty() && (pt != &t || pa != &a) {
+                            let _ = out.json(400, &serde_json::json!({"ok": false, "error": "that project belongs to another team->activity"}));
+                            return;
+                        }
+                    }
+                    scope_team = t;
+                    scope_activity = a;
+                }
+            }
+        }
+        let before_rename_scope = if action == "rename" {
+            project_scope_map(&root).get(&field("from")).cloned()
+        } else {
+            None
+        };
         let result: Result<Value, String> = match action.as_str() {
-            "" | "create" => store.create_project(&field("name")).map(|n| {
-                serde_json::json!({"name": n, "select": n, "selectKind": "project"})
+            "" | "create" => angela::projects::normalize(&field("name")).and_then(|n| {
+                crate::projects_disk::create(&root, &scope_team, &scope_activity, &n)?;
+                crate::projects_disk::sync(&root)?;
+                Ok(serde_json::json!({"name": n, "select": n, "selectKind": "project"}))
             }),
             "settings" => {
                 if let Some(user) = crate::auth::current_user(req) {
@@ -1593,10 +2357,10 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                 let patch = body.get("patch").cloned().unwrap_or(Value::Null);
                 let validate = (|| -> Result<(), String> {
                     let obj = patch.as_object().ok_or("settings must be an object")?;
-                    for key in ["purpose", "notes", "routing", "workspaceRoot", "soulAppendage"] {
+                    for key in ["purpose", "notes", "routing", "workspaceRoot", "soul"] {
                         if obj.get(key).is_some_and(|v| !v.is_null() && !v.is_string()) { return Err(format!("{key} must be text")); }
                     }
-                    if let Some(agents) = obj.get("defaultAgents").filter(|v| !v.is_null()) {
+                    if let Some(agents) = obj.get("agents").filter(|v| !v.is_null()) {
                         let names = agents.as_array().ok_or("default agents must be a list")?;
                         let mut seen = std::collections::HashSet::new();
                         for name in names {
@@ -1620,24 +2384,49 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                     }
                     Ok(())
                 })();
-                validate.and_then(|()| store.set_project_props(&field("name"), &patch)).map(|props| serde_json::json!({"props": props}))
+                validate.and_then(|()| {
+                    let name = field("name");
+                    let props = store.set_project_props(&name, &patch)?;
+                    crate::projects_disk::set_settings(&root, &name, &props)?;
+                    crate::projects_disk::sync(&root)?;
+                    Ok(serde_json::json!({"props": props}))
+                })
             },
-            "rename" => store
-                .rename_project(&field("from"), &field("to"))
-                .map(|n| serde_json::json!({"name": n})),
-            "delete" => store
-                .delete_project(&field("name"))
-                .map(|n| serde_json::json!({"unfiled": n})),
-            "assign" => store
-                .assign_project(&field("sessionId"), &field("project"))
-                .map(|n| serde_json::json!({"project": n})),
+            "rename" => (|| -> Result<Value, String> {
+                let from = field("from");
+                let to = field("to");
+                crate::projects_disk::rename(&root, &from, &to)?;
+                let n = store.rename_project(&from, &to)?;
+                crate::projects_disk::sync(&root)?;
+                Ok(serde_json::json!({"name": n}))
+            })(),
+            "delete" => (|| -> Result<Value, String> {
+                let name = field("name");
+                crate::projects_disk::remove(&root, &name)?;
+                let n = store.delete_project(&name)?;
+                crate::projects_disk::sync(&root)?;
+                Ok(serde_json::json!({"unfiled": n}))
+            })(),
+            "assign" => (|| -> Result<Value, String> {
+                let session = field("sessionId");
+                let project = field("project");
+                let n = store.assign_project(&session, &project)?;
+                if !n.is_empty() {
+                    crate::projects_disk::create(&root, &scope_team, &scope_activity, &n)?;
+                    crate::projects_disk::sync(&root)?;
+                }
+                Ok(serde_json::json!({"project": n}))
+            })(),
             other => Err(format!("unknown project action: {other}")),
         };
         match result {
             Ok(mut v) => {
                 if let Value::Object(map) = &mut v {
                     map.insert("ok".into(), serde_json::json!(true));
-                    if let Some(Value::Array(list)) = visible_projects(req, &store).get("projects") {
+                    let mut listed = visible_projects(req, &store);
+                    filter_projects_to_scope(&root, &mut listed, &scope_team, &scope_activity);
+                    filter_projects_on_disk(&root, &mut listed);
+                    if let Some(Value::Array(list)) = listed.get("projects") {
                         map.insert("projects".into(), Value::Array(list.clone()));
                     }
                 }
@@ -1764,18 +2553,42 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
 
     if req.method == "GET" && req.path == "/api/mcp" {
         let port = state.config.port;
+        let (q_team, q_activity) = crate::scope::from_query(&req.query);
+        let scoped = crate::scope::is_set(&q_team, &q_activity);
+        let enabled_list = if scoped {
+            crate::mcps_yaml::enabled_for(&project_root(), &q_team, &q_activity)
+        } else {
+            Vec::new()
+        };
         let servers: Vec<serde_json::Value> = angela::mcp_presets::all()
             .into_iter()
             .map(|s| {
+                // Enabled is per team->activity: a scope with no mcps.yaml entry
+                // (including a brand-new team) has EVERY server disabled. The
+                // unscoped listing is disabled too — the UI always resolves a scope.
+                let enabled = scoped && enabled_list.iter().any(|n| n == &s.name);
                 serde_json::json!({
                     "name": s.name,
                     "description": s.description,
                     "disabled": s.disabled,
                     "connected": angela(port).state.mcp.is_connected(&s.name),
+                    "enabled": enabled,
                 })
             })
             .collect();
         let _ = out.json(200, &serde_json::json!({ "servers": servers }));
+        return;
+    }
+    if req.method == "POST" && req.path == "/api/mcp/scope" {
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let name = body.get("name").and_then(Value::as_str).unwrap_or("");
+        let team = body.get("team").and_then(Value::as_str).unwrap_or("");
+        let activity = body.get("activity").and_then(Value::as_str).unwrap_or("");
+        let enabled = body.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+        match crate::mcps_yaml::set_enabled(&project_root(), team, activity, name, enabled) {
+            Ok(()) => { let _ = out.json(200, &serde_json::json!({ "ok": true })); }
+            Err(e) => { let _ = out.json(400, &serde_json::json!({ "ok": false, "error": e })); }
+        }
         return;
     }
     if req.method == "POST"
@@ -1800,6 +2613,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             pool.disconnect(&name);
             Ok(())
         };
+        crate::toolfns::invalidate();
         match result {
             Ok(()) => {
                 let _ = out.json(200, &serde_json::json!({ "ok": true }));
@@ -1845,6 +2659,18 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             || (chat && body.get("sessionId").and_then(Value::as_str).unwrap_or("").is_empty())
         {
             Some(actor_id(req))
+        } else {
+            None
+        },
+        claim_scope: if req.path == "/api/session/new" {
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let team = parsed.get("team").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let activity = parsed.get("activity").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if team.is_empty() || activity.is_empty() {
+                None
+            } else {
+                Some((team, activity))
+            }
         } else {
             None
         },

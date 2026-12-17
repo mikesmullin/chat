@@ -17,9 +17,13 @@ pub const CSS: &str = r#"
   color: var(--fg);
 }
 :is(#sb, #home) .job-row-name {
-  flex: 1 1 auto; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 1 1 auto; min-width: 0; min-width: 0;
+  display: flex; align-items: center; gap: 6px;
 }
+:is(#sb, #home) .job-row-name > span {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+:is(#sb, #home) .job-row-name > i { font-size: 13px; line-height: 1; color: var(--gray-dim); flex: 0 0 auto; }
 :is(#sb, #home) .job-row-cron {
   flex: 0 0 auto; font-size: 10.5px; color: var(--gray-dim);
   display: inline-flex; align-items: center; gap: 3px;
@@ -37,8 +41,10 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
         )
         .on("click", &format!("{st}.toggleJobPanel({v}.name)"))
         .kids(vec![
-            Node::icon_dyn(&format!("({v}.cron ? 'ph-clock' : 'ph-hand-tap')")),
-            m("span").class("job-row-name").text(&format!("{v}.display || {v}.name")),
+            m("span").class("job-row-name").kids(vec![
+                Node::icon("briefcase"),
+                m("span").text(&format!("{v}.display || {v}.name")),
+            ]),
             m("span")
                 .class("job-row-cron")
                 .show(&format!("{v}.cron"))

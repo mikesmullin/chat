@@ -90,7 +90,12 @@ pub(crate) fn field(label: &str, hint: &str, model: &str, placeholder: &str, row
     };
     let input = if let Some(key) = model.strip_prefix("$store.sessionDraft.") {
         if ["purpose", "notes", "workspaceRoot", "soulAppendage"].contains(&key) {
-            input.bind("placeholder", &format!("({model} ? '{}' : ($store.sessionDraft.inherited.{key} ? '-' : '{}'))", placeholder, placeholder))
+            let inherited = if key == "soulAppendage" {
+                "($store.sessionDraft.inherited.soul || $store.sessionDraft.inherited.soulAppendage)".to_string()
+            } else {
+                format!("$store.sessionDraft.inherited.{key}")
+            };
+            input.bind("placeholder", &format!("({model} ? '{}' : ({inherited} ? '-' : '{}'))", placeholder, placeholder))
         } else { input }
     } else { input };
     m("div").class("ae-field").kids(vec![

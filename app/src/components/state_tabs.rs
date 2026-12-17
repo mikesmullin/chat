@@ -38,7 +38,7 @@ pub fn parts(st: &str) -> Vec<Node> {
     kids.push(m("div").class("st-sep"));
     for (value, label) in [
         ("all", "All"),
-        ("runs", "Runs"),
+        ("runs", "Cycles"),
         ("tasks", "Task sessions"),
         ("improvement", "Self-improvement"),
         ("benchmark", "Benchmarks"),

@@ -465,10 +465,10 @@ pub fn validate_agentfile_doc(
             );
         }
     }
-    if doc.get("apiVersion").and_then(Value::as_str) != Some("psicom/v0") {
+    if doc.get("apiVersion").and_then(Value::as_str) != Some("chat/v1") {
         collect.add(
             &at(base_path, "$.apiVersion"),
-            format!("must be 'psicom/v0' (got {})", doc.get("apiVersion").cloned().unwrap_or(Value::Null)),
+            format!("must be 'chat/v1' (got {})", doc.get("apiVersion").cloned().unwrap_or(Value::Null)),
         );
     }
     if doc.get("kind").and_then(Value::as_str) != Some("Agent") {

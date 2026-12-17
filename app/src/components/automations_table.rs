@@ -58,14 +58,23 @@ pub const CSS: &str = r#"
 "#;
 
 pub fn table(st: &str, field: &str) -> Vec<Node> {
+    let is_crons = field == "crons";
+    let title = if is_crons { "Crons" } else { "Automations" };
+    let new_label = if is_crons { "New cron" } else { "New automation" };
+    let empty = if is_crons { "No crons yet." } else { "No automations yet." };
+    let load = if is_crons {
+        format!("{st}.loadCrons()")
+    } else {
+        format!("{st}.loadAutomations()")
+    };
     vec![
         m("div").class("auto-head-row").kids(vec![
-            m("span").class("auto-head-title").child(lit("Automations")),
+            m("span").class("auto-head-title").child(lit(title)),
             m("button")
                 .class("auto-btn primary")
                 .attr("type", "button")
                 .on("click", &format!("{st}.newAutomation()"))
-                .kids(vec![Node::icon("plus"), m("span").child(lit("New automation"))]),
+                .kids(vec![Node::icon("plus"), m("span").child(lit(new_label))]),
         ]),
         m("div").class("auto-status").show(&format!("{st}.automationRunStatus")).kids(vec![
             m("span").text(&format!("{st}.automationRunStatus")),
@@ -78,7 +87,7 @@ pub fn table(st: &str, field: &str) -> Vec<Node> {
         ]),
         m("div")
             .class("auto-section")
-            .init(&format!("{st}.loadAutomations()"))
+            .init(&load)
             .kids(vec![
                 m("div")
                     .for_each(&format!("a in {st}.{field}"))
@@ -130,7 +139,7 @@ pub fn table(st: &str, field: &str) -> Vec<Node> {
                 m("p")
                     .class("auto-empty")
                     .show(&format!("{st}.{field}.length === 0"))
-                    .child(lit("No automations yet.")),
+                    .child(lit(empty)),
             ]),
     ]
 }

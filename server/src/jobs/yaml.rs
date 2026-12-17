@@ -52,3 +52,16 @@ fn key_string(k: serde_yaml::Value) -> String {
             .to_string(),
     }
 }
+
+pub fn parse_documents(text: &str) -> Result<Vec<Value>, String> {
+    use serde::Deserialize;
+    let mut out = Vec::new();
+    for doc in serde_yaml::Deserializer::from_str(text) {
+        let v = serde_yaml::Value::deserialize(doc).map_err(|e| first_line(&e.to_string()))?;
+        let converted = convert(v);
+        if !converted.is_null() {
+            out.push(converted);
+        }
+    }
+    Ok(out)
+}

@@ -18,7 +18,7 @@ fn notice(s: &JsValue, text: &str) {
 }
 
 fn load_jobs(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    api::jobs_get("jobs", "", |v| {
+    api::jobs_get("jobs", &api::scope_query(), |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "jobs", &js::get(&v, "jobs"));
     });
@@ -26,7 +26,7 @@ fn load_jobs(_this: JsValue, _args: js_sys::Array) -> JsValue {
 }
 
 fn load_runs(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    api::jobs_get("runs", "limit=60", |v| {
+    api::jobs_get("runs", &api::scoped_query("limit=60"), |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "runs", &js::get(&v, "runs"));
     });
@@ -75,9 +75,18 @@ fn runs_for_basedir(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let basedir = js::arg_str(&args, 0);
     let out = js_sys::Array::new();
+    let jobs = js_sys::Array::from(&js::get(&s, "jobs"));
     for run in js_sys::Array::from(&js::get(&s, "runs")).iter() {
         let label = js::get_str(&run, "label");
-        if label.starts_with(&format!("{basedir}:")) {
+        let job_name = js::get_str(&run, "jobName");
+        let mut match_job = false;
+        for job in jobs.iter() {
+            if js::get_str(&job, "name") == job_name && js::get_str(&job, "basedir") == basedir {
+                match_job = true;
+                break;
+            }
+        }
+        if match_job || label.starts_with(&format!("{basedir}:")) {
             out.push(&run);
         }
     }
@@ -119,7 +128,7 @@ fn refresh_run() {
     if id.is_empty() {
         return;
     }
-    api::jobs_get("run", &format!("id={id}&journal=60"), move |v| {
+    api::jobs_get("run", &api::scoped_query(&format!("id={id}&journal=60")), move |v| {
         let s = mjs::store_ref(STORE);
         if js::get_str(&s, "runId") != id {
             return;
@@ -159,13 +168,111 @@ fn close_run(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn enc_job(v: &str) -> String {
+    js_sys::encode_uri_component(v).as_string().unwrap_or_default()
+}
+
+fn jobs_base() -> String {
+    if mjs::has_store("scope") {
+        let sc = mjs::store_ref("scope");
+        let team = js::get_str(&sc, "team");
+        let slug = js::get_str(&sc, "slug");
+        if !team.is_empty() && !slug.is_empty() {
+            return format!("/team/{}/activity/{}/jobs", enc_job(&team), enc_job(&slug));
+        }
+    }
+    "/jobs".to_string()
+}
+
+fn job_edit_path(name: &str) -> String {
+    format!("{}/{}", jobs_base(), enc_job(name))
+}
+
+fn set_job_route(path: &str) {
+    let current = js::get_str(&js::get(&js::global(), "location"), "pathname");
+    if current != path {
+        mjs::router_set(path);
+    }
+}
+
+fn leave_job_edit() {
+    let path = js::get_str(&js::get(&js::global(), "location"), "pathname");
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let tail: &[&str] = if parts.len() >= 4 && parts[0] == "team" && parts[2] == "activity" {
+        &parts[4..]
+    } else {
+        &parts[..]
+    };
+    if tail.len() > 1 && tail[0] == "jobs" {
+        let base = jobs_base();
+        set_job_route(&base);
+    }
+}
+
+fn error_message(v: &JsValue) -> String {
+    let err = js::get(v, "error");
+    let mut msg = if err.is_object() {
+        js::get_str(&err, "message")
+    } else {
+        err.as_string().unwrap_or_default()
+    };
+    if msg.is_empty() {
+        msg = js::get_str(v, "error");
+    }
+    if err.is_object() {
+        let errors = js::get(&js::get(&err, "detail"), "errors");
+        if let Ok(rows) = js_sys::Array::try_from(errors) {
+            for row in rows.iter() {
+                let path = js::get_str(&row, "path");
+                let message = js::get_str(&row, "message");
+                if !message.is_empty() {
+                    msg.push_str(&format!("\n{path}: {message}"));
+                }
+            }
+        }
+    }
+    if msg.is_empty() { "request failed".to_string() } else { msg }
+}
+
+fn fetch_jobfile(name: &str) {
+    let s = mjs::store_ref(STORE);
+    let n = name.to_string();
+    let query = api::scoped_query(&format!("name={}", enc_job(&n)));
+    api::jobs_get("jobfile", &query, move |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get_str(&s, "jobName") != n || !js::get_bool(&s, "jobOpen") {
+            return;
+        }
+        if js::get(&v, "ok").as_bool() == Some(false) || js::get(&v, "error").is_string() {
+            js::set_str(&s, "jobError", &error_message(&v));
+            redraw();
+            return;
+        }
+        js::set_str(&s, "jobError", "");
+        js::set_str(&s, "jobPath", &js::get_str(&v, "path"));
+        js::set_str(&s, "jobText", &js::get_str(&v, "text"));
+        js::set_bool(&s, "jobDirty", false);
+        redraw();
+    });
+    let _ = s;
+}
+
 fn open_job(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    crate::components::aside_panels::close();
     let name = js::arg_str(&args, 0);
+    if name.is_empty() {
+        return JsValue::UNDEFINED;
+    }
     js::set_str(&s, "jobName", &name);
     js::set_bool(&s, "jobOpen", true);
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    js::set_bool(&s, "jobFormOpen", false);
+    js::set_str(&s, "jobError", "");
+    js::set_str(&s, "jobPath", "");
+    js::set_str(&s, "jobText", "");
+    js::set_bool(&s, "jobDirty", false);
+    let path = job_edit_path(&name);
+    set_job_route(&path);
+    fetch_jobfile(&name);
     redraw();
     JsValue::UNDEFINED
 }
@@ -176,9 +283,13 @@ fn toggle_job_panel(_this: JsValue, args: js_sys::Array) -> JsValue {
     if name.is_empty() {
         return JsValue::UNDEFINED;
     }
-    if js::get_bool(&s, "jobOpen") && js::get_str(&s, "jobName") == name {
+    if js::get_bool(&s, "jobOpen") && !js::get_bool(&s, "jobFormOpen") && js::get_str(&s, "jobName") == name {
         js::set_bool(&s, "jobOpen", false);
         js::set_str(&s, "jobName", "");
+        js::set_str(&s, "jobText", "");
+        js::set_str(&s, "jobPath", "");
+        js::set_str(&s, "jobError", "");
+        leave_job_edit();
         redraw();
         return JsValue::UNDEFINED;
     }
@@ -187,11 +298,59 @@ fn toggle_job_panel(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 fn open_job_form(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    crate::components::aside_panels::close();
     js::set_bool(&s, "jobFormOpen", true);
+    js::set_bool(&s, "jobOpen", false);
+    js::set_str(&s, "jobName", "");
     js::set_str(&s, "formError", "");
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    js::set_str(&s, "formPath", "");
+    let path = format!("{}/new", jobs_base());
+    set_job_route(&path);
     redraw();
+    JsValue::UNDEFINED
+}
+
+fn set_job_text(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "jobText", &js::arg_str(&args, 0));
+    js::set_bool(&s, "jobDirty", true);
+    JsValue::UNDEFINED
+}
+
+fn save_job(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let text = js::get_str(&s, "jobText");
+    let old = js::get_str(&s, "jobName");
+    if text.trim().is_empty() {
+        js::set_str(&s, "jobError", "the Jobfile is empty");
+        redraw();
+        return JsValue::UNDEFINED;
+    }
+    let payload = js::obj();
+    js::set_str(&payload, "text", &text);
+    js::set_bool(&s, "jobSaving", true);
+    js::set_str(&s, "jobError", "");
+    redraw();
+    api::jobs_post("job-register", &payload.into(), move |v| {
+        let s = mjs::store_ref(STORE);
+        js::set_bool(&s, "jobSaving", false);
+        if js::get(&v, "ok").as_bool() == Some(false) || js::get(&v, "error").is_string() {
+            js::set_str(&s, "jobError", &error_message(&v));
+            redraw();
+            return;
+        }
+        let saved = js::get(&js::get(&v, "job"), "name").as_string().filter(|s| !s.is_empty()).unwrap_or_else(|| old.clone());
+        js::set_str(&s, "jobName", &saved);
+        js::set_bool(&s, "jobOpen", true);
+        js::set_bool(&s, "jobFormOpen", false);
+        js::set_bool(&s, "jobDirty", false);
+        js::set_str(&s, "jobError", "");
+        let path = job_edit_path(&saved);
+        set_job_route(&path);
+        fetch_jobfile(&saved);
+        load_jobs(JsValue::UNDEFINED, js_sys::Array::new());
+        crate::components::form_toolbar::saved_flash("jobs");
+        redraw();
+    });
     JsValue::UNDEFINED
 }
 
@@ -216,13 +375,19 @@ fn register_job(_this: JsValue, _args: js_sys::Array) -> JsValue {
     api::jobs_post("job-register", &payload.into(), move |v| {
         let s = mjs::store_ref(STORE);
         if js::get(&v, "ok").as_bool() == Some(false) {
-            let error = js::get_str(&v, "error");
-            js::set_str(&s, "formError", &if error.is_empty() { "could not register the job".to_string() } else { error });
+            js::set_str(&s, "formError", &error_message(&v));
             redraw();
             return;
         }
         js::set_bool(&s, "jobFormOpen", false);
         js::set_str(&s, "formPath", "");
+        if let Some(name) = js::get(&js::get(&v, "job"), "name").as_string().filter(|s| !s.is_empty()) {
+            js::set_str(&s, "jobName", &name);
+            js::set_bool(&s, "jobOpen", true);
+            let path = job_edit_path(&name);
+            set_job_route(&path);
+            fetch_jobfile(&name);
+        }
         load_jobs(JsValue::UNDEFINED, js_sys::Array::new());
     });
     redraw();
@@ -247,6 +412,9 @@ fn delete_job(_this: JsValue, args: js_sys::Array) -> JsValue {
             notice(&s, &js::get_str(&v, "error"));
         }
         js::set_bool(&s, "jobOpen", false);
+        js::set_bool(&s, "jobFormOpen", false);
+        js::set_str(&s, "jobName", "");
+        leave_job_edit();
         load_jobs(JsValue::UNDEFINED, js_sys::Array::new());
     });
     redraw();
@@ -374,6 +542,33 @@ fn journal_of_run(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::get(&s, "journal")
 }
 
+fn pending_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let run = js::get(&s, "run");
+    let mut sid = js::get_str(&run, "sessionId");
+    if sid.is_empty() {
+        let stages = js_sys::Array::from(&js::get(&run, "stages"));
+        let mut fallback = String::new();
+        for stage in stages.iter() {
+            let cand = js::get_str(&stage, "sessionId");
+            if cand.is_empty() {
+                continue;
+            }
+            if js::get_str(&stage, "state") == "blocked" {
+                sid = cand;
+                break;
+            }
+            if fallback.is_empty() {
+                fallback = cand;
+            }
+        }
+        if sid.is_empty() {
+            sid = fallback;
+        }
+    }
+    JsValue::from_str(&sid)
+}
+
 fn pending_question(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::get(&js::get(&s, "run"), "pendingQuestion")
@@ -385,8 +580,30 @@ pub fn apply_topic(v: JsValue) {
     if !js_sys::Array::is_array(&jobs) {
         return;
     }
-    js::set(&s, "jobs", &jobs);
-    js::set(&s, "runs", &js::get(&v, "runs"));
+    let scope = mjs::store_ref("scope");
+    let (team, activity) = (js::get_str(&scope, "team"), js::get_str(&scope, "slug"));
+    if team.is_empty() || activity.is_empty() {
+        js::set(&s, "jobs", &jobs);
+        js::set(&s, "runs", &js::get(&v, "runs"));
+        return;
+    }
+    let keep = js_sys::Array::new();
+    let ids = js_sys::Array::new();
+    for j in js_sys::Array::from(&jobs).iter() {
+        if js::get_str(&j, "team") == team && js::get_str(&j, "activity") == activity {
+            ids.push(&js::get(&j, "id"));
+            keep.push(&j);
+        }
+    }
+    let runs = js_sys::Array::new();
+    for r in js_sys::Array::from(&js::get(&v, "runs")).iter() {
+        let jid = js::get(&r, "jobId");
+        if ids.iter().any(|id| id.as_f64() == jid.as_f64()) {
+            runs.push(&r);
+        }
+    }
+    js::set(&s, "jobs", &keep.into());
+    js::set(&s, "runs", &runs.into());
 }
 
 fn poll_tick(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -407,6 +624,11 @@ pub fn register() {
         .str("jobName", "")
         .str("formPath", "")
         .str("formError", "")
+        .str("jobPath", "")
+        .str("jobText", "")
+        .str("jobError", "")
+        .bool("jobDirty", false)
+        .bool("jobSaving", false)
         .str("answerDraft", "")
         .str("deleteArmed", "")
         .str("notice", "")
@@ -426,6 +648,8 @@ pub fn register() {
         .method("openJob", open_job)
         .method("toggleJobPanel", toggle_job_panel)
         .method("openJobForm", open_job_form)
+        .method("setJobText", set_job_text)
+        .method("saveJob", save_job)
         .method("formInput", form_input)
         .method("registerJob", register_job)
         .method("deleteJob", delete_job)
@@ -440,6 +664,7 @@ pub fn register() {
         .method("stagesOfRun", stages_of_run)
         .method("journalOfRun", journal_of_run)
         .method("pendingQuestion", pending_question)
+        .method("pendingSession", pending_session)
         .method("pollTick", poll_tick);
     let store = mjs::store(STORE, &d.finish());
     let tick = wasm_bindgen::closure::Closure::wrap(Box::new(move || {

@@ -245,10 +245,42 @@ pub fn agent_editor() -> Node {
                 m("span")
                     .class("agent-editor-title")
                     .text(&format!(
-                        "({ST}.creating ? 'New agent' : 'Edit agent')"
+                        "({ST}.creating ? 'New ' + {ST}.kind.toLowerCase() : 'Edit ' + {ST}.kind.toLowerCase())"
                     )),
             ]),
             validation_info::error(&format!("{ST}.error")),
+            m("div").class("ae-field").kids(vec![
+                m("label").class("ae-label").kids(vec![
+                    m("span").child(lit("Icon")),
+                    m("span")
+                        .class("hint")
+                        .child(lit("a phosphor name; blank = robot")),
+                ]),
+                m("div")
+                    .class("ae-icon")
+                    .bind(
+                        "style",
+                        &format!(
+                            "('--agent-accent: ' + ({ST}.draft.accentColor || '#a78bfa'))"
+                        ),
+                    )
+                    .kids(vec![
+                        m("span")
+                            .class("ae-icon-preview")
+                            .child(Node::icon_dyn(&format!(
+                                "({ST}.draft.icon || 'robot')"
+                            ))),
+                        m("input")
+                            .attr("type", "text")
+                            .attr("spellcheck", "false")
+                            .attr("placeholder", "robot")
+                            .attr("title", "phosphoricons.com — the name under the glyph")
+                            .model(&format!("{ST}.draft.icon")),
+                    ]),
+            ]),
+
+            color_field::field("Accent colour", "how it is drawn", &format!("{ST}.draft.accentColor")),
+
             field("Name", "the @handle", &format!("{ST}.draft.name"), "scout", 0),
             field(
                 "Description",
@@ -294,38 +326,6 @@ pub fn agent_editor() -> Node {
                 "(empty)",
                 3,
             ),
-
-            m("div").class("ae-field").kids(vec![
-                m("label").class("ae-label").kids(vec![
-                    m("span").child(lit("Icon")),
-                    m("span")
-                        .class("hint")
-                        .child(lit("a phosphor name; blank = robot")),
-                ]),
-                m("div")
-                    .class("ae-icon")
-                    .bind(
-                        "style",
-                        &format!(
-                            "('--agent-accent: ' + ({ST}.draft.accentColor || '#a78bfa'))"
-                        ),
-                    )
-                    .kids(vec![
-                        m("span")
-                            .class("ae-icon-preview")
-                            .child(Node::icon_dyn(&format!(
-                                "({ST}.draft.icon || 'robot')"
-                            ))),
-                        m("input")
-                            .attr("type", "text")
-                            .attr("spellcheck", "false")
-                            .attr("placeholder", "robot")
-                            .attr("title", "phosphoricons.com — the name under the glyph")
-                            .model(&format!("{ST}.draft.icon")),
-                    ]),
-            ]),
-
-            color_field::field("Accent colour", "how it is drawn", &format!("{ST}.draft.accentColor")),
 
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").child(lit("Model")),
@@ -405,7 +405,7 @@ pub fn agent_editor() -> Node {
             ]),
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").child(lit("Reasoning")),
-                dropdown::agent_option("reasoningEffort", "brain"),
+                dropdown::agent_option("reasoning", "brain"),
             ]),
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").kids(vec![

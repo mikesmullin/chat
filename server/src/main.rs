@@ -1,24 +1,33 @@
+mod agents_files;
 mod api;
 mod ask;
 mod assets;
 mod assistant_text;
 mod aigw;
 mod auth;
+mod cli;
 mod automations;
 mod db;
 mod err;
 mod events;
+mod factory;
 mod firewall;
+mod harness;
 mod hostgit;
-mod inbox;
 mod jobs;
 mod mcp;
+mod mcps_yaml;
+mod paths;
 mod pats;
+mod projects_disk;
+mod resources;
 mod sbox;
+mod scope;
 mod teams;
 mod tool_acl;
 mod toolfns;
 mod vcs;
+mod watch_yaml;
 
 use std::path::{Path, PathBuf};
 
@@ -26,6 +35,9 @@ use rustex1_devserver::{args_to_config, Config, Server};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if std::env::var("ANGELA_DATA_DIRNAME").ok().is_none_or(|v| v.trim().is_empty()) {
+        std::env::set_var("ANGELA_DATA_DIRNAME", ".factory");
+    }
     let cwd = std::env::current_dir().expect("current dir");
     let explicit_root = flag_value(&args, "--root").map(PathBuf::from);
 
@@ -45,6 +57,58 @@ fn main() {
     let data = std::fs::canonicalize(&data).unwrap_or(data);
     apply_env(&data, explicit_root.is_some());
 
+    let positional: Vec<&str> = {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < args.len() {
+            let a = args[i].as_str();
+            if a == "--root" {
+                i += 2;
+                continue;
+            }
+            if a.starts_with("--root=") || a == "-fg" || a == "--fg" {
+                i += 1;
+                continue;
+            }
+            if a.starts_with('-') {
+                i += 1;
+                continue;
+            }
+            out.push(a);
+            i += 1;
+        }
+        out
+    };
+    let mut is_server_cmd = false;
+    if positional.first().copied() == Some("get") {
+        let start = args.iter().position(|a| a == "get").map(|i| i + 1).unwrap_or(1);
+        let code = cli::run_get(&api::project_root(), &args[start..]);
+        std::process::exit(code);
+    }
+    if positional.first().copied() == Some("server") {
+        is_server_cmd = true;
+        let sub = positional.get(1).copied().unwrap_or("");
+        let fg = args.iter().any(|a| a == "-fg" || a == "--fg");
+        match sub {
+            "start" => {
+                if !fg {
+                    let code = cli::cmd_start_background(&data, &args);
+                    std::process::exit(code);
+                }
+            }
+            "stop" => std::process::exit(cli::cmd_stop(&data)),
+            "status" => std::process::exit(cli::cmd_status(&data)),
+            other => {
+                eprintln!("chat: unknown server subcommand `{other}` (use start, stop, status)");
+                std::process::exit(2);
+            }
+        }
+    }
+    if let Err(e) = cli::write_lock(&data) {
+        eprintln!("fatal: {e}");
+        std::process::exit(1);
+    }
+
     let dev = dev_tree(&cwd);
     let asset_root = if dev {
         cwd.clone()
@@ -59,41 +123,22 @@ fn main() {
     if let Some(port) = config_port(&data) {
         config.port = port;
     }
-    let (mut config, rebuild) = args_to_config(&without_root(&args), config);
+    let mut config_args = without_root(&args);
+    if is_server_cmd {
+        config_args.retain(|a| a != "server" && a != "start" && a != "-fg" && a != "--fg");
+    }
+    let (mut config, rebuild) = args_to_config(&config_args, config);
     config.root = asset_root;
     if !dev {
         config.app.watch.clear();
         config.server.watch.clear();
     }
 
-    const MCP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
-
-    let factory = std::env::var("FACTORY")
-        .ok()
-        .map(|u| u.trim().to_string())
-        .filter(|u| !u.is_empty())
-        .and_then(|url| {
-            // Factory may still be booting; retry briefly instead of giving up.
-            for _ in 0..30 {
-                match angela::mcp::connect_http("factory", &url, MCP_TIMEOUT) {
-                    Ok(server) => {
-                        eprintln!(
-                            "FACTORY MCP connected ({url}): tools={:?}",
-                            server.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>()
-                        );
-                        return Some(server);
-                    }
-                    Err(_) => std::thread::sleep(std::time::Duration::from_secs(1)),
-                }
-            }
-            eprintln!("FACTORY MCP connect failed ({url}): timed out after retries");
-            None
-        });
-
     angela::chat_tools::set_extra_tools(std::sync::Arc::new(
         move |agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate| {
             crate::vcs::agent_tool::register(agent, gate);
-            crate::inbox::agent_tool::register(agent, gate);
+            crate::factory::tasks::register(agent, gate);
+            crate::factory::agent_tool::register(agent, gate);
             let allow = gate.allow_text.clone();
             if crate::tool_acl::extra_included(&allow, crate::ask::TOOL_ASK) {
                 crate::ask::register(agent, gate);
@@ -101,49 +146,9 @@ fn main() {
             for name in [
                 crate::vcs::agent_tool::TOOL_VCS_OPEN_PR,
                 crate::vcs::agent_tool::TOOL_VCS_PR_DETACH,
-                crate::inbox::agent_tool::TOOL_INBOX_ADD,
-                crate::inbox::agent_tool::TOOL_INBOX_TRANSIT,
             ] {
                 if !crate::tool_acl::extra_included(&allow, name) {
                     agent.tools.remove(name);
-                }
-            }
-            if let Some(server) = &factory {
-                for tool in &server.tools {
-                    if !crate::tool_acl::extra_included(&allow, &tool.name) {
-                        continue;
-                    }
-                    let server = std::sync::Arc::clone(server);
-                    let call_name = tool.name.clone();
-                    let stop = std::sync::Arc::clone(&gate.stop);
-                    let session_id = gate.session.clone();
-                    // Factory's MCP tools take a `session` argument the agent
-                    // should not have to supply: hide it from the schema the
-                    // model sees and inject the current session at call time.
-                    let mut schema = tool.input_schema.clone();
-                    if let Some(obj) = schema.as_object_mut() {
-                        if let Some(props) = obj.get_mut("properties").and_then(|v| v.as_object_mut()) {
-                            props.remove("session");
-                        }
-                        if let Some(req) = obj.get_mut("required").and_then(|v| v.as_array_mut()) {
-                            req.retain(|v| v.as_str() != Some("session"));
-                        }
-                    }
-                    let _ = angela::chat_tools::gate_tool(
-                        agent,
-                        &tool.name,
-                        &tool.description,
-                        &schema,
-                        gate,
-                        Box::new(move |args: &serde_json::Value| {
-                            let mut args = args.clone();
-                            if let Some(obj) = args.as_object_mut() {
-                                obj.entry("session")
-                                    .or_insert_with(|| serde_json::Value::String(session_id.clone()));
-                            }
-                            server.call_tool_cancellable(&call_name, &args, MCP_TIMEOUT, &stop)
-                        }),
-                    );
                 }
             }
         },
@@ -153,15 +158,21 @@ fn main() {
         eprintln!("chat schema migration failed: {e}");
         std::process::exit(1);
     }
+    projects_disk::sync(&api::project_root()).ok();
     hostgit::import_legacy_registry(&api::project_root());
+    crate::factory::registry::sync_from_disk(&api::project_root());
+    db::sync_team_members(&api::project_root());
 
     hostgit::sweep(&api::project_root());
     jobs::scheduler::ensure_scheduled(&api::project_root());
+    automations::ensure_schedules(&api::project_root());
     jobs::scheduler::start(&api::project_root());
     jobs::orchestrator::start(&api::project_root());
-    inbox::pump::start(&api::project_root());
+    factory::scorers::start(&api::project_root());
 
     let _ = api::angela(config.port);
+    agents_files::sync_from_disk(&api::project_root());
+    watch_yaml::start(api::project_root());
     fail_interrupted_sessions();
     automations::recover_queue();
     let perimeter = std::sync::Arc::new(auth::Perimeter::load(&api::project_root()));
@@ -169,16 +180,24 @@ fn main() {
     let mut server = Server::new(config)
         .gate(perimeter.gate())
         .raw("/api/", api::handle_api)
+        .raw("/wh/", api::handle_api)
         .raw("/media/", api::handle_api)
         .raw("/mcp", mcp::handle)
         .on_start(|state| {
             events::start(state);
             automations::start();
+            factory::run::install_agent_resolver();
+            std::thread::spawn(|| {
+                factory::run::prune_orphans(&api::project_root());
+                factory::run::backfill_sessions(&api::project_root());
+            });
+            factory::intake::start(&api::project_root());
         });
     if rebuild {
         server = server.rebuild_on_start();
     }
     server.run();
+    cli::remove_lock(&data);
 }
 
 fn fail_interrupted_sessions() {
@@ -263,19 +282,14 @@ fn dev_tree(cwd: &Path) -> bool {
 }
 
 fn config_port(data: &Path) -> Option<u16> {
-    let text = std::fs::read_to_string(data.join("config.toml")).ok()?;
-    for line in text.lines() {
-        let line = line.split('#').next().unwrap_or("").trim();
-        let Some((key, value)) = line.split_once('=') else { continue; };
-        if key.trim() != "port" {
-            continue;
-        }
-        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
-        if let Ok(port) = value.parse::<u16>() {
-            return Some(port);
-        }
+    let path = data.join("config.yaml");
+    let text = std::fs::read_to_string(&path).ok()?;
+    let doc = crate::jobs::yaml::parse(&text).ok()?;
+    let port = doc.get("port")?;
+    if let Some(n) = port.as_u64() {
+        return u16::try_from(n).ok();
     }
-    None
+    port.as_str().and_then(|s| s.trim().parse::<u16>().ok())
 }
 
 fn init(data: &Path) -> ! {
@@ -298,9 +312,9 @@ fn init(data: &Path) -> ! {
             }
         }
     }
-    let config = data.join("config.toml");
+    let config = data.join("config.yaml");
     if !config.exists() {
-        if let Err(e) = std::fs::write(&config, "port = 3040\n") {
+        if let Err(e) = std::fs::write(&config, "port: 3040\n") {
             eprintln!("chat init: cannot write {}: {e}", config.display());
         }
     }

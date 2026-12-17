@@ -255,15 +255,8 @@ impl Gate for GateImpl {
             return GateVerdict::HangUp;
         }
 
-        // The inbox webhook authenticates with its per-folder bearer token
-        // instead of a device cookie; the handler enforces the token. The
-        // ban/firewall checks in `early` still apply.
-        if req.method == "POST" && req.path == "/api/inbox/ingest" {
-            return GateVerdict::Allow;
-        }
-
         // Factory webhook deliveries carry their own credential (bearer token,
-        // url token or signature); the handler enforces it, like inbox ingest.
+        // url token or signature); the handler enforces it.
         if req.method == "POST" && req.path.starts_with("/wh/") {
             return GateVerdict::Allow;
         }

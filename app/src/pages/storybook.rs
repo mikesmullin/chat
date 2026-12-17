@@ -63,7 +63,6 @@ use crate::components::{
     notification_toggle,
     perf_badge,
     pipeline_graph,
-    pipelines_menu,
     pr_avatar,
     pr_card,
     pr_panel,
@@ -551,9 +550,6 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/storybook/pipeline-graph", "Pipeline Graph", |_| {
         route_def("route /storybook/pipeline-graph", "Pipeline Graph", pipeline_graph::demo())
-    });
-    rt.route("/storybook/pipelines-menu", "Pipelines Menu", |_| {
-        route_def("route /storybook/pipelines-menu", "Pipelines Menu", pipelines_menu::demo())
     });
     rt.route("/storybook/stage-timeline", "Stage Timeline", |_| {
         route_def("route /storybook/stage-timeline", "Stage Timeline", stage_timeline::demo())

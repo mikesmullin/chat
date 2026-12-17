@@ -1,18 +1,47 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
 use serde_json::{json, Value};
 
-/// The team slug convention: the name, trimmed and lowercased. Team names are
-/// the identity team_upsert keys on, so the slug never needs its own column.
 pub fn slug_of(name: &str) -> String {
     name.trim().to_lowercase()
 }
 
-/// Best-effort mirror to factory's MCP tools. A missing or slow factory must
-/// never fail the local write: the harness is the source of truth here.
+fn data_dir(root: &Path) -> PathBuf {
+    angela::db::data_dir(root)
+}
+
+fn teams_root(root: &Path) -> PathBuf {
+    data_dir(root).join("teams")
+}
+
+fn validate_part(raw: &str, team: bool) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("name is required".into());
+    }
+    if name == "." || name == ".." {
+        return Err("names must not be '.' or '..'".into());
+    }
+    if name.contains('/') || name.contains('\\') || name.chars().any(char::is_control) {
+        return Err("names must not contain path separators or control characters".into());
+    }
+    let slug = slug_of(name);
+    if team && slug == "teams" {
+        return Err("`teams` is reserved for the teams directory".into());
+    }
+    Ok(slug)
+}
+
+const RESERVED: &[&str] = &[
+    "bin", "media", "agents", "jobs", "automations", "webhooks", "worktrees", "projects",
+];
+
+fn reserved(name: &str) -> bool {
+    name.starts_with('.') || RESERVED.contains(&name)
+}
+
 fn replicate(tool: &'static str, args: Value) {
-    let Ok(url) = std::env::var("FACTORY") else { return; };
+    let Ok(url) = std::env::var("FACTORY") else { return };
     let url = url.trim().to_string();
     if url.is_empty() {
         return;
@@ -30,66 +59,270 @@ fn replicate(tool: &'static str, args: Value) {
     });
 }
 
-fn activity_rows(c: &Connection, team_id: i64) -> Result<Vec<Value>, String> {
-    let mut st = c
-        .prepare("SELECT id, name, slug FROM activities WHERE team_id = ?1 ORDER BY name")
-        .map_err(|e| e.to_string())?;
-    let rows = st
-        .query_map([team_id], |r| {
-            Ok(json!({
-                "id": r.get::<_, i64>(0)?,
-                "name": r.get::<_, String>(1)?,
-                "slug": r.get::<_, String>(2)?,
-            }))
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    Ok(rows)
-}
-
-fn team_row(c: &Connection, id: i64, name: &str) -> Result<Value, String> {
-    Ok(json!({
-        "id": id,
-        "name": name,
-        "slug": slug_of(name),
-        "activities": activity_rows(c, id)?,
-    }))
-}
-
-fn find_team(c: &Connection, team: &str) -> Result<(i64, String), String> {
-    let want = team.trim();
-    if want.is_empty() {
-        return Err("`team` is required".into());
+fn scalar(s: &str) -> String {
+    let reserved_words = ["true", "false", "null", "~", "yes", "no", "on", "off"];
+    let needs_quote = s.is_empty()
+        || s.trim() != s
+        || s.chars().any(|c| ":#{}[],&*!|>'\"%@`".contains(c))
+        || s.contains(": ")
+        || s.contains(" #")
+        || reserved_words.contains(&s.to_ascii_lowercase().as_str());
+    if needs_quote {
+        serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""))
+    } else {
+        s.to_string()
     }
-    let mut st = c
-        .prepare("SELECT id, name FROM teams ORDER BY name")
-        .map_err(|e| e.to_string())?;
-    let rows: Vec<(i64, String)> = st
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    rows.into_iter()
-        .find(|(_, name)| name.eq_ignore_ascii_case(want) || slug_of(name).eq_ignore_ascii_case(want))
-        .ok_or_else(|| format!("no team `{team}`"))
+}
+
+#[derive(Clone)]
+struct TeamDef {
+    name: String,
+    activities: Vec<String>,
+    members: Vec<(String, String)>,
+}
+
+#[derive(Clone)]
+struct ScopeDef {
+    team: String,
+    activity: String,
+    members: Vec<(String, String)>,
+}
+
+fn parse_members(doc: &Value) -> Vec<(String, String)> {
+    let rows = crate::resources::field(doc, "members")
+        .and_then(Value::as_array)
+        .or_else(|| doc.get("members").and_then(Value::as_array))
+        .or_else(|| doc.as_array());
+    let Some(rows) = rows else { return Vec::new() };
+    rows.iter()
+        .filter_map(|m| {
+            let user = m.get("user")?.as_str()?.trim().to_string();
+            if user.is_empty() {
+                return None;
+            }
+            let role = m
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("member")
+                .trim()
+                .to_string();
+            Some((user, if role.is_empty() { "member".to_string() } else { role }))
+        })
+        .collect()
+}
+
+fn read_members_file(path: &Path) -> Vec<(String, String)> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(docs) = crate::jobs::yaml::parse_documents(&text) else { return Vec::new() };
+    let mut out = Vec::new();
+    for doc in docs {
+        if doc.get("apiVersion").and_then(Value::as_str) == Some(crate::resources::API_VERSION)
+            && doc.get("kind").and_then(Value::as_str) == Some("Team")
+        {
+            out.extend(parse_members(&doc));
+        }
+    }
+    out
+}
+
+fn write_members_file(root: &Path, team: &str, activity: &str, members: &[(String, String)]) -> Result<(), String> {
+    let dir = teams_root(root).join(team).join(activity);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut out = String::new();
+    out.push_str("apiVersion: chat/v1\nkind: Team\nmetadata:\n");
+    out.push_str(&format!("  team: {}\n", scalar(team)));
+    out.push_str(&format!("  activity: {}\n", scalar(activity)));
+    out.push_str("spec:\n  activities:\n");
+    out.push_str(&format!("    - {}\n", scalar(activity)));
+    if members.is_empty() {
+        out.push_str("  members: []\n");
+    } else {
+        out.push_str("  members:\n");
+        for (user, role) in members {
+            out.push_str(&format!("    - user: {}\n      role: {}\n", scalar(user), scalar(role)));
+        }
+    }
+    std::fs::write(dir.join("teams.yaml"), out).map_err(|e| e.to_string())
+}
+
+fn write_team_pending(root: &Path, team: &str, members: &[(String, String)]) -> Result<(), String> {
+    let dir = teams_root(root).join(team);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut out = String::new();
+    out.push_str("apiVersion: chat/v1\nkind: Team\nmetadata:\n");
+    out.push_str(&format!("  team: {}\n", scalar(team)));
+    out.push_str("spec:\n  activities: []\n");
+    if members.is_empty() {
+        out.push_str("  members: []\n");
+    } else {
+        out.push_str("  members:\n");
+        for (user, role) in members {
+            out.push_str(&format!("    - user: {}\n      role: {}\n", scalar(user), scalar(role)));
+        }
+    }
+    std::fs::write(dir.join("teams.yaml"), out).map_err(|e| e.to_string())
+}
+
+fn legacy_scopes(root: &Path) -> Vec<ScopeDef> {
+    let path = data_dir(root).join("teams.yaml");
+    let Ok(text) = std::fs::read_to_string(&path) else { return Vec::new() };
+    let Ok(doc) = crate::jobs::yaml::parse(&text) else { return Vec::new() };
+    let Some(items) = doc.as_array() else { return Vec::new() };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(team) = item.get("team").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else { continue };
+        let members = parse_members(item);
+        let activities = item
+            .get("activities")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect::<Vec<_>>())
+            .unwrap_or_default();
+        if activities.is_empty() {
+            out.push(ScopeDef { team: team.to_string(), activity: String::new(), members: members.clone() });
+        } else {
+            for a in activities {
+                out.push(ScopeDef { team: team.to_string(), activity: a, members: members.clone() });
+            }
+        }
+    }
+    out
+}
+
+fn docs_scopes(root: &Path) -> Vec<ScopeDef> {
+    let mut out: Vec<ScopeDef> = Vec::new();
+    for r in crate::resources::kind(root, "Team") {
+        let doc = &r.doc;
+        let team = crate::resources::meta(doc, "team")
+            .map(str::to_string)
+            .or_else(|| crate::resources::meta(doc, "name").map(str::to_string))
+            .or_else(|| r.team.clone());
+        let Some(team) = team else { continue };
+        let members = parse_members(doc);
+        let mut activities: Vec<String> = crate::resources::field(doc, "activities")
+            .or_else(|| doc.get("activities"))
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())
+            .unwrap_or_default();
+        if activities.is_empty() {
+            if let Some(a) = crate::resources::meta(doc, "activity")
+                .map(str::to_string)
+                .or_else(|| doc.get("activity").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+            {
+                activities.push(a);
+            } else if let Some(a) = r.slot.clone().filter(|s| !s.is_empty()) {
+                activities.push(a);
+            }
+        }
+        if activities.is_empty() {
+            out.push(ScopeDef { team, activity: String::new(), members });
+        } else {
+            for a in activities {
+                out.push(ScopeDef { team: team.clone(), activity: a, members: members.clone() });
+            }
+        }
+    }
+    out
+}
+
+fn scan_scopes(root: &Path) -> Vec<ScopeDef> {
+    let base = teams_root(root);
+    let mut out: Vec<ScopeDef> = Vec::new();
+    let Ok(teams) = std::fs::read_dir(&base) else { return legacy_scopes(root) };
+    let mut team_dirs: Vec<(String, PathBuf)> = teams
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().to_string();
+            (!reserved(&name)).then_some((name, p))
+        })
+        .collect();
+    team_dirs.sort_by(|a, b| a.0.cmp(&b.0));
+    for (team, dir) in team_dirs {
+        let mut any = false;
+        let pending_members = read_members_file(&dir.join("teams.yaml"));
+        if let Ok(children) = std::fs::read_dir(&dir) {
+            let mut child_dirs: Vec<(String, PathBuf)> = children
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .filter_map(|p| {
+                    let name = p.file_name()?.to_string_lossy().to_string();
+                    (!reserved(&name)).then_some((name, p))
+                })
+                .collect();
+            child_dirs.sort_by(|a, b| a.0.cmp(&b.0));
+            for (activity, adir) in child_dirs {
+                let tf = adir.join("teams.yaml");
+                let rf = adir.join("repos.yaml");
+                if tf.is_file() || rf.is_file() {
+                    let mut members = if tf.is_file() { read_members_file(&tf) } else { pending_members.clone() };
+                    if members.is_empty() && !pending_members.is_empty() {
+                        members = pending_members.clone();
+                    }
+                    out.push(ScopeDef { team: team.clone(), activity, members });
+                    any = true;
+                }
+            }
+        }
+        if !any && dir.is_dir() {
+            out.push(ScopeDef { team, activity: String::new(), members: pending_members });
+        }
+    }
+    if out.is_empty() {
+        return legacy_scopes(root);
+    }
+    out
+}
+
+fn load(root: &Path) -> Vec<TeamDef> {
+    let scopes = scan_scopes(root);
+    let mut teams: Vec<TeamDef> = Vec::new();
+    for s in scopes {
+        let idx = match teams.iter().position(|t| slug_of(&t.name) == slug_of(&s.team)) {
+            Some(i) => i,
+            None => {
+                teams.push(TeamDef { name: s.team.clone(), activities: Vec::new(), members: Vec::new() });
+                teams.len() - 1
+            }
+        };
+        if !s.activity.is_empty() && !teams[idx].activities.iter().any(|a| slug_of(a) == slug_of(&s.activity)) {
+            teams[idx].activities.push(s.activity.clone());
+        }
+        for (user, role) in s.members {
+            if let Some((_, r)) = teams[idx].members.iter_mut().find(|(u, _)| u.eq_ignore_ascii_case(&user)) {
+                *r = role;
+            } else {
+                teams[idx].members.push((user, role));
+            }
+        }
+    }
+    teams.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    teams
+}
+
+fn team_json(t: &TeamDef) -> Value {
+    let slug = slug_of(&t.name);
+    json!({
+        "id": slug,
+        "name": t.name,
+        "slug": slug,
+        "activities": t.activities.iter().map(|a| {
+            let aslug = slug_of(a);
+            json!({ "id": aslug, "name": a, "slug": aslug })
+        }).collect::<Vec<_>>(),
+        "members": t.members.iter().map(|(user, role)| json!({ "user": user, "role": role })).collect::<Vec<_>>(),
+    })
+}
+
+fn team_by_slug(root: &Path, slug: &str) -> Option<TeamDef> {
+    let want = slug_of(slug);
+    load(root).into_iter().find(|t| slug_of(&t.name) == want || t.name.eq_ignore_ascii_case(slug))
 }
 
 pub fn list(root: &Path) -> Result<Value, String> {
-    let teams = crate::db::with(root, |c| -> Result<Vec<Value>, String> {
-        let mut st = c
-            .prepare("SELECT id, name FROM teams ORDER BY name")
-            .map_err(|e| e.to_string())?;
-        let rows: Vec<(i64, String)> = st
-            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        rows.into_iter()
-            .map(|(id, name)| team_row(c, id, &name))
-            .collect()
-    })??;
-    Ok(json!({ "teams": teams }))
+    let teams = load(root);
+    Ok(json!({ "teams": teams.iter().map(team_json).collect::<Vec<_>>() }))
 }
 
 pub fn upsert_team(root: &Path, name: &str) -> Result<Value, String> {
@@ -97,75 +330,162 @@ pub fn upsert_team(root: &Path, name: &str) -> Result<Value, String> {
     if name.is_empty() {
         return Err("`name` is required".into());
     }
-    let (team, created) = crate::db::with(root, |c| -> Result<(Value, bool), String> {
-        let created = c
-            .execute(
-                "INSERT OR IGNORE INTO teams (name, created_at) VALUES (?1, ?2)",
-                rusqlite::params![name, crate::db::now_iso()],
-            )
-            .map_err(|e| e.to_string())?
-            > 0;
-        let (id, stored) = c
-            .query_row(
-                "SELECT id, name FROM teams WHERE name = ?1",
-                [name],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-            )
-            .map_err(|e| e.to_string())?;
-        Ok((team_row(c, id, &stored)?, created))
-    })??;
+    let slug = validate_part(name, true)?;
+    let dir = teams_root(root).join(&slug);
+    let created = !dir.exists();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if created {
+        write_team_pending(root, &slug, &[])?;
         replicate("team_upsert", json!({ "name": name }));
     }
-    Ok(team)
+    let team = team_by_slug(root, &slug).unwrap_or(TeamDef {
+        name: slug.clone(),
+        activities: Vec::new(),
+        members: Vec::new(),
+    });
+    Ok(team_json(&team))
 }
 
 pub fn upsert_activity(root: &Path, team: &str, name: &str) -> Result<Value, String> {
+    if name.trim().is_empty() {
+        return Err("`name` is required".into());
+    }
+    let want = team.trim();
+    if want.is_empty() {
+        return Err("`team` is required".into());
+    }
+    let act_slug = validate_part(name, false)?;
+    let team_slug = slug_of(want);
+    let team_dir = teams_root(root).join(&team_slug);
+    if !team_dir.is_dir() {
+        return Err(format!("no team `{team}`"));
+    }
+    let adir = team_dir.join(&act_slug);
+    let created = !adir.join("teams.yaml").is_file();
+    if created {
+        let pending = read_members_file(&team_dir.join("teams.yaml"));
+        write_members_file(root, &team_slug, &act_slug, &pending)?;
+        let _ = std::fs::remove_file(team_dir.join("teams.yaml"));
+        replicate("activity_upsert", json!({ "team": team_slug, "name": name }));
+    }
+    Ok(json!({
+        "id": act_slug,
+        "teamId": team_slug,
+        "name": name,
+        "slug": act_slug,
+    }))
+}
+
+pub fn upsert_team_member(root: &Path, name: &str, member: &str) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("`name` is required".into());
     }
-    let slug = slug_of(name);
-    let (activity, team_name, created) =
-        crate::db::with(root, |c| -> Result<(Value, String, bool), String> {
-            let (team_id, team_name) = find_team(c, team)?;
-            let created = c
-                .execute(
-                    "INSERT OR IGNORE INTO activities (team_id, name, slug, created_at) VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![team_id, name, slug, crate::db::now_iso()],
-                )
-                .map_err(|e| e.to_string())?
-                > 0;
-            if !created {
-                c.execute(
-                    "UPDATE activities SET name = ?1 WHERE team_id = ?2 AND slug = ?3",
-                    rusqlite::params![name, team_id, slug],
-                )
-                .map_err(|e| e.to_string())?;
-            }
-            let (id, stored) = c
-                .query_row(
-                    "SELECT id, name FROM activities WHERE team_id = ?1 AND slug = ?2",
-                    rusqlite::params![team_id, slug],
-                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-                )
-                .map_err(|e| e.to_string())?;
-            Ok((
-                json!({
-                    "id": id,
-                    "teamId": team_id,
-                    "name": stored,
-                    "slug": slug,
-                }),
-                team_name,
-                created,
-            ))
-        })??;
-    if created {
-        replicate(
-            "activity_upsert",
-            json!({ "team": team_name, "name": activity["name"] }),
-        );
+    let slug = validate_part(name, true)?;
+    let mut teams = load(root);
+    let team = match teams.iter_mut().find(|t| slug_of(&t.name) == slug) {
+        Some(t) => t,
+        None => {
+            std::fs::create_dir_all(teams_root(root).join(&slug)).map_err(|e| e.to_string())?;
+            teams.push(TeamDef { name: slug.clone(), activities: Vec::new(), members: Vec::new() });
+            teams.last_mut().unwrap()
+        }
+    };
+    let member = member.trim();
+    if !member.is_empty() && !team.members.iter().any(|(u, _)| u.eq_ignore_ascii_case(member)) {
+        team.members.push((member.to_string(), "member".to_string()));
     }
-    Ok(activity)
+    let members = team.members.clone();
+    let activities = team.activities.clone();
+    if activities.is_empty() {
+        write_team_pending(root, &slug, &members)?;
+    } else {
+        for a in activities {
+            write_members_file(root, &slug, &slug_of(&a), &members)?;
+        }
+    }
+    sync_cache(root);
+    Ok(())
+}
+
+pub fn scope_pairs(root: &Path) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for s in scan_scopes(root) {
+        if s.activity.is_empty() {
+            continue;
+        }
+        let pair = (slug_of(&s.team), slug_of(&s.activity));
+        if !out.contains(&pair) {
+            out.push(pair);
+        }
+    }
+    out
+}
+
+pub fn members_of(root: &Path, team: &str) -> Vec<(String, String)> {
+    team_by_slug(root, team).map(|t| t.members).unwrap_or_default()
+}
+
+pub fn add_member(root: &Path, team: &str, user: &str, role: &str) -> Result<(), String> {
+    let slug = slug_of(team);
+    let members = members_of(root, team);
+    let mut next: Vec<(String, String)> = members
+        .into_iter()
+        .filter(|(u, _)| !u.eq_ignore_ascii_case(user))
+        .collect();
+    next.push((user.to_string(), role.to_string()));
+    let teams = load(root);
+    let Some(t) = teams.iter().find(|t| slug_of(&t.name) == slug) else {
+        return Err(format!("team `{team}` not found"));
+    };
+    if t.activities.is_empty() {
+        write_team_pending(root, &slug, &next)?;
+    } else {
+        for a in &t.activities {
+            write_members_file(root, &slug, &slug_of(a), &next)?;
+        }
+    }
+    sync_cache(root);
+    Ok(())
+}
+
+pub fn remove_member(root: &Path, team: &str, user: &str) -> Result<(), String> {
+    let slug = slug_of(team);
+    let teams = load(root);
+    let Some(t) = teams.iter().find(|t| slug_of(&t.name) == slug) else {
+        return Ok(());
+    };
+    let next: Vec<(String, String)> = t
+        .members
+        .iter()
+        .filter(|(u, _)| !u.eq_ignore_ascii_case(user))
+        .cloned()
+        .collect();
+    if t.activities.is_empty() {
+        write_team_pending(root, &slug, &next)?;
+    } else {
+        for a in &t.activities {
+            write_members_file(root, &slug, &slug_of(a), &next)?;
+        }
+    }
+    sync_cache(root);
+    Ok(())
+}
+
+pub fn sync_cache(root: &Path) {
+    let teams = load(root);
+    let _ = crate::db::with(root, |c| {
+        let _ = c.execute("DELETE FROM team_members", []);
+        let now = crate::db::now_iso();
+        for t in &teams {
+            let slug = slug_of(&t.name);
+            for (user, role) in &t.members {
+                let _ = c.execute(
+                    "INSERT OR REPLACE INTO team_members (team_id, user_id, role, created_at) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![slug, user, role, now],
+                );
+            }
+        }
+        Ok::<(), String>(())
+    });
 }

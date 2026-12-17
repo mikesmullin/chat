@@ -66,6 +66,15 @@ fn state() -> &'static Mutex<State> {
     })
 }
 
+pub fn invalidate() {
+    if let Some(cell) = STATE.get() {
+        if let Ok(mut g) = cell.lock() {
+            g.fetched_at = None;
+            g.catalog = Catalog::default();
+        }
+    }
+}
+
 pub fn catalog(app: &Arc<AppState>) -> Catalog {
     {
         let g = state().lock().unwrap();
@@ -193,14 +202,14 @@ fn compute(state: &Arc<AppState>) -> Catalog {
         })
         .filter(|g| !g.tools.is_empty())
         .collect();
-    list.extend(probe_presets());
+    list.extend(probe_presets(state));
     list.sort_by(|a, b| {
         (rank(&a.group), a.group.as_str()).cmp(&(rank(&b.group), b.group.as_str()))
     });
     Catalog { groups: list }
 }
 
-fn probe_presets() -> Vec<Group> {
+fn probe_presets(app: &Arc<AppState>) -> Vec<Group> {
     let root = crate::api::project_root();
     let mut names = angela::mcp_presets::names();
     names.sort();
@@ -209,10 +218,15 @@ fn probe_presets() -> Vec<Group> {
             .iter()
             .map(|name| {
                 let root = root.clone();
+                let name_for_pool = name.clone();
+                let pooled = app.mcp.connected_server(&name_for_pool);
                 scope.spawn(move || {
-                    let tools = match angela::mcp_presets::preset(name, &root)
-                        .and_then(|spec| McpServer::connect(&spec, CONNECT_TIMEOUT).ok())
-                    {
+                    let server = match pooled {
+                        Some(srv) => Some(srv),
+                        None => angela::mcp_presets::preset(name, &root)
+                            .and_then(|spec| McpServer::connect(&spec, CONNECT_TIMEOUT).ok()),
+                    };
+                    let tools = match server {
                         Some(srv) => srv
                             .tools
                             .iter()

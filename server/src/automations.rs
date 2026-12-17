@@ -1,10 +1,11 @@
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use angela::http::{Request as ARequest, ResponseSink};
 use angela::serve::Server as AngelaServer;
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -13,45 +14,46 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-fn registry_path(root: &Path) -> std::path::PathBuf {
-    angela::db::data_dir(root).join("automations.json")
+fn automations_dir(root: &Path, team: &str, activity: &str) -> PathBuf {
+    crate::paths::data_dir(root).join("teams").join(team).join(activity).join("automations")
 }
 
-fn load(root: &Path) -> Value {
-    let text = std::fs::read_to_string(registry_path(root)).unwrap_or_default();
-    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    if v.is_object() {
-        v
-    } else {
-        json!({ "automations": [] })
+fn webhooks_dir(root: &Path, team: &str, activity: &str) -> PathBuf {
+    crate::paths::data_dir(root).join("teams").join(team).join(activity).join("webhooks")
+}
+
+pub fn slugify(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if (c == ' ' || c == '_' || c == '-' || c == '/') && !out.ends_with('-') {
+            out.push('-');
+        }
     }
-}
-
-fn save(root: &Path, v: &Value) -> Result<(), String> {
-    let p = registry_path(root);
-    if let Some(dir) = p.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
-    let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
-}
-
-fn rows_of(reg: &Value) -> Vec<Value> {
-    reg.get("automations")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() { "automation".to_string() } else { out }
 }
 
 use std::str::FromStr;
 
 fn parse(cron: &str) -> Result<cron::Schedule, String> {
-    let normalized = if cron.split_whitespace().count() == 5 {
-        format!("0 {cron}")
-    } else {
-        cron.to_string()
+    let normalized = match cron.trim() {
+        "@yearly" | "@annually" => "0 0 1 1 *".to_string(),
+        "@monthly" => "0 0 1 * *".to_string(),
+        "@weekly" => "0 0 * * 0".to_string(),
+        "@daily" | "@midnight" => "0 0 * * *".to_string(),
+        "@hourly" => "0 * * * *".to_string(),
+        other => {
+            if let Some(rest) = other.strip_prefix("@every ") {
+                return Err(format!("unsupported descriptor: @every {rest}"));
+            }
+            if other.split_whitespace().count() == 5 {
+                format!("0 {other}")
+            } else {
+                other.to_string()
+            }
+        }
     };
     cron::Schedule::from_str(&normalized).map_err(|e| format!("not a cron schedule: {e}"))
 }
@@ -67,10 +69,56 @@ fn next_after(cron: &str, from_ms: u64) -> Option<u64> {
     schedule.after(&from).next().map(|t| t.timestamp_millis() as u64)
 }
 
-fn new_id() -> String {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    format!("a-{:x}-{:x}", now_ms(), n)
+fn load_file(path: &Path) -> Option<(Value, String)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let (front, body) = crate::factory::defs::split_frontmatter(&text);
+    Some((front, body))
+}
+
+struct Entry {
+    id: String,
+    team: String,
+    activity: String,
+    front: Value,
+    body: String,
+    path: PathBuf,
+}
+
+fn collect(root: &Path) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for (team, activity) in crate::teams::scope_pairs(root) {
+        let dir = automations_dir(root, &team, &activity);
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.extension().and_then(|x| x.to_str()) != Some("md") { continue; }
+            let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+            if let Some((front, body)) = load_file(&path) {
+                out.push(Entry { id, team: team.clone(), activity: activity.clone(), front, body, path });
+            }
+        }
+    }
+    if out.is_empty() {
+        let dir = crate::paths::data_dir(root).join("automations");
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                let path = e.path();
+                if path.extension().and_then(|x| x.to_str()) != Some("md") { continue; }
+                let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+                if let Some((front, body)) = load_file(&path) {
+                    let team = front.get("team").and_then(Value::as_str).unwrap_or_default().to_string();
+                    let activity = front.get("activity").and_then(Value::as_str).unwrap_or_default().to_string();
+                    out.push(Entry { id, team, activity, front, body, path });
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.team.cmp(&b.team).then_with(|| a.activity.cmp(&b.activity)).then_with(|| a.id.cmp(&b.id)));
+    out
+}
+
+fn automation_id(team: &str, activity: &str, name: &str) -> String {
+    format!("{team}/{activity}/{name}")
 }
 
 fn trigger_name(t: &Value) -> String {
@@ -79,189 +127,254 @@ fn trigger_name(t: &Value) -> String {
     }
     let provider = t.get("provider").and_then(Value::as_str).unwrap_or_default();
     let event = t.get("event").and_then(Value::as_str).unwrap_or_default();
-    if !provider.is_empty() && !event.is_empty() {
-        format!("{provider}: {event}")
-    } else {
-        "trigger".to_string()
+    match provider {
+        "schedule" => format!("Schedule: {}", t.pointer("/schedule/cron").and_then(Value::as_str).unwrap_or_default()),
+        "webhook" => format!("Webhook: {}", t.pointer("/filter/webhook_ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
+        _ if !provider.is_empty() && !event.is_empty() => format!("{provider}: {event}"),
+        _ => "trigger".to_string(),
     }
 }
 
-fn trigger_filters(t: &Value) -> Vec<String> {
-    t.get("filters")
+fn render_template(template: &str, payload: &Value) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(at) = rest.find("${payload.") {
+        let Some(end) = rest[at..].find('}') else { break };
+        out.push_str(&rest[..at]);
+        let path = &rest[at + "${payload.".len()..at + end];
+        let v = payload.pointer(&format!("/{}", path.replace('.', "/")));
+        let text = match v {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Null) | None => String::new(),
+            Some(other) => other.to_string(),
+        };
+        out.push_str(&text);
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn render_params(front: &Value, payload: &Value) -> Map<String, Value> {
+    let mut out = Map::new();
+    if let Some(map) = front.get("params").and_then(Value::as_object) {
+        for (k, v) in map {
+            let rendered = match v {
+                Value::String(s) => render_template(s, payload),
+                other => other.to_string(),
+            };
+            out.insert(k.clone(), json!(rendered));
+        }
+    }
+    out
+}
+
+fn entry_json(root: &Path, e: &Entry) -> Value {
+    let team = e.team.clone();
+    let activity = e.activity.clone();
+    let triggers = e.front.get("triggers").and_then(Value::as_array).cloned().unwrap_or_default();
+    let labels: Vec<String> = triggers.iter().map(trigger_name).collect();
+    let id = automation_id(&team, &activity, &e.id);
+    let (last, next, last_run_id) = state_of(root, &id);
+    let mut obj = e.front.as_object().cloned().unwrap_or_default();
+    obj.insert("id".into(), json!(e.id));
+    obj.insert("team".into(), json!(team));
+    obj.insert("activity".into(), json!(activity));
+    obj.insert("prompt".into(), json!(e.body));
+    obj.insert("path".into(), json!(e.path.to_string_lossy()));
+    obj.insert("trigger".into(), json!(labels.first().cloned().unwrap_or_default()));
+    obj.insert("triggerLabels".into(), json!(labels.clone()));
+    obj.insert("triggerDetail".into(), json!(labels.join(" \u{00b7}")));
+    obj.insert("lastRunAt".into(), json!(last.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp_millis() as u64).unwrap_or(0)));
+    obj.insert("lastRunIso".into(), json!(last.unwrap_or_default()));
+    obj.insert("nextRun".into(), json!(next));
+    obj.insert("lastRunId".into(), json!(last_run_id));
+    Value::Object(obj)
+}
+
+fn state_of(root: &Path, id: &str) -> (Option<String>, i64, Option<i64>) {
+    crate::db::with(root, |c| {
+        c.query_row(
+            "SELECT last_run_at, next_run_at, last_run_id FROM automation_state WHERE automation_id = ?1",
+            [id],
+            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<i64>>(2)?)),
+        )
+        .ok()
+    })
+    .ok()
+    .flatten()
+    .unwrap_or((None, 0, None))
+}
+
+fn write_state(root: &Path, id: &str, last_run_at: Option<&str>, next_run_at: i64, last_run_id: Option<i64>) {
+    let now = crate::db::now_iso();
+    let _ = crate::db::with(root, |c| {
+        c.execute(
+            "INSERT INTO automation_state (automation_id, last_run_at, next_run_at, last_run_id, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(automation_id) DO UPDATE SET
+               last_run_at = COALESCE(excluded.last_run_at, automation_state.last_run_at),
+               next_run_at = excluded.next_run_at,
+               last_run_id = COALESCE(excluded.last_run_id, automation_state.last_run_id),
+               updated_at = excluded.updated_at",
+            rusqlite::params![id, last_run_at, next_run_at, last_run_id, now],
+        )
+    });
+}
+
+fn schedule_next(root: &Path, e: &Entry) {
+    let team = e.team.as_str();
+    let activity = e.activity.as_str();
+    let id = automation_id(team, activity, &e.id);
+    let enabled = e.front.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let cron = schedule_cron(&e.front);
+    let next = if enabled {
+        cron.as_deref().and_then(|c| next_after(c, now_ms())).map(|n| n as i64).unwrap_or(0)
+    } else { 0 };
+    let (_, prev_next, _) = state_of(root, &id);
+    let next = if next > 0 && (prev_next == 0 || next < prev_next) { next } else { next };
+    write_state(root, &id, None, next, None);
+}
+
+fn schedule_cron(front: &Value) -> Option<String> {
+    front
+        .get("triggers")
         .and_then(Value::as_array)
-        .map(|filters| {
-            filters
-                .iter()
-                .filter_map(|f| {
-                    let field = f.get("field").and_then(Value::as_str)?;
-                    let op = f.get("op").and_then(Value::as_str).unwrap_or("in");
-                    let values = f
-                        .get("values")
-                        .and_then(Value::as_array)
-                        .map(|vs| vs.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
-                        .unwrap_or_default();
-                    Some(if values.is_empty() {
-                        field.to_string()
-                    } else {
-                        format!("{field} {op} {values}")
-                    })
-                })
-                .collect()
+        .into_iter()
+        .flatten()
+        .find_map(|t| {
+            (t.get("provider").and_then(Value::as_str) == Some("schedule"))
+                .then(|| t.pointer("/schedule/cron").and_then(Value::as_str).map(str::to_string))
+                .flatten()
         })
-        .unwrap_or_default()
-}
-
-fn normalize_triggers(a: &mut Value) -> (Vec<String>, Vec<String>, String) {
-    let mut labels = Vec::new();
-    let mut filters = Vec::new();
-    if let Some(triggers) = a.get_mut("triggers").and_then(Value::as_array_mut) {
-        for t in triggers.iter_mut() {
-            let label = trigger_name(t);
-            let fl = trigger_filters(t);
-            if let Some(obj) = t.as_object_mut() {
-                obj.insert("label".into(), json!(label));
-                obj.insert("filterLabels".into(), json!(fl));
-            }
-            labels.push(label);
-            filters.extend(fl);
-        }
-    }
-    if a.get("triggers").is_none() {
-        if let Some(obj) = a.as_object_mut() {
-            obj.insert("triggers".into(), json!([]));
-        }
-    }
-    if labels.is_empty() {
-        if let Some(cron) = a.get("cron").and_then(Value::as_str).filter(|c| !c.is_empty()) {
-            labels.push(cron.to_string());
-        }
-    }
-    let mut detail = labels.clone();
-    detail.extend(filters.clone());
-    (labels, filters, detail.join(" \u{00b7} "))
 }
 
 pub fn list(root: &Path) -> Value {
-    let now = now_ms();
-    let rows: Vec<Value> = rows_of(&load(root))
-        .into_iter()
-        .map(|mut a| {
-            let (trigger_labels, filter_labels, trigger_detail) = normalize_triggers(&mut a);
-            let trigger = trigger_labels.first().cloned().unwrap_or_default();
-            let last_run = a.get("lastRunAt").and_then(Value::as_u64).unwrap_or(0);
-            let last_run_iso = if last_run > 0 {
-                chrono::DateTime::from_timestamp_millis(last_run as i64)
-                    .map(|d| d.to_rfc3339())
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
-            let next = if a.get("enabled").and_then(Value::as_bool).unwrap_or(false) {
-                let cron = a.get("cron").and_then(Value::as_str).unwrap_or_default();
-                next_after(cron, now).unwrap_or(0)
-            } else {
-                0
-            };
-            if let Some(obj) = a.as_object_mut() {
-                obj.insert("trigger".into(), json!(trigger));
-                obj.insert("triggerLabels".into(), json!(trigger_labels));
-                obj.insert("filterLabels".into(), json!(filter_labels));
-                obj.insert("triggerDetail".into(), json!(trigger_detail));
-                obj.insert("lastRunIso".into(), json!(last_run_iso));
-                obj.insert("nextRun".into(), json!(next));
-            }
-            a
+    list_scoped(root, "", "")
+}
+
+pub fn list_scoped(root: &Path, team: &str, activity: &str) -> Value {
+    let rows: Vec<Value> = collect(root)
+        .iter()
+        .map(|e| entry_json(root, e))
+        .filter(|a| {
+            if !crate::scope::is_set(team, activity) { return true; }
+            a.get("team").and_then(Value::as_str) == Some(team)
+                && a.get("activity").and_then(Value::as_str) == Some(activity)
         })
         .collect();
     json!({ "automations": rows })
 }
 
+fn normalize_triggers(body: &Value, name: &str) -> Vec<Value> {
+    if let Some(list) = body.get("triggers").and_then(Value::as_array).filter(|t| !t.is_empty()) {
+        return list.clone();
+    }
+    let mut out = Vec::new();
+    let cron = body.get("cron").and_then(Value::as_str).unwrap_or_default().trim();
+    if !cron.is_empty() {
+        out.push(json!({ "provider": "schedule", "event": "cron_fired", "schedule": { "name": name, "cron": cron } }));
+    }
+    let webhook = body.get("webhook").and_then(Value::as_str).unwrap_or_default().trim();
+    if !webhook.is_empty() {
+        out.push(json!({ "provider": "webhook", "event": "received", "filter": { "webhook_ids": [webhook] } }));
+    }
+    out
+}
+
 pub fn upsert(root: &Path, body: &Value) -> Result<String, String> {
-    let name = body.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-    if name.is_empty() {
+    let human = body.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    if human.is_empty() {
         return Err("an automation needs a name".into());
     }
-    let cron = body.get("cron").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-    if !cron.is_empty() {
-        validate_cron(&cron)?;
+    let existing_id = body.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let id = existing_id.clone().unwrap_or_else(|| slugify(&human));
+    if id.contains('/') || id.contains("..") {
+        return Err("automation name cannot contain '/'".into());
     }
-    let webhook = body.get("webhook").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    let (scope_team, scope_activity) = crate::scope::from_body(body);
+    let existing = collect(root).into_iter().find(|e| e.id == id);
+    let old_front = existing.as_ref().map(|e| e.front.clone()).unwrap_or_else(|| json!({}));
+    let team = if !scope_team.is_empty() {
+        scope_team
+    } else {
+        existing.as_ref().map(|e| e.team.clone()).unwrap_or_default()
+    };
+    let activity = if !scope_activity.is_empty() {
+        scope_activity
+    } else {
+        existing.as_ref().map(|e| e.activity.clone()).unwrap_or_default()
+    };
+    if team.is_empty() || activity.is_empty() {
+        return Err("an automation needs team and activity".into());
+    }
     let job = body.get("job").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    let project = body.get("project").and_then(Value::as_str).unwrap_or_default().trim().to_string();
     let stage = body.get("stage").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-    let prompt = body.get("prompt").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-    let triggers = body
-        .get("triggers")
-        .and_then(Value::as_array)
-        .filter(|t| !t.is_empty())
-        .cloned();
-    if prompt.is_empty() && webhook.is_empty() && triggers.is_none() {
-        return Err("an automation needs a prompt, a webhook trigger, or event triggers".into());
+    let agent = body.get("agent").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    if !job.is_empty() && !project.is_empty() {
+        return Err("an automation targets either a Job or a Chat Session, not both".into());
     }
-    let timeout = body.get("timeoutMin").and_then(Value::as_f64).filter(|t| *t > 0.0).unwrap_or(60.0);
-    let id = body.get("id").and_then(Value::as_str).map(str::to_string).filter(|s| !s.trim().is_empty());
-    let now = now_ms();
-    let mut reg = load(root);
-    let mut rows = rows_of(&reg);
-    let id = if let Some(id) = id {
-        let mut found = false;
-        for a in rows.iter_mut() {
-            if a.get("id").and_then(Value::as_str) == Some(&id) {
-                found = true;
-                if let Some(obj) = a.as_object_mut() {
-                    let was_enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(false);
-                    obj.insert("name".into(), json!(name));
-                    obj.insert(
-                        "enabled".into(),
-                        json!(body.get("enabled").and_then(Value::as_bool).unwrap_or(was_enabled)),
-                    );
-                    obj.insert("cron".into(), json!(cron));
-                    obj.insert("prompt".into(), json!(prompt));
-                    obj.insert("agent".into(), json!(body.get("agent").and_then(Value::as_str).unwrap_or_default()));
-                    obj.insert("model".into(), json!(body.get("model").and_then(Value::as_str).unwrap_or_default()));
-                    obj.insert("timeoutMin".into(), json!(timeout));
-                    obj.insert("catchUp".into(), json!(body.get("catchUp").and_then(Value::as_bool).unwrap_or(false)));
-                    obj.insert("webhook".into(), json!(webhook));
-                    obj.insert("job".into(), json!(job));
-                    obj.insert("stage".into(), json!(stage));
-                    if let Some(triggers) = triggers.clone() {
-                        obj.insert("triggers".into(), Value::Array(triggers));
-                    }
-                    let next = if cron.is_empty() { 0 } else { next_after(&cron, now).unwrap_or(0) };
-                    obj.insert("nextRunAt".into(), json!(next));
-                }
-                break;
+    if job.is_empty() && project.is_empty() {
+        return Err("an automation needs a target: job: or project:".into());
+    }
+    if !project.is_empty() && agent.is_empty() {
+        return Err("a chat-session automation requires agent:".into());
+    }
+    let prompt = body
+        .get("prompt")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| existing.as_ref().map(|e| e.body.clone()).unwrap_or_default());
+    let triggers = normalize_triggers(body, &id);
+    if triggers.is_empty() {
+        return Err("an automation needs at least one trigger".into());
+    }
+    for t in &triggers {
+        if let Some(cron) = t.pointer("/schedule/cron").and_then(Value::as_str) {
+            validate_cron(cron)?;
+        }
+    }
+    let mut front = Map::new();
+    front.insert("name".into(), json!(human));
+    front.insert("enabled".into(), json!(body.get("enabled").and_then(Value::as_bool).unwrap_or_else(|| old_front.get("enabled").and_then(Value::as_bool).unwrap_or(true))));
+    if !job.is_empty() {
+        front.insert("job".into(), json!(job));
+        if !stage.is_empty() {
+            front.insert("stage".into(), json!(stage));
+        }
+    } else {
+        front.insert("project".into(), json!(project));
+        if !agent.is_empty() {
+            front.insert("agent".into(), json!(agent));
+        }
+    }
+    if let Some(params) = body.get("params").and_then(Value::as_object).filter(|m| !m.is_empty()) {
+        front.insert("params".into(), Value::Object(params.clone()));
+    }
+    front.insert("triggers".into(), Value::Array(triggers));
+    let dir = automations_dir(root, &team, &activity);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{id}.md"));
+    std::fs::write(&path, crate::factory::defs::markdown(&Value::Object(front), &prompt)).map_err(|e| e.to_string())?;
+    if let Some(prev) = &existing_id {
+        if let Some(e) = collect(root).into_iter().find(|e| e.id == id) {
+            if e.path != path {
+                let _ = std::fs::remove_file(&e.path);
             }
         }
-        if !found {
-            return Err("no such automation".into());
+        if prev != &id {
+            let old = dir.join(format!("{prev}.md"));
+            let _ = std::fs::remove_file(old);
         }
-        id
-    } else {
-        let id = new_id();
-        let mut m = Map::new();
-        m.insert("id".into(), json!(id));
-        m.insert("name".into(), json!(name));
-        m.insert("enabled".into(), json!(body.get("enabled").and_then(Value::as_bool).unwrap_or(true)));
-        m.insert("cron".into(), json!(cron.clone()));
-        m.insert("prompt".into(), json!(prompt));
-        m.insert("agent".into(), json!(body.get("agent").and_then(Value::as_str).unwrap_or_default()));
-        m.insert("model".into(), json!(body.get("model").and_then(Value::as_str).unwrap_or_default()));
-        m.insert("timeoutMin".into(), json!(timeout));
-        m.insert("catchUp".into(), json!(body.get("catchUp").and_then(Value::as_bool).unwrap_or(false)));
-        m.insert("webhook".into(), json!(webhook));
-        m.insert("job".into(), json!(job));
-        m.insert("stage".into(), json!(stage));
-        if let Some(triggers) = triggers {
-            m.insert("triggers".into(), Value::Array(triggers));
+    } else if let Some(old) = existing.as_ref() {
+        if old.path != path {
+            let _ = std::fs::remove_file(&old.path);
         }
-        m.insert("createdAt".into(), json!(now));
-        m.insert("lastRunAt".into(), json!(0));
-        m.insert("nextRunAt".into(), json!(if cron.is_empty() { 0 } else { next_after(&cron, now).unwrap_or(0) }));
-        rows.push(Value::Object(m));
-        id
-    };
-    reg["automations"] = Value::Array(rows);
-    save(root, &reg)?;
+    }
+    if let Some(e) = collect(root).into_iter().find(|e| e.id == id) {
+        schedule_next(root, &e);
+    }
     Ok(id)
 }
 
@@ -269,122 +382,128 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     if id.trim().is_empty() {
         return Err("which automation?".into());
     }
-    let mut reg = load(root);
-    let before = rows_of(&reg).len();
-    let rows: Vec<Value> = rows_of(&reg)
-        .into_iter()
-        .filter(|a| a.get("id").and_then(Value::as_str) != Some(id))
-        .collect();
-    if rows.len() == before {
+    let Some(e) = collect(root).into_iter().find(|e| e.id == id) else {
+        return Err("no such automation".into());
+    };
+    if !e.path.is_file() {
         return Err("no such automation".into());
     }
-    reg["automations"] = Value::Array(rows);
-    save(root, &reg)
-}
-
-pub fn simulate(root: &Path, body: &Value) -> Result<Value, String> {
-    let id = body
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if id.is_empty() {
-        return Err("which automation?".into());
-    }
-    let automation = rows_of(&load(root))
-        .into_iter()
-        .find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str()))
-        .ok_or("no such automation")?;
-    let job = automation
-        .get("job")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if job.is_empty() {
-        return Err("this automation has no job to run; set its job first".into());
-    }
-    let user = body.get("user").and_then(Value::as_str).unwrap_or_default();
-    let text = body.get("text").and_then(Value::as_str).unwrap_or_default();
-    let trigger = automation
-        .get("triggers")
-        .and_then(Value::as_array)
-        .and_then(|t| t.first());
-    let provider = trigger
-        .and_then(|t| t.get("provider"))
-        .and_then(Value::as_str)
-        .unwrap_or("event");
-    let event = trigger
-        .and_then(|t| t.get("event"))
-        .and_then(Value::as_str)
-        .unwrap_or("message");
-    let stage = automation
-        .get("stage")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let mut params = Map::new();
-    params.insert("EVENT_PROVIDER".into(), json!(provider));
-    params.insert("EVENT_NAME".into(), json!(event));
-    params.insert("EVENT_USER".into(), json!(user));
-    params.insert("EVENT_TEXT".into(), json!(text));
-    if !stage.is_empty() {
-        params.insert("START_STAGE".into(), json!(stage));
-    }
-    let payload = json!({
-        "simulated": true,
-        "automation": automation.get("name").cloned().unwrap_or(Value::Null),
-        "trigger": { "provider": provider, "event": event },
-        "event": { "user": user, "text": text },
-        "params": params,
+    std::fs::remove_file(&e.path).map_err(|err| err.to_string())?;
+    let aid = automation_id(&e.team, &e.activity, id);
+    let _ = crate::db::with(root, |c| {
+        c.execute("DELETE FROM automation_state WHERE automation_id = ?1", [&aid])
     });
-    let enqueued = crate::jobs::queue::enqueue(
-        root,
-        &job,
-        "webhook",
-        &payload,
-        None,
-        None,
-        None,
-        None,
-    )
-    .map_err(|e| e.to_json().to_string())?;
-    let mut reg = load(root);
-    let mut rows = rows_of(&reg);
-    for a in rows.iter_mut() {
-        if a.get("id").and_then(Value::as_str) == Some(id.as_str()) {
-            if let Some(obj) = a.as_object_mut() {
-                obj.insert("lastRunAt".into(), json!(now_ms()));
-            }
-            break;
-        }
-    }
-    reg["automations"] = Value::Array(rows);
-    let _ = save(root, &reg);
-    Ok(json!({ "enqueued": enqueued, "payload": payload }))
+    Ok(())
 }
 
 pub fn set_enabled(root: &Path, id: &str, enabled: bool) -> Result<(), String> {
-    if id.trim().is_empty() {
-        return Err("which automation?".into());
-    }
-    let mut reg = load(root);
-    let mut rows = rows_of(&reg);
-    let mut found = false;
-    for a in rows.iter_mut() {
-        if a.get("id").and_then(Value::as_str) == Some(id) {
-            found = true;
-            if let Some(obj) = a.as_object_mut() {
-                obj.insert("enabled".into(), json!(enabled));
-            }
-            break;
-        }
-    }
-    if !found {
+    let Some(e) = collect(root).into_iter().find(|e| e.id == id) else {
+        return Err("no such automation".into());
+    };
+    if !e.path.is_file() {
         return Err("no such automation".into());
     }
-    reg["automations"] = Value::Array(rows);
-    save(root, &reg)
+    let (mut front, body) = load_file(&e.path).ok_or("could not read automation")?;
+    if let Some(obj) = front.as_object_mut() {
+        obj.insert("enabled".into(), json!(enabled));
+    }
+    std::fs::write(&e.path, crate::factory::defs::markdown(&front, &body)).map_err(|err| err.to_string())?;
+    if let Some(e) = collect(root).into_iter().find(|e| e.id == id) {
+        schedule_next(root, &e);
+    }
+    Ok(())
+}
+
+fn record_run(root: &Path, team: &str, activity: &str, name: &str, triggered_by: &str, session_id: Option<&str>, run_id: Option<i64>, outcome: &str) {
+    let _ = crate::db::with(root, |c| {
+        c.execute(
+            "INSERT INTO automation_runs (team, activity, automation, triggered_by, fired_at, session_id, run_id, outcome)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![team, activity, name, triggered_by, crate::db::now_iso(), session_id, run_id, outcome],
+        )
+    });
+}
+
+pub fn fire(root: &Path, e: &Entry, triggered_by: &str, payload: &Value) -> Result<Value, String> {
+    let team = e.team.clone();
+    let activity = e.activity.clone();
+    let aid = automation_id(&team, &activity, &e.id);
+    let human = e.front.get("name").and_then(Value::as_str).unwrap_or(&e.id).to_string();
+    let params = render_params(&e.front, payload);
+    let job = e.front.get("job").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    let project = e.front.get("project").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    let agent = e.front.get("agent").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    let source = match triggered_by {
+        "cron" => "cron",
+        "webhook" => "webhook",
+        _ => "manual",
+    };
+    let result: Value;
+    let session_id: Option<String>;
+    let run_id: Option<i64>;
+    if !job.is_empty() {
+        let body = json!({ "params": Value::Object(params.clone()), "event": payload });
+        let enq = crate::jobs::queue::enqueue(root, &job, source, &body, None, None, None, None)
+            .map_err(|e| e.message)?;
+        session_id = enq.get("sessionId").and_then(Value::as_str).map(str::to_string);
+        run_id = enq.get("runId").and_then(Value::as_i64);
+        result = json!({ "job": job, "enqueued": enq });
+    } else if !project.is_empty() {
+        let title = format!("{} · {}", human, chrono::Local::now().format("%H:%M"));
+        let args = json!({
+            "title": title,
+            "from": "automation",
+            "project": project,
+            "team": team,
+            "activity": activity,
+        });
+        let sid = crate::mcp::session_create(&args)?;
+        let prompt = render_template(&e.body, payload);
+        if !prompt.trim().is_empty() {
+            let s = sid.clone();
+            let a = agent.clone();
+            std::thread::spawn(move || {
+                if let Err(err) = crate::mcp::chat_session_prompt(&json!({
+                    "sessionId": s,
+                    "prompt": prompt,
+                    "from": "automation",
+                    "agent": a,
+                })) {
+                    eprintln!("automation chat turn failed: {err}");
+                }
+            });
+        }
+        session_id = Some(sid.clone());
+        run_id = None;
+        result = json!({ "sessionId": sid, "project": project, "agent": agent });
+    } else {
+        return Err("automation has no target".into());
+    }
+    let _ = aid;
+    let cron = schedule_cron(&e.front);
+    let next = cron.as_deref().and_then(|c| next_after(c, now_ms())).map(|n| n as i64).unwrap_or(0);
+    write_state(root, &aid, Some(&crate::db::now_iso()), next, run_id);
+    record_run(root, &team, &activity, &e.id, source, session_id.as_deref(), run_id, "ok");
+    Ok(result)
+}
+
+pub fn simulate(root: &Path, body: &Value) -> Result<Value, String> {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    if id.is_empty() {
+        return Err("which automation?".into());
+    }
+    let e = collect(root)
+        .into_iter()
+        .find(|e| e.id == id)
+        .ok_or("no such automation")?;
+    let user = body.get("user").and_then(Value::as_str).unwrap_or_default();
+    let text = body.get("text").and_then(Value::as_str).unwrap_or_default();
+    let payload = body
+        .get("payload")
+        .cloned()
+        .unwrap_or_else(|| json!({ "user": user, "text": text }));
+    let result = fire(root, &e, "manual", &payload)?;
+    Ok(json!({ "fired": id, "result": result, "payload": payload }))
 }
 
 struct RecordingSink {
@@ -484,199 +603,192 @@ pub fn recover_queue() {
     crate::events::bump_queues();
 }
 
-struct Capture(Option<Value>);
-impl ResponseSink for Capture {
-    fn json(&mut self, _status: u16, body: &Value) {
-        self.0 = Some(body.clone());
-    }
-    fn begin_ndjson(&mut self) {}
-    fn row(&mut self, _value: &Value) -> bool {
-        true
-    }
-    fn end(&mut self) {}
-}
-
-fn dispatch(server: &AngelaServer, path: &str, body: Value) -> Value {
-    let req = ARequest {
-        method: "POST".to_string(),
-        path: path.to_string(),
-        query: String::new(),
-        headers: BTreeMap::new(),
-        body: serde_json::to_vec(&body).unwrap_or_default(),
-    };
-    let mut sink = Capture(None);
-    server.dispatch(&req, &mut sink);
-    sink.0.unwrap_or(Value::Null)
-}
-
-fn fire(server: &'static AngelaServer, automation: Value) {
-    let name = automation.get("name").and_then(Value::as_str).unwrap_or("automation").to_string();
-    let prompt = automation.get("prompt").and_then(Value::as_str).unwrap_or_default().to_string();
-    if prompt.trim().is_empty() {
-        return;
-    }
-    let want_agent = automation.get("agent").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-    let model = automation.get("model").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-    let timeout_min = automation.get("timeoutMin").and_then(Value::as_f64).filter(|t| *t > 0.0).unwrap_or(60.0);
-
-    let defined: Vec<String> = server
-        .state
-        .store
-        .agents()
-        .list()
-        .into_iter()
-        .map(|a| a.name)
-        .collect();
-    let agent = if !want_agent.is_empty() && defined.iter().any(|n| n == &want_agent) {
-        Some(want_agent)
-    } else {
-        defined.into_iter().next()
-    };
-
-    let title = format!("{} · {}", name, chrono::Local::now().format("%H:%M"));
-    let created = match server.state.store.create(angela::session_store::NewSession {
-        agent: agent.clone(),
-        model: if model.is_empty() { None } else { Some(model.clone()) },
-        title: Some(title),
-        ..Default::default()
-    }) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("automation {name}: could not create session: {e}");
-            return;
-        }
-    };
-    let session_id = created.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-    if session_id.is_empty() {
-        return;
-    }
-
-    if let Some(agent_name) = agent.clone() {
-        let seated = dispatch(
-            server,
-            &format!("/api/sessions/{session_id}/participants"),
-            json!({ "kind": "agent", "agentName": agent_name, "handle": agent_name }),
-        );
-        if seated.get("ok").and_then(Value::as_bool) != Some(true) {
-            eprintln!("automation {name}: could not seat @{agent_name}: {seated}");
-        }
-    }
-
-    let cancels = &server.state.cancels;
-    let watchdog_id = session_id.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs_f64(timeout_min * 60.0));
-        cancels.stop(&watchdog_id);
-    });
-
-    let mut sink = RecordingSink { session_id: session_id.clone(), prompt, turn_id: None, assistant_filter: crate::assistant_text::StreamFilter::default() };
-    let req = ARequest {
-        method: "POST".to_string(),
-        path: "/api/chat".to_string(),
-        query: String::new(),
-        headers: BTreeMap::new(),
-        body: serde_json::to_vec(&json!({
-            "content": automation.get("prompt"),
-            "sessionId": session_id,
-            "tabId": "automation",
-            "agent": agent,
-            "model": if model.is_empty() { Value::Null } else { json!(model) },
-        }))
-        .unwrap_or_default(),
-    };
-    server.dispatch(&req, &mut sink);
-}
-
-fn tick(server: &'static AngelaServer) {
-    let root = crate::api::project_root();
+fn tick(root: &Path) {
     let now = now_ms();
-    let due: Vec<Value> = rows_of(&load(&root))
-        .into_iter()
-        .filter(|a| {
-            a.get("enabled").and_then(Value::as_bool).unwrap_or(false)
-                && !a.get("cron").and_then(Value::as_str).unwrap_or_default().is_empty()
-                && a.get("nextRunAt").and_then(Value::as_u64).is_some_and(|n| n <= now)
-        })
-        .collect();
-    for automation in due {
-        let id = automation.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-        let cron = automation.get("cron").and_then(Value::as_str).unwrap_or_default().to_string();
-        let mut reg = load(&root);
-        let mut rows = rows_of(&reg);
-        for a in rows.iter_mut() {
-            if a.get("id").and_then(Value::as_str) == Some(id.as_str()) {
-                if let Some(obj) = a.as_object_mut() {
-                    obj.insert("lastRunAt".into(), json!(now));
-                    obj.insert("nextRunAt".into(), json!(next_after(&cron, now).unwrap_or(0)));
+    for e in collect(root) {
+        let enabled = e.front.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+        if !enabled { continue; }
+        let Some(cron) = schedule_cron(&e.front) else { continue };
+        let team = e.team.as_str();
+        let activity = e.activity.as_str();
+        let aid = automation_id(team, activity, &e.id);
+        let (_, next, _) = state_of(root, &aid);
+        if next == 0 || next as u64 > now {
+            if next == 0 {
+                if let Some(n) = next_after(&cron, now) {
+                    write_state(root, &aid, None, n as i64, None);
                 }
-                break;
             }
-        }
-        reg["automations"] = Value::Array(rows);
-        if save(&root, &reg).is_err() {
             continue;
         }
-        let mut claimed = automation.clone();
-        if let Some(obj) = claimed.as_object_mut() {
-            obj.insert("lastRunAt".into(), json!(now));
+        let payload = json!({ "schedule": cron, "firedAt": now });
+        match fire(root, &e, "cron", &payload) {
+            Ok(_) => crate::events::bump_jobs(),
+            Err(err) => eprintln!("automation {}: {err}", e.id),
         }
-        std::thread::spawn(move || fire(server, claimed));
-    }
-}
-
-fn missed_since(cron: &str, baseline: u64, now: u64) -> bool {
-    next_after(cron, baseline).is_some_and(|first| first <= now)
-}
-
-fn catch_up(server: &'static AngelaServer) {
-    let root = crate::api::project_root();
-    let now = now_ms();
-    let mut reg = load(&root);
-    let mut fired: Vec<Value> = Vec::new();
-    let mut changed = false;
-    if let Some(Value::Array(rows)) = reg.get_mut("automations") {
-        for a in rows.iter_mut() {
-            let Some(obj) = a.as_object_mut() else { continue };
-            if !obj.get("enabled").and_then(Value::as_bool).unwrap_or(false) {
-                continue;
-            }
-            let cron = obj
-                .get("cron")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let baseline = obj
-                .get("lastRunAt")
-                .and_then(Value::as_u64)
-                .filter(|t| *t > 0)
-                .or_else(|| obj.get("createdAt").and_then(Value::as_u64))
-                .unwrap_or(0);
-            if !missed_since(&cron, baseline, now) {
-                continue;
-            }
-            obj.insert("nextRunAt".into(), json!(next_after(&cron, now).unwrap_or(0)));
-            changed = true;
-            if obj.get("catchUp").and_then(Value::as_bool).unwrap_or(false) {
-                obj.insert("lastRunAt".into(), json!(now));
-                fired.push(Value::Object(obj.clone()));
-            }
-        }
-    }
-    if changed {
-        let _ = save(&root, &reg);
-    }
-    for automation in fired {
-        std::thread::spawn(move || fire(server, automation));
     }
 }
 
 pub fn start() {
     std::thread::spawn(|| {
-        catch_up(crate::api::angela(0));
         loop {
-            let server = crate::api::angela(0);
-            tick(server);
-            std::thread::sleep(Duration::from_secs(30));
+            let root = crate::api::project_root();
+            tick(&root);
+            std::thread::sleep(Duration::from_secs(20));
         }
     });
+}
+
+fn webhook_docs(root: &Path, team: &str, name: &str) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    for r in crate::resources::kind(root, "Webhook") {
+        let doc_team = crate::resources::meta(&r.doc, "team")
+            .map(str::to_string)
+            .or_else(|| r.team.clone());
+        if doc_team.as_deref() != Some(team) {
+            continue;
+        }
+        let doc_name = crate::resources::name_of(&r.doc, &r.stem());
+        if doc_name != name {
+            continue;
+        }
+        let activity = crate::resources::meta(&r.doc, "activity")
+            .map(str::to_string)
+            .or_else(|| r.scope().map(|s| s.1))
+            .unwrap_or_default();
+        out.push((activity, r.doc));
+    }
+    if out.is_empty() {
+        let path = crate::paths::data_dir(root).join("webhooks").join(format!("{name}.yaml"));
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(doc) = crate::jobs::yaml::parse(&text) {
+                out.push((String::new(), doc));
+            }
+        }
+    }
+    out
+}
+
+fn secret_value(root: &Path, secret_name: &str) -> String {
+    if let Ok(v) = std::env::var(secret_name) {
+        if !v.trim().is_empty() { return v; }
+    }
+    let path = crate::paths::data_dir(root).join(".secrets.yaml");
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        if let Ok(doc) = crate::jobs::yaml::parse(&text) {
+            if let Some(s) = doc.get(secret_name).and_then(Value::as_str) {
+                return s.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn deliver_webhook(root: &Path, team: &str, name: &str, method: &str, headers: &[(String, String)], query: &str, raw: &[u8]) -> Option<crate::factory::intake::Reply> {
+    let _ = query;
+    let matching: Vec<Entry> = collect(root)
+        .into_iter()
+        .filter(|e| {
+            e.team == team
+                && e.front
+                    .get("triggers")
+                    .and_then(Value::as_array)
+                    .map(|ts| ts.iter().any(|t| {
+                        t.get("provider").and_then(Value::as_str) == Some("webhook")
+                            && t.pointer("/filter/webhook_ids")
+                                .and_then(Value::as_array)
+                                .map(|ids| ids.iter().any(|i| i.as_str() == Some(name)))
+                                .unwrap_or(false)
+                    }))
+                    .unwrap_or(false)
+        })
+        .collect();
+    let docs = webhook_docs(root, team, name);
+    if matching.is_empty() && docs.is_empty() {
+        return None;
+    }
+    let doc_activities: std::collections::HashSet<String> = docs.iter().map(|(a, _)| a.clone()).collect();
+    let matching: Vec<Entry> = if docs.is_empty() {
+        matching
+    } else {
+        matching.into_iter().filter(|e| doc_activities.contains(&e.activity)).collect()
+    };
+    let make = |status: u16, body: Value| crate::factory::intake::Reply { status, body, headers: vec![] };
+    if method != "POST" {
+        return Some(make(405, json!({ "error": "webhooks accept POST only" })));
+    }
+    let doc = docs.first().map(|(_, d)| d.clone()).unwrap_or_else(|| json!({ "enabled": true }));
+    let enabled = crate::resources::field(&doc, "enabled")
+        .and_then(Value::as_bool)
+        .or_else(|| doc.get("enabled").and_then(Value::as_bool))
+        .unwrap_or(true);
+    if !enabled {
+        return Some(make(404, json!({ "error": format!("webhook '{name}' is disabled") })));
+    }
+    let secret_name_value = crate::resources::field(&doc, "secretName")
+        .or_else(|| doc.get("secretName"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_default();
+    if let Some(secret_name) = Some(secret_name_value.as_str()).filter(|s| !s.is_empty()) {
+        let secret = secret_value(root, secret_name);
+        let bearer = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+            .map(|(_, v)| v.trim().trim_start_matches("Bearer ").trim_start_matches("bearer ").to_string())
+            .unwrap_or_default();
+        if secret.is_empty() || bearer != secret {
+            return Some(make(401, json!({ "error": "webhook rejected the delivery" })));
+        }
+    }
+    let body: Value = match serde_json::from_slice(raw) {
+        Ok(v @ (Value::Object(_) | Value::Array(_))) => v,
+        _ => return Some(make(400, json!({ "error": "the delivery body must be JSON" }))),
+    };
+    let delivery_id = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("x-github-delivery") || k.eq_ignore_ascii_case("webhook-id"))
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| format!("sha256:{:x}", chrono::Utc::now().timestamp_millis()));
+    let activity = matching
+        .first()
+        .map(|e| e.activity.clone())
+        .or_else(|| docs.first().map(|(a, _)| a.clone()))
+        .unwrap_or_default();
+    let inserted = crate::db::with(root, |c| {
+        c.execute(
+            "INSERT OR IGNORE INTO webhook_log_entries (team, activity, webhook, delivery_id, status, outcome, bytes, created_at)
+             VALUES (?1, ?2, ?3, ?4, 202, 'accepted', ?5, ?6)",
+            rusqlite::params![team, activity, name, delivery_id, raw.len() as i64, crate::db::now_iso()],
+        )
+        .unwrap_or(0)
+    })
+    .unwrap_or(0);
+    if inserted == 0 {
+        return Some(make(202, json!({ "accepted": true, "duplicate": true, "deliveryId": delivery_id })));
+    }
+    let mut runs = Vec::new();
+    let mut errors = Vec::new();
+    for e in &matching {
+        match fire(root, e, "webhook", &body) {
+            Ok(v) => runs.push(v),
+            Err(err) => errors.push(json!({ "automation": e.id, "error": err })),
+        }
+    }
+    let outcome = format!("matched {}", matching.iter().map(|e| e.id.clone()).collect::<Vec<_>>().join(", "));
+    let run_id = runs.iter().find_map(|r| r.get("runId").and_then(|v| v.get("runId")).and_then(Value::as_i64).or_else(|| r.get("runId").and_then(Value::as_i64)));
+    let session_id = runs.iter().find_map(|r| r.get("sessionId").and_then(Value::as_str).map(str::to_string));
+    let _ = crate::db::with(root, |c| {
+        c.execute(
+            "UPDATE webhook_log_entries SET outcome = ?4, run_id = ?5, session_id = ?6 WHERE team = ?1 AND activity = ?2 AND webhook = ?3 AND delivery_id = ?7",
+            rusqlite::params![team, activity, name, outcome, run_id, session_id, delivery_id],
+        )
+    });
+    Some(make(202, json!({ "accepted": true, "deliveryId": delivery_id, "matched": matching.iter().map(|e| e.id.clone()).collect::<Vec<_>>(), "runs": runs, "errors": errors })))
+}
+
+pub fn ensure_schedules(root: &Path) {
+    for e in collect(root) {
+        schedule_next(root, &e);
+    }
 }

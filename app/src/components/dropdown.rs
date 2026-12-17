@@ -138,7 +138,7 @@ pub fn demo() -> Node {
         .class("dropdown-demo")
         .kids(vec![
             agent_option("model", "cpu"),
-            agent_option("reasoningEffort", "brain"),
+            agent_option("reasoning", "brain"),
         ])
 }
 

@@ -85,18 +85,6 @@ fn parse_current_url() -> View {
             new_agent: get("new") == "1",
         });
     }
-    // On the agents page the editor's identity lives in the path
-    // (`/agents/<name>`, `/agents/new`), which wins over the query.
-    let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
-    match segs.as_slice() {
-        ["agents", "new"] => {
-            view.aside = Some(AsideSpec { panel: "agent".into(), new_agent: true, ..Default::default() })
-        }
-        ["agents", id] => {
-            view.aside = Some(AsideSpec { panel: "agent".into(), id: decode(id).unwrap_or_default(), ..Default::default() })
-        }
-        _ => {}
-    }
     view
 }
 
@@ -104,15 +92,6 @@ fn read_aside() -> Option<AsideSpec> {
     if !mjs::has_store("home") { return None; }
     let home = mjs::store_ref("home");
     if !js::get_bool(&home, "asideOpen") { return None; }
-    if mjs::has_store("agents") {
-        let agents = mjs::store_ref("agents");
-        if js::get_bool(&agents, "open") {
-            let new_agent = js::get_bool(&agents, "creating");
-            let editing = js::get_str(&agents, "editing");
-            let id = if new_agent { String::new() } else { editing };
-            return Some(AsideSpec { panel: "agent".into(), id, new_agent, ..Default::default() });
-        }
-    }
     if mjs::has_store("settings") && js::get_bool(&mjs::store_ref("settings"), "open") {
         return Some(AsideSpec { panel: "settings".into(), ..Default::default() });
     }
@@ -142,22 +121,10 @@ fn read_aside() -> Option<AsideSpec> {
             return Some(AsideSpec { panel: "group".into(), id: js::get_str(&draft, "name"), ..Default::default() });
         }
     }
-    if mjs::has_store("vcs") {
-        let vcs = mjs::store_ref("vcs");
-        if js::get_bool(&vcs, "repoPanelOpen") {
-            return Some(AsideSpec { panel: "repo".into(), id: js::get_str(&vcs, "repoOpen"), ..Default::default() });
-        }
-    }
     if mjs::has_store("jobs") {
         let jobs = mjs::store_ref("jobs");
         if js::get_bool(&jobs, "runOpen") {
             return Some(AsideSpec { panel: "run".into(), id: js::get_str(&jobs, "runId"), ..Default::default() });
-        }
-        if js::get_bool(&jobs, "jobOpen") {
-            return Some(AsideSpec { panel: "job".into(), id: js::get_str(&jobs, "jobName"), ..Default::default() });
-        }
-        if js::get_bool(&jobs, "jobFormOpen") {
-            return Some(AsideSpec { panel: "job".into(), form: true, id: js::get_str(&jobs, "jobName"), ..Default::default() });
         }
     }
     None

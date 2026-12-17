@@ -36,21 +36,19 @@ const KIND_ICON: &str =
     "({stage_start:'ph-play',stage_end:'ph-stop',step_start:'ph-circle',step_end:'ph-check',qa:'ph-question',artifact:'ph-git-pull-request',note:'ph-note',error:'ph-x-circle',tool:'ph-wrench',llm:'ph-brain'}[e.kind] || 'ph-note')";
 
 pub fn parts(st: &str) -> Vec<Node> {
-    vec![m("div")
-        .class("journal-tail")
-        .for_each(&format!("e in {st}.journalOfRun()"))
-        .key("e.id")
-        .kids(vec![
-            m("div")
-                .class("jr-row")
-                .bind("class", "('jr-row jr-' + e.kind + (e.level === 'error' ? ' jr-error' : e.level === 'warn' ? ' jr-warn' : ''))")
-                .bind("title", "e.createdAt")
-                .kids(vec![
-                    m("i").class("jr-ico").bind("class", &format!("('ph jr-ico ' + {KIND_ICON})")),
-                    m("span").class("jr-stage").show("e.stage").text("e.stage"),
-                    m("span").class("jr-msg").text("e.message"),
-                ]),
-        ])]
+    vec![m("div").class("journal-tail").kids(vec![
+        m("div")
+            .class("jr-row")
+            .for_each(&format!("e in {st}.journalOfRun()"))
+            .key("e.id")
+            .bind("class", "('jr-row jr-' + e.kind + (e.level === 'error' ? ' jr-error' : e.level === 'warn' ? ' jr-warn' : ''))")
+            .bind("title", "e.createdAt")
+            .kids(vec![
+                m("i").class("jr-ico").bind("class", &format!("('ph jr-ico ' + {KIND_ICON})")),
+                m("span").class("jr-stage").show("e.stage").text("e.stage"),
+                m("span").class("jr-msg").text("e.message"),
+            ]),
+    ])]
 }
 
 pub fn demo() -> Node {

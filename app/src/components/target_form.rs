@@ -75,10 +75,10 @@ pub const CSS: &str = r#"
 .tform-demo { width: 320px; }
 "#;
 
-pub fn panel() -> Node {
+fn form_node(show: &str) -> Node {
     m("div")
         .class("agent-editor target-form")
-        .show(&format!("{ST}.open"))
+        .show(show)
         .kids(vec![
             form_toolbar::bar(vec![
                 form_toolbar::tool(
@@ -416,6 +416,14 @@ pub fn panel() -> Node {
         ])
 }
 
+pub fn panel() -> Node {
+    form_node(&format!("{ST}.open && {ST}.kind !== 'sandbox'"))
+}
+
+pub fn panel_sandbox() -> Node {
+    form_node(&format!("{ST}.open && {ST}.kind === 'sandbox'"))
+}
+
 pub fn demo() -> Node { demo_for("project") }
 
 pub fn demo_automation() -> Node { demo_for("automation") }
@@ -457,6 +465,50 @@ fn danger_note(kind: &str) -> &'static str {
             "Deleting an automation stops its schedule. Sessions it already ran stay."
         }
         _ => "",
+    }
+}
+
+fn enc(v: &str) -> String {
+    js_sys::encode_uri_component(v).as_string().unwrap_or_default()
+}
+
+fn sandbox_list_route() -> String {
+    if mjs::has_store("scope") {
+        let sc = mjs::store_ref("scope");
+        let team = js::get_str(&sc, "team");
+        let slug = js::get_str(&sc, "slug");
+        if !team.is_empty() && !slug.is_empty() {
+            return format!("/team/{}/activity/{}/sandboxes", enc(&team), enc(&slug));
+        }
+    }
+    "/sandboxes".to_string()
+}
+
+fn sandbox_edit_route(id: &str) -> String {
+    format!("{}/{}", sandbox_list_route(), enc(id))
+}
+
+fn current_path() -> String {
+    js::get_str(&js::get(&js::global(), "location"), "pathname")
+}
+
+fn set_route(path: &str) {
+    if current_path() != path {
+        mjs::router_set(path);
+    }
+}
+
+pub fn leave_sandbox_edit() {
+    let path = current_path();
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let tail: &[&str] = if parts.len() >= 4 && parts[0] == "team" && parts[2] == "activity" {
+        &parts[4..]
+    } else {
+        &parts[..]
+    };
+    if matches!(tail, ["sandboxes", _]) {
+        let path = sandbox_list_route();
+        set_route(&path);
     }
 }
 
@@ -506,7 +558,14 @@ fn open_with(kind: &str, mode: &str, store: &str, name: &str) {
     );
     js::set_str(&s, "error", "");
     js::set_bool(&s, "confirming", false);
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    if kind == "sandbox" {
+        if mode == "edit" {
+            let path = sandbox_edit_route(name);
+            set_route(&path);
+        }
+    } else {
+        js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    }
     mjs::redraw();
 }
 
@@ -617,7 +676,14 @@ fn seed_from_host(s: &JsValue, kind: &str, mode: &str, name: &str) {
                 let mut icon = String::new();
                 let mut accent = String::new();
                 if !agent.is_empty() && mjs::has_store("agents") {
-                    for a in js_sys::Array::from(&js::get(&mjs::store_ref("agents"), "agents")).iter() {
+                    let ag = mjs::store_ref("agents");
+                    let choices = js::get(&ag, "choices");
+                    let list = if js_sys::Array::is_array(&choices) {
+                        js_sys::Array::from(&choices)
+                    } else {
+                        js_sys::Array::from(&js::get(&ag, "agents"))
+                    };
+                    for a in list.iter() {
                         if js::get_str(&a, "name") == agent {
                             icon = js::get_str(&a, "icon");
                             accent = js::get_str(&a, "accentColor");
@@ -662,7 +728,13 @@ fn agent_items(_this: JsValue, _args: js_sys::Array) -> JsValue {
     if !mjs::has_store("agents") {
         return out.into();
     }
-    let list = js_sys::Array::from(&js::get(&mjs::store_ref("agents"), "agents"));
+    let ag = mjs::store_ref("agents");
+    let choices = js::get(&ag, "choices");
+    let list = if js_sys::Array::is_array(&choices) {
+        js_sys::Array::from(&choices)
+    } else {
+        js_sys::Array::from(&js::get(&ag, "agents"))
+    };
     for a in list.iter() {
         let name = js::get_str(&a, "name");
         if name.is_empty() {
@@ -743,10 +815,14 @@ fn open_edit(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 fn close(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
+    let was_sandbox = js::get_str(&s, "kind") == "sandbox";
     js::set_num(&s, "requestId", js::get_num(&s, "requestId") + 1.0);
     js::set_bool(&s, "open", false);
     js::set_bool(&s, "confirming", false);
     js::set_str(&s, "error", "");
+    if was_sandbox {
+        leave_sandbox_edit();
+    }
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -952,9 +1028,39 @@ pub(crate) fn sync_sandbox_status(host: &JsValue) {
     if js::get_str(&form, "mode") != "edit" { return; }
     let id = js::get_str(&form, "original");
     let rows = js_sys::Array::from(&js::get(host, "sandboxes"));
+    let row = rows.iter().find(|row| js::get_str(row, "id") == id);
+    if let Some(row) = row.as_ref() {
+        let image = js::get_str(row, "image");
+        if !image.is_empty() && js::get_str(&form, "image") != image { js::set_str(&form, "image", &image); }
+        let created = js::get_str(row, "createdAt");
+        if !created.is_empty() && js::get_str(&form, "createdAt") != created { js::set_str(&form, "createdAt", &created); }
+        let agent = js::get_str(row, "agent");
+        if js::get_str(&form, "agentName") != agent {
+            js::set_str(&form, "agentName", &agent);
+            let mut icon = String::new();
+            let mut accent = String::new();
+            if !agent.is_empty() && mjs::has_store("agents") {
+                let ag = mjs::store_ref("agents");
+                let choices = js::get(&ag, "choices");
+                let list = if js_sys::Array::is_array(&choices) {
+                    js_sys::Array::from(&choices)
+                } else {
+                    js_sys::Array::from(&js::get(&ag, "agents"))
+                };
+                for a in list.iter() {
+                    if js::get_str(&a, "name") == agent {
+                        icon = js::get_str(&a, "icon");
+                        accent = js::get_str(&a, "accentColor");
+                        break;
+                    }
+                }
+            }
+            js::set_str(&form, "agentIcon", &icon);
+            js::set_str(&form, "agentAccent", &accent);
+        }
+    }
     let status = if !js::get_bool(host, "sboxUp") { "Service unavailable".to_string() }
-        else { rows.iter().find(|row| js::get_str(row, "id") == id)
-            .map(|row| js::get_str(&row, "state"))
+        else { row.map(|row| js::get_str(&row, "state"))
             .filter(|state| !state.is_empty()).unwrap_or_else(|| "Not found".to_string()) };
     if js::get_str(&form, "status") != status { js::set_str(&form, "status", &status); }
 }

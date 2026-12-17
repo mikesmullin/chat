@@ -4,6 +4,34 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 
 use rustex1_kit::js;
 
+/// The active team->activity scope as a URL query fragment (`team=..&activity=..`),
+/// or empty when no scope is selected. Loaders append this so the server filters
+/// listings to the current scope.
+pub fn scope_query() -> String {
+    let scope = rustex1_kit::mjs::store_ref("scope");
+    let team = js::get_str(&scope, "team");
+    let activity = js::get_str(&scope, "slug");
+    if team.is_empty() || activity.is_empty() {
+        return String::new();
+    }
+    format!(
+        "team={}&activity={}",
+        js_sys::encode_uri_component(&team).as_string().unwrap_or_default(),
+        js_sys::encode_uri_component(&activity).as_string().unwrap_or_default()
+    )
+}
+
+pub fn scoped_query(base: &str) -> String {
+    let sq = scope_query();
+    if sq.is_empty() {
+        base.to_string()
+    } else if base.is_empty() {
+        sq
+    } else {
+        format!("{base}&{sq}")
+    }
+}
+
 pub fn abort<F: FnMut(JsValue) + 'static>(session_id: &str, then: F) {
     let payload = js::obj();
     js::set_str(&payload, "sessionId", session_id);
@@ -28,19 +56,48 @@ pub fn approve<F: FnMut(JsValue) + 'static>(id: &str, decision: &str, then: F) {
 }
 
 pub fn sessions<F: FnMut(JsValue) + 'static>(then: F) {
-    rustex1_kit::api::get("/api/sessions", None, then);
+    // Scope comes from the store (synced from the /team/:team/activity/:activity
+    // URL); the server filters the listing to that team->activity.
+    let scope = rustex1_kit::mjs::store_ref("scope");
+    let team = js::get_str(&scope, "team");
+    let activity = js::get_str(&scope, "slug");
+    let mut url = String::from("/api/sessions");
+    let mut q: Vec<String> = Vec::new();
+    if !team.is_empty() {
+        q.push(format!(
+            "team={}",
+            js_sys::encode_uri_component(&team).as_string().unwrap_or_default()
+        ));
+    }
+    if !activity.is_empty() {
+        q.push(format!(
+            "activity={}",
+            js_sys::encode_uri_component(&activity).as_string().unwrap_or_default()
+        ));
+    }
+    if !q.is_empty() {
+        url.push('?');
+        url.push_str(&q.join("&"));
+    }
+    rustex1_kit::api::get(&url, None, then);
 }
 
 pub fn projects<F: FnMut(JsValue) + 'static>(then: F) {
-    rustex1_kit::api::get("/api/projects", None, then);
+    let q = scoped_query("");
+    let url = if q.is_empty() { "/api/projects".to_string() } else { format!("/api/projects?{q}") };
+    rustex1_kit::api::get(&url, None, then);
 }
 
 pub fn project_action<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
-    rustex1_kit::api::post_json(&format!("/api/projects/{action}"), payload, then);
+    let q = scoped_query("");
+    let url = if q.is_empty() { format!("/api/projects/{action}") } else { format!("/api/projects/{action}?{q}") };
+    rustex1_kit::api::post_json(&url, payload, then);
 }
 
 pub fn targets<F: FnMut(JsValue) + 'static>(then: F) {
-    rustex1_kit::api::get("/api/targets", None, then);
+    let q = scoped_query("");
+    let url = if q.is_empty() { "/api/targets".to_string() } else { format!("/api/targets?{q}") };
+    rustex1_kit::api::get(&url, None, then);
 }
 
 pub fn teams<F: FnMut(JsValue) + 'static>(then: F) {
@@ -48,15 +105,33 @@ pub fn teams<F: FnMut(JsValue) + 'static>(then: F) {
 }
 
 pub fn target_action<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
-    rustex1_kit::api::post_json(&format!("/api/targets/{action}"), payload, then);
+    let q = scoped_query("");
+    let url = if q.is_empty() { format!("/api/targets/{action}") } else { format!("/api/targets/{action}?{q}") };
+    rustex1_kit::api::post_json(&url, payload, then);
 }
 
 pub fn automations<F: FnMut(JsValue) + 'static>(then: F) {
-    rustex1_kit::api::get("/api/automations", None, then);
+    let q = scoped_query("");
+    let url = if q.is_empty() { "/api/automations".to_string() } else { format!("/api/automations?{q}") };
+    rustex1_kit::api::get(&url, None, then);
 }
 
 pub fn automation_action<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
-    rustex1_kit::api::post_json(&format!("/api/automations/{action}"), payload, then);
+    let q = scoped_query("");
+    let url = if q.is_empty() { format!("/api/automations/{action}") } else { format!("/api/automations/{action}?{q}") };
+    rustex1_kit::api::post_json(&url, payload, then);
+}
+
+pub fn crons<F: FnMut(JsValue) + 'static>(then: F) {
+    let q = scoped_query("");
+    let url = if q.is_empty() { "/api/crons".to_string() } else { format!("/api/crons?{q}") };
+    rustex1_kit::api::get(&url, None, then);
+}
+
+pub fn webhooks<F: FnMut(JsValue) + 'static>(then: F) {
+    let q = scoped_query("");
+    let url = if q.is_empty() { "/api/webhooks".to_string() } else { format!("/api/webhooks?{q}") };
+    rustex1_kit::api::get(&url, None, then);
 }
 
 pub fn models<F: FnMut(JsValue) + 'static>(then: F) {
@@ -64,7 +139,9 @@ pub fn models<F: FnMut(JsValue) + 'static>(then: F) {
 }
 
 pub fn session<F: FnMut(JsValue) + 'static>(id: &str, then: F) {
-    rustex1_kit::api::get(&format!("/api/sessions/{id}"), None, then);
+    let q = scoped_query("");
+    let url = if q.is_empty() { format!("/api/sessions/{id}") } else { format!("/api/sessions/{id}?{q}") };
+    rustex1_kit::api::get(&url, None, then);
 }
 
 pub fn new_session<F: FnMut(JsValue) + 'static>(payload: &JsValue, then: F) {
@@ -249,33 +326,29 @@ pub fn jobs_get<F: FnMut(JsValue) + 'static>(action: &str, query: &str, then: F)
     rustex1_kit::api::get(&url, None, then);
 }
 
-pub fn factory_get<F: FnMut(JsValue) + 'static>(_action: &str, _query: &str, _then: F) {
-    // harness has no factory routes; never fetch (avoids 404s + downstream crashes).
-}
-
-pub fn jobs_post<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
-    rustex1_kit::api::post_json(&format!("/api/jobs/{action}"), payload, then);
-}
-
-pub fn inbox_get<F: FnMut(JsValue) + 'static>(action: &str, query: &str, then: F) {
+pub fn factory_get<F: FnMut(JsValue) + 'static>(action: &str, query: &str, then: F) {
     let url = if query.is_empty() {
-        format!("/api/inbox/{action}")
+        format!("/api/factory/{action}")
     } else {
-        format!("/api/inbox/{action}?{query}")
+        format!("/api/factory/{action}?{query}")
     };
     rustex1_kit::api::get(&url, None, then);
 }
 
-pub fn inbox_post<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
-    rustex1_kit::api::post_json(&format!("/api/inbox/{action}"), payload, then);
+pub fn factory_post<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
+    rustex1_kit::api::post_json(&format!("/api/factory/{action}"), payload, then);
 }
 
-pub fn inbox_get_projects<F: FnMut(JsValue) + 'static>(then: F) {
-    rustex1_kit::api::get("/api/projects", None, then);
+pub fn jobs_post<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {
+    let q = scoped_query("");
+    let url = if q.is_empty() { format!("/api/jobs/{action}") } else { format!("/api/jobs/{action}?{q}") };
+    rustex1_kit::api::post_json(&url, payload, then);
 }
 
 pub fn mcp_list<F: FnMut(JsValue) + 'static>(then: F) {
-    rustex1_kit::api::get("/api/mcp", None, then);
+    let q = scoped_query("");
+    let url = if q.is_empty() { "/api/mcp".to_string() } else { format!("/api/mcp?{q}") };
+    rustex1_kit::api::get(&url, None, then);
 }
 
 pub fn mcp_post<F: FnMut(JsValue) + 'static>(action: &str, payload: &JsValue, then: F) {

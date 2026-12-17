@@ -35,6 +35,12 @@ pub const CSS: &str = r#"
   font: 600 10px/1.5 var(--mono, monospace); letter-spacing: .08em; text-transform: uppercase;
   color: var(--gray-dim);
 }
+:is(#sb, #home) .ta-all {
+  border: 0; background: transparent; padding: 0 2px; cursor: pointer;
+  color: var(--gray-dim); font: 500 10px/1.5 var(--mono, monospace);
+  text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+:is(#sb, #home) .ta-all:hover { color: var(--accent); }
 :is(#sb, #home) .ta-table {
   display: flex; flex-direction: column;
   border: 1px solid var(--line, var(--border)); border-radius: 8px; overflow: hidden;
@@ -136,6 +142,13 @@ pub fn table(st: &str) -> Node {
         m("div").class("ta-flags").kids(vec![
             flag(
                 st,
+                "toolEnabledOnly",
+                "toggleToolEnabled",
+                "enabled",
+                "show only tools that are always or ask",
+            ),
+            flag(
+                st,
                 "toolDescriptions",
                 "toggleToolDescriptions",
                 "descriptions",
@@ -154,10 +167,19 @@ pub fn table(st: &str) -> Node {
                 .class("ta-group")
                 .for_each(&format!("(g, gi) in {st}.toolGroups"))
                 .key("g.group")
+                .show(&format!("(!{st}.toolEnabledOnly || {st}.hasEnabled(g))"))
                 .kids(vec![
                     m("div")
                         .class("ta-group-head")
-                        .kids(vec![m("span").class("ta-group-name").text("g.group")]),
+                        .kids(vec![
+                            m("span").class("ta-group-name").text("g.group"),
+                            m("button")
+                                .class("ta-all")
+                                .attr("type", "button")
+                                .attr("title", "cycle every tool in this group: none → ask → always")
+                                .on("click", &format!("{st}.toggleGroupAcl(g)"))
+                                .child(lit("all")),
+                        ]),
                     m("div").class("ta-table").kids(vec![
                         m("div").class("ta-row ta-head").kids(vec![
                             m("span").class("ta-fn").child(lit("fn")),
@@ -167,6 +189,7 @@ pub fn table(st: &str) -> Node {
                             .class("ta-row")
                             .for_each("(t, ti) in g.tools")
                             .key("t.name")
+                            .show(&format!("(!{st}.toolEnabledOnly || (({st}.toolAcl[t.name] || 'none') !== 'none'))"))
                             .kids(vec![
                                 m("div").class("ta-fn").kids(vec![
                                     m("code").class("ta-name").text("t.name"),
@@ -230,15 +253,108 @@ pub fn prepare(groups: &JsValue) {
     }
 }
 
+fn flag_key(field: &str) -> String {
+    format!("chat.toolAccess.{field}")
+}
+
+pub fn stored_flag(field: &str, default: bool) -> bool {
+    let storage = js::get(&js::global(), "localStorage");
+    if js::is_missing(&storage) {
+        return default;
+    }
+    let key = flag_key(field);
+    let v = js::call(&storage, "getItem", &[JsValue::from_str(&key)]);
+    match v.as_string().as_deref() {
+        Some("1") | Some("true") => true,
+        Some("0") | Some("false") => false,
+        _ => default,
+    }
+}
+
+fn remember_flag(field: &str, value: bool) {
+    let storage = js::get(&js::global(), "localStorage");
+    if js::is_missing(&storage) {
+        return;
+    }
+    let key = flag_key(field);
+    js::call(
+        &storage,
+        "setItem",
+        &[
+            JsValue::from_str(&key),
+            JsValue::from_str(if value { "1" } else { "0" }),
+        ],
+    );
+}
+
 fn flip(store: &'static str, field: &str) -> JsValue {
     let s = mjs::store_ref(store);
-    js::set_bool(&s, field, !js::get_bool(&s, field));
+    let next = !js::get_bool(&s, field);
+    js::set_bool(&s, field, next);
+    remember_flag(field, next);
     mjs::redraw();
     JsValue::UNDEFINED
 }
 
 pub fn toggle_descriptions(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) -> JsValue {
     move |_this, _args| flip(store, "toolDescriptions")
+}
+
+pub fn toggle_enabled(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) -> JsValue {
+    move |_this, _args| flip(store, "toolEnabledOnly")
+}
+
+pub fn toggle_group_acl(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) -> JsValue {
+    move |_this, args| {
+        let group = args.get(0);
+        let tools = js_sys::Array::from(&js::get(&group, "tools"));
+        let s = mjs::store_ref(store);
+        let mut map = js::get(&s, "toolAcl");
+        if !map.is_object() {
+            map = js::obj().into();
+        }
+        let mut names: Vec<String> = Vec::new();
+        let mut all_none = true;
+        let mut all_always = true;
+        for tool in tools.iter() {
+            let name = js::get_str(&tool, "name");
+            if name.is_empty() {
+                continue;
+            }
+            let cur = js::get_str(&map, &name);
+            let cur = if cur.is_empty() { "none".to_string() } else { cur };
+            if cur != "none" { all_none = false; }
+            if cur != "always" { all_always = false; }
+            names.push(name);
+        }
+        if names.is_empty() {
+            return JsValue::UNDEFINED;
+        }
+        let next = if all_none { "ask" } else if all_always { "none" } else { "always" };
+        for name in names {
+            js::set_str(&map, &name, next);
+        }
+        js::set(&s, "toolAcl", &map);
+        mjs::redraw();
+        JsValue::UNDEFINED
+    }
+}
+
+pub fn has_enabled(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) -> JsValue {
+    move |_this, args| {
+        let group = args.get(0);
+        let tools = js_sys::Array::from(&js::get(&group, "tools"));
+        let s = mjs::store_ref(store);
+        let acl = js::get(&s, "toolAcl");
+        for tool in tools.iter() {
+            let name = js::get_str(&tool, "name");
+            let access = js::get_str(&acl, &name);
+            if !access.is_empty() && access != "none" {
+                return JsValue::TRUE;
+            }
+        }
+        JsValue::FALSE
+    }
 }
 
 pub fn toggle_params(store: &'static str) -> impl FnMut(JsValue, js_sys::Array) -> JsValue {

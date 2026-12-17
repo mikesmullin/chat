@@ -21,7 +21,7 @@ pub struct Tool {
     pub name: &'static str,
     pub description: &'static str,
     pub schema: fn() -> Value,
-    pub run: fn(&Value) -> Result<String, String>,
+    pub run: fn(&Value, &str) -> Value,
 }
 
 /// A tool result: text on success, text plus `isError` on failure.
@@ -40,18 +40,74 @@ pub fn wrap(result: Result<String, String>) -> Value {
     }
 }
 
+pub fn as_result(result: &Value) -> Result<String, String> {
+    let text = result
+        .get("content")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    if result.get("isError").and_then(Value::as_bool).unwrap_or(false) {
+        Err(text)
+    } else {
+        Ok(text)
+    }
+}
+
+pub fn with_session(schema: &Value) -> Value {
+    let mut v = schema.clone();
+    let Some(obj) = v.as_object_mut() else { return v };
+    let props = obj.entry("properties").or_insert_with(|| json!({}));
+    if let Some(props) = props.as_object_mut() {
+        props.insert(
+            "session".into(),
+            json!({
+                "type": "string",
+                "description": "The session this tool acts for (its factory-run or agent session id)."
+            }),
+        );
+    }
+    let required = obj.entry("required").or_insert_with(|| json!([]));
+    if let Some(list) = required.as_array_mut() {
+        if !list.iter().any(|v| v.as_str() == Some("session")) {
+            list.push(json!("session"));
+        }
+    }
+    v
+}
+
 fn listing() -> Value {
     let list: Vec<Value> = tools()
         .iter()
         .map(|t| {
+            let needs_session = !harness_tool(t.name);
             json!({
                 "name": t.name,
                 "description": t.description,
-                "inputSchema": (t.schema)(),
+                "inputSchema": if needs_session { with_session(&(t.schema)()) } else { (t.schema)() },
             })
         })
         .collect();
     json!({ "tools": list })
+}
+
+fn harness_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "agent_upsert"
+            | "session_create"
+            | "chat_session_prompt"
+            | "stage_activity"
+            | "session_read"
+            | "session_sandboxes_stop"
+            | "team_upsert"
+            | "activity_upsert"
+    )
 }
 
 fn arg<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
@@ -148,7 +204,7 @@ fn stage_activity_schema() -> Value {
     schema(json!({ "sessionId": {"type":"string"}, "stage": {"type":["object", "null"]} }), &["sessionId", "stage"])
 }
 
-fn stage_activity(args: &Value) -> Result<String, String> {
+pub(crate) fn stage_activity(args: &Value) -> Result<String, String> {
     let id = required(args, "sessionId")?;
     crate::events::stage_activity(&id, args.get("stage").cloned().unwrap_or(Value::Null));
     Ok(json!({"ok":true}).to_string())
@@ -185,7 +241,7 @@ impl ResponseSink for Collected {
     }
 }
 
-fn agent_upsert(args: &Value) -> Result<String, String> {
+pub(crate) fn agent_upsert(args: &Value) -> Result<String, String> {
     let name = required(args, "name")?;
     let store = &crate::api::angela(0).state.store;
     let agents = store.agents();
@@ -210,11 +266,51 @@ fn agent_upsert(args: &Value) -> Result<String, String> {
     let previous = existing.as_ref().map(|_| name.as_str());
     agents
         .save(&def, previous)
-        .map(|_| json!({ "ok": true }).to_string())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // Disk is authoritative: persist the definition back to its YAML file.
+    let root = crate::api::project_root();
+    let (kind, team, activity, existing_spec) =
+        if let Some(r) = crate::agents_files::find(&root, crate::agents_files::KIND_AGENT, &name) {
+            let (t, a) = crate::agents_files::resource_scope(&r);
+            let spec = r.doc.get("spec").and_then(Value::as_object).cloned();
+            (crate::agents_files::KIND_AGENT, t, a, spec)
+        } else if let Some(r) = crate::agents_files::find(&root, crate::agents_files::KIND_WORKER, &name) {
+            let (t, a) = crate::agents_files::resource_scope(&r);
+            let spec = r.doc.get("spec").and_then(Value::as_object).cloned();
+            (crate::agents_files::KIND_WORKER, t, a, spec)
+        } else {
+            let (t, a) = crate::teams::scope_pairs(&root)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| ("home".into(), "random".into()));
+            (crate::agents_files::KIND_AGENT, t, a, None)
+        };
+    let mut agent = def.to_json();
+    if let Some(acl) = agent.get("aliases").and_then(Value::as_str) {
+        if let Ok(map) = serde_json::from_str::<Value>(acl) {
+            if map.is_object() {
+                if let Some(obj) = agent.as_object_mut() {
+                    obj.insert("toolAcl".into(), map);
+                }
+            }
+        }
+    }
+    crate::agents_files::write_from_agent_json(
+        &root,
+        kind,
+        &team,
+        &activity,
+        &name,
+        &def.description,
+        &agent,
+        existing_spec.as_ref(),
+    )
+    .ok_or_else(|| "could not write agent file".to_string())?;
+    crate::agents_files::sync_from_disk(&root);
+    Ok(json!({ "ok": true }).to_string())
 }
 
-fn session_create(args: &Value) -> Result<String, String> {
+pub(crate) fn session_create(args: &Value) -> Result<String, String> {
     let store = &crate::api::angela(0).state.store;
     let session = store
         .create(angela::session_store::NewSession {
@@ -238,11 +334,22 @@ fn session_create(args: &Value) -> Result<String, String> {
             crate::hostgit::share_session_worktree(&crate::api::project_root(), store, owner, &id)?;
         }
     }
+    // Stamp the session's team->activity scope when the caller (factory run)
+    // supplies it, so the session lists under that scope.
+    if let (Some(team), Some(activity)) = (arg(args, "team"), arg(args, "activity")) {
+        let root = crate::api::project_root();
+        let _ = crate::db::with(&root, |c| {
+            c.execute(
+                "UPDATE conversation SET team = ?1, activity = ?2 WHERE id = ?3",
+                rusqlite::params![team, activity, id],
+            )
+        });
+    }
     crate::events::bump_sessions();
     Ok(id)
 }
 
-fn chat_session_prompt(args: &Value) -> Result<String, String> {
+pub(crate) fn chat_session_prompt(args: &Value) -> Result<String, String> {
     let session_id = required(args, "sessionId")?;
     let prompt = args
         .get("prompt")
@@ -345,20 +452,20 @@ fn chat_session_prompt(args: &Value) -> Result<String, String> {
     }
 }
 
-fn team_upsert(args: &Value) -> Result<String, String> {
+pub(crate) fn team_upsert(args: &Value) -> Result<String, String> {
     let name = required(args, "name")?;
     let team = crate::teams::upsert_team(&crate::api::project_root(), &name)?;
     Ok(json!({ "ok": true, "team": team }).to_string())
 }
 
-fn activity_upsert(args: &Value) -> Result<String, String> {
+pub(crate) fn activity_upsert(args: &Value) -> Result<String, String> {
     let team = required(args, "team")?;
     let name = required(args, "name")?;
     let activity = crate::teams::upsert_activity(&crate::api::project_root(), &team, &name)?;
     Ok(json!({ "ok": true, "activity": activity }).to_string())
 }
 
-fn session_read(args: &Value) -> Result<String, String> {
+pub(crate) fn session_read(args: &Value) -> Result<String, String> {
     let session_id = required(args, "sessionId")?;
     let store = &crate::api::angela(0).state.store;
     if store.load(&session_id).is_none() {
@@ -378,7 +485,7 @@ fn session_sandboxes_stop_schema() -> Value {
     )
 }
 
-fn session_sandboxes_stop(args: &Value) -> Result<String, String> {
+pub(crate) fn session_sandboxes_stop(args: &Value) -> Result<String, String> {
     let session_id = required(args, "sessionId")?;
     let store = &crate::api::angela(0).state.store;
     if store.load(&session_id).is_none() {
@@ -388,57 +495,69 @@ fn session_sandboxes_stop(args: &Value) -> Result<String, String> {
     serde_json::to_string(&json!({ "sessionId": session_id, "stopped": stopped })).map_err(|e| e.to_string())
 }
 
+fn run_agent_upsert(a: &Value, _s: &str) -> Value { wrap(agent_upsert(a)) }
+fn run_session_create(a: &Value, _s: &str) -> Value { wrap(session_create(a)) }
+fn run_chat_session_prompt(a: &Value, _s: &str) -> Value { wrap(chat_session_prompt(a)) }
+fn run_stage_activity(a: &Value, _s: &str) -> Value { wrap(stage_activity(a)) }
+fn run_session_read(a: &Value, _s: &str) -> Value { wrap(session_read(a)) }
+fn run_session_sandboxes_stop(a: &Value, _s: &str) -> Value { wrap(session_sandboxes_stop(a)) }
+fn run_team_upsert(a: &Value, _s: &str) -> Value { wrap(team_upsert(a)) }
+fn run_activity_upsert(a: &Value, _s: &str) -> Value { wrap(activity_upsert(a)) }
+
 pub fn tools() -> Vec<Tool> {
-    vec![
+    let mut out = vec![
         Tool {
             name: "agent_upsert",
             description: "Create or update an agent definition: its name, its model and its soul (system prompt).",
             schema: agent_upsert_schema,
-            run: agent_upsert,
+            run: run_agent_upsert,
         },
         Tool {
             name: "session_create",
             description: "Create a new conversation; returns its id.",
             schema: session_create_schema,
-            run: session_create,
+            run: run_session_create,
         },
         Tool {
             name: "chat_session_prompt",
             description: "Append a user prompt to a conversation and run an agent turn to answer it. With `direct`, answer as a direct reply to the named agent's last assistant message.",
             schema: chat_session_prompt_schema,
-            run: chat_session_prompt,
+            run: run_chat_session_prompt,
         },
         Tool {
             name: "stage_activity",
             description: "Publish the stage currently running for a coordinator session.",
             schema: stage_activity_schema,
-            run: stage_activity,
+            run: run_stage_activity,
         },
         Tool {
             name: "session_read",
             description: "Read a conversation's messages as JSON.",
             schema: session_read_schema,
-            run: session_read,
+            run: run_session_read,
         },
         Tool {
             name: "session_sandboxes_stop",
             description: "Shut down every sandbox a conversation is running; returns how many were stopped.",
             schema: session_sandboxes_stop_schema,
-            run: session_sandboxes_stop,
+            run: run_session_sandboxes_stop,
         },
         Tool {
             name: "team_upsert",
             description: "Create a team by name, or return it when it already exists.",
             schema: team_upsert_schema,
-            run: team_upsert,
+            run: run_team_upsert,
         },
         Tool {
             name: "activity_upsert",
             description: "Create an activity under a team, or return it when it already exists.",
             schema: activity_upsert_schema,
-            run: activity_upsert,
+            run: run_activity_upsert,
         },
-    ]
+    ];
+    out.extend(crate::factory::tasks::tools());
+    out.extend(crate::factory::agent_tool::tools());
+    out
 }
 
 fn call(params: &Value) -> Value {
@@ -449,7 +568,13 @@ fn call(params: &Value) -> Value {
     let Some(tool) = tools().into_iter().find(|t| t.name == name) else {
         return err(format!("unknown tool `{name}`"));
     };
-    wrap((tool.run)(&args))
+    let session = args
+        .get("session")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string();
+    (tool.run)(&args, &session)
 }
 
 pub fn handle(_state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {

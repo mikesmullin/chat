@@ -14,6 +14,7 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .mcp-row:hover { background: var(--panel-2); color: var(--text); }
 :is(#sb, #home) .mcp-row.is-off { opacity: .45; }
+:is(#sb, #home) .mcp-row.is-enabled .mcp-name { color: var(--fg); }
 :is(#sb, #home) .mcp-row > .ph {
   flex: 0 0 auto;
   color: var(--gray-dim);
@@ -27,7 +28,7 @@ pub const CSS: &str = r#"
   margin-bottom: 0;
   background: var(--gray-dim);
 }
-:is(#sb, #home) .mcp-row.is-on .mcp-state .state-ball {
+:is(#sb, #home) .mcp-row.is-connected .mcp-state .state-ball {
   background: var(--ok);
   box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 55%, transparent), 0 1px 2px rgba(0, 0, 0, .45);
 }
@@ -48,6 +49,19 @@ pub const CSS: &str = r#"
   flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+:is(#sb, #home) .mcp-enable {
+  flex: 0 0 auto;
+  width: 22px; height: 22px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 6px;
+  background: transparent; color: var(--gray-dim);
+  cursor: pointer; font: inherit; line-height: 1;
+  transition: color .13s, background .13s;
+}
+:is(#sb, #home) .mcp-enable:hover { color: var(--accent); background: var(--panel-2); }
+:is(#sb, #home) .mcp-enable:disabled { opacity: .5; cursor: not-allowed; }
+:is(#sb, #home) .mcp-enable .ph { font-size: 13px; line-height: 1; }
+:is(#sb, #home) .mcp-row.is-enabled .mcp-enable { color: var(--ok); }
 :is(#sb, #home) .mcp-toggle {
   flex: 0 0 auto;
   width: 22px; height: 22px;
@@ -87,7 +101,7 @@ pub fn page(st: &str) -> Node {
                         .bind(
                             "class",
                             &format!(
-                                "('mcp-row' + (s.connected ? ' is-on' : '') + (s.disabled ? ' is-off' : '') \
+                                "('mcp-row' + (s.enabled ? ' is-enabled' : ' is-off') + (s.connected ? ' is-connected' : '') \
                                  + ({st}.mcpBusy === s.name ? ' is-busy' : ''))"
                             ),
                         )
@@ -95,11 +109,25 @@ pub fn page(st: &str) -> Node {
                         .kids(vec![
                             Node::icon("plugs"),
                             m("span").class("mcp-name").text("s.name"),
+                            m("button")
+                                .class("mcp-enable")
+                                .attr("type", "button")
+                                .bind(
+                                    "title",
+                                    "(s.enabled ? 'Enabled for this activity — click to disable' : 'Not enabled for this activity — click to enable')",
+                                )
+                                .bind("aria-pressed", "(s.enabled ? 'true' : 'false')")
+                                .bind("disabled", &format!("{st}.mcpBusy === s.name"))
+                                .on("click", &format!("{st}.toggleMcpEnabled(s.name)"))
+                                .child(m("i").bind(
+                                    "class",
+                                    &format!("'ph ph-' + (s.enabled ? 'check-circle' : 'circle')"),
+                                )),
                             m("span")
                                 .class("mcp-state")
                                 .bind(
                                     "title",
-                                    "(s.connected ? 'connected' : s.disabled ? 'disabled' : 'not connected')",
+                                    "(s.connected ? 'connected' : 'not connected') + ' (global)'",
                                 )
                                 .child(m("span").class("state-ball")),
                             m("button")

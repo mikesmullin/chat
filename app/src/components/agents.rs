@@ -5,38 +5,117 @@ use rustex1_kit::{js, mjs};
 
 pub const STORE: &str = "agents";
 pub const EXPR: &str = "$store.agents";
+pub const KIND_AGENT: &str = "Agent";
+pub const KIND_WORKER: &str = "Worker";
+
+fn kind_base(s: &JsValue) -> (&'static str, &'static str) {
+    if js::get_str(s, "kind") == KIND_WORKER {
+        (KIND_WORKER, "workers")
+    } else {
+        (KIND_AGENT, "agents")
+    }
+}
+
+fn use_kind(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let raw = js::arg_str(&args, 0);
+    let kind = if raw.eq_ignore_ascii_case(KIND_WORKER) { KIND_WORKER } else { KIND_AGENT };
+    let s = mjs::store_ref(STORE);
+    if js::get_str(&s, "kind") == kind {
+        return JsValue::UNDEFINED;
+    }
+    js::set_str(&s, "kind", kind);
+    js::set_bool(&s, "open", false);
+    js::set_str(&s, "editing", "");
+    js::set(&s, "draft", &blank_draft());
+    JsValue::UNDEFINED
+}
 
 pub const DEFAULT_ACCENT: &str = "#a78bfa";
 
 pub const DEFAULT_ICON: &str = "robot";
 
-/// The agents page carries the editor's identity in the path
-/// (`/agents/<name>`, `/agents/new`) instead of a query string.
-fn on_agents_page() -> bool {
-    let path = js::get_str(&js::get(&js::global(), "location"), "pathname");
-    path == "/agents" || path.starts_with("/agents/")
+fn enc(v: &str) -> String {
+    js_sys::encode_uri_component(v).as_string().unwrap_or_default()
 }
 
-fn agent_path(name: &str) -> String {
-    format!(
-        "/agents/{}",
-        js_sys::encode_uri_component(name).as_string().unwrap_or_default()
-    )
+fn list_route(s: &JsValue) -> String {
+    let route = if js::get_str(s, "kind") == KIND_WORKER { "workers" } else { "agents" };
+    if mjs::has_store("scope") {
+        let sc = mjs::store_ref("scope");
+        let team = js::get_str(&sc, "team");
+        let slug = js::get_str(&sc, "slug");
+        if !team.is_empty() && !slug.is_empty() {
+            return format!("/team/{}/activity/{}/{}", enc(&team), enc(&slug), route);
+        }
+    }
+    format!("/{}", route)
 }
 
-/// Navigate to the editor's path when the agents page owns the URL; elsewhere
-/// (rail menu, storybook) the editor just opens in place.
-fn goto_editor(path: &str) {
-    if on_agents_page()
-        && js::get_str(&js::get(&js::global(), "location"), "pathname") != path
-    {
+fn edit_route(s: &JsValue, name: Option<&str>) -> String {
+    let base = list_route(s);
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) => format!("{base}/{}", enc(name)),
+        None => format!("{base}/new"),
+    }
+}
+
+fn set_route(path: &str) {
+    let current = js::get_str(&js::get(&js::global(), "location"), "pathname");
+    if current != path {
         mjs::router_set(path);
+    }
+}
+
+fn route_agent_parts(path: &str) -> Option<(String, Option<String>)> {
+    let raw: Vec<String> = path
+        .split('?')
+        .next()
+        .unwrap_or_default()
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .map(|p| js_sys::decode_uri_component(p).ok().and_then(|v| v.as_string()).unwrap_or_else(|| p.to_string()))
+        .collect();
+    let parts: &[String] = if raw.len() >= 4 && raw[0] == "team" && raw[2] == "activity" {
+        &raw[4..]
+    } else {
+        &raw[..]
+    };
+    match parts {
+        [section, item] if section == "agents" || section == "workers" => {
+            let item = item.trim();
+            if item.is_empty() { None } else { Some((section.clone(), Some(item.to_string()))) }
+        }
+        [section] if section == "agents" || section == "workers" => Some((section.clone(), None)),
+        _ => None,
+    }
+}
+
+fn open_from_route() {
+    let path = js::get_str(&js::get(&js::global(), "location"), "pathname");
+    let Some((section, item)) = route_agent_parts(&path) else { return };
+    let s = mjs::store_ref(STORE);
+    let kind = if section == "workers" { KIND_WORKER } else { KIND_AGENT };
+    if js::get_str(&s, "kind") != kind {
+        js::set_str(&s, "kind", kind);
+    }
+    match item.as_deref() {
+        Some("new") => {
+            if !(js::get_bool(&s, "open") && js::get_bool(&s, "creating")) {
+                js::call(&s, "newAgent", &[]);
+            }
+        }
+        Some(name) => {
+            if !(js::get_bool(&s, "open") && !js::get_bool(&s, "creating") && js::get_str(&s, "editing") == name) {
+                js::call(&s, "select", &[JsValue::from_str(name)]);
+            }
+        }
+        None => {}
     }
 }
 
 fn pick_option(_this: JsValue, args: js_sys::Array) -> JsValue {
     let key = js::arg_str(&args, 0);
-    if key == "model" || key == "reasoningEffort" {
+    if key == "model" || key == "reasoning" {
         let s = mjs::store_ref(STORE);
         js::set_str(&js::get(&s, "draft"), &key, &js::arg_str(&args, 1));
         js::set_str(&s, "saved", "");
@@ -54,7 +133,7 @@ const TEXT_FIELDS: &[&str] = &[
     "memory",
     "engagement",
     "model",
-    "reasoningEffort",
+    "reasoning",
     "accentColor",
     "icon",
     "maxTurns",
@@ -89,11 +168,37 @@ fn load_tools() {
 }
 
 fn load_agents(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    rustex1_kit::api::get("/api/agents", None, |v| {
+    let s0 = mjs::store_ref(STORE);
+    let primary = if mjs::has_store("home") {
+        js::get_str(&mjs::store_ref("home"), "primary")
+    } else {
+        String::new()
+    };
+    let kind = if primary == "workers" { KIND_WORKER } else { KIND_AGENT };
+    js::set_str(&s0, "kind", kind);
+    let (_, base) = kind_base(&s0);
+    let q = crate::api::scope_query();
+    let url = if q.is_empty() {
+        format!("/api/{base}")
+    } else {
+        format!("/api/{base}?{q}")
+    };
+    rustex1_kit::api::get(&url, None, |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "agents", &js::get(&v, "agents"));
         js::set(&s, "engagements", &js::get(&v, "engagements"));
         js::set(&s, "isolations", &js::get(&v, "isolations"));
+        mjs::redraw();
+        open_from_route();
+    });
+    let all_url = if q.is_empty() {
+        "/api/agents?kind=all".to_string()
+    } else {
+        format!("/api/agents?kind=all&{q}")
+    };
+    rustex1_kit::api::get(&all_url, None, |v| {
+        let s = mjs::store_ref(STORE);
+        js::set(&s, "choices", &js::get(&v, "agents"));
     });
     load_tools();
     JsValue::UNDEFINED
@@ -318,8 +423,6 @@ fn select(_this: JsValue, args: js_sys::Array) -> JsValue {
     let Some(a) = found else {
         return JsValue::UNDEFINED;
     };
-    goto_editor(&agent_path(&name));
-    crate::components::aside_panels::close();
     js::set_str(&s, "editing", &name);
     js::set(&s, "draft", &to_draft(&a));
     let acl = js::get(&a, "toolAcl");
@@ -328,7 +431,8 @@ fn select(_this: JsValue, args: js_sys::Array) -> JsValue {
     js::set_bool(&s, "creating", false);
     js::set_str(&s, "error", "");
     js::set_str(&s, "saved", "");
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    let path = edit_route(&s, Some(&name));
+    set_route(&path);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -345,8 +449,8 @@ fn toggle(_this: JsValue, args: js_sys::Array) -> JsValue {
     if was_open {
         js::set_bool(&s, "confirmDelete", false);
         close(_this, js_sys::Array::new());
-        // Closing the editor on the agents page leaves its path too.
-        goto_editor("/agents");
+        let path = list_route(&s);
+        set_route(&path);
         return JsValue::UNDEFINED;
     }
     return select(_this, args);
@@ -354,8 +458,6 @@ fn toggle(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 fn new_agent(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    crate::components::aside_panels::close();
-    goto_editor("/agents/new");
     js::set(&s, "draft", &blank_draft());
     js::set(&s, "toolAcl", &js::obj().into());
     js::set_str(&s, "editing", "");
@@ -363,7 +465,8 @@ fn new_agent(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set_bool(&s, "creating", true);
     js::set_str(&s, "error", "");
     js::set_str(&s, "saved", "");
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    let path = edit_route(&s, None);
+    set_route(&path);
     load_agents(JsValue::UNDEFINED, js_sys::Array::new());
     mjs::redraw();
     JsValue::UNDEFINED
@@ -372,7 +475,21 @@ fn new_agent(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn close(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_bool(&s, "open", false);
+    js::set_bool(&s, "creating", false);
+    js::set_bool(&s, "confirmDelete", false);
     js::set_str(&s, "editing", "");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn back(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_bool(&s, "open", false);
+    js::set_bool(&s, "creating", false);
+    js::set_bool(&s, "confirmDelete", false);
+    js::set_str(&s, "editing", "");
+    let path = list_route(&s);
+    set_route(&path);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -395,11 +512,14 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set(&payload, "models", &deps_payload(&draft));
 
     let editing = js::get_str(&s, "editing");
-    let url = if editing.is_empty() {
-        "/api/agents".to_string()
+    let q = crate::api::scope_query();
+    let (_, route_base) = kind_base(&s);
+    let base = if editing.is_empty() {
+        format!("/api/{route_base}")
     } else {
-        format!("/api/agents/{editing}")
+        format!("/api/{route_base}/{editing}")
     };
+    let url = if q.is_empty() { base } else { format!("{base}?{q}") };
     js::set_bool(&s, "saving", true);
     mjs::redraw();
 
@@ -422,6 +542,10 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
         js::set(&s, "draft", &to_draft(&agent));
         let acl = js::get(&agent, "toolAcl");
         js::set(&s, "toolAcl", &if acl.is_object() { acl } else { js::obj().into() });
+        if !saved.is_empty() {
+            let path = edit_route(&s, Some(&saved));
+            set_route(&path);
+        }
         load_agents(JsValue::UNDEFINED, js_sys::Array::new());
         mjs::redraw();
     });
@@ -439,7 +563,8 @@ fn remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
         mjs::redraw();
         return JsValue::UNDEFINED;
     }
-    rustex1_kit::api::get(&format!("/api/agents/{name}"), Some("DELETE"), move |v| {
+    let (_, route_base) = kind_base(&s);
+    rustex1_kit::api::get(&format!("/api/{route_base}/{name}"), Some("DELETE"), move |v| {
         let s = mjs::store_ref(STORE);
         js::set_bool(&s, "confirmDelete", false);
         let err = js::get_str(&v, "error");
@@ -450,6 +575,8 @@ fn remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
         }
         js::set_bool(&s, "open", false);
         js::set_str(&s, "editing", "");
+        let path = list_route(&s);
+        set_route(&path);
         load_agents(JsValue::UNDEFINED, js_sys::Array::new());
         mjs::redraw();
     });
@@ -500,8 +627,9 @@ pub fn register() {
         .val("isolations", &js_sys::Array::new().into())
         .val("toolGroups", &js_sys::Array::new().into())
         .val("toolAcl", &js::obj().into())
-        .bool("toolDescriptions", false)
-        .bool("toolParams", false)
+        .bool("toolEnabledOnly", crate::components::tool_access::stored_flag("toolEnabledOnly", false))
+        .bool("toolDescriptions", crate::components::tool_access::stored_flag("toolDescriptions", false))
+        .bool("toolParams", crate::components::tool_access::stored_flag("toolParams", false))
         .val("draft", &blank_draft())
         .str("editing", "")
         .bool("open", false)
@@ -511,10 +639,12 @@ pub fn register() {
         .str("error", "")
         .str("saved", "")
         .method("loadAgents", load_agents)
+        .method("useKind", use_kind)
         .method("select", select)
         .method("toggle", toggle)
         .method("newAgent", new_agent)
         .method("close", close)
+        .method("back", back)
         .method("save", save)
         .method("pickOption", pick_option)
         .method("remove", remove)
@@ -522,6 +652,9 @@ pub fn register() {
         .method("setIsolation", set_isolation)
         .method("loadTools", |_, _| { load_tools(); JsValue::UNDEFINED })
         .method("toggleToolAcl", crate::components::tool_access::toggle_acl(STORE))
+        .method("toggleGroupAcl", crate::components::tool_access::toggle_group_acl(STORE))
+        .method("toggleToolEnabled", crate::components::tool_access::toggle_enabled(STORE))
+        .method("hasEnabled", crate::components::tool_access::has_enabled(STORE))
         .method("toggleToolDescriptions", crate::components::tool_access::toggle_descriptions(STORE))
         .method("toggleToolParams", crate::components::tool_access::toggle_params(STORE))
         .method("deps", deps_of)

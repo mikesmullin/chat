@@ -73,7 +73,23 @@ fn server_from_tool(tool: &str) -> Option<String> {
         .find(|name| angela::mcp_presets::tool_prefix(name) == prefix)
 }
 
+fn tools_acl_map(agent: &Value) -> Option<Map<String, Value>> {
+    let obj = agent.get("tools")?.as_object()?;
+    let mut out = Map::new();
+    for (name, value) in obj {
+        let acl = value.as_str()?;
+        if name.trim().is_empty() || !valid_acl(acl) {
+            return None;
+        }
+        out.insert(name.clone(), json!(acl));
+    }
+    Some(out)
+}
+
 pub fn effective(agent: &Value, catalog: &Catalog) -> Map<String, Value> {
+    if let Some(map) = tools_acl_map(agent) {
+        return map;
+    }
     let aliases = agent
         .get("aliases")
         .and_then(Value::as_str)
@@ -108,11 +124,12 @@ pub fn effective(agent: &Value, catalog: &Catalog) -> Map<String, Value> {
 }
 
 pub fn has_acl(agent: &Value) -> bool {
-    agent
-        .get("aliases")
-        .and_then(Value::as_str)
-        .and_then(|text| acl_map(text))
-        .is_some()
+    tools_acl_map(agent).is_some()
+        || agent
+            .get("aliases")
+            .and_then(Value::as_str)
+            .and_then(|text| acl_map(text))
+            .is_some()
 }
 
 pub fn needs_catalog(body: &Value) -> bool {
@@ -130,9 +147,10 @@ pub fn shape_agent(agent: &mut Value, catalog: &Catalog) {
     let Some(obj) = agent.as_object_mut() else {
         return;
     };
-    let acl = effective(&Value::Object(obj.clone()), catalog);
+    let mut acl = effective(&Value::Object(obj.clone()), catalog);
+    acl.retain(|_, v| v.as_str() != Some(NONE));
     obj.insert("toolAcl".into(), Value::Object(acl));
-    for key in ["mcp", "allowlist", "toolsEnabled", "aliases"] {
+    for key in ["mcp", "allowlist", "toolsEnabled", "aliases", "tools", "bash_allowlist"] {
         obj.remove(key);
     }
 }
@@ -157,11 +175,10 @@ pub fn apply_payload(payload: &mut Map<String, Value>, acl: &Value) -> Result<()
                 "toolAcl[{name:?}] must be none, always or ask (got {value:?})"
             ));
         }
-        if value == NONE {
-            continue;
-        }
         stored.insert(name.to_string(), json!(value));
-        included.push(name.to_string());
+        if value != NONE {
+            included.push(name.to_string());
+        }
     }
 
     let mut servers: Vec<String> = Vec::new();
@@ -181,16 +198,38 @@ pub fn apply_payload(payload: &mut Map<String, Value>, acl: &Value) -> Result<()
         payload.insert("toolsEnabled".into(), json!(included));
     }
 
-    let acl: std::collections::HashMap<String, String> = stored
-        .iter()
-        .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string())))
-        .collect();
-    payload.insert(
-        "allowlist".into(),
-        json!(angela::agent_loader::acl_allowlist(&acl)),
-    );
+    let bash: Vec<String> = payload
+        .get("bash_allowlist")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut lines: Vec<String> = Vec::new();
+    let mut keys: Vec<&String> = stored.keys().collect();
+    keys.sort();
+    for name in keys {
+        let value = stored.get(name).and_then(Value::as_str).unwrap_or(NONE);
+        if value == NONE {
+            continue;
+        }
+        if crate::agents_files::is_terminal_tool(name) && !bash.is_empty() {
+            for pat in &bash {
+                lines.push(format!("{name}:{pat}"));
+            }
+        } else if value == ALWAYS {
+            lines.push(name.clone());
+        } else {
+            lines.push(format!("{ASK_MARKER}{name}"));
+        }
+    }
+    payload.insert("allowlist".into(), json!(lines.join("\n")));
     payload.insert("mcp".into(), json!(servers));
-    payload.insert("aliases".into(), json!(Value::Object(stored).to_string()));
+    payload.insert("aliases".into(), json!(""));
     Ok(())
 }
 

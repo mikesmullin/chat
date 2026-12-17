@@ -120,6 +120,8 @@ pub fn start() {
         "turn-finished",
         "session-read",
         "jobs",
+        "blueprint",
+        "factory-runs",
         "inbox",
         "prs",
         "runtime",
@@ -161,6 +163,8 @@ pub fn start() {
                         &js::get_str(&value, "sessionId"), &js::get_str(&value, "turnId"), js::get(&value, "completedAt").as_f64()),
                     "session-read" => crate::components::notification_toggle::receive_read(&value),
                     "jobs" => crate::components::jobs::apply_topic(value),
+                    "blueprint" => crate::components::factory::apply_blueprint_topic(&value),
+                    "factory-runs" => crate::components::factory::apply_runs_topic(&value),
                     "inbox" => crate::components::inbox::apply_topic(value),
                     "prs" => crate::components::vcs::apply_topic(value),
                     _ => {}

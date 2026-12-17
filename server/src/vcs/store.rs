@@ -6,7 +6,7 @@ use crate::db::now_iso;
 pub fn list_repos(c: &Connection) -> Vec<Value> {
     let mut st = c
         .prepare(
-            "SELECT id, name, path, description, default_branch, settings, created_at, updated_at
+            "SELECT id, name, path, description, default_branch, settings, created_at, updated_at, team, activity
              FROM repos ORDER BY name ASC",
         )
         .unwrap();
@@ -20,6 +20,8 @@ pub fn list_repos(c: &Connection) -> Vec<Value> {
             "settings": crate::db::parse_json(&row.get::<_, String>(5)?),
             "createdAt": row.get::<_, String>(6)?,
             "updatedAt": row.get::<_, String>(7)?,
+            "team": row.get::<_, String>(8)?,
+            "activity": row.get::<_, String>(9)?,
         }))
     })
     .unwrap()
@@ -29,7 +31,7 @@ pub fn list_repos(c: &Connection) -> Vec<Value> {
 
 pub fn repo_by_name(c: &Connection, name: &str) -> Option<Value> {
     c.query_row(
-        "SELECT id, name, path, description, default_branch, settings, created_at, updated_at
+        "SELECT id, name, path, description, default_branch, settings, created_at, updated_at, team, activity
          FROM repos WHERE name = ?1",
         [name],
         |row| {
@@ -42,6 +44,8 @@ pub fn repo_by_name(c: &Connection, name: &str) -> Option<Value> {
                 "settings": crate::db::parse_json(&row.get::<_, String>(5)?),
                 "createdAt": row.get::<_, String>(6)?,
                 "updatedAt": row.get::<_, String>(7)?,
+                "team": row.get::<_, String>(8)?,
+                "activity": row.get::<_, String>(9)?,
             }))
         },
     )
@@ -52,7 +56,7 @@ pub fn repo_by_name(c: &Connection, name: &str) -> Option<Value> {
 
 pub fn repo_by_id(c: &Connection, id: &str) -> Option<Value> {
     c.query_row(
-        "SELECT id, name, path, description, default_branch, settings, created_at, updated_at
+        "SELECT id, name, path, description, default_branch, settings, created_at, updated_at, team, activity
          FROM repos WHERE id = ?1",
         [id],
         |row| {
@@ -65,6 +69,8 @@ pub fn repo_by_id(c: &Connection, id: &str) -> Option<Value> {
                 "settings": crate::db::parse_json(&row.get::<_, String>(5)?),
                 "createdAt": row.get::<_, String>(6)?,
                 "updatedAt": row.get::<_, String>(7)?,
+                "team": row.get::<_, String>(8)?,
+                "activity": row.get::<_, String>(9)?,
             }))
         },
     )
@@ -606,4 +612,126 @@ pub fn list_attachments(c: &Connection, pr_id: i64) -> Vec<Value> {
     .unwrap()
     .flatten()
     .collect()
+}
+
+/// Repos that belong to a team->activity scope.
+pub fn list_repos_scoped(c: &Connection, team: &str, activity: &str) -> Vec<Value> {
+    let mut st = c
+        .prepare(
+            "SELECT id, name, path, description, default_branch, settings, created_at, updated_at, team, activity
+             FROM repos WHERE team = ?1 AND activity = ?2 ORDER BY name ASC",
+        )
+        .unwrap();
+    st.query_map(params![team, activity], |row| {
+        Ok(json!({
+            "id": row.get::<_, String>(0)?,
+            "name": row.get::<_, String>(1)?,
+            "path": row.get::<_, String>(2)?,
+            "description": row.get::<_, String>(3)?,
+            "defaultBranch": row.get::<_, String>(4)?,
+            "settings": crate::db::parse_json(&row.get::<_, String>(5)?),
+            "createdAt": row.get::<_, String>(6)?,
+            "updatedAt": row.get::<_, String>(7)?,
+            "team": row.get::<_, String>(8)?,
+            "activity": row.get::<_, String>(9)?,
+        }))
+    })
+    .unwrap()
+    .flatten()
+    .collect()
+}
+
+pub fn repo_by_name_scoped(c: &Connection, team: &str, activity: &str, name: &str) -> Option<Value> {
+    c.query_row(
+        "SELECT id, name, path, description, default_branch, settings, created_at, updated_at, team, activity
+         FROM repos WHERE team = ?1 AND activity = ?2 AND name = ?3",
+        params![team, activity, name],
+        |row| {
+            Ok(json!({
+                "id": row.get::<_, String>(0)?,
+                "name": row.get::<_, String>(1)?,
+                "path": row.get::<_, String>(2)?,
+                "description": row.get::<_, String>(3)?,
+                "defaultBranch": row.get::<_, String>(4)?,
+                "settings": crate::db::parse_json(&row.get::<_, String>(5)?),
+                "createdAt": row.get::<_, String>(6)?,
+                "updatedAt": row.get::<_, String>(7)?,
+                "team": row.get::<_, String>(8)?,
+                "activity": row.get::<_, String>(9)?,
+            }))
+        },
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
+/// Worktrees whose parent repo belongs to the scope (scope is derived via repo).
+pub fn list_worktrees_scoped(c: &Connection, team: &str, activity: &str) -> Vec<Value> {
+    let mut st = c
+        .prepare(
+            "SELECT w.id, w.repo_id, w.branch, w.path, w.session_id, w.branch_pattern, w.path_pattern, w.sandbox_id, w.created_at
+             FROM worktrees w JOIN repos r ON r.id = w.repo_id
+             WHERE r.team = ?1 AND r.activity = ?2 ORDER BY w.created_at ASC",
+        )
+        .unwrap();
+    st.query_map(params![team, activity], |row| {
+        Ok(json!({
+            "id": row.get::<_, String>(0)?,
+            "repoId": row.get::<_, String>(1)?,
+            "branch": row.get::<_, String>(2)?,
+            "path": row.get::<_, String>(3)?,
+            "sessionId": row.get::<_, String>(4)?,
+            "branchPattern": row.get::<_, String>(5)?,
+            "pathPattern": row.get::<_, String>(6)?,
+            "sandboxId": row.get::<_, String>(7)?,
+            "createdAt": row.get::<_, String>(8)?,
+        }))
+    })
+    .unwrap()
+    .flatten()
+    .collect()
+}
+
+/// PRs whose repo belongs to the scope (scope is derived via repo).
+pub fn list_all_prs_scoped(
+    c: &Connection,
+    state: &str,
+    limit: i64,
+    team: &str,
+    activity: &str,
+) -> Vec<Value> {
+    let rows = match state {
+        "active" => c.prepare(&format!(
+            "SELECT {PR_COLS} FROM prs p JOIN repos r ON r.id = p.repo_id
+             WHERE r.team = ?2 AND r.activity = ?3 AND p.state NOT IN ('merged', 'rejected')
+             ORDER BY p.updated_at DESC LIMIT ?1"
+        )),
+        "all" => c.prepare(&format!(
+            "SELECT {PR_COLS} FROM prs p JOIN repos r ON r.id = p.repo_id
+             WHERE r.team = ?2 AND r.activity = ?3 ORDER BY p.updated_at DESC LIMIT ?1"
+        )),
+        _ => c.prepare(&format!(
+            "SELECT {PR_COLS} FROM prs p JOIN repos r ON r.id = p.repo_id
+             WHERE r.team = ?3 AND r.activity = ?4 AND p.state = ?2
+             ORDER BY p.updated_at DESC LIMIT ?1"
+        )),
+    };
+    match rows {
+        Ok(mut st) => {
+            if state == "active" || state == "all" {
+                st.query_map(params![limit, team, activity], pr_row_to_json)
+                    .map(|it| it.flatten().collect())
+                    .unwrap_or_default()
+            } else {
+                st.query_map(params![limit, state, team, activity], pr_row_to_json)
+                    .map(|it| it.flatten().collect())
+                    .unwrap_or_default()
+            }
+        }
+        Err(e) => {
+            eprintln!("list_all_prs_scoped: {e}");
+            Vec::new()
+        }
+    }
 }

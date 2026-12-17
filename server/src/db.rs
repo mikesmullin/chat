@@ -374,6 +374,324 @@ CREATE TABLE activities (
 CREATE INDEX idx_activities_team ON activities (team_id, name);
 "#,
     ),
+    (
+        "0012_scope",
+        r#"
+ALTER TABLE conversation ADD COLUMN team TEXT;
+ALTER TABLE conversation ADD COLUMN activity TEXT;
+CREATE INDEX IF NOT EXISTS idx_conversation_scope ON conversation (team, activity);
+ALTER TABLE agents ADD COLUMN team TEXT;
+ALTER TABLE agents ADD COLUMN activity TEXT;
+CREATE INDEX IF NOT EXISTS idx_agents_scope ON agents (team, activity);
+"#,
+    ),
+    (
+        "0013_scope_resources",
+        r#"
+CREATE TABLE repos_new (
+  id             TEXT    PRIMARY KEY,
+  team           TEXT    NOT NULL DEFAULT '',
+  activity       TEXT    NOT NULL DEFAULT '',
+  name           TEXT    NOT NULL,
+  path           TEXT    NOT NULL,
+  description    TEXT    NOT NULL DEFAULT '',
+  default_branch TEXT    NOT NULL DEFAULT 'main',
+  settings       TEXT    NOT NULL DEFAULT '{}',
+  created_at     TEXT    NOT NULL,
+  updated_at     TEXT    NOT NULL,
+  UNIQUE (team, activity, name)
+);
+INSERT INTO repos_new (id, team, activity, name, path, description, default_branch, settings, created_at, updated_at)
+  SELECT id, 'home', 'random', name, path, description, default_branch, settings, created_at, updated_at FROM repos;
+DROP TABLE repos;
+ALTER TABLE repos_new RENAME TO repos;
+
+ALTER TABLE inbox_folders ADD COLUMN team TEXT;
+ALTER TABLE inbox_folders ADD COLUMN activity TEXT;
+UPDATE inbox_folders SET team = 'home', activity = 'random';
+
+ALTER TABLE jobs ADD COLUMN team TEXT;
+ALTER TABLE jobs ADD COLUMN activity TEXT;
+UPDATE jobs SET team = 'home', activity = 'random';
+"#,
+    ),
+
+    (
+        "0014_reconcile",
+        r#"
+PRAGMA foreign_keys = OFF;
+
+CREATE TABLE IF NOT EXISTS factories (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('path','inline')),
+  source_path TEXT,
+  source_sha TEXT NOT NULL DEFAULT '',
+  schema_version TEXT NOT NULL DEFAULT 'v1alpha2',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (team_id, slug)
+);
+CREATE TABLE factories_new (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('path','inline')),
+  source_path TEXT,
+  source_sha TEXT NOT NULL DEFAULT '',
+  schema_version TEXT NOT NULL DEFAULT 'v1alpha2',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (team_id, slug)
+);
+INSERT OR IGNORE INTO factories_new SELECT id, team_id, name, slug, description, source_kind, source_path, source_sha, schema_version, enabled, created_at, updated_at FROM factories;
+DROP TABLE factories;
+ALTER TABLE factories_new RENAME TO factories;
+CREATE INDEX IF NOT EXISTS idx_factories_team ON factories (team_id);
+
+CREATE TABLE IF NOT EXISTS session_factory (session_id TEXT PRIMARY KEY, factory_id TEXT NOT NULL, team_id TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE session_factory_new (session_id TEXT PRIMARY KEY, factory_id TEXT NOT NULL, team_id TEXT NOT NULL, created_at TEXT NOT NULL);
+INSERT OR IGNORE INTO session_factory_new SELECT session_id, factory_id, team_id, created_at FROM session_factory;
+DROP TABLE session_factory;
+ALTER TABLE session_factory_new RENAME TO session_factory;
+CREATE INDEX IF NOT EXISTS idx_session_factory_factory ON session_factory (factory_id);
+
+CREATE TABLE IF NOT EXISTS team_members (
+  team_id TEXT NOT NULL, user_id TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin','member','viewer')),
+  created_at TEXT NOT NULL, PRIMARY KEY (team_id, user_id)
+);
+CREATE TABLE team_members_new (
+  team_id TEXT NOT NULL, user_id TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin','member','viewer')),
+  created_at TEXT NOT NULL, PRIMARY KEY (team_id, user_id)
+);
+INSERT OR IGNORE INTO team_members_new SELECT team_id, user_id, role, created_at FROM team_members;
+DROP TABLE team_members;
+ALTER TABLE team_members_new RENAME TO team_members;
+
+CREATE TABLE IF NOT EXISTS scorer_verdicts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, factory_id TEXT NOT NULL, scorer_slug TEXT NOT NULL,
+  source_session TEXT NOT NULL, scoring_session TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '',
+  score REAL NOT NULL DEFAULT 0, classification TEXT NOT NULL DEFAULT '', passed INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+  UNIQUE (source_session, scorer_slug)
+);
+CREATE TABLE IF NOT EXISTS improvement_suggestions (
+  id TEXT PRIMARY KEY, factory_id TEXT NOT NULL, scorer_slug TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', target TEXT NOT NULL DEFAULT 'code' CHECK (target IN ('code','definition')),
+  fails INTEGER NOT NULL DEFAULT 0, run_session TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'review'
+  CHECK (status IN ('review','approved','rejected')), created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS benchmark_runs (
+  id TEXT PRIMARY KEY, factory_id TEXT NOT NULL, suite_slug TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'running' CHECK (state IN ('running','success','failure','cancelled')),
+  configs TEXT NOT NULL DEFAULT '[]', tasks_count INTEGER NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '',
+  definition_sha TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL, finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS benchmark_results (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, config TEXT NOT NULL,
+  correctness REAL NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+  trials INTEGER NOT NULL DEFAULT 0, passed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS run_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL, stage_path TEXT NOT NULL,
+  stage_title TEXT NOT NULL DEFAULT '', worker TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '',
+  session_id TEXT, state TEXT NOT NULL DEFAULT 'idle', error TEXT, created_at TEXT NOT NULL, started_at TEXT, ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_run_tasks_run ON run_tasks (run_id);
+CREATE INDEX IF NOT EXISTS idx_run_tasks_session ON run_tasks (session_id);
+CREATE TABLE IF NOT EXISTS task_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, summary TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '', delivered INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS session_outcomes (session_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT, at TEXT NOT NULL);
+
+CREATE TABLE run_queue_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK (kind IN ('job','cycle')),
+  job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
+  factory_id TEXT,
+  source TEXT NOT NULL CHECK (source IN ('manual','webhook','cron','agent','event')),
+  dedupe_key TEXT,
+  payload TEXT NOT NULL DEFAULT '{}',
+  state TEXT NOT NULL CHECK (state IN ('queued','claimed','cancelled')),
+  created_at TEXT NOT NULL,
+  claimed_at TEXT,
+  updated_at TEXT NOT NULL,
+  CHECK ((kind = 'job' AND job_id IS NOT NULL AND factory_id IS NULL) OR
+         (kind = 'cycle' AND factory_id IS NOT NULL AND job_id IS NULL))
+);
+INSERT INTO run_queue_items (id, kind, job_id, factory_id, source, dedupe_key, payload, state, created_at, claimed_at, updated_at)
+SELECT q.id,
+  CASE WHEN j.name LIKE 'factory:%' THEN 'cycle' ELSE 'job' END,
+  CASE WHEN j.name LIKE 'factory:%' THEN NULL ELSE q.job_id END,
+  CASE WHEN j.name LIKE 'factory:%' THEN COALESCE((SELECT r.factory_id FROM runs r WHERE r.queue_item_id = q.id LIMIT 1), 'unknown') ELSE NULL END,
+  CASE q.source WHEN 'trigger' THEN 'event' ELSE q.source END,
+  (SELECT t.dedupe_key FROM triggers t WHERE t.queue_item_id = q.id LIMIT 1),
+  q.payload, q.state, q.created_at, q.claimed_at, q.updated_at
+FROM job_queue_items q JOIN jobs j ON j.id = q.job_id;
+CREATE INDEX idx_run_queue_state ON run_queue_items (state, id);
+CREATE UNIQUE INDEX idx_run_queue_dedupe_job ON run_queue_items (job_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+CREATE UNIQUE INDEX idx_run_queue_dedupe_factory ON run_queue_items (factory_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+DROP TABLE job_queue_items;
+DROP TABLE triggers;
+
+CREATE TABLE runs_new (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK (kind IN ('job','cycle')),
+  job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
+  factory_id TEXT,
+  name TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  queue_item_id INTEGER REFERENCES run_queue_items(id) ON DELETE CASCADE,
+  trigger_source TEXT NOT NULL CHECK (trigger_source IN ('manual','cron','webhook','agent','event')),
+  state TEXT NOT NULL CHECK (state IN ('queued','running','blocked','posting','stopping','success','failure','aborted')),
+  env TEXT NOT NULL DEFAULT '{}',
+  error TEXT,
+  repo_id TEXT,
+  pr_id INTEGER,
+  definition_sha TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  ended_at TEXT,
+  updated_at TEXT NOT NULL,
+  CHECK ((kind = 'job' AND job_id IS NOT NULL AND factory_id IS NULL) OR
+         (kind = 'cycle' AND factory_id IS NOT NULL AND job_id IS NULL)),
+  UNIQUE (job_id, number),
+  UNIQUE (factory_id, number)
+);
+INSERT INTO runs_new (id, kind, job_id, factory_id, name, number, queue_item_id, trigger_source, state, env, error, repo_id, pr_id, definition_sha, created_by, title, session_id, created_at, started_at, ended_at, updated_at)
+SELECT id,
+  CASE WHEN factory_id IS NOT NULL OR job_name LIKE 'factory:%' THEN 'cycle' ELSE 'job' END,
+  CASE WHEN factory_id IS NOT NULL OR job_name LIKE 'factory:%' THEN NULL ELSE job_id END,
+  CASE WHEN factory_id IS NOT NULL THEN factory_id WHEN job_name LIKE 'factory:%' THEN 'unknown' ELSE NULL END,
+  job_name, number, queue_item_id,
+  CASE trigger_source WHEN 'trigger' THEN 'event' ELSE trigger_source END,
+  state, env, error, repo_id, pr_id, COALESCE(definition_sha,''), COALESCE(created_by,''), COALESCE(title,''), COALESCE(session_id,''),
+  created_at, started_at, ended_at, updated_at
+FROM runs;
+DROP TABLE runs;
+ALTER TABLE runs_new RENAME TO runs;
+CREATE INDEX idx_runs_job ON runs (job_id, number DESC);
+CREATE INDEX idx_runs_factory ON runs (factory_id, id DESC);
+CREATE INDEX idx_runs_state ON runs (state, id DESC);
+CREATE INDEX idx_runs_pr ON runs (pr_id);
+CREATE INDEX idx_runs_session ON runs (session_id);
+
+CREATE TABLE jobs_new (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  team TEXT NOT NULL DEFAULT '',
+  activity TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  basedir TEXT NOT NULL DEFAULT '',
+  env TEXT NOT NULL DEFAULT '{}',
+  definition TEXT NOT NULL,
+  source_path TEXT NOT NULL DEFAULT '',
+  source_sha TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (team, activity, name)
+);
+INSERT INTO jobs_new (id, team, activity, name, description, basedir, env, definition, source_path, source_sha, enabled, created_at, updated_at)
+SELECT id, COALESCE(team,'home'), COALESCE(activity,'random'), name, description, basedir, env, definition, COALESCE(source_path,''), source_sha, enabled, created_at, updated_at FROM jobs;
+DROP TABLE jobs;
+ALTER TABLE jobs_new RENAME TO jobs;
+DELETE FROM jobs WHERE name LIKE 'factory:%';
+
+CREATE TABLE automation_state_new (
+  automation_id TEXT PRIMARY KEY,
+  last_run_at TEXT,
+  next_run_at INTEGER NOT NULL DEFAULT 0,
+  last_run_id INTEGER,
+  updated_at TEXT NOT NULL
+);
+INSERT INTO automation_state_new (automation_id, last_run_at, next_run_at, last_run_id, updated_at)
+SELECT factory_id || '/' || name, last_run_at, next_run_at, last_run_id, COALESCE(last_run_at, datetime('now')) FROM automation_state;
+DROP TABLE automation_state;
+ALTER TABLE automation_state_new RENAME TO automation_state;
+
+CREATE TABLE automation_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  team TEXT NOT NULL,
+  activity TEXT NOT NULL,
+  automation TEXT NOT NULL,
+  triggered_by TEXT NOT NULL CHECK (triggered_by IN ('cron','webhook','manual')),
+  fired_at TEXT NOT NULL,
+  session_id TEXT,
+  run_id INTEGER REFERENCES runs(id),
+  outcome TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_automation_runs_id ON automation_runs (team, activity, automation, id DESC);
+
+CREATE TABLE webhook_log_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  team TEXT NOT NULL DEFAULT '',
+  activity TEXT NOT NULL DEFAULT '',
+  webhook TEXT NOT NULL,
+  delivery_id TEXT NOT NULL,
+  status INTEGER NOT NULL,
+  outcome TEXT NOT NULL DEFAULT '',
+  run_id INTEGER,
+  session_id TEXT,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE (team, activity, webhook, delivery_id)
+);
+INSERT OR IGNORE INTO webhook_log_entries (team, activity, webhook, delivery_id, status, outcome, run_id, session_id, bytes, created_at)
+SELECT COALESCE((SELECT team_id FROM factories WHERE id = w.factory_id), w.factory_id), '', w.webhook, w.delivery_id, w.status, w.outcome, w.run_id, NULL, w.bytes, w.created_at FROM webhook_deliveries w;
+DROP TABLE webhook_deliveries;
+DROP TABLE IF EXISTS webhooks;
+PRAGMA foreign_keys = ON;
+"#,
+    ),
+
+    (
+        "0015_projects_scope",
+        r#"
+CREATE TABLE IF NOT EXISTS projects (
+  name       TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  settings   TEXT NOT NULL DEFAULT '{}'
+);
+ALTER TABLE projects ADD COLUMN team TEXT;
+ALTER TABLE projects ADD COLUMN activity TEXT;
+UPDATE projects SET team = 'home', activity = 'random'
+ WHERE team IS NULL OR team = '' OR activity IS NULL OR activity = '';
+"#,
+    ),
+
+    (
+        "0016_agent_worker_kind",
+        r#"
+ALTER TABLE agents ADD COLUMN kind TEXT NOT NULL DEFAULT 'Agent';
+CREATE INDEX IF NOT EXISTS idx_agents_kind_scope ON agents (kind, team, activity);
+CREATE TABLE IF NOT EXISTS chat_state (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+"#,
+    ),
+
+    (
+        "0017_queues_placeholder",
+        r#"
+DROP TABLE IF EXISTS inbox_items;
+DROP TABLE IF EXISTS inbox_folders;
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {
@@ -402,7 +720,15 @@ pub fn with<T>(root: &Path, f: impl FnOnce(&Connection) -> T) -> Result<T, Strin
 }
 
 pub fn migrate(root: &Path) -> Result<(), String> {
+    // angela owns the base schema (agents, conversation, ...); make sure those
+    // tables exist before migrations that ALTER them.
+    let _ = angela::db::open(root);
     with(root, |conn| {
+        // Schema migrations rebuild tables (e.g. repos for per-scope uniqueness);
+        // foreign keys are toggled off for the duration so DROP TABLE does not
+        // cascade into referencing rows. PRAGMA foreign_keys is a no-op inside
+        // a transaction, hence set here before the per-migration BEGIN.
+        let _ = conn.execute_batch("PRAGMA foreign_keys = OFF;");
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS chat_migrations (
                 id         TEXT PRIMARY KEY,
@@ -448,10 +774,12 @@ pub fn migrate(root: &Path) -> Result<(), String> {
                 }
                 Err(e) => {
                     let _ = conn.execute_batch("ROLLBACK;");
+                    let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
                     return Err(format!("chat migration {id} failed: {e}"));
                 }
             }
         }
+        let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
         Ok(())
     })?
 }
@@ -462,4 +790,10 @@ pub fn now_iso() -> String {
 
 pub fn parse_json(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or(Value::Null)
+}
+
+
+/// Mirror teams.yaml members into the team_members cache table (best effort).
+pub fn sync_team_members(root: &Path) {
+    crate::teams::sync_cache(root);
 }

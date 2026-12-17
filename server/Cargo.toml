@@ -13,6 +13,7 @@ path = "src/main.rs"
 rustex1-devserver = { path = "../vendor/rustex1/devserver" }
 angela = { path = "../../../angela-rs" }
 agl = { path = "../../../agl-rs" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
 sha2 = "0.10"

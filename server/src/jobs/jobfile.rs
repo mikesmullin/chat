@@ -691,8 +691,7 @@ fn validate_triggers(collect: &mut Collector, on: &Value, base_path: &str) -> Va
 
 pub struct LoadedJobfile {
     pub definition: Value,
-    pub raw: Value,
-    pub source: Value,
+    pub sha256: String,
 }
 
 pub fn load_jobfile_text(
@@ -701,27 +700,53 @@ pub fn load_jobfile_text(
     origin_path: Option<&str>,
 ) -> Result<LoadedJobfile, crate::err::ApiError> {
     let mut collect = Collector::new();
-    let doc = yaml::parse(text).map_err(|e| {
+    let parsed = yaml::parse(text).map_err(|e| {
         crate::err::ApiError::validation(format!("invalid Jobfile: YAML parse error: {e}"))
             .detail(json!({ "errors": [{ "path": "$", "message": format!("YAML parse error: {e}") }] }))
     })?;
+    let doc: Value = if parsed.get("metadata").is_some() || parsed.get("spec").is_some() {
+        let obj = parsed.as_object().cloned().unwrap_or_default();
+        let mut out = Map::new();
+        if let Some(v) = obj.get("apiVersion") { out.insert("apiVersion".into(), v.clone()); }
+        if let Some(v) = obj.get("kind") { out.insert("kind".into(), v.clone()); }
+        if let Some(v) = obj.get("description") { out.insert("description".into(), v.clone()); }
+        if let Some(v) = obj.get("name") { out.insert("name".into(), v.clone()); }
+        if let Some(v) = obj.get("team") { out.insert("team".into(), v.clone()); }
+        if let Some(v) = obj.get("activity") { out.insert("activity".into(), v.clone()); }
+        if let Some(meta) = obj.get("metadata").and_then(Value::as_object) {
+            for key in ["name", "description", "team", "activity"] {
+                if let Some(v) = meta.get(key) { out.insert(key.into(), v.clone()); }
+            }
+        }
+        if let Some(spec) = obj.get("spec").and_then(Value::as_object) {
+            for (k, v) in spec { out.insert(k.clone(), v.clone()); }
+        } else {
+            for (k, v) in &obj {
+                if matches!(k.as_str(), "apiVersion" | "kind" | "metadata" | "spec" | "team" | "activity") { continue; }
+                out.insert(k.clone(), v.clone());
+            }
+        }
+        Value::Object(out)
+    } else {
+        parsed
+    };
     if !is_map(&doc) {
         collect.add("$", "the Jobfile must be a YAML map (apiVersion/kind/job/env/params/stages/post)");
         collect.throw_if_any("Jobfile")?;
     }
     for key in doc.as_object().unwrap().keys() {
-        if !matches!(key.as_str(), "apiVersion" | "kind" | "job" | "env" | "params" | "stages" | "post" | "on" | "triggers" | "true")
+        if !matches!(key.as_str(), "apiVersion" | "kind" | "name" | "description" | "team" | "activity" | "env" | "params" | "stages")
         {
             collect.add(
                 &format!("$.{key}"),
-                "unknown field (allowed: apiVersion, kind, job, env, params, stages, post, on)",
+                "unknown field (allowed: apiVersion, kind, name, description, team, activity, env, params, stages)",
             );
         }
     }
-    if doc.get("apiVersion").and_then(Value::as_str) != Some("psicom/v0") {
+    if doc.get("apiVersion").and_then(Value::as_str) != Some("chat/v1") {
         collect.add(
             "apiVersion",
-            format!("must be 'psicom/v0' (got {})", doc.get("apiVersion").cloned().unwrap_or(Value::Null)),
+            format!("must be 'chat/v1' (got {})", doc.get("apiVersion").cloned().unwrap_or(Value::Null)),
         );
     }
     if doc.get("kind").and_then(Value::as_str) != Some("Job") {
@@ -731,60 +756,36 @@ pub fn load_jobfile_text(
         );
     }
 
-    let mut job = json!({ "name": Value::Null, "description": "", "schedule": Value::Null });
-    match doc.get("job") {
-        Some(Value::Object(map)) => {
-            for key in map.keys() {
-                if !matches!(key.as_str(), "name" | "description" | "schedule") {
-                    collect.add(&format!("job.{key}"), "unknown field (allowed: name, description, schedule)");
-                }
-            }
-            match map.get("name") {
-                Some(Value::String(s)) if job_name_ok(s) => job["name"] = json!(s),
-                Some(Value::String(s)) => collect.add(
-                    "job.name",
-                    format!("must match ^[a-z0-9][a-z0-9._-]{{0,98}}$ (got '{s}')"),
-                ),
-                _ => collect.add("job.name", "is required and must be a non-empty string"),
-            }
-            match map.get("description") {
-                None | Some(Value::Null) => {}
-                Some(Value::String(s)) if s.chars().count() <= DESCRIPTION_MAX => {
-                    job["description"] = json!(s)
-                }
-                Some(_) => collect.add("job.description", format!("must be at most {DESCRIPTION_MAX} characters")),
-            }
-            if let Some(schedule) = map.get("schedule").filter(|v| !v.is_null()) {
-                if !is_map(schedule) {
-                    collect.add("job.schedule", "must be a map: {cron: \"<5-field crontab>\", params?: {string: string}}");
-                } else {
-                    for key in schedule.as_object().unwrap().keys() {
-                        if key != "cron" && key != "params" {
-                            collect.add(&format!("job.schedule.{key}"), "unknown field (allowed: cron, params)");
-                        }
-                    }
-                    match schedule.get("cron") {
-                        None => collect.add("job.schedule.cron", "is required when schedule: is present (omit schedule: entirely for manual/webhook-only jobs)"),
-                        Some(Value::String(cron)) => match validate_cron_shape(cron) {
-                            Ok(()) => {
-                                let mut s = Map::new();
-                                s.insert("cron".into(), json!(cron));
-                                if let Some(params) = schedule.get("params").filter(|v| !v.is_null()) {
-                                    let p = validate_env_map(&mut collect, params, "job.schedule.params");
-                                    s.insert("params".into(), Value::Object(p));
-                                }
-                                job["schedule"] = Value::Object(s);
-                            }
-                            Err(e) => collect.add("job.schedule.cron", e),
-                        },
-                        Some(_) => collect.add("job.schedule.cron", "must be a string"),
-                    }
-                }
-            }
-        }
-        _ => collect.add("job", "is required and must be a map (name, description, schedule)"),
+    let mut name_value = Value::Null;
+    let mut description_value = Value::Null;
+    match doc.get("name") {
+        Some(Value::String(s)) if job_name_ok(s) => name_value = json!(s),
+        Some(Value::String(s)) => collect.add(
+            "name",
+            format!("must match ^[a-z0-9][a-z0-9._-]{{0,98}}$ (got '{s}')"),
+        ),
+        _ => collect.add("name", "is required and must be a non-empty string"),
+    }
+    match doc.get("description") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(s)) if s.chars().count() <= DESCRIPTION_MAX => description_value = json!(s),
+        Some(_) => collect.add("description", format!("must be at most {DESCRIPTION_MAX} characters")),
     }
 
+    let mut team_value = Value::Null;
+    if let Some(v) = doc.get("team").filter(|v| !v.is_null()) {
+        match v.as_str() {
+            Some(s) if !s.trim().is_empty() => team_value = json!(s.trim()),
+            _ => collect.add("team", "must be a non-empty string"),
+        }
+    }
+    let mut activity_value = Value::Null;
+    if let Some(v) = doc.get("activity").filter(|v| !v.is_null()) {
+        match v.as_str() {
+            Some(s) if !s.trim().is_empty() => activity_value = json!(s.trim()),
+            _ => collect.add("activity", "must be a non-empty string"),
+        }
+    }
     let env = validate_env_map(&mut collect, doc.get("env").unwrap_or(&Value::Null), "env");
     let params = validate_params_doc(&mut collect, doc.get("params").unwrap_or(&Value::Null), "params");
 
@@ -809,7 +810,7 @@ pub fn load_jobfile_text(
         Some(Value::Object(map)) if !map.is_empty() => {
             let allowed = [
                 "name", "agent", "agentfile", "sandbox", "env", "steps", "parallel",
-                "isolation", "budget", "to", "gates", "inputs", "outputs", "prompt",
+                "isolation", "budget", "when", "gates", "inputs", "outputs", "prompt",
                 "worker", "extends", "params", "start", "stages", "description",
                 "displayName", "staffing", "workers",
             ];
@@ -824,8 +825,8 @@ pub fn load_jobfile_text(
                         collect.add(&format!("{path}.{field}"), "unknown stage field");
                     }
                 }
-                if stage.get("to").is_none() && stage.get("steps").is_none() && stage.get("prompt").is_none() {
-                    collect.add(&path, "must declare 'to', 'steps' or 'prompt'");
+                if stage.get("steps").is_none() && stage.get("prompt").is_none() {
+                    collect.add(&path, "must declare 'steps' or 'prompt'");
                 }
                 if let Some(list) = stage.get("steps").filter(|v| !v.is_null()) {
                     validate_steps(&mut collect, list, &format!("{path}.steps"), &mut ctx, false);
@@ -836,44 +837,22 @@ pub fn load_jobfile_text(
         Some(_) => collect.add("stages", "must be a list of stages"),
     }
 
-    let mut post = json!({ "always": [], "success": [], "failure": [] });
-    if let Some(p) = doc.get("post").filter(|v| !v.is_null()) {
-        if !is_map(p) {
-            collect.add("post", "must be a map with optional always/success/failure step lists");
-        } else {
-            for key in p.as_object().unwrap().keys() {
-                if !matches!(key.as_str(), "always" | "success" | "failure") {
-                    collect.add(&format!("post.{key}"), "unknown post-condition (allowed: always, success, failure)");
-                }
-            }
-            for key in ["always", "success", "failure"] {
-                if let Some(list) = p.get(key).filter(|v| !v.is_null()) {
-                    post[key] = json!(validate_steps(&mut collect, list, &format!("post.{key}"), &mut ctx, false));
-                }
-            }
-        }
-    }
-
-    let triggers = match doc.get("on").or_else(|| doc.get("triggers")).or_else(|| doc.get("true")) {
-        Some(t) if !t.is_null() => validate_triggers(&mut collect, t, "on"),
-        _ => Value::Null,
-    };
-
     collect.throw_if_any("Jobfile")?;
 
     let mut definition = Map::new();
-    definition.insert("apiVersion".into(), json!("psicom/v0"));
+    definition.insert("apiVersion".into(), json!("chat/v1"));
     definition.insert("kind".into(), json!("Job"));
-    definition.insert("job".into(), job);
+    definition.insert("name".into(), name_value);
+    definition.insert("description".into(), description_value);
+    if !team_value.is_null() { definition.insert("team".into(), team_value); }
+    if !activity_value.is_null() { definition.insert("activity".into(), activity_value); }
     definition.insert("env".into(), Value::Object(env));
     definition.insert("params".into(), params);
-    definition.insert("on".into(), triggers);
     if let Some(map) = stages_map {
         definition.insert("stages".into(), map);
     } else {
         definition.insert("stages".into(), json!(stages));
     }
-    definition.insert("post".into(), post);
 
     let mut hasher = sha2::Sha256::new();
     use sha2::Digest;
@@ -882,15 +861,7 @@ pub fn load_jobfile_text(
 
     Ok(LoadedJobfile {
         definition: Value::Object(definition),
-        raw: json!({
-            "jobfile": text,
-            "agentfiles": [],
-        }),
-        source: json!({
-            "kind": if base_dir.is_none() { "inline" } else { "path" },
-            "jobfilePath": origin_path,
-            "sha256": sha,
-        }),
+        sha256: sha,
     })
 }
 

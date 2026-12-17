@@ -124,6 +124,34 @@ pub fn list(root: &Path, session: &str) -> Vec<Value> {
     .unwrap_or_default()
 }
 
+pub fn pending_for(root: &Path, session: &str) -> Option<Value> {
+    crate::db::with(root, |c| {
+        c.query_row(&format!("SELECT {COLS} FROM asks WHERE session_id = ?1 AND status = 'pending' ORDER BY created_at LIMIT 1"), [session], row)
+            .optional()
+            .ok()
+            .flatten()
+    })
+    .ok()
+    .flatten()
+}
+
+pub fn mirror(root: &Path, ask: &Value, session: &str) {
+    let id = ask["id"].as_str().unwrap_or_default();
+    let _ = crate::db::with(root, |c| c.execute("INSERT OR IGNORE INTO ask_mirrors (ask_id, session_id) VALUES (?1, ?2)", [id, session]));
+}
+
+pub fn card_text(ask: &Value, from: &str) -> String {
+    json!({ "ask": ask["id"], "status": "pending", "from": from, "questions": ask["questions"] }).to_string()
+}
+
+pub fn summary(ask: &Value) -> String {
+    let qs: Vec<&str> = ask["questions"].as_array().map(|a| a.iter().filter_map(|q| q["question"].as_str()).collect()).unwrap_or_default();
+    match qs.as_slice() {
+        [one] => (*one).to_string(),
+        many => format!("{} questions", many.len()),
+    }
+}
+
 pub fn answer_text(ask: &Value) -> String {
     let questions = ask["questions"].as_array().cloned().unwrap_or_default();
     let answers = ask["answers"].as_array().cloned().unwrap_or_default();
@@ -187,4 +215,10 @@ pub fn record(root: &Path, id: &str, answers: &Value, by: &str) -> Result<(), Ap
     .map_err(ApiError::internal)?
     .map_err(|e| ApiError::internal(e.to_string()))?;
     Ok(())
+}
+
+pub fn answer_freely(root: &Path, id: &str, text: &str, by: &str) {
+    let count = get(root, id).and_then(|a| a["questions"].as_array().map(Vec::len)).unwrap_or(1);
+    let answers: Vec<Value> = (0..count).map(|_| json!({ "other": true, "text": text })).collect();
+    let _ = record(root, id, &Value::Array(answers), by);
 }
