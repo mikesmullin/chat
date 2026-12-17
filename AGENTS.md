@@ -242,6 +242,12 @@ wasm change is not live until the server is rebuilt and restarted.
   for dev builds if needed.
 - **Blaze release binaries are not stripped** (much larger); strip before
   installing.
+- **A stale daemon can poison incremental builds even with no failed build** —
+  a fast incremental build once produced a binary that ran unstripped but
+  segfaulted once stripped. If a stripped binary segfaults: `blaze stop`, full
+  rebuild, retest. Always run the stripped binary before installing.
+- **Never `strip -o` over a running executable** — strip to a temp file, then
+  `mv` into place.
 - `[workspace.metadata.blaze.sandbox] unsandboxed-build-scripts = ["rustex1-kit"]`
   is required in `Cargo.toml` for the kit's `RUSTC_VERSION`.
 - `blaze stop` after switching branches/big structural edits before rebuilding.
