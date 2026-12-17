@@ -215,7 +215,9 @@ pub const CSS: &str = r#"
   .home-gutter.g-right { right: calc(var(--aside-w, 256px) - 3px); }
 }
 @media (max-width: 900px) {
-  .home-gutter { display: none; }
+  /* Phones: the aside becomes a fixed overlay, so its right grabber is moot;
+     the left rail is still a grid column, so keep its grabber usable. */
+  .home-gutter.g-right { display: none; }
   #home,
   #home.aside-collapsed { grid-template-columns: var(--rail-w, 216px) minmax(0, 1fr); }
   #home.rail-collapsed,
