@@ -276,7 +276,13 @@ fn scan_scopes(root: &Path) -> Vec<ScopeDef> {
 }
 
 fn load(root: &Path) -> Vec<TeamDef> {
-    let scopes = scan_scopes(root);
+    let mut scopes = scan_scopes(root);
+    // `kind: Team` documents are authoritative for members wherever they live —
+    // merge in the top-level `.factory/teams.yaml` (and any other location) so it
+    // works alongside the per-activity `teams/<team>/<activity>/` layout. Members
+    // are deduped by user and activities by slug below, so layouts that define
+    // members per-activity are unaffected.
+    scopes.extend(docs_scopes(root));
     let mut teams: Vec<TeamDef> = Vec::new();
     for s in scopes {
         let idx = match teams.iter().position(|t| slug_of(&t.name) == slug_of(&s.team)) {
