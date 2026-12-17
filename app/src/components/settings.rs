@@ -36,6 +36,26 @@ fn open_panel(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+/// Gear button: open Settings in the right sidebar, or close the right sidebar
+/// if Settings is already showing there.
+fn toggle_panel(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let home = mjs::store_ref("home");
+    if js::get_bool(&s, "open") && js::get_bool(&home, "asideOpen") {
+        js::set_bool(&s, "open", false);
+        js::set_bool(&home, "asideOpen", false);
+        let storage = js::get(&js::global(), "localStorage");
+        js::call(
+            &storage,
+            "setItem",
+            &[JsValue::from_str("chat.home.asideOpen"), JsValue::from_str("false")],
+        );
+        mjs::redraw();
+        return JsValue::UNDEFINED;
+    }
+    open_panel(_this, _args)
+}
+
 fn close(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set_bool(&mjs::store_ref(STORE), "open", false);
     mjs::redraw();
@@ -68,6 +88,7 @@ pub fn register() {
         .str("saved", "")
         .method("load", load)
         .method("openPanel", open_panel)
+        .method("togglePanel", toggle_panel)
         .method("close", close)
         .method("save", save);
     mjs::store(STORE, &d.finish());

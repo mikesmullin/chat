@@ -1,11 +1,13 @@
 use rustex1_kit::h::{lit, m, Node};
 
+use crate::components::page;
 use crate::css;
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .mx { display: flex; flex-direction: column; gap: 12px; }
-:is(#sb, #home) .mx-head { display: flex; align-items: center; gap: 8px; padding: 0 4px; flex-wrap: wrap; }
-:is(#sb, #home) .mx-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--fg); }
+:is(#sb, #home) .mx-head { display: flex; align-items: center; gap: 8px; padding: 0; flex-wrap: wrap; }
+:is(#sb, #home) .mx-head > i.ph { font-size: 16px; color: var(--text); }
+:is(#sb, #home) .mx-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--text); }
 :is(#sb, #home) .mx-tabs { display: flex; gap: 4px; }
 :is(#sb, #home) .mx-tab {
   padding: 3px 10px; border-radius: 999px; border: 1px solid transparent;
@@ -36,7 +38,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .mx-tr { border-radius: 8px; color: var(--fg); }
 :is(#sb, #home) .mx-tr:hover { background: var(--panel-2); }
 :is(#sb, #home) .mx-num { color: var(--gray-dim); font-variant-numeric: tabular-nums; }
-:is(#sb, #home) .mx-empty { font-size: 12px; color: var(--gray-dim); padding: 0 8px; }
+:is(#sb, #home) .mx-empty { font-size: 12px; color: var(--gray-dim); padding: 0; }
 "#;
 
 fn card(label: &str, value: &str) -> Node {
@@ -61,8 +63,7 @@ pub fn head(st: &str, field: &str) -> Vec<Node> {
             .child(lit(label))
     };
     vec![
-        m("div").class("mx-head").kids(vec![
-            m("span").class("mx-title").child(lit("Metrics")),
+        page::title("Metrics", "gauge").kids(vec![
             m("div").class("mx-tabs").kids(vec![
                 tab("Spend", "spend"),
                 tab("Efficiency", "efficiency"),

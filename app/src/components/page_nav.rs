@@ -9,6 +9,10 @@ pub const CSS: &str = r#"
   padding: 7px 8px; border: 0; border-radius: 8px;
   background: transparent; color: var(--gray-dim);
   font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+:is(#sb, #home) .page-nav-item > span {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 :is(#sb, #home) .page-nav-item:hover { background: var(--panel-2); color: var(--fg); }
 :is(#sb, #home) .page-nav-item.is-active { background: var(--panel-2); color: var(--fg); }

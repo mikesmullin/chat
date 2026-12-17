@@ -1834,6 +1834,19 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let _ = out.json(200, &crate::aigw::state());
         return;
     }
+    if req.path == "/api/sandbox-status" && req.method == "GET" {
+        let id = crate::vcs::query_value(&req.query, "id");
+        let state = match crate::sbox::rows() {
+            Ok(rows) => rows
+                .into_iter()
+                .find(|r| r.id == id)
+                .map(|r| r.state)
+                .unwrap_or_else(|| "deleted".to_string()),
+            Err(_) => "unknown".to_string(),
+        };
+        let _ = out.json(200, &serde_json::json!({ "id": id, "state": state }));
+        return;
+    }
     if req.path == "/api/targets" && req.method == "GET" {
         let root = project_root();
         let mut body = crate::hostgit::everything(&root);
@@ -1869,10 +1882,36 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                     map
                 })
                 .unwrap_or_default();
+            // Job/cycle stage sandboxes are created outside a chat session, so
+            // they have no session scope; derive their scope from the run's job.
+            let run_scopes: std::collections::HashMap<String, (String, String)> =
+                crate::db::with(&root, |c| {
+                    let mut map = std::collections::HashMap::new();
+                    if let Ok(mut st) = c.prepare(
+                        "SELECT rs.sandbox_id, j.team, j.activity FROM run_stages rs \
+                         JOIN runs r ON r.id = rs.run_id JOIN jobs j ON j.id = r.job_id \
+                         WHERE rs.sandbox_id IS NOT NULL AND rs.sandbox_id != ''",
+                    ) {
+                        if let Ok(it) = st.query_map([], |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, String>(2)?,
+                            ))
+                        }) {
+                            for (cid, t, a) in it.flatten() {
+                                map.insert(cid, (t, a));
+                            }
+                        }
+                    }
+                    map
+                })
+                .unwrap_or_default();
             if let Some(rows) = sandboxes.as_array_mut() {
                 for row in rows.iter_mut() {
                     let sid = row.get("session").and_then(Value::as_str).unwrap_or("").to_string();
-                    let sc = scopes_get(&scopes, &sid);
+                    let cid = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let sc = scopes_get(&scopes, &sid).or_else(|| run_scopes.get(&cid).cloned());
                     if let Some(obj) = row.as_object_mut() {
                         obj.insert("team".into(), serde_json::json!(sc.as_ref().map(|s| s.0.clone())));
                         obj.insert("activity".into(), serde_json::json!(sc.as_ref().map(|s| s.1.clone())));

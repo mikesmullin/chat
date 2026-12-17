@@ -6,7 +6,7 @@ use crate::css;
 pub const CSS: &str = r#"
 :is(#sb, #home) .repos-list { display: flex; flex-direction: column; gap: 1px; }
 :is(#sb, #home) .repos-empty {
-  margin: 0; padding: 10px 6px;
+  margin: 0; padding: 10px 0;
   color: var(--gray-dim); font-size: 11px;
 }
 .repos-menu-demo { width: 300px; }
@@ -17,7 +17,7 @@ pub fn page(live: &str) -> Node {
     m("div")
         .class("repos-menu")
         .kids(vec![
-            rail_head::head(
+            rail_head::page(
                 "Repos",
                 "github-logo",
                 Some((

@@ -139,6 +139,29 @@ fn finalize_boot(root: &Path) {
         );
         finalize_run(root, id, "aborted", Some("interrupted by restart"));
     }
+    // At boot no runs are executing, so every sandbox still recorded on a
+    // terminal run's stage is a leftover; destroy it.
+    let leaked: Vec<String> = crate::db::with(root, |c| {
+        let mut out: Vec<String> = Vec::new();
+        if let Ok(mut st) = c.prepare(
+            "SELECT DISTINCT rs.sandbox_id FROM run_stages rs JOIN runs r ON r.id = rs.run_id \
+             WHERE rs.sandbox_id IS NOT NULL AND rs.sandbox_id != '' \
+             AND r.state NOT IN ('queued','running','blocked','posting','stopping')",
+        ) {
+            if let Ok(it) = st.query_map([], |r| r.get::<_, String>(0)) {
+                for id in it.flatten() {
+                    if !out.contains(&id) {
+                        out.push(id);
+                    }
+                }
+            }
+        }
+        out
+    })
+    .unwrap_or_default();
+    for id in leaked {
+        drivers::sandbox_destroy(root, &id);
+    }
 }
 
 fn pump(root: &Path) {
@@ -804,6 +827,23 @@ fn env_of_ctx(ctx: &RunContext) -> BTreeMap<String, String> {
 }
 
 pub(crate) fn finalize_run(root: &Path, run_id: i64, state: &str, error: Option<&str>) {
+    // Safety net: destroy any sandbox still recorded for this run's stages
+    // (covers failed/aborted stages and runs finalized after an interruption).
+    let sandboxes: Vec<String> = crate::db::with(root, |c| {
+        let mut out: Vec<String> = Vec::new();
+        for stage in store::stage_rows(c, run_id) {
+            if let Some(id) = stage.get("sandboxId").and_then(Value::as_str) {
+                if !id.is_empty() && !out.iter().any(|x| x == id) {
+                    out.push(id.to_string());
+                }
+            }
+        }
+        out
+    })
+    .unwrap_or_default();
+    for id in sandboxes {
+        drivers::sandbox_destroy(root, &id);
+    }
     crate::db::with(root, |c| {
         for stage in store::stage_rows(c, run_id) {
             let sstate = stage.get("state").and_then(Value::as_str).unwrap_or_default();
@@ -916,7 +956,8 @@ fn walk_stage(ctx: &mut RunContext, stage: &Value, group: Option<&str>) {
         }
     }
 
-    let state = if *ctx.aborted.lock().unwrap() {
+    let aborted = *ctx.aborted.lock().unwrap();
+    let state = if aborted {
         "aborted"
     } else if ctx.failed {
         "failure"
@@ -924,15 +965,27 @@ fn walk_stage(ctx: &mut RunContext, stage: &Value, group: Option<&str>) {
         "success"
     };
     set_stage(&root, run_id(ctx), &name, state, None, None, None, false, true);
+    let reason = if aborted { "stopped by operator" } else { "" };
+    let message = if reason.is_empty() {
+        format!("stage '{name}' {state}")
+    } else {
+        format!("stage '{name}' {state} — {reason}")
+    };
     journal(
         root.as_path(),
         run_id(ctx),
         Some(&name),
         "stage_end",
-        "info",
-        &format!("stage '{name}' {state}"),
-        &json!({ "state": state }),
+        if aborted || ctx.failed { "warn" } else { "info" },
+        &message,
+        &json!({ "state": state, "reason": reason }),
     );
+    // A stage's sandbox is scoped to that stage: destroy it as soon as the
+    // stage finishes so the next stage provisions a fresh one (and nothing is
+    // left behind when the run ends/stops).
+    if let Some(sandbox) = ctx.sandbox.take() {
+        drivers::sandbox_destroy(&root, &sandbox);
+    }
 }
 
 fn run_id(ctx: &RunContext) -> i64 {
@@ -1023,7 +1076,7 @@ fn run_step(
                         "note",
                         if out.ok { "info" } else { "error" },
                         &format!("$ {}\n{}", clip_cmd(&cmd), out.output),
-                        &json!({ "code": out.code }),
+                        &json!({ "code": out.code, "cmdLines": clip_cmd(&cmd).split('\n').count() }),
                     );
                     out.ok
                 }

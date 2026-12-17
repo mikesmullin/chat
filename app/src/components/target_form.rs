@@ -5,7 +5,7 @@ use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
 use crate::css;
-use crate::components::{cron_field, field, form_toolbar, name_tag, picker, validation_info};
+use crate::components::{cron_field, field, form_toolbar, name_tag, page, picker, validation_info};
 
 const STORE: &str = "tform";
 const ST: &str = "$store.tform";
@@ -110,12 +110,7 @@ fn form_node(show: &str) -> Node {
                 .bind("class", &format!("({ST}.confirming ? ' is-confirm' : '')"))
                 .show(&format!("({ST}.mode === 'edit' && {ST}.deletable())")),
             ]),
-            m("div").class("agent-editor-head").kids(vec![
-                Node::icon_dyn(&format!("{ST}.icon")),
-                m("span")
-                    .class("agent-editor-title")
-                    .text(&format!("{ST}.heading")),
-            ]),
+            page::title_expr(&format!("{ST}.heading"), &format!("{ST}.icon")),
             validation_info::error(&format!("{ST}.error")),
             m("p")
                 .class("tform-note")

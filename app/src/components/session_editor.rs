@@ -4,7 +4,7 @@ use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
-use crate::components::{form_toolbar, picker, presence, validation_info};
+use crate::components::{form_toolbar, page, picker, presence, validation_info};
 use crate::css;
 
 const STORE: &str = "sessionDraft";
@@ -211,10 +211,7 @@ pub fn panel(st: &str) -> Node {
             .class("ae-tool danger")
             .bind("class", &format!("({ST}.confirmDelete ? ' is-confirm' : '')")),
         ]),
-        m("div").class("agent-editor-head").kids(vec![
-            Node::icon("chat-circle"),
-            m("span").class("agent-editor-title").child(lit("Edit session")),
-        ]),
+        page::title("Edit session", "chat-circle"),
         validation_info::error(&format!(
             "({ST}.messageTone === 'error' ? {ST}.message : '')"
         )),

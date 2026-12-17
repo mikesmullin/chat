@@ -32,6 +32,7 @@ pub(crate) fn apply_sessions(v: JsValue) {
         crate::components::notification_toggle::reconcile_unread(&s, &js_sys::Array::from(&filtered));
         if same_json(&js::get(&s, "sessions"), &filtered) && js::get_str(&s, "projectRoot") == js::get_str(&v, "projectRoot") { return; }
         js::set(&s, "sessions", &filtered);
+        js::set_bool(&s, "sessionsLoaded", true);
         js::set_str(&s, "projectRoot", &js::get_str(&v, "projectRoot"));
         rebuild_tabs(&s);
         let pending = crate::permalink::take_pending();
@@ -1112,6 +1113,7 @@ pub fn register() {
     d.val("sessions", &js_sys::Array::new().into())
         .val("models", &default_models())
         .val("tabs", &js_sys::Array::new().into())
+        .bool("sessionsLoaded", false)
         .str("previewId", "")
         .val("messages", &js_sys::Array::new().into())
         .val("window", &js_sys::Array::new().into())
@@ -1531,7 +1533,9 @@ fn rebuild_tabs(s: &JsValue) {
             }
         }
     }
-    if kept.len() != open.len() {
+    // Only prune persisted open ids once the sessions list has actually loaded
+    // (boot opens a routed session before the sessions fetch returns).
+    if js::get_bool(s, "sessionsLoaded") && kept.len() != open.len() {
         write_open_ids(&kept);
     }
     let preview = read_preview_id();

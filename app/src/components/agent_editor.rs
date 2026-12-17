@@ -1,7 +1,7 @@
 use rustex1_kit::h::{lit, m, Node};
 
 use crate::css;
-use crate::components::{color_field, dropdown, form_toolbar, tool_access, validation_info};
+use crate::components::{color_field, dropdown, form_toolbar, page, tool_access, validation_info};
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .agent-editor {
@@ -240,14 +240,10 @@ pub fn agent_editor() -> Node {
                 .bind("class", &format!("({ST}.confirmDelete ? ' is-confirm' : '')"))
                 .show(&format!("!{ST}.creating")),
             ]),
-            m("div").class("agent-editor-head").kids(vec![
-                Node::icon("robot"),
-                m("span")
-                    .class("agent-editor-title")
-                    .text(&format!(
-                        "({ST}.creating ? 'New ' + {ST}.kind.toLowerCase() : 'Edit ' + {ST}.kind.toLowerCase())"
-                    )),
-            ]),
+            page::title_expr(
+                &format!("({ST}.creating ? 'New ' + {ST}.kind.toLowerCase() : 'Edit ' + {ST}.kind.toLowerCase())"),
+                "'robot'",
+            ),
             validation_info::error(&format!("{ST}.error")),
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").kids(vec![

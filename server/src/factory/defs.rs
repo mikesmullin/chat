@@ -124,7 +124,7 @@ fn yaml_bundle(rel: &str, text: &str, out: &mut BTreeMap<String, String>) {
         stripped.remove("apiVersion");
         stripped.remove("kind");
         let target = match kind.as_str() {
-            "Factory" => Some(("factory.yaml".to_string(), yaml_text(&Value::Object(full.clone())))),
+            "Factory" | "Blueprint" => Some(("factory.yaml".to_string(), yaml_text(&Value::Object(full.clone())))),
             "Worker" | "Agent" => {
                 let mut front = stripped.clone();
                 let body = ["prompt", "body", "soul", "system"]
@@ -642,7 +642,7 @@ pub fn all(root: &Path) -> Vec<Factory> {
                 slug: f["slug"].as_str().unwrap_or_default().to_string(),
                 dir: PathBuf::from(f["sourcePath"].as_str().unwrap_or_default()),
             })
-            .filter(|f| crate::resources::dir_has_kind(&f.dir, "Factory"))
+            .filter(|f| crate::resources::dir_has_kind(&f.dir, "Blueprint") || crate::resources::dir_has_kind(&f.dir, "Factory"))
             .collect()
     })
     .unwrap_or_default()

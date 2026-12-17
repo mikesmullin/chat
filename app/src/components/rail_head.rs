@@ -15,6 +15,11 @@ pub const CSS: &str = r#"
   font-size: 13px; font-weight: 400;
   color: var(--gray-dim);
 }
+.rail-head.page-heading .rail-title {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 15px; font-weight: 700; color: var(--text);
+}
+.rail-head.page-heading .rail-title .ph { font-size: 16px; line-height: 1; color: inherit; }
 button.rail-title {
   background: transparent; border: 0; padding: 0;
   display: inline-flex; align-items: center; gap: 5px;
@@ -62,6 +67,44 @@ pub fn head_with(
     add: Option<(&str, &str, &str)>,
     section: Option<&str>,
 ) -> Node {
+    head_build(title, icon, middle, add, section, false)
+}
+
+/// Page-level heading: white, 15px, bold, with its icon (same style as the
+/// Chats/Cycles page headings). Same argument shape as `head`/`head_with`.
+pub fn page(title: &str, icon: &str, add: Option<(&str, &str, &str)>, section: Option<&str>) -> Node {
+    head_build(title, icon, None, add, section, true)
+}
+
+pub fn page_with(
+    title: &str,
+    icon: &str,
+    middle: Option<Node>,
+    add: Option<(&str, &str, &str)>,
+    section: Option<&str>,
+) -> Node {
+    head_build(title, icon, middle, add, section, true)
+}
+
+fn head_build(
+    title: &str,
+    icon: &str,
+    middle: Option<Node>,
+    add: Option<(&str, &str, &str)>,
+    section: Option<&str>,
+    is_page: bool,
+) -> Node {
+    if is_page {
+        let mut kids: Vec<Node> = Vec::new();
+        if let Some(mid) = middle {
+            kids.push(mid);
+        }
+        if let Some((tip, on, guard)) = add {
+            let b = crate::components::page::action("", "plus", "", tip).on("click", on);
+            kids.push(if guard.is_empty() { b } else { b.show(guard) });
+        }
+        return crate::components::page::title(title, icon).kids(kids);
+    }
     let title_node = match section {
         Some(key) => m("button")
             .class("rail-title")

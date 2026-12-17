@@ -1,6 +1,6 @@
 use rustex1_kit::h::{lit, m, Node};
 
-use crate::components::{form_toolbar, validation_info, vcs};
+use crate::components::{form_toolbar, page, validation_info, vcs};
 use crate::css;
 
 pub const CSS: &str = r#"
@@ -29,10 +29,7 @@ pub fn panel() -> Node {
                 .class("ae-tool danger")
                 .bind("class", &format!("({st}.removeArmed === {repo} ? ' is-confirm' : '')")),
             ]),
-            m("div").class("agent-editor-head").kids(vec![
-                Node::icon("github-logo"),
-                m("span").class("agent-editor-title").child(lit("Edit repository")),
-            ]),
+            page::title("Edit repository", "github-logo"),
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").kids(vec![m("span").child(lit("Name"))]),
                 m("span").class("tform-value").text(&repo),

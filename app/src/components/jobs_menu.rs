@@ -32,7 +32,7 @@ pub const CSS: &str = r#"
   flex: 0 0 auto; font-size: 10.5px; color: var(--gray-dim);
   font-variant-numeric: tabular-nums;
 }
-:is(#sb, #home) .jobs-empty { margin: 0; padding: 10px 6px; color: var(--gray-dim); font-size: 11px; }
+:is(#sb, #home) .jobs-empty { margin: 0; padding: 10px 0; color: var(--gray-dim); font-size: 11px; }
 .jobs-menu-demo { width: 300px; }
 "#;
 
@@ -41,7 +41,7 @@ pub fn page(st: &str) -> Node {
     m("div")
         .class("jobs-menu")
         .kids(vec![
-            rail_head::head("Jobs", "briefcase", None, None),
+            rail_head::page("Jobs", "briefcase", None, None),
             m("div")
                 .class("jobs-list")
                 .kids(vec![

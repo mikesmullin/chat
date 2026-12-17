@@ -23,7 +23,7 @@ pub const CSS: &str = r#"
   flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-:is(#sb, #home) .wt-empty { margin: 0; padding: 10px 6px; color: var(--gray-dim); font-size: 11px; }
+:is(#sb, #home) .wt-empty { margin: 0; padding: 10px 0; color: var(--gray-dim); font-size: 11px; }
 .worktrees-menu-demo { width: 300px; }
 "#;
 
@@ -32,7 +32,7 @@ pub fn page(live: &str) -> Node {
     m("div")
         .class("worktrees-menu")
         .kids(vec![
-            rail_head::head("Worktrees", "git-fork", None, None),
+            rail_head::page("Worktrees", "git-fork", None, None),
             m("div")
                 .class("wt-list")
                 .kids(vec![

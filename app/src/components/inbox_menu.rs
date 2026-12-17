@@ -7,7 +7,7 @@ pub fn page(_st: &str) -> Node {
     m("div")
         .class("inbox-menu")
         .kids(vec![
-            rail_head::head("Queues", "tray", None, None),
+            rail_head::page("Queues", "tray", None, None),
             m("p")
                 .class("queues-placeholder")
                 .child(lit("Queues are not defined yet.")),
@@ -23,7 +23,7 @@ pub fn register() {
         "inbox-menu",
         r#"
 :is(#sb, #home) .queues-placeholder {
-  margin: 0; padding: 10px 6px;
+  margin: 0; padding: 10px 0;
   color: var(--gray-dim); font-size: 11px;
 }
 "#,

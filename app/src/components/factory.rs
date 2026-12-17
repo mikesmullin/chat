@@ -821,10 +821,13 @@ fn bp_workers(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn open_run_row(_this: JsValue, args: js_sys::Array) -> JsValue {
     let session = js::arg_str(&args, 0);
     if !session.is_empty() {
-        // The run's session lives in harness; open it there (new tab keeps factory open).
-        let url = format!("/sessions/{session}");
-        let loc = js::get(&js::global(), "location");
-        js::set(&loc, "href", &JsValue::from_str(&url));
+        // A cycle links to the Blueprint page with that run selected (nodes
+        // showing their progress for the run), like the retired factory UI.
+        js::call(
+            &mjs::store_ref("scope"),
+            "showRunBlueprint",
+            &[JsValue::from_str(&session)],
+        );
         return JsValue::UNDEFINED;
     }
     let raw = js::arg(&args, 1);

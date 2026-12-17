@@ -52,7 +52,7 @@ pub fn register() {
 
 fn def(id: &str) -> Def {
     let mut d = Def::new().named(NAME);
-    d.prop_str("at", "").prop_str("title", "").str("tag", id).tree(
+    d.prop_str("at", "").prop_str("title", "").prop_str("suffix", "").str("tag", id).tree(
         m("span")
             .class("ui-reltime")
             .attr(ATTR, id)
@@ -108,10 +108,14 @@ fn tick_all() {
         if tag.is_empty() {
             continue;
         }
-        let at = SCOPES
-            .with(|s| s.borrow().get(tag.as_str()).map(|scope| js::get_str(scope, "at")))
+        let (at, suffix) = SCOPES
+            .with(|s| {
+                s.borrow()
+                    .get(tag.as_str())
+                    .map(|scope| (js::get_str(scope, "at"), js::get_str(scope, "suffix")))
+            })
             .unwrap_or_default();
-        write_node(&node, &at, now);
+        write_node(&node, &at, now, &suffix);
         live.push(tag);
     }
     SCOPES.with(|s| {
@@ -120,21 +124,28 @@ fn tick_all() {
     });
 }
 
-fn write_node(node: &JsValue, at: &str, now: f64) {
-    let text = fmt_short(at, now);
+fn write_node(node: &JsValue, at: &str, now: f64, suffix: &str) {
+    let mut text = fmt_short(at, now);
+    if !suffix.is_empty() && text != "…" && text != "—" {
+        text.push_str(suffix);
+    }
     if js::get_str(node, "textContent") != text {
         js::set_text(node, &text);
     }
 }
 
 fn write_tag(tag: &str) {
-    let at = SCOPES
-        .with(|s| s.borrow().get(tag).map(|scope| js::get_str(scope, "at")))
+    let (at, suffix) = SCOPES
+        .with(|s| {
+            s.borrow()
+                .get(tag)
+                .map(|scope| (js::get_str(scope, "at"), js::get_str(scope, "suffix")))
+        })
         .unwrap_or_default();
     let Some(node) = js::query(&format!("[{ATTR}=\"{tag}\"")) else {
         return;
     };
-    write_node(&node, &at, js_sys::Date::now());
+    write_node(&node, &at, js_sys::Date::now(), &suffix);
 }
 
 

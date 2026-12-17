@@ -1,12 +1,14 @@
 use rustex1_kit::h::{lit, m, Node};
 
-use crate::components::switch;
+use crate::components::{page, switch};
 use crate::css;
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .wh { display: flex; flex-direction: column; gap: 4px; }
-:is(#sb, #home) .wh-head { display: flex; align-items: center; gap: 8px; padding: 0 4px 6px; }
-:is(#sb, #home) .wh-title { flex: 1 1 auto; font-size: 13px; font-weight: 700; color: var(--fg); }
+:is(#sb, #home) .wh > .page-head { margin-bottom: 8px; }
+:is(#sb, #home) .wh-head { display: flex; align-items: center; gap: 8px; padding: 0 0 8px; }
+:is(#sb, #home) .wh-head > i.ph { font-size: 16px; color: var(--text); }
+:is(#sb, #home) .wh-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--text); }
 :is(#sb, #home) .wh-btn {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px;
@@ -18,7 +20,7 @@ pub const CSS: &str = r#"
   border-color: var(--danger, #d9534f);
   background: color-mix(in srgb, var(--danger, #d9534f) 14%, var(--panel-2));
 }
-:is(#sb, #home) .wh-error { margin: 0 4px; font-size: 11.5px; color: var(--danger, #d9534f); }
+:is(#sb, #home) .wh-error { margin: 0; font-size: 11.5px; color: var(--danger, #d9534f); }
 :is(#sb, #home) .wh-row {
   display: flex; align-items: center; gap: 10px;
   padding: 7px 8px; border-radius: 8px; font-size: 12.5px; color: var(--fg); cursor: pointer;
@@ -35,7 +37,7 @@ pub const CSS: &str = r#"
   border: 1px solid var(--border); color: var(--gray); white-space: nowrap;
 }
 :is(#sb, #home) .wh-tail { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-:is(#sb, #home) .wh-empty { margin: 0; font-size: 12px; color: var(--gray-dim); padding: 0 8px; }
+:is(#sb, #home) .wh-empty { margin: 0; font-size: 12px; color: var(--gray-dim); padding: 0; }
 .wh-demo { width: min(760px, 100%); }
 "#;
 
@@ -82,13 +84,9 @@ fn row(st: &str) -> Node {
 
 pub fn parts(st: &str) -> Vec<Node> {
     vec![m("div").class("wh").init(&format!("{st}.loadWebhooks()")).kids(vec![
-        m("div").class("wh-head").kids(vec![
-            m("span").class("wh-title").child(lit("Webhooks")),
-            m("button")
-                .class("wh-btn")
-                .attr("type", "button")
-                .on("click", &format!("{st}.newWebhook()"))
-                .kids(vec![Node::icon("plus"), m("span").child(lit("New webhook"))]),
+        page::title("Webhooks", "webhooks-logo").kids(vec![
+            page::action("New webhook", "plus", "primary", "")
+                .on("click", &format!("{st}.newWebhook()")),
         ]),
         m("p")
             .class("wh-error")

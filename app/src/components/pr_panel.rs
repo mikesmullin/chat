@@ -1,7 +1,7 @@
 use rustex1_kit::h::{lit, m, Node};
 
 use crate::components::{
-    diff_card, merge_panel, name_tag, pr_state_pill, pr_thread, review_form, vcs,
+    diff_card, merge_panel, name_tag, page, pr_state_pill, pr_thread, review_form, vcs,
 };
 use crate::css;
 
@@ -9,7 +9,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .pr-panel { display: flex; flex-direction: column; gap: 10px; }
 :is(#sb, #home) .home-main .pr-panel { padding: 12px; }
 :is(#sb, #home) .prp-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-:is(#sb, #home) .prp-detail > .agent-editor-head + .agent-editor-head { margin-top: 10px; }
+:is(#sb, #home) .prp-detail > .page-head + .agent-editor-head { margin-top: 10px; }
 :is(#sb, #home) .prp-title {
   flex: 1 1 auto; min-width: 0;
   font-size: 13px; font-weight: 700; color: var(--fg);
@@ -90,7 +90,7 @@ pub const CSS: &str = r#"
 
 fn pr_form(st: &str) -> Node {
     m("div").class("prp-form").kids(vec![
-        m("h3").child(lit("Open a pull request")),
+        page::title("Open a pull request", "git-pull-request"),
         m("select")
             .on("change", &format!("{st}.pickFormRepo($event.target.value)"))
             .kids(vec![
@@ -160,10 +160,7 @@ pub fn panel() -> Node {
 
 fn detail(st: &str) -> Node {
     m("div").class("prp-detail").show(&format!("{st}.prOpen")).kids(vec![
-            m("div").class("agent-editor-head").kids(vec![
-                Node::icon("git-pull-request"),
-                m("span").class("agent-editor-title").child(lit("Edit pull request")),
-            ]),
+            page::title("Edit pull request", "git-pull-request"),
             m("div").class("agent-editor-head").kids(vec![
                 m("span")
                     .class("agent-editor-title")

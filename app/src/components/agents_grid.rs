@@ -1,9 +1,12 @@
 use rustex1_kit::h::{lit, m, Node};
 
+use crate::components::page;
 use crate::css;
 
 pub const CSS: &str = r#"
-:is(#sb, #home) .agents-head { display: flex; align-items: center; gap: 8px; padding: 4px 4px 8px; }
+:is(#sb, #home) .agents-head { display: flex; align-items: center; gap: 8px; padding: 0 0 10px; }
+:is(#sb, #home) .agents-head > i.ph { font-size: 16px; color: var(--text); }
+:is(#sb, #home) .agents-title { color: var(--text); }
 :is(#sb, #home) .agents-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--fg); }
 :is(#sb, #home) .agents-new {
   display: inline-flex; align-items: center; gap: 5px;
@@ -14,7 +17,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .agents-new:hover { border-color: var(--accent); }
 :is(#sb, #home) .agents-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px; padding: 4px;
+  gap: 10px; padding: 0;
 }
 :is(#sb, #home) .agent-card {
   display: flex; flex-direction: column; gap: 6px; text-align: left;
@@ -39,17 +42,17 @@ pub fn grid_with(kind: &str, st: &str) -> Vec<Node> {
     let _ = kind;
     let init = format!("{st}.loadAgents()");
     vec![
-        m("div").class("agents-head").kids(vec![
-            m("span").class("agents-title").text(&format!("({st}.kind === 'Worker' ? 'Workers' : 'Agents')")),
-            m("button")
-                .class("agents-new")
-                .attr("type", "button")
-                .on("click", &format!("{st}.newAgent()"))
-                .kids(vec![
-                    Node::icon("plus"),
-                    m("span").text(&format!("({st}.kind === 'Worker' ? 'New worker' : 'New agent')")),
-                ]),
-        ]),
+        page::title_expr(
+            &format!("({st}.kind === 'Worker' ? 'Workers' : 'Agents')"),
+            &format!("({st}.kind === 'Worker' ? 'hard-hat' : 'robot')"),
+        )
+        .kids(vec![page::action_expr(
+            &format!("({st}.kind === 'Worker' ? 'New worker' : 'New agent')"),
+            "plus",
+            "primary",
+            "Define a new agent",
+        )
+        .on("click", &format!("{st}.newAgent()"))]),
         m("div")
             .class("agents-grid")
             .init(&init)

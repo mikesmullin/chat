@@ -57,6 +57,12 @@ fn tick() {
         if js::is_missing(&node) {
             continue;
         }
+        // Skip hidden nodes (e.g. the inactive half of an x-show pair): they
+        // are not visible, and writing them fights m-js's own redraws.
+        let rects = js::call(&node, "getClientRects", &[]);
+        if js::get_num(&rects, "length") == 0.0 {
+            continue;
+        }
         let start = js::call(&node, "getAttribute", &[JsValue::from_str("data-tick-start")])
             .as_string()
             .and_then(|v| v.parse::<f64>().ok())
@@ -64,11 +70,86 @@ fn tick() {
         if start <= 0.0 {
             continue;
         }
-        let fine = js::call(&node, "getAttribute", &[JsValue::from_str("data-tick-fine")]).as_string().is_some();
-        let text = if fine { format_secs(now - start) } else { format_ms(now - start) };
+        let attr = |name: &str| {
+            js::call(&node, "getAttribute", &[JsValue::from_str(name)]).as_string()
+        };
+        let fine = attr("data-tick-fine").is_some();
+        let short = attr("data-tick-short").is_some();
+        let prefix = attr("data-tick-prefix").unwrap_or_default();
+        let ms = now - start;
+        let text = if short {
+            format!("{prefix}{}", format_short(ms))
+        } else if fine {
+            format_secs(ms)
+        } else {
+            format_ms(ms)
+        };
         if js::get_str(&node, "textContent") != text {
             js::set_str(&node, "textContent", &text);
         }
+    }
+}
+
+/// Compact duration matching the pipeline's `fmt_duration_short`: one decimal
+/// under 10s, whole seconds above (`17s`, `4m 12s`, `1h 02m 03s`).
+fn format_short(ms: f64) -> String {
+    let s = ms.max(0.0) / 1000.0;
+    if s < 10.0 {
+        return format!("{s:.1}s");
+    }
+    let total = s.round() as i64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let sec = total % 60;
+    if h > 0 {
+        format!("{h}h {m:02}m {sec:02}s")
+    } else if m > 0 {
+        format!("{m}m {sec:02}s")
+    } else {
+        format!("{total}s")
+    }
+}
+
+/// Fill freshly rendered live durations that don't have text yet, without
+/// rewriting ones the 1s ticker already owns (avoids a second write after a
+/// redraw).
+pub fn fill_empty() {
+    let Some(nodes) = js::query_all("[data-tick-start]") else { return };
+    let now = js_sys::Date::now();
+    let count = js::get_num(&nodes, "length") as u32;
+    for i in 0..count {
+        let node = js_sys::Reflect::get(&nodes, &JsValue::from(i)).unwrap_or(JsValue::UNDEFINED);
+        if js::is_missing(&node) {
+            continue;
+        }
+        if !js::get_str(&node, "textContent").trim().is_empty() {
+            continue;
+        }
+        let rects = js::call(&node, "getClientRects", &[]);
+        if js::get_num(&rects, "length") == 0.0 {
+            continue;
+        }
+        let start = js::call(&node, "getAttribute", &[JsValue::from_str("data-tick-start")])
+            .as_string()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        if start <= 0.0 {
+            continue;
+        }
+        let attr = |name: &str| {
+            js::call(&node, "getAttribute", &[JsValue::from_str(name)]).as_string()
+        };
+        let short = attr("data-tick-short").is_some();
+        let prefix = attr("data-tick-prefix").unwrap_or_default();
+        let ms = now - start;
+        let text = if short {
+            format!("{prefix}{}", format_short(ms))
+        } else if attr("data-tick-fine").is_some() {
+            format_secs(ms)
+        } else {
+            format_ms(ms)
+        };
+        js::set_str(&node, "textContent", &text);
     }
 }
 
@@ -82,6 +163,18 @@ pub fn start_ticker() {
     let id = js::call(&g, "setInterval", &[cb.as_ref().clone(), JsValue::from_f64(1000.0)]);
     js::set(&g, "__durationTicker", &id);
     cb.forget();
+}
+
+/// Live duration in the pipeline/compact format, prefixed with `+` and updated
+/// once a second by the shared ticker (direct textContent write only). The
+/// x-text expression is a constant so m-js redraws never rewrite the ticking
+/// text (the ticker is the sole writer).
+pub fn live_short(start_expr: &str) -> Node {
+    m("span")
+        .class("ui-duration")
+        .bind("data-tick-start", &format!("({start_expr} || '')"))
+        .attr("data-tick-short", "")
+        .attr("data-tick-prefix", "+")
 }
 
 pub fn live(start_expr: &str, text_expr: &str, fine: bool) -> Node {

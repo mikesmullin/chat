@@ -1,15 +1,16 @@
 use rustex1_kit::h::{lit, m, Node};
 
-use crate::components::{live_status_bar, run_row, state_tabs};
+use crate::components::{live_status_bar, page, run_row, state_tabs};
 use crate::css;
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .runs-page {
-  display: flex; flex-direction: column; gap: 10px;
-  height: 100%; min-height: 0; padding: 12px;
+  display: flex; flex-direction: column; gap: 12px;
+  height: 100%; min-height: 0; padding: 0;
 }
 :is(#sb, #home) .runs-page-head { display: flex; align-items: center; gap: 8px; }
-:is(#sb, #home) .runs-page-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--fg); }
+:is(#sb, #home) .runs-page-head > i.ph { font-size: 16px; color: var(--text); }
+:is(#sb, #home) .runs-page-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--text); }
 :is(#sb, #home) .rp-btn {
   display: inline-flex; align-items: center; gap: 5px;
   border: 1px solid var(--border); border-radius: 8px;
@@ -38,14 +39,9 @@ pub const CSS: &str = r#"
 "#;
 
 fn head(st: &str) -> Node {
-    m("div").class("runs-page-head").kids(vec![
-        m("span").class("runs-page-title").child(lit("Cycles")),
-        m("button")
-            .class("rp-btn primary")
-            .attr("type", "button")
-            .attr("title", "Start a cycle of this factory's blueprint")
-            .on("click", &format!("{st}.toggleRunPrompt()"))
-            .kids(vec![Node::icon("plus"), m("span").child(lit("New cycle"))]),
+    page::title("Cycles", "play").kids(vec![
+        page::action("New cycle", "plus", "primary", "Start a cycle of this factory's blueprint")
+            .on("click", &format!("{st}.toggleRunPrompt()")),
     ])
 }
 

@@ -69,7 +69,7 @@ pub const CSS: &str = r#"
 .sandbox-empty {
   font-size: 12px;
   color: var(--gray-dim);
-  padding: 6px 8px;
+  padding: 6px 0;
   line-height: 1.5;
 }
 .sandbox-error {
@@ -78,7 +78,7 @@ pub const CSS: &str = r#"
   border: 1px solid color-mix(in srgb, var(--danger, #f87171) 30%, transparent);
   background: color-mix(in srgb, var(--danger, #f87171) 8%, transparent);
   border-radius: 8px;
-  padding: 6px 8px;
+  padding: 6px 0;
   line-height: 1.5;
 }
 .sandbox-error .ph {
@@ -200,7 +200,7 @@ pub fn page(st: &str) -> Node {
     m("div")
         .class("sandboxes-menu")
         .kids(vec![
-            rail_head::head("Sandboxes", "cube", None, None),
+            rail_head::page("Sandboxes", "cube", None, None),
             m("div").kids(vec![
                 m("p")
                     .class("sandbox-error")

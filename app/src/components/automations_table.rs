@@ -1,15 +1,16 @@
 use rustex1_kit::h::{lit, m, Node};
 
-use crate::components::switch;
+use crate::components::{page, switch};
 use crate::css;
 
 pub const CSS: &str = r#"
-:is(#sb, #home) .auto-table { display: flex; flex-direction: column; gap: 14px; }
+:is(#sb, #home) .auto-table { display: flex; flex-direction: column; gap: 12px; }
 :is(#sb, #home) .auto-section { display: flex; flex-direction: column; gap: 2px; }
 :is(#sb, #home) .auto-head-row {
-  display: flex; align-items: center; gap: 8px; padding: 0 4px 8px;
+  display: flex; align-items: center; gap: 8px; padding: 0 0 8px;
 }
-:is(#sb, #home) .auto-head-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--fg); }
+:is(#sb, #home) .auto-head-row > i.ph { font-size: 16px; color: var(--text); }
+:is(#sb, #home) .auto-head-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--text); }
 :is(#sb, #home) .auto-btn {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 5px 12px; border: 1px solid var(--border); border-radius: 8px;
@@ -20,7 +21,7 @@ pub const CSS: &str = r#"
   color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
 :is(#sb, #home) .auto-status {
-  display: flex; align-items: center; gap: 8px; padding: 0 8px 6px;
+  display: flex; align-items: center; gap: 8px; padding: 0 0 6px;
   font-size: 11.5px; color: var(--gray);
 }
 :is(#sb, #home) .auto-row {
@@ -54,7 +55,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .auto-run:hover { color: var(--accent); border-color: var(--accent); }
 :is(#sb, #home) .auto-run[disabled] { opacity: .5; cursor: default; }
 :is(#sb, #home) .auto-switch { display: flex; align-items: center; }
-:is(#sb, #home) .auto-empty { font-size: 12px; color: var(--gray-dim); padding: 0 8px; }
+:is(#sb, #home) .auto-empty { font-size: 12px; color: var(--gray-dim); padding: 0; }
 "#;
 
 pub fn table(st: &str, field: &str) -> Vec<Node> {
@@ -68,13 +69,9 @@ pub fn table(st: &str, field: &str) -> Vec<Node> {
         format!("{st}.loadAutomations()")
     };
     vec![
-        m("div").class("auto-head-row").kids(vec![
-            m("span").class("auto-head-title").child(lit(title)),
-            m("button")
-                .class("auto-btn primary")
-                .attr("type", "button")
-                .on("click", &format!("{st}.newAutomation()"))
-                .kids(vec![Node::icon("plus"), m("span").child(lit(new_label))]),
+        page::title(title, if is_crons { "clock" } else { "arrows-clockwise" }).kids(vec![
+            page::action(new_label, "plus", "primary", "")
+                .on("click", &format!("{st}.newAutomation()")),
         ]),
         m("div").class("auto-status").show(&format!("{st}.automationRunStatus")).kids(vec![
             m("span").text(&format!("{st}.automationRunStatus")),

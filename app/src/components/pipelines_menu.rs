@@ -26,7 +26,7 @@ pub const CSS: &str = r#"
   flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-:is(#sb, #home) .pipe-empty { margin: 0; padding: 10px 6px; color: var(--gray-dim); font-size: 11px; }
+:is(#sb, #home) .pipe-empty { margin: 0; padding: 10px 0; color: var(--gray-dim); font-size: 11px; }
 .pipelines-menu-demo { width: 300px; }
 "#;
 
@@ -35,7 +35,7 @@ pub fn page() -> Node {
     m("div")
         .class("pipelines-menu")
         .kids(vec![
-            rail_head::head("Job Runs", "person-simple-run", None, None),
+            rail_head::page("Job Runs", "person-simple-run", None, None),
             m("div")
                 .class("pipe-list")
                 .kids(vec![

@@ -1,6 +1,6 @@
 use rustex1_kit::h::{lit, m, Node};
 
-use crate::components::jobs;
+use crate::components::{jobs, page};
 use crate::css;
 
 pub const CSS: &str = r#"
@@ -63,12 +63,10 @@ pub fn panel() -> Node {
         .class("agent-editor job-panel")
         .show(&format!("{st}.jobOpen || {st}.jobFormOpen"))
         .kids(vec![
-            m("div").class("jobp-head").kids(vec![
-                Node::icon("briefcase"),
-                m("span")
-                    .class("jobp-title")
-                    .text(&format!("({st}.jobFormOpen ? 'Track a Jobfile' : 'Edit job')")),
-            ]),
+            page::title_expr(
+                &format!("({st}.jobFormOpen ? 'Track a Jobfile' : 'Edit job')"),
+                "'briefcase'",
+            ),
             m("div").class("jobp-actions").show(&format!("{st}.jobOpen")).kids(vec![
                 m("button")
                     .class("jobp-btn primary")

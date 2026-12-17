@@ -4,6 +4,7 @@ use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
+use crate::components::page;
 use crate::css;
 
 pub const STORE: &str = "resedit";
@@ -227,17 +228,15 @@ pub fn panel() -> Node {
         .class("agent-editor res-edit")
         .show(&format!("{ST}.open"))
         .kids(vec![
-            m("div").class("res-edit-head").kids(vec![
-                Node::icon_dyn(&format!("({ST}.kind === 'Webhook' ? 'webhooks-logo' : 'clock')")),
-                m("span")
-                    .class("res-edit-title")
-                    .text(&format!("(({ST}.original ? 'Edit ' : 'New ') + ({ST}.kind === 'Webhook' ? 'webhook' : 'cron'))")),
-                m("span")
-                    .class("res-edit-path")
-                    .show(&format!("{ST}.path"))
-                    .bind("title", &format!("{ST}.path"))
-                    .text(&format!("{ST}.path")),
-            ]),
+            page::title_expr(
+                &format!("(({ST}.original ? 'Edit ' : 'New ') + ({ST}.kind === 'Webhook' ? 'webhook' : 'cron'))"),
+                &format!("({ST}.kind === 'Webhook' ? 'webhooks-logo' : 'clock')"),
+            )
+            .kids(vec![m("span")
+                .class("res-edit-path")
+                .show(&format!("{ST}.path"))
+                .bind("title", &format!("{ST}.path"))
+                .text(&format!("{ST}.path"))]),
             m("div").class("res-edit-actions").kids(vec![
                 m("button")
                     .class("res-edit-btn primary")

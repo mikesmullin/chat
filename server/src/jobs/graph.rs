@@ -130,9 +130,13 @@ pub fn normalise(definition: &Value) -> Graph {
     }
 
     if let Some(stages) = definition.get("stages").and_then(Value::as_object) {
-        let mut queue: Vec<(String, Value)> =
+        // Walk the map in declaration order (JSON/YAML object order is preserved
+        // by the parser). A queue.pop() here used to reverse the stages, so a
+        // map-form Jobfile started at its LAST declared stage.
+        let mut queue: std::collections::VecDeque<(String, Value)> =
             stages.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        while let Some((name, stage)) = queue.pop() {
+        let mut explicit_edges = false;
+        while let Some((name, stage)) = queue.pop_front() {
             let mut stage = stage;
             inject_gates(&mut stage);
             stage["name"] = Value::String(name.clone());
@@ -142,12 +146,27 @@ pub fn normalise(definition: &Value) -> Graph {
                 group: None,
             });
             if let Some(to) = stage.get("to") {
+                explicit_edges = true;
                 edges.extend(edge_from(to, &name));
             }
             if let Some(nested) = stage.get("stages").and_then(Value::as_object) {
                 for (k, v) in nested {
-                    queue.push((k.clone(), v.clone()));
+                    queue.push_back((k.clone(), v.clone()));
                 }
+            }
+        }
+        // Map-form stages without any explicit `to` transitions are an ordered
+        // pipeline (like the list form): chain them in declaration order.
+        if !explicit_edges && !nodes.is_empty() {
+            for pair in nodes.windows(2) {
+                edges.push(Edge {
+                    from: pair[0].id.clone(),
+                    to: pair[1].id.clone(),
+                    when: String::new(),
+                });
+            }
+            if start.is_empty() {
+                start = nodes[0].id.clone();
             }
         }
         if start.is_empty() {

@@ -48,8 +48,8 @@ fn alias_taken(root: &Path, team_slug: &str, alias: &str, except_slug: &str) -> 
 }
 
 fn checked_tree(root: &Path, team_slug: &str, dir: &Path, except_slug: &str) -> Result<(defs::Tree, Value), ApiError> {
-    if !crate::resources::dir_has_kind(dir, "Factory") {
-        return Err(ApiError::validation(format!("'{}' has no kind: Factory document", dir.display())));
+    if !crate::resources::dir_has_kind(dir, "Blueprint") && !crate::resources::dir_has_kind(dir, "Factory") {
+        return Err(ApiError::validation(format!("'{}' has no kind: Blueprint document", dir.display())));
     }
     let tree = defs::working(dir);
     let problems = defs::validate_for(root, team_slug, &tree);
@@ -1092,7 +1092,7 @@ pub fn sync_from_disk(root: &Path) {
         let Ok(entries) = std::fs::read_dir(&tpath) else { continue };
         for fentry in entries.flatten() {
             let dir = fentry.path();
-            if !dir.is_dir() || !crate::resources::dir_has_kind(&dir, "Factory") { continue; }
+            if !dir.is_dir() || (!crate::resources::dir_has_kind(&dir, "Blueprint") && !crate::resources::dir_has_kind(&dir, "Factory")) { continue; }
             let tree = defs::committed(&dir);
             let doc = tree.factory();
             let name = doc.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();

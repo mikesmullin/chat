@@ -9,7 +9,7 @@ use crate::components::{
     inbox_panel, job_panel,
     jobs_menu, lightbox, mcp_menu, mode_toggle, perf_badge, pipelines_menu, profile_panel,
     pr_panel, prs_menu, repo_panel, repos_menu, chats_panel, page_nav,
-    automations_table, automation_form, webhooks_table, webhook_form,
+    page, automations_table, automation_form, webhooks_table, webhook_form,
     scope, scope_switcher,
     resource_editor, sandboxes_menu, session_editor, session_panel, share_dialog, target_form, worktrees_menu,
     blueprint_page, factory, factory_definition, metrics_page, run_panel, runs_panel,
@@ -85,6 +85,36 @@ pub const CSS: &str = r#"
 }
 .home-nav { padding: 0 6px; }
 .home-rail-head { flex: 0 0 auto; }
+
+/* Icon-only rail: when the left sidebar is dragged below 90px it becomes a
+   vertical toolbar of icon buttons (labels, group headers and carets hidden). */
+#home.rail-icon .home-rail { padding: 10px 0; margin-right: 6px; }
+#home.rail-icon .page-nav { padding: 0 4px; }
+#home.rail-icon .page-nav-group { display: none; }
+#home.rail-icon .page-nav-item {
+  justify-content: center; gap: 0; padding: 9px 0; font-size: 0;
+}
+#home.rail-icon .page-nav-item > span { display: none; }
+#home.rail-icon .page-nav-item .ph { font-size: 17px; }
+#home.rail-icon .ss { padding: 0 4px; }
+#home.rail-icon .ss-btn { justify-content: center; gap: 0; padding: 9px 0; }
+#home.rail-icon .ss-name, #home.rail-icon .ss-caret { display: none; }
+#home.rail-icon .ss-btn > i { font-size: 17px; }
+#home.rail-icon .ss-pop { left: 46px; right: auto; top: 0; width: 240px; }
+#home.rail-icon.rail-menu-open .home-rail,
+#home.rail-icon.rail-menu-open .home-rail-content { overflow: visible; }
+#home.rail-icon .home-settings { padding: 0 4px; }
+#home.rail-icon .home-settings-row { flex-direction: column; align-items: center; gap: 4px; }
+#home.rail-icon .home-settings-spacer { display: none; }
+#home.rail-icon .rail-settings { width: 100%; justify-content: center; gap: 0; padding: 9px 0; }
+#home.rail-icon .rail-settings span { display: none; }
+#home.rail-icon .rail-settings i { font-size: 17px; }
+#home.rail-icon .home-settings-row .mode-toggle { order: -1; }
+#home.rail-icon .ident { width: 100%; }
+#home.rail-icon .ident-btn { justify-content: center; gap: 0; padding: 6px 0; }
+#home.rail-icon .ident-name { display: none; }
+#home.rail-icon .ident-btn > i.ph { display: none; }
+#home.rail-icon .ident-menu { left: 46px; bottom: 0; }
 
 .home-col {
   min-width: 0;
@@ -223,7 +253,7 @@ fn rail() -> Node {
                         .class("rail-settings")
                         .attr("type", "button")
                         .attr("aria-label", "Settings")
-                        .on("click", "$store.settings.openPanel()")
+                        .on("click", "$store.settings.togglePanel()")
                         .kids(vec![
                             Node::icon("gear").class("ph ph-gear"),
                             m("span").child(lit("Settings")),
@@ -274,8 +304,7 @@ fn main_col() -> Node {
                 .class("home-page")
                 .show("$store.home.primary == 'session-edit'")
                 .child(session_editor::panel(LIVE)),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'sandboxes'")
                 .kids(vec![
                     m("div")
@@ -284,8 +313,7 @@ fn main_col() -> Node {
                         .kids(vec![sandboxes_menu::page(LIVE)]),
                     target_form::panel_sandbox(),
                 ]),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'repos'")
                 .kids(vec![
                     m("div")
@@ -294,20 +322,17 @@ fn main_col() -> Node {
                         .kids(vec![repos_menu::page(LIVE)]),
                     repo_panel::panel(),
                 ]),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'worktrees'")
                 .kids(vec![worktrees_menu::page(LIVE)]),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'prs'")
                 .kids(vec![prs_menu::page()]),
             m("div")
                 .class("home-page page-pad")
                 .show("$store.home.primary == 'pr'")
                 .kids(vec![pr_panel::panel()]),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'jobs'")
                 .kids(vec![
                     m("div")
@@ -316,8 +341,7 @@ fn main_col() -> Node {
                         .kids(vec![jobs_menu::page(LIVE), pipelines_menu::page()]),
                     job_panel::panel(),
                 ]),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'inbox'")
                 .kids(vec![
                     m("div")
@@ -326,16 +350,13 @@ fn main_col() -> Node {
                         .kids(vec![inbox_menu::page(inbox::EXPR)]),
                     inbox_panel::panel(inbox::EXPR),
                 ]),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'mcps'")
                 .kids(vec![mcp_menu::page(LIVE)]),
-            m("div")
-                .class("home-page")
+            page::page()
                 .show("$store.home.primary == 'chats'")
                 .child(chats_panel::page(LIVE)),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'crons' || $store.home.primary == 'webhooks'")
                 .kids(vec![
                     m("div")
@@ -350,8 +371,7 @@ fn main_col() -> Node {
                     webhook_form::panel(LIVE),
                     resource_editor::panel(),
                 ]),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'agents' || $store.home.primary == 'workers'")
                 .kids(vec![
                     m("div")
@@ -362,17 +382,14 @@ fn main_col() -> Node {
                         .class("agents-page-edit")
                         .child(agent_editor::agent_editor()),
                 ]),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'runs'")
                 .child(runs_panel::page(factory::EXPR)),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'scorers'")
                 .init("$store.factory.loadScorers()")
                 .kids(scorers_table::table(factory::EXPR, "scorers")),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'self-improvement'")
                 .init("$store.factory.loadSuggestions()")
                 .kids({
@@ -380,8 +397,7 @@ fn main_col() -> Node {
                     nodes.extend(suggestions_table::table(factory::EXPR, "suggestions", "suggestionTab"));
                     nodes
                 }),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'benchmarks'")
                 .init("$store.factory.loadSuites()")
                 .kids(benchmarks_table::table(factory::EXPR, "suites")),
@@ -393,8 +409,7 @@ fn main_col() -> Node {
                 .class("home-page page-pad")
                 .show("$store.home.primary == 'benchmark'")
                 .kids(suite_detail::parts(factory::EXPR, "suite")),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .show("$store.home.primary == 'metrics'")
                 .init("$store.factory.loadMetrics()")
                 .kids({
@@ -447,7 +462,7 @@ pub fn shell() -> Node {
         .bind(
             "class",
             &format!(
-                "(($store.{STORE}.asideOpen ? '' : 'aside-collapsed') + ($store.{STORE}.railOpen ? '' : ' rail-collapsed') + ($store.{STORE}.dragSide ? ' home-resizing' : ''))"
+                "(($store.{STORE}.asideOpen ? '' : 'aside-collapsed') + ($store.{STORE}.railOpen ? '' : ' rail-collapsed') + ($store.{STORE}.railWidth && $store.{STORE}.railWidth < 90 ? ' rail-icon' : '') + (($store.scope.open || $store.ident.open) ? ' rail-menu-open' : '') + ($store.{STORE}.dragSide ? ' home-resizing' : ''))"
             ),
         )
         .bind(
@@ -516,7 +531,8 @@ fn gutter_move(_this: JsValue, args: js_sys::Array) -> JsValue {
     }
     let delta = js::get_num(&ev, "clientX") - x0;
     let w = if side == "left" { w0 + delta } else { w0 - delta };
-    let w = w.clamp(220.0, 1000.0);
+    let min = if side == "left" { 50.0 } else { 220.0 };
+    let w = w.clamp(min, 1000.0);
     let s = mjs::store_ref(STORE);
     if side == "left" {
         js::set_num(&s, "railWidth", w);

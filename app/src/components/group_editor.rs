@@ -2,7 +2,7 @@ use wasm_bindgen::JsValue;
 use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::{js, mjs};
 use rustex1_kit::mjs::Def;
-use crate::components::{form_toolbar, session_editor, validation_info};
+use crate::components::{form_toolbar, page, session_editor, validation_info};
 
 const ST: &str = "$store.groupDraft";
 
@@ -19,7 +19,7 @@ pub fn panel(st: &str) -> Node {
             .class("ae-tool danger")
             .bind("class", &format!("({ST}.confirmDelete ? ' is-confirm' : '')")),
         ]),
-        m("div").class("agent-editor-head").kids(vec![Node::icon("folder-open"), m("span").class("agent-editor-title").child(lit("Edit group"))]),
+        page::title("Edit group", "folder-open"),
         m("div").class("ae-field").kids(vec![
             m("label").class("ae-label").kids(vec![m("span").child(lit("Name"))]),
             m("span").class("tform-value").kids(vec![

@@ -62,6 +62,7 @@ use crate::components::{
     nav_rail,
     notification_toggle,
     perf_badge,
+    page,
     pipeline_graph,
     pr_avatar,
     pr_card,
@@ -547,6 +548,9 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/storybook/mcps-menu", "MCPs Menu", |_| {
         route_def("route /storybook/mcps-menu", "MCPs Menu", mcp_menu::demo())
+    });
+    rt.route("/storybook/page", "Page Chrome", |_| {
+        route_def("route /storybook/page", "Page Chrome", page::demo())
     });
     rt.route("/storybook/pipeline-graph", "Pipeline Graph", |_| {
         route_def("route /storybook/pipeline-graph", "Pipeline Graph", pipeline_graph::demo())

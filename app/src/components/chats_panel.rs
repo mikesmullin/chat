@@ -1,15 +1,16 @@
 use rustex1_kit::h::{lit, m, Node};
 
-use crate::components::{group_editor, project_tree};
+use crate::components::{group_editor, page, project_tree};
 use crate::css;
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .runs-page {
-  display: flex; flex-direction: column; gap: 10px;
-  height: 100%; min-height: 0; padding: 12px;
+  display: flex; flex-direction: column; gap: 12px;
+  height: 100%; min-height: 0; padding: 0;
 }
 :is(#sb, #home) .runs-page-head { display: flex; align-items: center; gap: 8px; }
-:is(#sb, #home) .runs-page-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--fg); }
+:is(#sb, #home) .runs-page-head > i.ph { font-size: 16px; color: var(--text); }
+:is(#sb, #home) .runs-page-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--text); }
 :is(#sb, #home) .rp-btn {
   display: inline-flex; align-items: center; gap: 5px;
   border: 1px solid var(--border); border-radius: 8px;
@@ -30,24 +31,14 @@ pub const CSS: &str = r#"
 pub fn page(st: &str) -> Node {
     css::inject("chats-panel", CSS);
     m("div").class("runs-page").kids(vec![
-        m("div")
-            .class("runs-page-head")
+        page::title("Chats", "chat-circle")
             .show("!$store.scope.groupView")
             .kids(vec![
-                m("span").class("runs-page-title").child(lit("Chats")),
-            m("button")
-                .class("rp-btn")
-                .attr("type", "button")
-                .attr("title", "Create a new project group")
-                .on("click", &format!("{st}.createTarget('project')"))
-                .kids(vec![Node::icon("folder-plus"), m("span").child(lit("New Group"))]),
-            m("button")
-                .class("rp-btn primary")
-                .attr("type", "button")
-                .attr("title", "Start a new chat session")
-                .on("click", &format!("{st}.newSession()"))
-                .kids(vec![Node::icon("plus"), m("span").child(lit("New chat"))]),
-        ]),
+                page::action("New Group", "folder-plus", "", "Create a new project group")
+                    .on("click", &format!("{st}.createTarget('project')")),
+                page::action("New chat", "plus", "primary", "Start a new chat session")
+                    .on("click", &format!("{st}.newSession()")),
+            ]),
         group_editor::panel(st),
         m("div")
             .class("runs-page-list")

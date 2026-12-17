@@ -84,14 +84,14 @@ pub const CSS: &str = r#"
   font-size: 11px; line-height: 1.45;
   overflow-wrap: anywhere;
 }
-:is(#sb, #home) .mcp-empty { margin: 0; padding: 10px 6px; color: var(--gray-dim); font-size: 11px; }
+:is(#sb, #home) .mcp-empty { margin: 0; padding: 10px 0; color: var(--gray-dim); font-size: 11px; }
 "#;
 
 pub fn page(st: &str) -> Node {
     m("div")
         .class("mcp-menu")
         .kids(vec![
-            rail_head::head("MCPs", "plugs", None, None),
+            rail_head::page("MCPs", "plugs", None, None),
             m("div")
                 .class("mcp-list")
                 .kids(vec![

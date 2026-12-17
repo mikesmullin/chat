@@ -1,3 +1,8 @@
+// input-prompt — the run's blocked-on-you surface, styled as the chat
+// session's `chat__ask` tool card: header row, question body with the gate's
+// expected answers as pickable options + a free-text fallback, and a footer
+// with the submit action. Answering posts `run-answer` and resumes the run
+// directly from the run page (job runs may have no chat session at all).
 use rustex1_kit::h::{lit, m, Node};
 
 use crate::components::jobs;
@@ -5,49 +10,65 @@ use crate::css;
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .input-prompt {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  border: 1px solid color-mix(in srgb, var(--pastel-amber, #f5d8a6) 45%, transparent);
-  border-radius: 12px; background: color-mix(in srgb, var(--pastel-amber, #f5d8a6) 8%, transparent);
-  padding: 10px 12px;
+  max-width: none; margin: 0;
+  border-color: color-mix(in srgb, var(--pastel-amber, #f5d8a6) 45%, var(--border));
 }
-:is(#sb, #home) .input-prompt-head {
-  display: flex; align-items: center; gap: 6px;
-  font-size: 11px; font-weight: 700; color: var(--pastel-amber, #f5d8a6);
-  letter-spacing: .04em; text-transform: uppercase;
+:is(#sb, #home) .input-prompt .ask-head {
+  color: var(--pastel-amber, #f5d8a6);
+  text-transform: uppercase; letter-spacing: .05em;
 }
-:is(#sb, #home) .input-prompt-q {
-  margin: 0; flex: 1 1 240px; min-width: 0; font-size: 12.5px; color: var(--fg); line-height: 1.5;
+:is(#sb, #home) .input-prompt .ask-head .ph { color: var(--pastel-amber, #f5d8a6); font-size: 14px; }
+:is(#sb, #home) .input-prompt .ask-q { padding: 10px 14px; }
+:is(#sb, #home) .input-prompt .ask-other {
+  display: block; width: 100%; box-sizing: border-box;
+  margin: 8px 0 0;
 }
-:is(#sb, #home) .ip-btn {
-  display: inline-flex; align-items: center; gap: 5px;
-  border: 1px solid var(--border); border-radius: 8px;
-  padding: 5px 11px; background: var(--panel); color: var(--gray);
-  font: inherit; font-size: 11.5px; cursor: pointer;
-}
-:is(#sb, #home) .ip-btn:hover { color: var(--fg); border-color: var(--accent); }
-:is(#sb, #home) .ip-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .input-prompt-demo { width: min(640px, 100%); }
 "#;
 
 pub fn parts(st: &str) -> Vec<Node> {
+    let draft = "$store.jobs.answerDraft";
     vec![m("div")
-        .class("input-prompt")
-        .show(&format!("{st}.pendingQuestion() && {st}.pendingQuestion().question"))
+        .class("input-prompt ask-card")
+        .show(&format!("{st}.run.state === 'blocked' && {st}.pendingQuestion() && {st}.pendingQuestion().question"))
         .kids(vec![
-            m("div").class("input-prompt-head").kids(vec![
+            m("div").class("ask-head").kids(vec![
                 Node::icon("pause-circle"),
-                m("span").child(lit("waiting on you")),
+                m("span").child(lit("Waiting on you")),
             ]),
-            m("p").class("input-prompt-q").text(&format!("{st}.pendingQuestion().question")),
-            m("button")
-                .class("ip-btn primary")
-                .attr("type", "button")
-                .show("$store.jobs.pendingSession()")
-                .on("click", "$store.live.openSession($store.jobs.pendingSession())")
-                .kids(vec![
-                    Node::icon("chat-circle-text"),
-                    m("span").child(lit("Open chat session")),
-                ]),
+            m("div").class("ask-q").kids(vec![
+                m("div").class("ask-text").text(&format!("{st}.pendingPrompt()")),
+                m("button")
+                    .class("ask-opt")
+                    .attr("type", "button")
+                    .for_each(&format!("o in {st}.pendingOptions()"))
+                    .key("o")
+                    .bind("class", &format!("('ask-opt' + ({draft} === o ? ' is-picked' : ''))"))
+                    .on("click", &format!("{draft} = o"))
+                    .kids(vec![
+                        m("span").class("ask-n").attr("aria-hidden", "true").text("$index + 1"),
+                        m("span").class("ask-label").text("o"),
+                    ]),
+                m("input")
+                    .class("ask-other")
+                    .attr("type", "text")
+                    .attr("placeholder", "Type your answer")
+                    .attr("aria-label", "Your answer")
+                    .bind("value", draft)
+                    .on("input", &format!("{draft} = $event.target.value"))
+                    .on("keydown.enter", "$store.jobs.answerRun()"),
+            ]),
+            m("div").class("ask-foot").kids(vec![
+                m("span")
+                    .class("ask-hint")
+                    .child(lit("The run is blocked until this question is answered.")),
+                m("button")
+                    .class("ask-submit")
+                    .attr("type", "button")
+                    .bind("disabled", &format!("(!{draft}.trim() || $store.jobs.answerBusy)"))
+                    .on("click", "$store.jobs.answerRun()")
+                    .text("($store.jobs.answerBusy ? 'Submitting…' : 'Submit answer')"),
+            ]),
         ])]
 }
 

@@ -319,6 +319,32 @@ fn set_filter(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 /// Navigate to a section of the current factory: the rail's nav items and the
 /// switcher both go through here, so there is one place that knows the URL.
+/// Open the Blueprint page with a specific blueprint run (session) selected,
+/// so its graph nodes show that run's progress.
+fn show_run_blueprint(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let session = js::arg_str(&args, 0);
+    if session.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let s = mjs::store_ref(STORE);
+    let team = js::get_str(&s, "team");
+    let activity = js::get_str(&s, "slug");
+    if team.is_empty() || activity.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let enc = |v: &str| js_sys::encode_uri_component(v).as_string().unwrap_or_default();
+    let path = format!(
+        "/team/{}/activity/{}/blueprint/{}",
+        enc(&team),
+        enc(&activity),
+        enc(&session)
+    );
+    mjs::router_set(&path);
+    apply_uri(&path, true);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn open_item(_this: JsValue, args: js_sys::Array) -> JsValue {
     if js::arg_str(&args, 0) == "chats" {
         let item = js::arg_str(&args, 1);
@@ -783,11 +809,20 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             if matches!(*s, "blueprint" | "workers" | "scorers" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "cycles") {
                 js::call(&mjs::store_ref("factory"), "load", &[]);
             }
+            if *s == "blueprint" {
+                js::call(&mjs::store_ref("factory"), "setBlueprintRun", &[JsValue::from_str("")]);
+            }
         }
         [section, item] if matches!(*section, "blueprint" | "workers" | "scorers" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "definition") => {
             call("home", "setPrimary", &[primary_of(section)]);
             js::set_str(&mjs::store_ref(STORE), "section", section);
-            crate::components::factory_defs::open_from_route(section, item);
+            if *section == "blueprint" {
+                let f = mjs::store_ref("factory");
+                js::call(&f, "load", &[]);
+                js::call(&f, "setBlueprintRun", &[JsValue::from_str(item)]);
+            } else {
+                crate::components::factory_defs::open_from_route(section, item);
+            }
         }
         _ => call("home", "setPrimary", &[""]),
     }
@@ -840,6 +875,7 @@ pub fn register() {
         .method("toggle", toggle)
         .method("search", set_filter)
         .method("go", go)
+        .method("showRunBlueprint", show_run_blueprint)
         .method("openItem", open_item)
         .method("route", route)
         .method("syncRoute", sync_route)

@@ -1,11 +1,13 @@
 use rustex1_kit::h::{lit, m, Node};
 
+use crate::components::page;
 use crate::css;
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .sc-table { display: flex; flex-direction: column; gap: 12px; }
-:is(#sb, #home) .sc-head-row { display: flex; align-items: center; gap: 8px; padding: 0 4px; }
-:is(#sb, #home) .sc-head-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--fg); }
+:is(#sb, #home) .sc-head-row { display: flex; align-items: center; gap: 8px; padding: 0; }
+:is(#sb, #home) .sc-head-row > i.ph { font-size: 16px; color: var(--text); }
+:is(#sb, #home) .sc-head-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--text); }
 :is(#sb, #home) .sc-head-count { font-size: 11px; color: var(--gray-dim); }
 :is(#sb, #home) .sc-row {
   display: flex; align-items: center; gap: 10px;
@@ -30,18 +32,18 @@ pub const CSS: &str = r#"
   color: var(--danger, #d9534f); border-color: color-mix(in srgb, var(--danger, #d9534f) 45%, transparent);
 }
 :is(#sb, #home) .sc-pct { margin-left: auto; font-size: 11px; color: var(--gray-dim); }
-:is(#sb, #home) .sc-empty { font-size: 12px; color: var(--gray-dim); padding: 0 8px; }
+:is(#sb, #home) .sc-empty { font-size: 12px; color: var(--gray-dim); padding: 0; }
+:is(#sb, #home) .sc-rows { display: flex; flex-direction: column; gap: 2px; }
 "#;
 
 pub fn table(st: &str, field: &str) -> Vec<Node> {
     vec![
-        m("div").class("sc-head-row").kids(vec![
-            m("span").class("sc-head-title").child(lit("Scorers")),
+        page::title("Scorers", "check-circle").kids(vec![
             m("span")
                 .class("sc-head-count")
                 .text(&format!("{st}.{field}.length + ' configured'")),
         ]),
-        m("div")
+        m("div").class("sc-rows").kids(vec![m("div")
             .for_each(&format!("s in {st}.{field}"))
             .key("s.slug")
             .kids(vec![m("div")
@@ -69,10 +71,11 @@ pub fn table(st: &str, field: &str) -> Vec<Node> {
                         "s.stats.verdicts > 0 ? Math.round(s.stats.passRate * 100) + '% pass' : 'no verdicts'",
                     ),
                 ])]),
-        m("p")
-            .class("sc-empty")
-            .show(&format!("{st}.{field}.length === 0"))
-            .child(lit("No scorers in this factory's definition yet.")),
+            m("p")
+                .class("sc-empty")
+                .show(&format!("{st}.{field}.length === 0"))
+                .child(lit("No scorers in this factory's definition yet.")),
+        ]),
     ]
 }
 

@@ -75,7 +75,7 @@ pub fn page() -> Node {
     m("div")
         .class("prs-menu")
         .kids(vec![
-            rail_head::head_with(
+            rail_head::page_with(
                 "Pull Requests",
                 "git-pull-request",
                 Some(filter_toggle()),
