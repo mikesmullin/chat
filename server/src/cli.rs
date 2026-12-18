@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -19,27 +19,71 @@ fn fmt_uptime(secs: u64) -> String {
     else { format!("{s}s") }
 }
 
+/// 24-bit ANSI styling for CLI output. Every code is an empty string when
+/// color is off (the stream is not a TTY, or NO_COLOR is set), so the
+/// format strings read the same either way.
+struct Style {
+    bold: &'static str,
+    dim: &'static str,
+    green: &'static str,
+    sky: &'static str,
+    red: &'static str,
+    amber: &'static str,
+    off: &'static str,
+}
+
+fn color_on(stream: &impl IsTerminal) -> bool {
+    stream.is_terminal() && !std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+}
+
+impl Style {
+    fn for_stdout() -> Self {
+        Self::new(color_on(&std::io::stdout()))
+    }
+    fn for_stderr() -> Self {
+        Self::new(color_on(&std::io::stderr()))
+    }
+    fn new(color: bool) -> Self {
+        Self {
+            bold: if color { "\x1b[1m" } else { "" },
+            dim: if color { "\x1b[2m" } else { "" },
+            green: if color { "\x1b[38;2;74;222;128m" } else { "" },  // #4ade80
+            sky: if color { "\x1b[38;2;56;189;248m" } else { "" },    // #38bdf8
+            red: if color { "\x1b[38;2;248;113;113m" } else { "" },   // #f87171
+            amber: if color { "\x1b[38;2;251;191;36m" } else { "" },  // #fbbf24
+            off: if color { "\x1b[0m" } else { "" },
+        }
+    }
+}
+
+/// Print a red `fatal:` line to stderr.
+pub(crate) fn fatal(msg: impl std::fmt::Display) {
+    let s = Style::for_stderr();
+    eprintln!("{}fatal:{} {msg}", s.red, s.off);
+}
+
 pub fn print_help() {
-    println!(
-        "chat — merged chat + factory server
-
-usage:
-  chat                                  print this help
-  chat init                             create the data dir (.factory) and config
-  chat server start [-fg]               start the server (background by default)
-  chat server stop                      stop the running server
-  chat server status                    show server status
-  chat get <resource|all> [-o fmt]      print resource tables (md, json, yaml)
-
-options:
-  --root <dir>    data root (default: .factory under cwd or $ANGELA_ROOT)
-  -fg, --fg       run the server in the foreground
-  -h, --help      print this help
-
-resources:
-  chats, agents, sandboxes, repos, worktrees, pullreqs, crons, webhooks,
-  queues, jobs, blueprints, cycles, workers, scorers, si, benches, mcps"
-    );
+    let s = Style::for_stdout();
+    let line = |color: &str, text: &str| println!("{}{}{}", color, text, s.off);
+    println!("{}{}💬 chat{}", s.bold, s.sky, s.off);
+    println!();
+    line(s.green, "usage:");
+    line(s.sky, "  chat                                  print this help");
+    line(s.sky, "  chat init                             create the data dir (.factory) and config");
+    line(s.sky, "  chat server start [-fg]               start the server (background by default)");
+    line(s.sky, "  chat server stop                      stop the running server");
+    line(s.sky, "  chat server status                    show server status");
+    line(s.sky, "  chat get <resource|all> [-o fmt]      print resource tables (md, json, yaml)");
+    line(s.sky, "  chat describe <resource> <id>         print an individual resource as YAML");
+    println!();
+    line(s.green, "options:");
+    line(s.amber, "  --root <dir>    data root (default: .factory under cwd or $ANGELA_ROOT)");
+    line(s.amber, "  -fg, --fg       run the server in the foreground");
+    line(s.amber, "  -h, --help      print this help");
+    println!();
+    line(s.green, "resources:");
+    line(s.green, "  chats, users, agents, sandboxes, repos, worktrees, pullreqs, crons, webhooks,");
+    line(s.green, "  queues, jobs, blueprints, cycles, workers, scorers, si, benches, mcps");
 }
 
 pub fn lock_path(data: &Path) -> PathBuf {
@@ -56,6 +100,88 @@ fn read_lock(data: &Path) -> Option<(i64, u64)> {
 
 fn pid_alive(pid: i64) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// The port the server will bind: CLI `--port` (or a bare number) wins,
+/// then `config.yaml` in the data dir, then the embedded rustex1.json
+/// default. Mirrors the resolution order in main.rs + devserver's
+/// `args_to_config`.
+fn effective_port(data: &Path, args: &[String]) -> u16 {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--port" {
+            if let Some(p) = args.get(i + 1).and_then(|v| v.parse::<u16>().ok()) {
+                return p;
+            }
+            i += 2;
+            continue;
+        }
+        if a == "--host" || a == "--root" {
+            i += 2;
+            continue;
+        }
+        if let Some(v) = a.strip_prefix("--port=") {
+            if let Ok(p) = v.parse::<u16>() {
+                return p;
+            }
+            i += 1;
+            continue;
+        }
+        if !a.starts_with('-') {
+            if let Ok(p) = a.parse::<u16>() {
+                return p;
+            }
+        }
+        i += 1;
+    }
+    crate::config_port(data).unwrap_or_else(default_port)
+}
+
+fn default_port() -> u16 {
+    serde_json::from_str::<Value>(crate::assets::rustex1_json())
+        .ok()
+        .and_then(|v| v.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()))
+        .unwrap_or(3020)
+}
+
+/// The host to advertise in the URL: CLI `--host`, then `bind:` in
+/// `.factory/config.yaml`, else 127.0.0.1.
+fn url_host(data: &Path, args: &[String]) -> String {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--host" {
+            if let Some(v) = args.get(i + 1) {
+                return clickable_host(v);
+            }
+            return "127.0.0.1".into();
+        }
+        if let Some(v) = a.strip_prefix("--host=") {
+            return clickable_host(v);
+        }
+        i += 1;
+    }
+    if let Some(bind) = crate::config_bind(data) {
+        return clickable_host(&bind.to_string());
+    }
+    "127.0.0.1".into()
+}
+
+fn clickable_host(h: &str) -> String {
+    if h == "0.0.0.0" {
+        "127.0.0.1".into()
+    } else {
+        h.to_string()
+    }
+}
+
+/// One probe: does the port accept connections yet?
+fn port_open(host: &str, port: u16) -> bool {
+    let Ok(addr) = format!("{host}:{port}").parse::<std::net::SocketAddr>() else {
+        return false;
+    };
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(250)).is_ok()
 }
 
 pub fn check_lock_free(data: &Path) -> Result<(), String> {
@@ -101,30 +227,32 @@ pub fn remove_lock(data: &Path) {
 }
 
 pub fn cmd_status(data: &Path) -> i32 {
+    let s = Style::for_stdout();
     let Some((pid, started)) = read_lock(data) else {
-        println!("chat server is not running (no lock file)");
+        println!("{}chat server is not running{} (no lock file)", s.dim, s.off);
         return 1;
     };
     if !pid_alive(pid) {
-        println!("chat server is not running (stale lock pid {pid}, started_at {started}; run `chat server stop` to clean up)");
+        println!("{}chat server is not running{} (stale lock pid {pid}, started_at {started}; run `chat server stop` to clean up)", s.amber, s.off);
         return 1;
     }
     let up = fmt_uptime(now_epoch().saturating_sub(started));
-    println!("running");
-    println!("pid: {pid}");
-    println!("started_at: {started}");
-    println!("uptime: {up}");
+    println!("{}{}running{}", s.bold, s.green, s.off);
+    println!("{}pid:{} {pid}", s.dim, s.off);
+    println!("{}started_at:{} {started}", s.dim, s.off);
+    println!("{}uptime:{} {up}", s.dim, s.off);
     0
 }
 
 pub fn cmd_stop(data: &Path) -> i32 {
+    let s = Style::for_stdout();
     let Some((pid, started)) = read_lock(data) else {
-        println!("chat server is not running");
+        println!("{}chat server is not running{}", s.dim, s.off);
         return 0;
     };
     if !pid_alive(pid) {
         remove_lock(data);
-        println!("chat server is not running (removed stale lock pid {pid}, started_at {started})");
+        println!("{}chat server is not running{} (removed stale lock pid {pid}, started_at {started})", s.amber, s.off);
         return 0;
     }
     let _ = std::process::Command::new("kill").arg(pid.to_string()).status();
@@ -140,19 +268,24 @@ pub fn cmd_stop(data: &Path) -> i32 {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     remove_lock(data);
-    println!("stopped chat server (pid {pid})");
+    println!("{}{}stopped chat server{} {}(pid {pid}){}", s.bold, s.green, s.off, s.dim, s.off);
     0
 }
 
 pub fn cmd_start_background(data: &Path, args: &[String]) -> i32 {
+    let style = Style::for_stdout();
+    let es = Style::for_stderr();
+    // First line: the data dir this invocation resolved to, so it is
+    // obvious which .factory/ is in use even if startup is slow or fails.
+    println!("👀 read {}{}{}", style.bold, data.display(), style.off);
     if let Err(e) = check_lock_free(data) {
-        eprintln!("fatal: {e}");
+        eprintln!("{}fatal:{} {e}", es.red, es.off);
         return 1;
     }
     let exe = match std::env::current_exe() {
         Ok(e) => e,
         Err(e) => {
-            eprintln!("fatal: cannot find current executable: {e}");
+            eprintln!("{}fatal:{} cannot find current executable: {e}", es.red, es.off);
             return 1;
         }
     };
@@ -172,24 +305,36 @@ pub fn cmd_start_background(data: &Path, args: &[String]) -> i32 {
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("fatal: cannot start server: {e}");
+            eprintln!("{}fatal:{} cannot start server: {e}", es.red, es.off);
             return 1;
         }
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     while std::time::Instant::now() < deadline {
-        if let Some((pid, started)) = read_lock(data) {
-            let up = fmt_uptime(now_epoch().saturating_sub(started));
-            println!("chat server started (pid {pid}, uptime {up}); logs: {}", log_path.display());
+        if let Some((pid, _)) = read_lock(data) {
+            let port = effective_port(data, args);
+            let host = url_host(data, args);
+            // The lock is written before the listener binds; wait for the
+            // port to accept so the advertised URL works when clicked.
+            let listen_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while std::time::Instant::now() < listen_deadline && !port_open(&host, port) {
+                if let Ok(Some(status)) = child.try_wait() {
+                    eprintln!("{}fatal:{} chat server exited during startup ({status})", es.red, es.off);
+                    return 1;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            println!("🏭 {}{}factory online{} {}(pid {pid}){}", style.bold, style.green, style.off, style.dim, style.off);
+            println!("🌐 listening on {}{}http://{}:{}/{}", style.bold, style.sky, host, port, style.off);
             return 0;
         }
         if let Ok(Some(status)) = child.try_wait() {
-            eprintln!("fatal: chat server exited during startup ({status})");
+            eprintln!("{}fatal:{} chat server exited during startup ({status})", es.red, es.off);
             return 1;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    eprintln!("fatal: chat server did not create a lock file within 15s");
+    eprintln!("{}fatal:{} chat server did not create a lock file within 15s", es.red, es.off);
     1
 }
 
@@ -237,7 +382,7 @@ fn cell(v: &Value) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
 }
 
-fn table(rows: &[Value]) -> String {
+fn table(style: &Style, rows: &[Value]) -> String {
     let mut cols: Vec<String> = Vec::new();
     for row in rows {
         if let Some(obj) = row.as_object() {
@@ -262,18 +407,17 @@ fn table(rows: &[Value]) -> String {
         }
     }
     let line = |cells: &[String]| -> String {
-        let mut out = String::from("|");
+        let mut out = String::new();
         for (i, c) in cells.iter().enumerate() {
-            out.push(' ');
+            if i > 0 { out.push_str(" | "); }
             out.push_str(c);
             let pad = widths[i].saturating_sub(c.chars().count());
             for _ in 0..pad { out.push(' '); }
-            out.push_str(" |");
         }
         out.push('\n');
         out
     };
-    let mut out = line(&cols);
+    let mut out = format!("{}{}{}", style.bold, line(&cols), style.off);
     let sep: Vec<String> = widths.iter().map(|w| "-".repeat(*w)).collect();
     out.push_str(&line(&sep));
     for row in &data {
@@ -282,15 +426,15 @@ fn table(rows: &[Value]) -> String {
     out
 }
 
-fn render_rows(title: &str, rows: &[Value], format: &str) -> String {
+fn render_rows(style: &Style, title: &str, rows: &[Value], format: &str) -> String {
     match format {
         "json" => serde_json::to_string_pretty(rows).unwrap_or_else(|_| "[]".into()) + "\n",
         "yaml" => serde_yaml::to_string(rows).unwrap_or_else(|_| "[]\n".into()),
         _ => {
             if title.is_empty() {
-                table(rows)
+                table(style, rows)
             } else {
-                format!("# {title}\n\n{}", table(rows))
+                format!("{}# {title}{}\n\n{}", style.bold, style.off, table(style, rows))
             }
         }
     }
@@ -308,6 +452,13 @@ fn query(root: &Path, sql: &str, mapper: fn(&rusqlite::Row) -> rusqlite::Result<
 fn rows_chats(root: &Path) -> Vec<Value> {
     query(root, "SELECT id, COALESCE(title,''), COALESCE(project,''), COALESCE(team,''), COALESCE(activity,''), COALESCE(agent,''), COALESCE(model,''), COALESCE(status,''), COALESCE(updated_at,'') FROM conversation ORDER BY updated_at DESC", |r| {
         Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "project": r.get::<_, String>(2)?, "team": r.get::<_, String>(3)?, "activity": r.get::<_, String>(4)?, "agent": r.get::<_, String>(5)?, "model": r.get::<_, String>(6)?, "status": r.get::<_, String>(7)?, "updated_at": r.get::<_, String>(8)?}))
+    })
+}
+
+fn rows_users(root: &Path) -> Vec<Value> {
+    query(root, "SELECT id, name, COALESCE(display_name,''), kind, disabled FROM principal WHERE kind = 'user' ORDER BY id", |r| {
+        let id = r.get::<_, i64>(0)?;
+        Ok(json!({"id": id, "name": r.get::<_, String>(1)?, "display_name": r.get::<_, String>(2)?, "kind": r.get::<_, String>(3)?, "admin": id == 1, "disabled": r.get::<_, i64>(4)? != 0}))
     })
 }
 
@@ -425,7 +576,7 @@ fn rows_workers(root: &Path) -> Vec<Value> {
             "worker": crate::agents_files::resource_name(&r),
             "role": spec.get("workerRole").and_then(Value::as_str).unwrap_or("custom"),
             "model": spec.get("model").and_then(Value::as_str).unwrap_or(""),
-            "path": r.path.to_string_lossy(),
+            "description": crate::agents_files::resource_description(&r),
         }));
     }
     out
@@ -482,6 +633,7 @@ fn resource_rows(root: &Path, resource: &str) -> Option<(&'static str, Vec<Value
     let r = resource.trim().to_lowercase();
     let out = match r.as_str() {
         "chat" | "chats" | "c" => ("chats", rows_chats(root)),
+        "user" | "users" | "u" => ("users", rows_users(root)),
         "agent" | "agents" | "a" => ("agents", rows_agents(root)),
         "sandbox" | "sandboxes" | "sbox" => ("sandboxes", rows_sandboxes(root)),
         "repo" | "repos" | "r" => ("repos", rows_repos(root)),
@@ -503,11 +655,171 @@ fn resource_rows(root: &Path, resource: &str) -> Option<(&'static str, Vec<Value
     Some(out)
 }
 
+fn append_described(out: &mut String, resource: &crate::resources::Resource) {
+    let raw = std::fs::read_to_string(&resource.path)
+        .ok()
+        .filter(|text| {
+            !text.is_empty()
+                && !text.lines().any(|line| line.starts_with("---") || line.starts_with("..."))
+                && crate::jobs::yaml::parse_documents(text)
+                    .map(|docs| docs.len() == 1)
+                    .unwrap_or(false)
+        });
+    let yaml = raw.unwrap_or_else(|| crate::resources::doc_yaml(&resource.doc));
+    if !out.is_empty() {
+        out.push_str("---\n");
+    }
+    out.push_str(&yaml);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+}
+
+fn describe_yaml(root: &Path, kind: Option<&str>) -> String {
+    let mut out = String::new();
+    for resource in crate::resources::scan(root) {
+        if kind.is_some_and(|wanted| resource.kind != wanted) {
+            continue;
+        }
+        append_described(&mut out, &resource);
+    }
+    out
+}
+
+fn describe_cycle(root: &Path, args: &[String]) -> i32 {
+    if args.len() != 1 {
+        eprintln!("usage: chat describe cycle <id>");
+        return 2;
+    }
+    let id = match args[0].parse::<i64>() {
+        Ok(id) => id,
+        Err(_) => {
+            eprintln!("chat describe: invalid cycle id `{}`", args[0]);
+            return 2;
+        }
+    };
+    let resolved = crate::db::with(root, |c| {
+        c.query_row(
+            "SELECT r.session_id, f.team_id, f.slug FROM runs r JOIN session_factory sf ON sf.session_id = r.session_id JOIN factories f ON f.id = sf.factory_id WHERE r.id = ?1 AND r.kind = 'cycle'",
+            [id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+        )
+        .ok()
+    })
+    .ok()
+    .flatten();
+    let Some((session, team, slug)) = resolved else {
+        eprintln!("chat describe: cycle {id} not found");
+        return 1;
+    };
+    let mut detail = match crate::factory::registry::run_detail(root, &team, &session) {
+        Ok(detail) => detail,
+        Err(error) => {
+            eprintln!("chat describe: {}", error.message);
+            return 1;
+        }
+    };
+    if detail.get("run").map(Value::is_null).unwrap_or(true) {
+        eprintln!("chat describe: cycle {id} not found");
+        return 1;
+    }
+    detail["factory"] = json!({"team": team, "slug": slug});
+    match serde_yaml::to_string(&detail) {
+        Ok(yaml) => {
+            print!("{yaml}");
+            0
+        }
+        Err(error) => {
+            eprintln!("chat describe: cannot serialize cycle {id}: {error}");
+            1
+        }
+    }
+}
+
+fn value_id(value: &Value) -> Option<String> {
+    match value {
+        Value::String(value) => Some(value.clone()),
+        Value::Number(value) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+fn row_matches(row: &Value, id: &str) -> bool {
+    const KEYS: &[&str] = &[
+        "id", "name", "worker", "session", "container", "repo", "path", "slug",
+        "suite", "mcp", "scorer", "sessionId", "containerId", "repoId", "factory", "number",
+    ];
+    KEYS.iter().any(|key| row.get(*key).and_then(value_id).as_deref() == Some(id))
+}
+
+fn fallback_describe(root: &Path, resource: &str, id: &str) -> Result<(), String> {
+    let Some((_, rows)) = resource_rows(root, resource) else {
+        return Err(format!("unknown resource `{resource}`"));
+    };
+    let matches = rows.into_iter().filter(|row| row_matches(row, id)).collect::<Vec<_>>();
+    if matches.is_empty() {
+        return Err(format!("{resource} '{id}' not found"));
+    }
+    let value = if matches.len() == 1 { matches[0].clone() } else { Value::Array(matches) };
+    let yaml = serde_yaml::to_string(&value).map_err(|error| error.to_string())?;
+    print!("{yaml}");
+    Ok(())
+}
+
+pub fn run_describe(root: &Path, args: &[String]) -> i32 {
+    if args.first().is_some_and(|arg| arg.eq_ignore_ascii_case("cycle") || arg.eq_ignore_ascii_case("cycles")) {
+        return describe_cycle(root, &args[1..]);
+    }
+    if args.len() == 2 {
+        match crate::describe::describe(root, &args[0], &args[1]) {
+            Ok(Some(yaml)) => {
+                print!("{yaml}");
+                return 0;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("chat describe: {error}");
+                return 1;
+            }
+        }
+        if let Err(error) = fallback_describe(root, &args[0], &args[1]) {
+            eprintln!("chat describe: {error}");
+            return 1;
+        }
+        return 0;
+    }
+    if args.len() != 1 {
+        eprintln!("usage: chat describe <blueprint|all|cycle <id>|<resource> <id>");
+        return 2;
+    }
+    let resource = args[0].to_lowercase();
+    let kind = match resource.as_str() {
+        "blueprint" | "blueprints" => Some("Blueprint"),
+        "all" => None,
+        _ => {
+            eprintln!("chat describe: unknown resource `{}` (use blueprint, all, or cycle <id>)", args[0]);
+            return 2;
+        }
+    };
+    let yaml = describe_yaml(root, kind);
+    if yaml.is_empty() {
+        if kind.is_some() {
+            eprintln!("chat describe: no Blueprint resources found");
+            return 1;
+        }
+        return 0;
+    }
+    print!("{yaml}");
+    0
+}
+
 pub fn run_get(root: &Path, args: &[String]) -> i32 {
+    let s = Style::for_stdout();
+    let es = Style::for_stderr();
     let (rest, format) = match parse_output(args) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("chat get: {e}");
+            eprintln!("{}chat get:{} {e}", es.red, es.off);
             return 2;
         }
     };
@@ -518,6 +830,7 @@ pub fn run_get(root: &Path, args: &[String]) -> i32 {
     if resource == "all" {
         let names = [
             ("chats", rows_chats(root)),
+            ("users", rows_users(root)),
             ("agents", rows_agents(root)),
             ("sandboxes", rows_sandboxes(root)),
             ("repos", rows_repos(root)),
@@ -548,7 +861,7 @@ pub fn run_get(root: &Path, args: &[String]) -> i32 {
             }
             _ => {
                 for (k, v) in names {
-                    print!("{}", render_rows(k, &v, "md"));
+                    print!("{}", render_rows(&s, k, &v, "md"));
                     println!();
                 }
             }
@@ -558,14 +871,14 @@ pub fn run_get(root: &Path, args: &[String]) -> i32 {
     match resource_rows(root, resource) {
         Some((name, rows)) => {
             match format.as_str() {
-                "json" => println!("{}", render_rows(name, &rows, "json").trim_end()),
-                "yaml" => print!("{}", render_rows(name, &rows, "yaml")),
-                _ => print!("{}", render_rows(name, &rows, "md")),
+                "json" => println!("{}", render_rows(&s, name, &rows, "json").trim_end()),
+                "yaml" => print!("{}", render_rows(&s, name, &rows, "yaml")),
+                _ => print!("{}", render_rows(&s, name, &rows, "md")),
             }
             0
         }
         None => {
-            eprintln!("chat get: unknown resource `{resource}`");
+            eprintln!("{}chat get:{} unknown resource `{resource}`", es.red, es.off);
             2
         }
     }

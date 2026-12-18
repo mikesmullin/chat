@@ -128,7 +128,6 @@ pub fn register() {
         .val("devices", &js_sys::Array::new().into())
         .val("bans", &js_sys::Array::new().into())
         .val("capabilities", &js_sys::Array::new().into())
-        .str("location", "")
         .str("error", "")
         .str("shields", "up")
         .bool("kernelFirewall", false)
@@ -141,8 +140,6 @@ pub fn register() {
         .method("loadDevices", load_devices)
         .method("revoke", revoke)
         .method("setShields", set_shields)
-        .method("saveProfile", save_profile)
-        .method("queueSave", queue_save)
         .method("unban", unban)
         .val("pats", &js_sys::Array::new().into())
         .bool("patFormOpen", false)
@@ -212,7 +209,6 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
             js::set_num(&s, "userId", js::get_num(&u, "id"));
             js::set_bool(&s, "admin", js::get_bool(&u, "admin"));
             js::set(&s, "capabilities", &js::get(&v, "capabilities"));
-            js::set_str(&s, "location", &js::get_str(&u, "location"));
             js::set_str(&s, "shields", &js::get_str(&v, "shields"));
             apply_shields(&js::get_str(&v, "shields"));
             js::set_bool(&s, "masquerade", js::get_bool(&v, "masquerade"));
@@ -428,58 +424,6 @@ fn revoke(_this: JsValue, args: js_sys::Array) -> JsValue {
     rustex1_kit::api::post_json("/api/devices/revoke", &body.into(), |_| {
         load_devices(JsValue::UNDEFINED, js_sys::Array::new());
     });
-    JsValue::UNDEFINED
-}
-
-fn save_profile(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    post_location(js::get_str(&mjs::store_ref(STORE), "location"));
-    JsValue::UNDEFINED
-}
-
-fn post_location(location: String) {
-    let body = js::obj();
-    js::set_str(&body, "location", &location);
-    rustex1_kit::api::post_json("/api/profile", &body.into(), |v| {
-        if !js::get_bool(&v, "ok") {
-            let err = js::get_str(&v, "error");
-            crate::components::validation_info::note(
-                STORE,
-                "error",
-                if err.is_empty() { "that did not save" } else { &err },
-            );
-        } else {
-            js::set_str(&mjs::store_ref(STORE), "error", "");
-        }
-    });
-}
-
-thread_local! {
-    static SAVE_GEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-fn queue_save(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let value = if args.length() > 0 {
-        let ev = js::arg(&args, 0);
-        js::get_str(&js::get(&ev, "target"), "value")
-    } else {
-        js::get_str(&mjs::store_ref(STORE), "location")
-    };
-    let gen = SAVE_GEN.with(|g| {
-        let next = g.get() + 1;
-        g.set(next);
-        next
-    });
-    let later = wasm_bindgen::closure::Closure::once_into_js(move |_: JsValue| {
-        let current = SAVE_GEN.with(|g| g.get());
-        if current == gen {
-            post_location(value);
-        }
-    });
-    js::call(
-        &js::global(),
-        "setTimeout",
-        &[later, JsValue::from_f64(700.0)],
-    );
     JsValue::UNDEFINED
 }
 

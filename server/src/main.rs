@@ -9,6 +9,7 @@ mod auth;
 mod cli;
 mod automations;
 mod db;
+mod describe;
 mod err;
 mod events;
 mod factory;
@@ -95,6 +96,11 @@ fn main() {
         let code = cli::run_get(&api::project_root(), &args[start..]);
         std::process::exit(code);
     }
+    if positional.first().copied() == Some("describe") {
+        let describe_args: Vec<String> = positional.iter().skip(1).map(|s| s.to_string()).collect();
+        let code = cli::run_describe(&api::project_root(), &describe_args);
+        std::process::exit(code);
+    }
     if positional.first().copied() == Some("server") {
         is_server_cmd = true;
         let sub = positional.get(1).copied().unwrap_or("");
@@ -115,7 +121,7 @@ fn main() {
         }
     }
     if let Err(e) = cli::write_lock(&data) {
-        eprintln!("fatal: {e}");
+        cli::fatal(e);
         std::process::exit(1);
     }
 
@@ -136,6 +142,7 @@ fn main() {
             }
         }
     };
+    config.host = config_bind(&data).unwrap_or(std::net::Ipv4Addr::LOCALHOST);
     if let Some(port) = config_port(&data) {
         config.port = port;
     }
@@ -302,7 +309,7 @@ fn dev_tree(cwd: &Path) -> bool {
         && cwd.join("web").join("index.html").is_file()
 }
 
-fn config_port(data: &Path) -> Option<u16> {
+pub(crate) fn config_port(data: &Path) -> Option<u16> {
     let path = data.join("config.yaml");
     let text = std::fs::read_to_string(&path).ok()?;
     let doc = crate::jobs::yaml::parse(&text).ok()?;
@@ -311,6 +318,20 @@ fn config_port(data: &Path) -> Option<u16> {
         return u16::try_from(n).ok();
     }
     port.as_str().and_then(|s| s.trim().parse::<u16>().ok())
+}
+
+pub(crate) fn config_bind(data: &Path) -> Option<std::net::Ipv4Addr> {
+    let path = data.join("config.yaml");
+    let text = std::fs::read_to_string(&path).ok()?;
+    let doc = crate::jobs::yaml::parse(&text).ok()?;
+    let bind = doc.get("bind")?.as_str()?.trim();
+    if bind.is_empty() {
+        return None;
+    }
+    if bind.eq_ignore_ascii_case("localhost") {
+        return Some(std::net::Ipv4Addr::LOCALHOST);
+    }
+    bind.parse().ok()
 }
 
 fn init(data: &Path) -> ! {

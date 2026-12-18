@@ -16,20 +16,6 @@ pub fn panel() -> Node {
             validation_info::error("$store.ident.error"),
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").kids(vec![
-                    m("span").child(lit("Location")),
-                    m("span").class("hint").child(lit("where you are · shared with agents")),
-                ]),
-                m("div").class("ae-input-icon").kids(vec![
-                    Node::icon("globe").class("ph ph-bold ph-globe ae-input-glyph"),
-                    m("input")
-                        .attr("type", "text")
-                        .attr("placeholder", "City, State")
-                        .model("$store.ident.location")
-                        .on("input", "$store.ident.queueSave($event)"),
-                ]),
-            ]),
-            m("div").class("ae-field").kids(vec![
-                m("label").class("ae-label").kids(vec![
                     m("span").child(lit("Devices")),
                     m("span").class("hint").child(lit("most recent activity")),
                 ]),

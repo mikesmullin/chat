@@ -896,21 +896,6 @@ fn normalize_request_sessions(req: &Request) -> Request {
 pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
     let req = &normalize_request_sessions(req);
     let mut pre_processed_body: Option<Vec<u8>> = None;
-    if req.path == "/api/profile" && req.method == "POST" {
-        let Some(u) = crate::auth::current_user(req) else {
-            let _ = out.json(401, &serde_json::json!({"ok": false, "error": "login required"}));
-            return;
-        };
-        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-        let location = body.get("location").and_then(Value::as_str).unwrap_or("");
-        let ident = angela(state.config.port).state.store.identity();
-        let r = ident.set_location(u.id, location);
-        let _ = out.json(
-            if r.is_ok() { 200 } else { 400 },
-            &serde_json::json!({"ok": r.is_ok(), "error": r.err().unwrap_or_default()}),
-        );
-        return;
-    }
     if req.path == "/api/pats" && req.method == "GET" {
         let Some(u) = crate::auth::current_user(req) else {
             let _ = out.json(401, &serde_json::json!({"ok": false, "error": "login required"}));
@@ -976,7 +961,6 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                 };
                 serde_json::json!({
                     "user": { "id": u.id, "name": u.name, "displayName": u.display_name,
-                              "location": u.location,
                               "admin": u.is_admin(), "disabled": u.disabled },
                     "capabilities": caps,
                     "masquerade": crate::auth::is_masked(&u, &dev),

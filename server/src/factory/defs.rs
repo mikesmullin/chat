@@ -177,6 +177,7 @@ fn yaml_bundle(rel: &str, text: &str, out: &mut BTreeMap<String, String>) {
                 }
             }
             "Webhook" => Some((format!("webhooks/{name}.yaml"), yaml_text(&Value::Object(full.clone())))),
+            "Project" | "Repo" => None,
             other => {
                 eprintln!("factory: {}: unknown kind '{other}'", rel);
                 None
