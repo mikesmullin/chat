@@ -1215,6 +1215,7 @@ pub fn register() {
         .bool("notifyEnabled", crate::components::notification_toggle::enabled())
         .val("unreadSessions", &crate::components::notification_toggle::unread())
         .val("sandboxes", &js_sys::Array::new().into())
+        .val("sandboxDefinitions", &js_sys::Array::new().into())
         .val("browserSandboxes", &js_sys::Array::new().into())
         .val("stageActivities", &js::obj().into())
         .bool("browserCollapsed", true)
@@ -1394,6 +1395,7 @@ pub fn register() {
         .method("dequeue", dequeue)
         .method("topWait", top_wait)
         .method("decideApproval", decide_approval)
+        .method("loadSandboxDefinitions", load_sandbox_definitions)
         .method("toggleSandboxGroup", crate::components::sandboxes_menu::toggle_group_persisted)
         .method("sboxRemove", sbox_remove);
     mjs::store(STORE, &d.finish());
@@ -2656,6 +2658,16 @@ fn sbox_remove(_this: JsValue, args: js_sys::Array) -> JsValue {
         mjs::redraw();
     };
     api::target_action("sandbox-remove", &payload.into(), callback);
+    JsValue::UNDEFINED
+}
+
+fn load_sandbox_definitions(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let url = format!("/api/sandbox-definitions?{}", crate::api::scope_query());
+    rustex1_kit::api::get(&url, None, |v| {
+        let s = mjs::store_ref(STORE);
+        js::set(&s, "sandboxDefinitions", &js::get(&v, "sandboxes"));
+        mjs::redraw();
+    });
     JsValue::UNDEFINED
 }
 

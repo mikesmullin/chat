@@ -375,13 +375,36 @@ pub fn write_file(container: &str, path: &str, bytes: &[u8]) -> Result<(), Strin
     Ok(())
 }
 
+pub fn definitions(root: &std::path::Path, team: &str, activity: &str) -> Vec<serde_json::Value> {
+    if !crate::scope::is_set(team, activity) { return Vec::new(); }
+    crate::resources::kind(root, "Sandbox").into_iter().filter_map(|r| {
+        let dir = crate::paths::data_dir(root).join("teams").join(team).join(activity).join("sandboxes");
+        if r.path.parent()? != dir { return None; }
+        let name = crate::resources::meta(&r.doc, "name")?;
+        let image = crate::resources::field(&r.doc, "image")?.as_str()?.trim();
+        if image.is_empty() { return None; }
+        Some(json!({"name": name, "image": image}))
+    }).collect()
+}
+
+pub(crate) fn definition_image(root: &std::path::Path, team: &str, activity: &str, name: &str) -> Result<String, String> {
+    let matches: Vec<_> = definitions(root, team, activity).into_iter().filter(|v| v["name"].as_str() == Some(name)).collect();
+    match matches.as_slice() {
+        [row] => Ok(row["image"].as_str().unwrap_or_default().to_string()),
+        [] => Err(format!("sandbox definition {name:?} was not found in {team}/{activity}")),
+        _ => Err(format!("sandbox definition {name:?} is duplicated in {team}/{activity}")),
+    }
+}
+
 impl angela::sandbox::Backend for SboxBackend {
     fn create(&self, image: &str, worktree_path: &str, repo_git_dir: &str) -> Result<String, String> {
         create(&self.root, image, worktree_path, repo_git_dir)
     }
     fn create_for(&self, image: &str, worktree_path: &str, repo_git_dir: &str, session: &str) -> Result<String, String> {
         let ns = crate::artifacts::ns_for_session(&self.root, session);
-        create_with_artifacts(&self.root, image, worktree_path, repo_git_dir, Some(&ns))
+        let (team, activity) = crate::api::session_scope(&self.root, session)
+            .ok_or_else(|| format!("session {session:?} has no team and activity for sandbox {image:?}"))?;
+        create_with_artifacts(&self.root, &definition_image(&self.root, &team, &activity, image)?, worktree_path, repo_git_dir, Some(&ns))
     }
     fn prepare_worktree(&self, id: &str) -> Result<(), String> {
         let output = std::process::Command::new(runtime_bin())

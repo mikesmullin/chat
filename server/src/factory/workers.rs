@@ -60,7 +60,7 @@ pub fn list(f: &Factory) -> Value {
                 "runner": spec.get("runner").or_else(|| defaults.get("runner")).and_then(Value::as_str).unwrap_or_default(),
                 "isolation": spec.get("isolation").or_else(|| defaults.get("isolation")).and_then(Value::as_str).unwrap_or_default(),
                 "toolAcl": tools_of(&r.doc),
-                "sandboxImage": spec.get("sandboxImage").and_then(Value::as_str).unwrap_or_default(),
+                "sandbox": spec.get("sandbox").and_then(Value::as_str).unwrap_or_default(),
                 "secrets": spec.get("secrets").cloned().unwrap_or(json!([])),
                 "icon": spec.get("icon").and_then(Value::as_str).unwrap_or_default(),
                 "accentColor": spec.get("accentColor").and_then(Value::as_str).unwrap_or_default(),
@@ -105,7 +105,7 @@ pub fn save(f: &Factory, body: &Value, _actor: &str) -> Result<Value, ApiError> 
     let mut agent = Map::new();
     for key in [
         "description", "model", "reasoning", "runner", "icon", "accentColor",
-        "workerRole", "isolation", "sandboxImage", "secrets", "engagement", "goals",
+        "workerRole", "isolation", "sandbox", "secrets", "engagement", "goals",
         "memory", "maxTurns", "models", "env",
     ] {
         if let Some(v) = body.get(key) {

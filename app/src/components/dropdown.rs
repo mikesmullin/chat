@@ -111,6 +111,20 @@ pub fn agent_option(field: &str, icon: &str) -> Node {
     shell(&format!("agent-{field}"), &current, icon, "'default'", rows)
 }
 
+pub fn agent_sandbox() -> Node {
+    let current = "$store.agents.draft.sandbox";
+    let selected = format!("{current} === box.name");
+    let rows = vec![
+        m("button").class("dropdown-item").attr("type", "button")
+            .for_each("box in $store.agents.sandboxDefinitions").key("box.name")
+            .bind("class", &format!("({selected} ? 'on' : '')"))
+            .on("click", "$store.agents.pickOption('sandbox', box.name)")
+            .kids(vec![Node::icon("cube"), m("span").class("dropdown-item-label").text("box.name"),
+                m("i").class("ph ph-check dropdown-item-check").show(&selected)]),
+    ];
+    shell("agent-sandbox", current, "cube", "'Choose a sandbox…'", rows)
+}
+
 pub fn model(key: &str, current: &str, icon: &str, fallback: &str, pick: &dyn Fn(&str) -> String) -> Node {
     let rows = vec![option(current, "''", "default", pick), model_rows(current, pick)];
     shell(key, current, icon, fallback, rows)

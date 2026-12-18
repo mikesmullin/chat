@@ -571,7 +571,7 @@ fn set_project_scope(root: &std::path::Path, name: &str, team: &str, activity: &
     })?
 }
 
-fn session_scope(root: &std::path::Path, sid: &str) -> Option<(String, String)> {
+pub(crate) fn session_scope(root: &std::path::Path, sid: &str) -> Option<(String, String)> {
     crate::db::with(root, |c| {
         c.query_row(
             "SELECT COALESCE(team, ''), COALESCE(activity, '') FROM conversation WHERE id = ?1",
@@ -1279,6 +1279,11 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         }
     }
 
+    if req.path == "/api/sandbox-definitions" && req.method == "GET" {
+        let _ = out.json(200, &serde_json::json!({"sandboxes": crate::sbox::definitions(&project_root(), &query_str(req, "team"), &query_str(req, "activity"))}));
+        return;
+    }
+
     if req.path == "/api/agent-tools" && req.method == "GET" {
         let catalog = crate::toolfns::catalog(&angela(state.config.port).state);
         let _ = out.json(200, &catalog.to_json());
@@ -1324,6 +1329,11 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             for k in kinds {
                 for r in crate::agents_files::list_for(&root, k, &qteam, &qactivity) {
                     let mut agent = crate::agents_files::resource_to_agent_json(&r);
+                    if let Some(name) = agent.get("sandbox").and_then(Value::as_str) {
+                        if let Ok(image) = crate::sbox::definition_image(&root, &crate::agents_files::resource_scope(&r).0, &crate::agents_files::resource_scope(&r).1, name) {
+                            agent["sandboxImage"] = Value::String(image);
+                        }
+                    }
                     crate::tool_acl::shape_agent(&mut agent, &catalog);
                     agents.push(agent);
                 }
@@ -1439,6 +1449,12 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                 else if !existing_activity.is_empty() { existing_activity.clone() }
                 else { default_activity };
 
+            if let Some(sandbox) = obj.get("sandbox").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+                if let Err(error) = crate::sbox::definition_image(&root, &team, &activity, sandbox) {
+                    let _ = out.json(400, &serde_json::json!({"error": error}));
+                    return;
+                }
+            }
             let acl = obj
                 .remove("toolAcl")
                 .or_else(|| obj.remove("tools"))

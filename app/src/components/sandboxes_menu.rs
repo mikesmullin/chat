@@ -66,6 +66,8 @@ pub const CSS: &str = r#"
   color: var(--danger, #f87171);
   background: color-mix(in srgb, var(--danger, #f87171) 14%, transparent);
 }
+.sandbox-definition { display: flex; gap: 12px; align-items: center; padding: 6px 0; font-size: 12px; }
+.sandbox-definition .sandbox-image { display: inline-flex; align-items: center; gap: 4px; color: var(--gray-dim); overflow-wrap: anywhere; }
 .sandbox-empty {
   font-size: 12px;
   color: var(--gray-dim);
@@ -199,9 +201,15 @@ fn group(st: &str) -> Node {
 pub fn page(st: &str) -> Node {
     m("div")
         .class("sandboxes-menu")
+        .init(&format!("{st}.loadSandboxDefinitions()"))
         .kids(vec![
             rail_head::page("Sandboxes", "cube", None, None),
             m("div").kids(vec![
+                m("h3").child(lit("Sandbox images")),
+                m("p").class("sandbox-empty").show(&format!("{st}.sandboxDefinitions.length === 0")).child(lit("No sandbox definitions yet.")),
+                m("div").for_each(&format!("box in {st}.sandboxDefinitions")).key("box.name").class("sandbox-definition")
+                    .kids(vec![Node::icon("cube"), m("strong").text("box.name"), m("span").class("sandbox-image").kids(vec![Node::icon("shipping-container"), m("span").text("box.image")])]),
+                m("h3").child(lit("Sandbox containers")),
                 m("p")
                     .class("sandbox-error")
                     .show(&format!("{st}.sboxError"))
