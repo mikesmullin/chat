@@ -293,11 +293,6 @@ pub struct SboxBackend {
 }
 
 fn runtime_bin() -> String {
-    if let Ok(bin) = std::env::var("SANDBOX_RUNTIME") {
-        if !bin.trim().is_empty() {
-            return bin;
-        }
-    }
     for bin in ["container", "podman", "docker"] {
         let found = std::env::var("PATH")
             .unwrap_or_default()

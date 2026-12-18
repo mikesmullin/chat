@@ -35,7 +35,45 @@ use std::path::{Path, PathBuf};
 
 use rustex1_devserver::{args_to_config, Config, Server};
 
+fn unquote(s: &str) -> &str {
+    let b = s.as_bytes();
+    if b.len() >= 2 {
+        let first = b[0];
+        let last = b[b.len() - 1];
+        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
+            return &s[1..s.len() - 1];
+        }
+    }
+    s
+}
+
+/// Load `~/.config/chat/.env` into the process environment.
+///
+/// Precedence: real environment variables win. A key that is already set is
+/// never overwritten; only missing keys are filled in from the file.
+fn load_dotenv() {
+    let Ok(home) = std::env::var("HOME") else { return };
+    let path = Path::new(&home).join(".config/chat/.env");
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else { continue };
+        let key = key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let val = unquote(val.trim());
+        if std::env::var_os(key).is_none() {
+            std::env::set_var(key, val);
+        }
+    }
+}
+
 fn main() {
+    load_dotenv();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Bare `chat` (or an explicit help flag) prints help instead of starting
     // the server; check before any data-dir side effects.

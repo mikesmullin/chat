@@ -40,25 +40,6 @@ fn reserved(name: &str) -> bool {
     name.starts_with('.') || RESERVED.contains(&name)
 }
 
-fn replicate(tool: &'static str, args: Value) {
-    let Ok(url) = std::env::var("FACTORY") else { return };
-    let url = url.trim().to_string();
-    if url.is_empty() {
-        return;
-    }
-    std::thread::spawn(move || {
-        let timeout = std::time::Duration::from_secs(3);
-        match angela::mcp::connect_http("factory", &url, timeout) {
-            Ok(server) => {
-                if let Err(e) = server.call_tool(tool, &args, timeout) {
-                    eprintln!("factory {tool} replication failed: {e}");
-                }
-            }
-            Err(e) => eprintln!("factory {tool} replication skipped: {e}"),
-        }
-    });
-}
-
 fn scalar(s: &str) -> String {
     let reserved_words = ["true", "false", "null", "~", "yes", "no", "on", "off"];
     let needs_quote = s.is_empty()
@@ -411,7 +392,6 @@ pub fn upsert_team(root: &Path, name: &str) -> Result<Value, String> {
     if created {
         teams.push(TeamDef { name: slug.clone(), activities: Vec::new(), members: Vec::new() });
         write_top_level_teams(root, &teams)?;
-        replicate("team_upsert", json!({ "name": name }));
     }
     let team = team_by_slug(root, &slug).unwrap_or(TeamDef {
         name: slug.clone(),
@@ -439,7 +419,6 @@ pub fn upsert_activity(root: &Path, team: &str, name: &str) -> Result<Value, Str
     if created {
         t.activities.push(name.trim().to_string());
         write_top_level_teams(root, &teams)?;
-        replicate("activity_upsert", json!({ "team": team_slug, "name": name }));
     }
     Ok(json!({
         "id": act_slug,

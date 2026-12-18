@@ -91,11 +91,7 @@ pub fn map_catalog(v: &Value) -> Value {
 /// The model the scorers judge with. A System One decision model answers
 /// typed questions in one forward pass: no prose, no agent session.
 pub fn scorer_model() -> String {
-    std::env::var("SYSTEMONE_MODEL")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "local:h2o-lightning-4b".to_string())
+    "local:h2o-lightning-4b".to_string()
 }
 
 /// Presets are exclusive on this host: asking for one may have to evict

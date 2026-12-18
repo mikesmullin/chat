@@ -153,17 +153,17 @@ fn url_host(data: &Path, args: &[String]) -> String {
         let a = args[i].as_str();
         if a == "--host" {
             if let Some(v) = args.get(i + 1) {
-                return clickable_host(v);
+                return v.to_string();
             }
             return "127.0.0.1".into();
         }
         if let Some(v) = a.strip_prefix("--host=") {
-            return clickable_host(v);
+            return v.to_string();
         }
         i += 1;
     }
     if let Some(bind) = crate::config_bind(data) {
-        return clickable_host(&bind.to_string());
+        return bind.to_string();
     }
     "127.0.0.1".into()
 }
@@ -314,10 +314,11 @@ pub fn cmd_start_background(data: &Path, args: &[String]) -> i32 {
         if let Some((pid, _)) = read_lock(data) {
             let port = effective_port(data, args);
             let host = url_host(data, args);
+            let probe_host = clickable_host(&host);
             // The lock is written before the listener binds; wait for the
             // port to accept so the advertised URL works when clicked.
             let listen_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while std::time::Instant::now() < listen_deadline && !port_open(&host, port) {
+            while std::time::Instant::now() < listen_deadline && !port_open(&probe_host, port) {
                 if let Ok(Some(status)) = child.try_wait() {
                     eprintln!("{}fatal:{} chat server exited during startup ({status})", es.red, es.off);
                     return 1;

@@ -13,6 +13,13 @@
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --sans: ui-sans-serif, system-ui, sans-serif;
 }
+.viz-c0 { --c: var(--accent); }
+.viz-c1 { --c: #00a888; }
+.viz-c2 { --c: #d28e05; }
+.viz-c3 { --c: #e24d8b; }
+.viz-c4 { --c: #338ced; }
+.viz-c5 { --c: #e76624; }
+.viz-cerr { --c: var(--err); }
 * { box-sizing: border-box; }
 html { font-size: 16px; }
 html, body, #app { height: 100%; margin: 0; }

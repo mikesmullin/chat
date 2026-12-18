@@ -95,6 +95,9 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
             js::set(&s, "suggestions", &js_sys::Array::new().into());
             js::set(&s, "suites", &js_sys::Array::new().into());
             js::set(&s, "metrics", &js::obj().into());
+            js::set(&s, "metricsView", &js::obj().into());
+            js::set_str(&s, "metricUser", "");
+            js::set_str(&s, "metricTrigger", "");
             js::set(&s, "webhooks", &js_sys::Array::new().into());
             js::set(&s, "automations", &js_sys::Array::new().into());
             js::set(&s, "workerDefs", &js_sys::Array::new().into());
@@ -436,11 +439,42 @@ fn load_metrics(_this: JsValue, _args: js_sys::Array) -> JsValue {
     if team.is_empty() || slug.is_empty() {
         return JsValue::UNDEFINED;
     }
-    let q = format!("team={team}&slug={slug}&range={range}");
+    let enc = |v: String| js_sys::encode_uri_component(&v).as_string().unwrap_or_default();
+    let user = enc(js::get_str(&s, "metricUser"));
+    let trigger = enc(js::get_str(&s, "metricTrigger"));
+    let q = format!("team={team}&slug={slug}&range={range}&user={user}&trigger={trigger}");
     api::factory_get("metrics", &q, |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "metrics", &v);
+        show_metrics(&s);
     });
+    JsValue::UNDEFINED
+}
+
+fn show_metrics(s: &JsValue) {
+    let view = crate::components::metrics_page::view(
+        &js::get(s, "metrics"),
+        &js::get_str(s, "metricTab"),
+        &js::get(s, "metricHidden"),
+    );
+    js::set(s, "metricsView", &view);
+}
+
+fn set_metric_filter(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, &js::arg_str(&args, 0), &js::arg_str(&args, 1));
+    load_metrics(JsValue::UNDEFINED, js_sys::Array::new());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn toggle_series(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let key = format!("{}/{}", js::arg_str(&args, 0), js::arg_str(&args, 1));
+    let hidden = js::get(&s, "metricHidden");
+    js::set_bool(&hidden, &key, !js::get_bool(&hidden, &key));
+    show_metrics(&s);
+    mjs::redraw();
     JsValue::UNDEFINED
 }
 
@@ -448,6 +482,7 @@ fn set_metric_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let tab = js::arg_str(&args, 0);
     js::set_str(&s, "metricTab", &tab);
+    show_metrics(&s);
     crate::components::factory_defs::push_route("dashboard", &tab);
     mjs::redraw();
     JsValue::UNDEFINED
@@ -459,18 +494,6 @@ fn set_metric_range(_this: JsValue, args: js_sys::Array) -> JsValue {
     load_metrics(JsValue::UNDEFINED, js_sys::Array::new());
     mjs::redraw();
     JsValue::UNDEFINED
-}
-
-fn metrics_stack(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let m = js::get(&s, "metrics");
-    crate::components::chart_stack::layout(js::get(&m, "spendByDay"))
-}
-
-fn metrics_chart(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let m = js::get(&s, "metrics");
-    crate::components::chart_line::layout(js::get(&m, "series"))
 }
 
 fn apply_blueprint(s: &JsValue, bp: &JsValue) {
@@ -1315,6 +1338,10 @@ pub fn register() {
         .val("suite", &js::obj().into())
         .str("suiteSlug", "")
         .val("metrics", &js::obj().into())
+        .val("metricsView", &js::obj().into())
+        .val("metricHidden", &js::obj().into())
+        .str("metricUser", "")
+        .str("metricTrigger", "")
         .str("userName", "")
         .str("selectedStage", "")
         .str("bpHovered", "")
@@ -1382,8 +1409,8 @@ pub fn register() {
         .method("deleteRuns", delete_runs)
         .method("setMetricTab", set_metric_tab)
         .method("setMetricRange", set_metric_range)
-        .method("metricsStack", metrics_stack)
-        .method("metricsChart", metrics_chart)
+        .method("setMetricFilter", set_metric_filter)
+        .method("toggleSeries", toggle_series)
         .method("openSuite", open_suite)
         .method("closeSuite", close_suite)
         .method("runSuite", run_suite)

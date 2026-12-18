@@ -740,8 +740,8 @@ pub fn question_node(root: &Path, run_id: i64, session: &str, tasks: &[Value]) -
 
 pub fn blueprint_view(root: &Path, team: &str, slug: &str, run_session: Option<&str>) -> Result<Value, ApiError> {
     let mut view = blueprint(root, team, slug)?;
-    let harness_url = std::env::var("CHAT").ok().filter(|s| !s.trim().is_empty())
-        .or_else(|| crate::harness::endpoint().and_then(|url| url.strip_suffix("/mcp").map(str::to_string)))
+    let harness_url = crate::harness::endpoint()
+        .and_then(|url| url.strip_suffix("/mcp").map(str::to_string))
         .unwrap_or_default();
     view["harnessUrl"] = json!(harness_url.trim_end_matches('/'));
     let Some(run_ref) = run_session.filter(|s| !s.is_empty()) else {

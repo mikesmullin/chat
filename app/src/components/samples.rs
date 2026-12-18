@@ -1107,110 +1107,19 @@ fn scope_route_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+const METRICS_SAMPLE: &str = r##"{"range":"30d","note":"","filters":{"users":["Alice","Bob"],"triggers":["manual","webhook"],"user":"","trigger":""},"tabs":{"spend":[{"type":"stats","key":"s","span":2,"cards":[{"label":"Total spend","help":"All priced spend","value":"$12.48","sub":"","delta":{"up":true,"good":false,"text":"18%","vs":"vs previous 30 days"}},{"label":"Tokens","help":"","value":"5.4M","sub":"4.8M in · 612k out","delta":null}]},{"type":"chart","key":"parts","span":1,"title":"Cost components","help":"","sub":"Inference vs background","kind":"stack","unit":"usd","labels":["Nov 16","Nov 23","Nov 30","Dec 7","Dec 14"],"series":[{"key":"inference","name":"Inference","slot":"0","values":[1.2,2.4,1.9,3.1,2.6]},{"key":"background","name":"Background","slot":"1","values":[0.2,0.3,0.5,0.4,0.6]}]},{"type":"chart","key":"cycle","span":1,"title":"Cycle time (DORA)","help":"","sub":"Median time per stage, merged PRs","kind":"line","unit":"minutes","labels":["Nov 16","Nov 23","Nov 30","Dec 7","Dec 14"],"series":[{"key":"total","name":"Kickoff → merge","slot":"0","values":[64,90,null,75,70]}],"stages":[{"label":"Kickoff → PR open","slot":"5","value":"43m","spark":[30,42,38,51,43]},{"label":"First review → merge","slot":"0","value":"14m","spark":[12,18,11,15,14]}],"plotTitle":"End-to-end cycle","plotSub":"Median · kickoff → merge"},{"type":"bars","key":"model","span":1,"title":"Spend by model","help":"","sub":"Top spend by LLM models","empty":"Nothing in this range.","rows":[{"label":"deepseek","value":"$12.44","frac":1,"slot":"0"},{"label":"qwen4-35b","value":"$0.04","frac":0.08,"slot":"1"}]},{"type":"table","key":"prs","span":2,"title":"Most expensive PRs","help":"","sub":"Cost drivers by model","cols":"minmax(160px, 2fr) 80px 72px 64px","heads":["PR","Owner","Cost","Status"],"empty":"No PRs.","rows":[{"key":1,"cells":[{"text":"#22 Add a new enemy mob","tone":""},{"text":"Alice","tone":"dim"},{"text":"$1.20","tone":"num"},{"text":"merged","tone":"ok"}]},{"key":2,"cells":[{"text":"#13 Carve the arena","tone":""},{"text":"Bob","tone":"dim"},{"text":"$0.80","tone":"num"},{"text":"rejected","tone":"err"}]}]},{"type":"spark","key":"quality","span":1,"title":"pr-quality","help":"","sub":"","slot":"0","spark":[62,71,68,80,75],"footer":"96 runs scored · +4.0 pts this window"}]}}"##;
+
 fn metrics_sample() -> JsValue {
-    let totals = js::obj();
-    js::set_num(&totals, "spend", 12.4812);
-    js::set_num(&totals, "agentSpend", 11.2043);
-    js::set_num(&totals, "scoringSpend", 0.0412);
-    js::set_num(&totals, "benchmarkSpend", 1.2357);
-    js::set_num(&totals, "inputTokens", 4812000.0);
-    js::set_num(&totals, "outputTokens", 612400.0);
-    js::set_num(&totals, "sessions", 34.0);
-    js::set_num(&totals, "verdicts", 128.0);
-    js::set_num(&totals, "passRate", 0.71);
-    js::set_num(&totals, "avgScore", 0.74);
-    js::set_num(&totals, "benchmarkRuns", 6.0);
-    js::set_num(&totals, "suggestions", 4.0);
-
-    let by_model = js_sys::Array::new();
-    for (model, turns, input, output, spend) in [
-        ("local:qwen4-35b-a3b-strata", 22.0, 3120000.0, 402000.0, 0.0),
-        ("local:bonsai-2.5", 8.0, 1100000.0, 141000.0, 0.0),
-        ("openrouter:deepseek", 4.0, 592000.0, 69400.0, 12.4400),
-        ("local:h2o-lightning-4b", 128.0, 0.0, 0.0, 0.0412),
-    ] {
-        let m = js::obj();
-        js::set_str(&m, "model", model);
-        js::set_num(&m, "turns", turns);
-        js::set_num(&m, "inputTokens", input);
-        js::set_num(&m, "outputTokens", output);
-        js::set_num(&m, "spend", spend);
-        by_model.push(&m);
-    }
-
-    let spend_by_day = js_sys::Array::new();
-    for (day, model, spend) in [
-        ("2026-12-04", "openrouter:deepseek", 3.12),
-        ("2026-12-04", "local:h2o-lightning-4b", 0.004),
-        ("2026-12-05", "openrouter:deepseek", 4.4021),
-        ("2026-12-05", "local:h2o-lightning-4b", 0.0061),
-        ("2026-12-06", "openrouter:deepseek", 2.1099),
-        ("2026-12-07", "openrouter:deepseek", 0.4802),
-        ("2026-12-07", "local:h2o-lightning-4b", 0.0072),
-        ("2026-12-08", "openrouter:deepseek", 2.379),
-    ] {
-        let d = js::obj();
-        js::set_str(&d, "day", day);
-        js::set_str(&d, "model", model);
-        js::set_num(&d, "spend", spend);
-        spend_by_day.push(&d);
-    }
-
-    let series = js_sys::Array::new();
-    for (label, rate, cost, n) in [
-        ("2026-12-04", 0.62, 3.124, 9.0),
-        ("2026-12-05", 0.71, 4.4082, 12.0),
-        ("2026-12-06", 0.68, 2.1099, 8.0),
-        ("2026-12-07", 0.80, 0.4874, 11.0),
-        ("2026-12-08", 0.75, 2.379, 7.0),
-    ] {
-        let p = js::obj();
-        js::set_str(&p, "label", label);
-        js::set_num(&p, "passRate", rate);
-        js::set_num(&p, "cost", cost);
-        js::set_num(&p, "n", n);
-        series.push(&p);
-    }
-
-    let scorers = js_sys::Array::new();
-    for (slug, verdicts, rate, avg, spend) in [
-        ("pr-quality", 96.0, 0.74, 0.78, 0.031),
-        ("spec-adherence", 32.0, 0.62, 0.66, 0.0102),
-    ] {
-        let s = js::obj();
-        js::set_str(&s, "scorer", slug);
-        js::set_num(&s, "verdicts", verdicts);
-        js::set_num(&s, "passRate", rate);
-        js::set_num(&s, "avgScore", avg);
-        js::set_num(&s, "spend", spend);
-        scorers.push(&s);
-    }
-
-    let background = js::obj();
-    js::set_num(&background, "scoring", 0.0412);
-    js::set_num(&background, "benchmarking", 1.2357);
-    js::set_num(&background, "selfImprovement", 0.8412);
-
-    let out = js::obj();
-    js::set(&out, "totals", &totals.into());
-    js::set(&out, "byModel", &by_model.into());
-    js::set(&out, "spendByDay", &spend_by_day.into());
-    js::set(&out, "series", &series.into());
-    js::set(&out, "scorers", &scorers.into());
-    js::set(&out, "background", &background.into());
-    out.into()
+    js_sys::JSON::parse(METRICS_SAMPLE).unwrap_or_else(|_| js::obj().into())
 }
 
-fn metrics_sample_stack(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let m = js::get(&s, "metricsSample");
-    crate::components::chart_stack::layout(js::get(&m, "spendByDay"))
-}
-
-fn metrics_sample_chart(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let m = js::get(&s, "metricsSample");
-    crate::components::chart_line::layout(js::get(&m, "series"))
+fn show_metrics_sample(s: &JsValue) {
+    let view = crate::components::metrics_page::view(
+        &js::get(s, "metrics"),
+        "spend",
+        &js::get(s, "metricHidden"),
+    );
+    js::set(s, "metricsView", &view);
 }
 
 fn metrics_tab_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
@@ -1223,6 +1132,23 @@ fn metrics_tab_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn metrics_range_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_str(&s, "metricRange", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn metrics_filter_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, &js::arg_str(&args, 0), &js::arg_str(&args, 1));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn metrics_toggle_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let key = format!("{}/{}", js::arg_str(&args, 0), js::arg_str(&args, 1));
+    let hidden = js::get(&s, "metricHidden");
+    js::set_bool(&hidden, &key, !js::get_bool(&hidden, &key));
+    show_metrics_sample(&s);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -2790,7 +2716,11 @@ pub fn register() {
         .val("suggestionCounts", &suggestion_counts())
         .val("suitesSample", &suites_sample())
         .val("suiteSample", &suite_sample())
-        .val("metricsSample", &metrics_sample())
+        .val("metrics", &metrics_sample())
+        .val("metricHidden", &js::obj().into())
+        .val("metricsView", &crate::components::metrics_page::view(&metrics_sample(), "spend", &js::obj().into()))
+        .str("metricUser", "")
+        .str("metricTrigger", "")
         .val("runnersSample", &runners_sample())
         .val("teams", &scope_teams())
         .str("team", "acme-engineering")
@@ -2836,8 +2766,8 @@ pub fn register() {
         .str("metricRange", "90d")
         .method("setMetricTab", metrics_tab_sample)
         .method("setMetricRange", metrics_range_sample)
-        .method("metricsSampleStack", metrics_sample_stack)
-        .method("metricsSampleChart", metrics_sample_chart)
+        .method("setMetricFilter", metrics_filter_sample)
+        .method("toggleSeries", metrics_toggle_sample)
         .method("openSuite", suite_open_sample)
         .method("closeSuite", suite_close_sample)
         .method("runSuite", inert)

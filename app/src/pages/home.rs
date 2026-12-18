@@ -14,7 +14,7 @@ use crate::components::{
     resource_editor, sandboxes_menu, session_editor, session_panel, share_dialog, target_form, worktrees_menu,
     blueprint_page, factory, factory_definition, metrics_page, run_panel, runs_panel,
     scorers_table, scorer_detail, suggestions_table,
-    benchmarks_table, suite_detail, chart_stack, chart_line, meter_bar,
+    benchmarks_table, suite_detail, meter_bar,
 };
 use crate::css;
 
@@ -415,13 +415,7 @@ fn main_col() -> Node {
             page::page()
                 .show("$store.home.primary == 'metrics'")
                 .init("$store.factory.loadMetrics()")
-                .kids({
-                    let mut nodes = metrics_page::head(factory::EXPR, "metrics");
-                    nodes.extend(chart_stack::parts(factory::EXPR, "metrics", "Spend per day by model"));
-                    nodes.push(chart_line::chart(factory::EXPR, "metrics", "Verdict pass rate and daily spend"));
-                    nodes.extend(metrics_page::tables(factory::EXPR, "metrics"));
-                    nodes
-                }),
+                .kids(metrics_page::parts(factory::EXPR)),
             m("div")
                 .class("home-page page-pad")
                 .show("$store.home.primary == 'scorer'")

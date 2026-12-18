@@ -100,7 +100,12 @@ use crate::components::{
     chart_line,
     meter_bar,
     dot_plot,
-    chart_stack,
+    time_chart,
+    stat_card,
+    sparkline,
+    bar_list,
+    data_table,
+    metrics_page,
     file_tree,
     code_editor,
     scope_switcher,
@@ -311,8 +316,28 @@ pub fn register(rt: &mut Runtime) {
         route_def("route /storybook/dot-plot", "Dot Plot", dot_plot::demo())
     });
 
-    rt.route("/storybook/chart-stack", "Chart Stack", |_| {
-        route_def("route /storybook/chart-stack", "Chart Stack", chart_stack::demo())
+    rt.route("/storybook/time-chart", "Time Chart", |_| {
+        route_def("route /storybook/time-chart", "Time Chart", time_chart::demo())
+    });
+
+    rt.route("/storybook/stat-cards", "Stat Cards", |_| {
+        route_def("route /storybook/stat-cards", "Stat Cards", stat_card::demo())
+    });
+
+    rt.route("/storybook/bar-list", "Bar List", |_| {
+        route_def("route /storybook/bar-list", "Bar List", bar_list::demo())
+    });
+
+    rt.route("/storybook/sparkline", "Sparkline", |_| {
+        route_def("route /storybook/sparkline", "Sparkline", sparkline::demo())
+    });
+
+    rt.route("/storybook/data-table", "Data Table", |_| {
+        route_def("route /storybook/data-table", "Data Table", data_table::demo())
+    });
+
+    rt.route("/storybook/metrics", "Metrics Page", |_| {
+        route_def("route /storybook/metrics", "Metrics Page", metrics_page::demo())
     });
 
 

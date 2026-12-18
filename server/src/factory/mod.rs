@@ -142,7 +142,9 @@ pub fn handle(
             "benchmarks" => bench::list(root, &team, &slug)?,
             "metrics" => {
                 let range = crate::factory::query::query_value(query, "range");
-                metrics::summary(root, &team, &slug, &range)?
+                let user = crate::factory::query::query_value(query, "user");
+                let trigger = crate::factory::query::query_value(query, "trigger");
+                metrics::summary(root, &team, &slug, &range, &user, &trigger)?
             }
             "benchmark" => {
                 let suite = crate::factory::query::query_value(query, "suite");

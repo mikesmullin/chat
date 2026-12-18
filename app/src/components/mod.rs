@@ -107,7 +107,21 @@ pub mod scope;
 pub mod scope_switcher;
 pub mod code_editor;
 pub mod file_tree;
-pub mod chart_stack;
+pub mod time_chart;
+
+pub fn list(value: &wasm_bindgen::JsValue) -> js_sys::Array {
+    if js_sys::Array::is_array(value) {
+        js_sys::Array::from(value)
+    } else {
+        js_sys::Array::new()
+    }
+}
+
+pub mod chart_panel;
+pub mod stat_card;
+pub mod sparkline;
+pub mod bar_list;
+pub mod data_table;
 pub mod dot_plot;
 pub mod meter_bar;
 pub mod commit_box;
@@ -314,7 +328,12 @@ pub fn register() {
     scope_switcher::register();
     code_editor::register();
     file_tree::register();
-    chart_stack::register();
+    time_chart::register();
+    chart_panel::register();
+    stat_card::register();
+    sparkline::register();
+    bar_list::register();
+    data_table::register();
     dot_plot::register();
     meter_bar::register();
     worktrees_menu::register();

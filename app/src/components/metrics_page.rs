@@ -1,184 +1,143 @@
 use rustex1_kit::h::{lit, m, Node};
+use rustex1_kit::js;
+use wasm_bindgen::JsValue;
 
-use crate::components::page;
+use crate::components::{bar_list, data_table, list, page, samples, sparkline, stat_card, time_chart};
 use crate::css;
 
 pub const CSS: &str = r#"
-:is(#sb, #home) .mx { display: flex; flex-direction: column; gap: 12px; }
-:is(#sb, #home) .mx-head { display: flex; align-items: center; gap: 8px; padding: 0; flex-wrap: wrap; }
-:is(#sb, #home) .mx-head > i.ph { font-size: 16px; color: var(--text); }
-:is(#sb, #home) .mx-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--text); }
-:is(#sb, #home) .mx-tabs { display: flex; gap: 4px; }
+:is(#sb, #home) .mx { display: flex; flex-direction: column; gap: 12px; min-width: 0; width: 100%; container-type: inline-size; }
+:is(#sb, #home) .mx-demo { width: 100%; max-width: 920px; }
+:is(#sb, #home) .mx-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
 :is(#sb, #home) .mx-tab {
-  padding: 3px 10px; border-radius: 999px; border: 1px solid transparent;
-  background: transparent; color: var(--gray-dim); font: inherit; font-size: 11.5px; cursor: pointer;
+  padding: 5px 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
 }
-:is(#sb, #home) .mx-tab:hover { color: var(--fg); }
-:is(#sb, #home) .mx-tab.is-on { color: var(--fg); background: var(--panel-2); border-color: var(--border); }
-:is(#sb, #home) .mx-range {
-  border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px;
-  background: var(--panel-2); color: var(--gray); font: inherit; font-size: 11px; cursor: pointer;
+:is(#sb, #home) .mx-tab:hover { color: var(--text); background: var(--panel-2); }
+:is(#sb, #home) .mx-tab.is-on { color: var(--bg); background: var(--text); border-color: var(--text); }
+:is(#sb, #home) .mx-filters {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 0; border-block: 1px solid var(--border);
 }
-:is(#sb, #home) .mx-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
-:is(#sb, #home) .mx-card {
-  border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px;
-  background: var(--panel-2); display: flex; flex-direction: column; gap: 2px; min-width: 0;
+:is(#sb, #home) .mx-filters > i { font-size: 15px; color: var(--gray-dim); }
+:is(#sb, #home) .mx-select {
+  width: auto; margin: 0; border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px;
+  background: var(--panel); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
 }
-:is(#sb, #home) .mx-card-label { font-size: 10.5px; color: var(--gray-dim); }
-:is(#sb, #home) .mx-card-value {
-  font-size: 17px; font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+:is(#sb, #home) .mx-select.range { margin-left: auto; color: var(--text); }
+:is(#sb, #home) .mx-note { margin: 0; font-size: 12px; color: var(--warn); }
+:is(#sb, #home) .mx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+:is(#sb, #home) .mx-block, :is(#sb, #home) .mx-block > div { display: grid; min-width: 0; }
+:is(#sb, #home) .mx-block.span2 { grid-column: 1 / -1; }
+@container (max-width: 620px) {
+  :is(#sb, #home) .mx-block { grid-column: 1 / -1; }
 }
-:is(#sb, #home) .mx-table { display: flex; flex-direction: column; gap: 2px; }
-:is(#sb, #home) .mx-th, :is(#sb, #home) .mx-tr {
-  display: grid; grid-template-columns: minmax(0, 1.6fr) 64px 64px 70px 72px;
-  gap: 8px; align-items: center; padding: 5px 8px; font-size: 11.5px;
-}
-:is(#sb, #home) .mx-th { color: var(--gray-dim); font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; }
-:is(#sb, #home) .mx-tr { border-radius: 8px; color: var(--fg); }
-:is(#sb, #home) .mx-tr:hover { background: var(--panel-2); }
-:is(#sb, #home) .mx-num { color: var(--gray-dim); font-variant-numeric: tabular-nums; }
-:is(#sb, #home) .mx-empty { font-size: 12px; color: var(--gray-dim); padding: 0; }
 "#;
 
-fn card(label: &str, value: &str) -> Node {
-    m("div").class("mx-card").kids(vec![
-        m("span").class("mx-card-label").child(lit(label)),
-        m("span").class("mx-card-value").text(value),
-    ])
+pub fn view(data: &JsValue, tab: &str, hidden: &JsValue) -> JsValue {
+    let tabs = js::get(data, "tabs");
+    let source = list(&js::get(&tabs, tab));
+    let blocks = js_sys::Array::new();
+    for block in source.iter() {
+        let copy = js_sys::Object::assign(&js::obj(), &js_sys::Object::from(block.clone()));
+        match js::get_str(&block, "type").as_str() {
+            "chart" => {
+                js::set(&copy, "g", &time_chart::layout(&block, hidden));
+                for s in list(&js::get(&block, "stages")).iter() {
+                    js::set_str(&s, "path", &sparkline::path(&js::get(&s, "spark"), None));
+                }
+            }
+            "spark" => js::set_str(&copy, "path", &sparkline::path(&js::get(&block, "spark"), Some(100.0))),
+            _ => {}
+        }
+        blocks.push(&copy);
+    }
+    let out = js::obj();
+    js::set(&out, "blocks", &blocks.into());
+    js::set_str(&out, "note", &js::get_str(data, "note"));
+    let filters = js::get(data, "filters");
+    for field in ["users", "triggers"] {
+        js::set(&out, field, &list(&js::get(&filters, field)).into());
+    }
+    js::set_bool(&out, "ready", !js::is_missing(&tabs));
+    out.into()
 }
 
-/// Head (sub-tabs + range) and the counters row for the metrics page.
-pub fn head(st: &str, field: &str) -> Vec<Node> {
-    let t = format!("{st}.{field}");
+fn filter_select(st: &str, field: &str, options: &str, all: &str) -> Node {
+    m("select")
+        .class("mx-select")
+        .attr("aria-label", all)
+        .on("change", &format!("{st}.setMetricFilter('{field}', $event.target.value)"))
+        .kids(vec![
+            m("option")
+                .attr("value", "")
+                .bind("selected", &format!("!{st}.{field}"))
+                .child(lit(all)),
+            m("option")
+                .for_each(&format!("o in ({options} || [])"))
+                .key("o")
+                .bind("value", "o")
+                .bind("selected", &format!("{st}.{field} === o"))
+                .text("o"),
+        ])
+}
+
+pub fn parts(st: &str) -> Vec<Node> {
+    let view = format!("{st}.metricsView");
     let tab = |label: &str, key: &str| {
         m("button")
-            .class("mx-tab")
             .attr("type", "button")
-            .bind(
-                "class",
-                &format!("('mx-tab' + ({st}.metricTab === '{key}' ? ' is-on' : ''))"),
-            )
+            .bind("class", &format!("'mx-tab' + ({st}.metricTab === '{key}' ? ' is-on' : '')"))
             .on("click", &format!("{st}.setMetricTab('{key}')"))
             .child(lit(label))
     };
-    vec![
-        page::title("Metrics", "chart-donut").kids(vec![
-            m("div").class("mx-tabs").kids(vec![
-                tab("Spend", "spend"),
-                tab("Efficiency", "efficiency"),
-                tab("Productivity", "productivity"),
-                tab("Scorers", "scorers"),
-                tab("Autonomy", "autonomy"),
-            ]),
+    let range = |value: &str, label: &str| {
+        m("option")
+            .attr("value", value)
+            .bind("selected", &format!("{st}.metricRange === '{value}'"))
+            .child(lit(label))
+    };
+    let block = |kind: &str, child: Node| m("div").iff(&format!("b.type === '{kind}'")).kids(vec![child]);
+    vec![m("div").class("mx").kids(vec![
+        page::title("Metrics", "chart-donut").kids(vec![m("div").class("mx-tabs").kids(vec![
+            tab("Spend", "spend"),
+            tab("Efficiency", "efficiency"),
+            tab("Productivity", "productivity"),
+            tab("Scorers", "scorers"),
+            tab("Autonomy", "autonomy"),
+        ])]),
+        m("div").class("mx-filters").kids(vec![
+            m("i").class("ph ph-funnel-simple"),
+            filter_select(st, "metricUser", &format!("{view}.users"), "User · All"),
+            filter_select(st, "metricTrigger", &format!("{view}.triggers"), "Trigger · All"),
             m("select")
-                .class("mx-range")
+                .class("mx-select range")
+                .attr("aria-label", "Time range")
                 .on("change", &format!("{st}.setMetricRange($event.target.value)"))
                 .kids(vec![
-                    m("option").attr("value", "7d").text("'Last 7 days'"),
-                    m("option").attr("value", "30d").text("'Last 30 days'"),
-                    m("option").attr("value", "90d").child(lit("Last 90 days")),
+                    range("7d", "Last 7 days"),
+                    range("30d", "Last 30 days"),
+                    range("90d", "Last 90 days"),
                 ]),
         ]),
-        m("div").class("mx-cards").kids(vec![
-            card("total spend", &format!("'$' + {t}.totals.spend.toFixed(4)")),
-            card(
-                "agent spend",
-                &format!("'$' + {t}.totals.agentSpend.toFixed(4)"),
-            ),
-            card(
-                "background spend",
-                &format!(
-                    "'$' + ({t}.background.scoring + {t}.background.benchmarking + {t}.background.selfImprovement).toFixed(4)"
-                ),
-            ),
-            card("runs", &format!("'' + {t}.totals.sessions")),
-            card(
-                "verdicts",
-                &format!(
-                    "'' + {t}.totals.verdicts + ' · ' + Math.round({t}.totals.passRate * 100) + '% pass'"
-                ),
-            ),
-            card(
-                "tokens",
-                &format!(
-                    "Math.round(({t}.totals.inputTokens + {t}.totals.outputTokens) / 1000) + 'k'"
-                ),
-            ),
-            card("benchmark runs", &format!("'' + {t}.totals.benchmarkRuns")),
-            card("suggestions", &format!("'' + {t}.totals.suggestions")),
-        ]),
-    ]
+        m("p").class("mx-note").show(&format!("{view}.note")).text(&format!("{view}.note")),
+        m("p").class("vp-empty").show(&format!("!{view}.ready")).child(lit("Loading metrics…")),
+        m("div").class("mx-grid").kids(vec![m("div")
+            .for_each(&format!("b in ({view}.blocks || [])"))
+            .key("b.key")
+            .bind("class", "'mx-block span' + b.span")
+            .kids(vec![
+                block("stats", stat_card::grid("b")),
+                block("chart", time_chart::card(st, "b")),
+                block("bars", bar_list::card("b")),
+                block("table", data_table::card("b")),
+                block("spark", sparkline::card("b")),
+            ])]),
+    ])]
 }
 
-/// Spend by model, plus the scorer breakdown (the metrics page's tables).
-pub fn tables(st: &str, field: &str) -> Vec<Node> {
-    let t = format!("{st}.{field}");
-    vec![
-        m("div").class("mx-table").kids(vec![
-            m("div").class("mx-th").kids(vec![
-                m("span").child(lit("Model")),
-                m("span").child(lit("Turns")),
-                m("span").child(lit("In")),
-                m("span").child(lit("Out")),
-                m("span").child(lit("Spend")),
-            ]),
-            m("div")
-                .for_each(&format!("m in {t}.byModel"))
-                .key("m.model")
-                .kids(vec![m("div").class("mx-tr").kids(vec![
-                    m("span").text("m.model"),
-                    m("span").class("mx-num").text("'' + m.turns"),
-                    m("span").class("mx-num").text("Math.round(m.inputTokens / 1000) + 'k'"),
-                    m("span").class("mx-num").text("Math.round(m.outputTokens / 1000) + 'k'"),
-                    m("span")
-                        .class("mx-num")
-                        .text("'$' + m.spend.toFixed(4)"),
-                ])]),
-            m("p")
-                .class("mx-empty")
-                .show(&format!("{t}.byModel.length === 0"))
-                .child(lit("No spend in this range.")),
-        ]),
-        m("div").class("mx-table").kids(vec![
-            m("div").class("mx-th").kids(vec![
-                m("span").child(lit("Scorer")),
-                m("span").child(lit("Verdicts")),
-                m("span").child(lit("Pass")),
-                m("span").child(lit("Avg")),
-                m("span").child(lit("Spend")),
-            ]),
-            m("div")
-                .for_each(&format!("s in {t}.scorers"))
-                .key("s.scorer")
-                .kids(vec![m("div").class("mx-tr").kids(vec![
-                    m("span").text("s.scorer"),
-                    m("span").class("mx-num").text("'' + s.verdicts"),
-                    m("span")
-                        .class("mx-num")
-                        .text("Math.round(s.passRate * 100) + '%'"),
-                    m("span")
-                        .class("mx-num")
-                        .text("Math.round(s.avgScore * 100) / 100"),
-                    m("span")
-                        .class("mx-num")
-                        .text("'$' + s.spend.toFixed(4)"),
-                ])]),
-            m("p")
-                .class("mx-empty")
-                .show(&format!("{t}.scorers.length === 0"))
-                .child(lit("No verdicts in this range.")),
-        ]),
-    ]
-}
-
-#[allow(dead_code)]
 pub fn demo() -> Node {
-    m("div").class("mx").kids({
-        let mut nodes = head(crate::components::samples::EXPR, "metricsSample");
-        nodes.extend(tables(crate::components::samples::EXPR, "metricsSample"));
-        nodes
-    })
+    m("div").class("mx-demo").kids(parts(samples::EXPR))
 }
 
 pub fn register() {
