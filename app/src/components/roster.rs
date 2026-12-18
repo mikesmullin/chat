@@ -102,6 +102,7 @@ pub fn roster(st: &str) -> Node {
                 .attr("aria-label", "Session actions")
                 .child(Node::icon("dots-three-vertical")),
             vec![
+                action_menu::item("'session-actions'", "New Chat", "", &format!("{st}.newSession()")),
                 action_menu::item("'session-actions'", "Edit Session", "", &format!("{st}.editSession()")),
                 action_menu::item(
                     "'session-actions'",
