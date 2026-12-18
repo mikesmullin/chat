@@ -58,6 +58,15 @@ pub const CSS: &str = r#"
   margin-right: auto;
   align-items: flex-start;
 }
+/* A direct reply answers the assistant row above it: extend that row's rail
+   through the gap so the direct-reply card's rail connects to it. */
+:is(#sb, #home) .turn-row:has(+ .turn-row .msg-block.msg-direct-reply) > .turn-rail::before {
+  display: block;
+  top: var(--dot-center, 10px);
+  bottom: calc(var(--turn-gap, 4px) * -1);
+  height: auto;
+  border-radius: 0 0 2px 2px;
+}
 :is(#sb, #home) .turn-row .name-tag { align-self: flex-start; margin-top: 4px; }
 
 :is(#sb, #home) .turn-row .bubble-assistant > div > :first-child { margin-top: 0; }
@@ -389,6 +398,31 @@ pub fn build_rows(
         .iter()
         .filter(|r| js::get_str(r, "kind") != "paired")
         .collect();
+    // A direct reply carries the accent of the assistant it replies to.
+    let handles: std::collections::HashMap<String, String> = items
+        .iter()
+        .filter_map(|r| {
+            let id = js::get_str(r, "eventId");
+            if id.is_empty() { None } else { Some((id, js::get_str(r, "handle"))) }
+        })
+        .collect();
+    for row in &items {
+        if !js::get_bool(row, "directReply") { continue; }
+        let target = js::get_str(row, "directReplyTo");
+        if let Some(handle) = handles.get(&target) {
+            if !handle.is_empty() {
+                js::set_str(row, "handle", handle);
+            }
+        }
+    }
+    // Only the newest assistant reply in the transcript is a valid Reply target:
+    // a direct reply is always appended to the end of the thread.
+    let last_assistant = items.iter().rposition(|r| js::get_str(r, "kind") == "assistant");
+    for (idx, row) in items.iter().enumerate() {
+        if js::get_str(row, "kind") == "assistant" {
+            js::set_bool(row, "replyHidden", Some(idx) != last_assistant);
+        }
+    }
     let mut out = Vec::with_capacity(items.len());
     let mut turn_start = 0.0;
     let mut i = 0;
@@ -624,11 +658,11 @@ pub fn row(st: &str, v: &str, parts: Vec<Node>) -> Node {
         .bind("style", &format!("('--agent-accent: ' + {st}.accentOf({v}.handle || ''))"))
         .kids(vec![
             crate::components::rail::rail(&format!(
-                "(({v}.turn ? 'in-turn' : 'no-turn') + ({v}.kind === 'assistant' ? '' : ' no-dot') + {st}.turnEdges({v}, $store.mode.advanced))"
+                "(({v}.directReply ? 'in-turn no-dot' : (({v}.turn ? 'in-turn' : 'no-turn') + ({v}.kind === 'assistant' ? '' : ' no-dot'))) + {st}.turnEdges({v}, $store.mode.advanced))"
             )),
             m("div")
                 .class("msg-block")
-                .bind("class", &format!("(({v}.kind === 'user' ? 'msg-user' : '') + (({v}.from && {v}.from !== $store.ident.name) ? ' msg-from-other' : ''))"))
+                .bind("class", &format!("(({v}.kind === 'user' ? 'msg-user' : '') + (($store.ident.loaded && {v}.from && {v}.from !== $store.ident.name) ? ' msg-from-other' : '') + ({v}.directReply ? ' msg-direct-reply' : ''))"))
                 .kids(parts),
         ])
 }
@@ -675,7 +709,7 @@ pub fn messages_threaded(st: &str) -> Node {
                         .iff("t.leaf && t.message")
                         .bind(
                             "class",
-                            "('msg-block ' + (t.message.kind === 'user' ? 'msg-user' : '') + ((t.message.from && t.message.from !== $store.ident.name) ? ' msg-from-other' : ''))",
+                            "('msg-block ' + (t.message.kind === 'user' ? 'msg-user' : '') + (($store.ident.loaded && t.message.from && t.message.from !== $store.ident.name) ? ' msg-from-other' : '') + (t.message.directReply ? ' msg-direct-reply' : ''))",
                         )
                         .kids(card_kids(st, "t.message")),
                 ]),

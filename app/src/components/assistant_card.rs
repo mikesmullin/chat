@@ -67,6 +67,7 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
 fn reply_button(st: &str, v: &str) -> Node {
     m("button")
         .class("byline-reply")
+        .show(&format!("!{v}.replyHidden"))
         .attr("type", "button")
         .attr("title", "Enter direct reply — messages go to this agent only until you exit")
         .attr("aria-label", "Reply to this agent")

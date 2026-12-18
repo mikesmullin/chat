@@ -117,6 +117,7 @@ pub fn register() {
     d.bool("open", false)
         .bool("panelOpen", false)
         .bool("loggedIn", false)
+        .bool("loaded", false)
         .bool("admin", false)
         .bool("masquerade", false)
         .str("realName", "")
@@ -201,6 +202,7 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
         let u = js::get(&v, "user");
         let logged = !u.is_null() && !u.is_undefined();
         js::set_bool(&s, "loggedIn", logged);
+        js::set_bool(&s, "loaded", true);
         js::set_bool(&s, "dev", js::get_bool(&v, "dev"));
         if logged {
             let name = js::get_str(&u, "name");

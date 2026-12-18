@@ -533,7 +533,7 @@ impl ResponseSink for RecordingSink {
 }
 
 pub fn submit_prompt(session_id: &str, content: String, agent: String, model: String) {
-    spawn_turn(session_id, content, agent, model, "coordinator", "");
+    spawn_turn(session_id, content, agent, model, "coordinator", "", "");
 }
 
 fn spawn_turn(
@@ -543,11 +543,13 @@ fn spawn_turn(
     model: String,
     tab_id: &str,
     from: &str,
+    direct_reply_to: &str,
 ) {
     let server = crate::api::angela(0);
     let session_id = session_id.to_string();
     let tab_id = tab_id.to_string();
     let from = from.to_string();
+    let direct_reply_to = direct_reply_to.to_string();
     std::thread::spawn(move || {
         let mut sink = RecordingSink {
             session_id: session_id.clone(),
@@ -555,19 +557,24 @@ fn spawn_turn(
             turn_id: None,
             assistant_filter: crate::assistant_text::StreamFilter::default(),
         };
+        let mut body = json!({
+            "content": content,
+            "sessionId": session_id,
+            "tabId": tab_id,
+            "agent": if agent.is_empty() { Value::Null } else { json!(agent) },
+            "model": if model.is_empty() { Value::Null } else { json!(model) },
+            "from": if from.is_empty() { Value::Null } else { json!(from) },
+        });
+        if !direct_reply_to.is_empty() {
+            body["directReply"] = json!(true);
+            body["directReplyTo"] = json!(direct_reply_to);
+        }
         let req = ARequest {
             method: "POST".to_string(),
             path: "/api/chat".to_string(),
             query: String::new(),
             headers: BTreeMap::new(),
-            body: serde_json::to_vec(&json!({
-                "content": content,
-                "sessionId": session_id,
-                "tabId": tab_id,
-                "agent": if agent.is_empty() { Value::Null } else { json!(agent) },
-                "model": if model.is_empty() { Value::Null } else { json!(model) },
-                "from": if from.is_empty() { Value::Null } else { json!(from) },
-            }))
+            body: serde_json::to_vec(&body)
             .unwrap_or_default(),
         };
         server.dispatch(&req, &mut sink);
@@ -596,6 +603,7 @@ pub fn recover_queue() {
             row.get("model").and_then(Value::as_str).unwrap_or_default().to_string(),
             row.get("tabId").and_then(Value::as_str).unwrap_or_default(),
             row.get("from").and_then(Value::as_str).unwrap_or_default(),
+            row.get("directReplyTo").and_then(Value::as_str).unwrap_or_default(),
         );
     }
     crate::events::bump_queues();

@@ -965,6 +965,22 @@ fn push_card(s: &JsValue, card: &JsValue, kind: &str, text_override: Option<&str
             js::set(&m, key, &v);
         }
     }
+    if js::get_bool(card, "directReply") {
+        js::set_bool(&m, "directReply", true);
+        let target = js::get_str(card, "directReplyTo");
+        if !target.is_empty() {
+            js::set_str(&m, "directReplyTo", &target);
+            for row in list.iter() {
+                if js::get_str(&row, "eventId") == target {
+                    let handle = js::get_str(&row, "handle");
+                    if !handle.is_empty() {
+                        js::set_str(&m, "handle", &handle);
+                    }
+                    break;
+                }
+            }
+        }
+    }
     js::set_bool(&m, "visible", true);
     js::set_str(&m, "id", &{
         let e = js::get_str(card, "eventId");

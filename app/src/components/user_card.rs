@@ -9,10 +9,8 @@ pub const CSS: &str = r#"
   width: 24px; height: 24px;
   border: 0; background: transparent; color: var(--gray-dim);
   cursor: pointer; padding: 2px; line-height: 16px; font: inherit;
-  opacity: 0; pointer-events: none; transition: opacity 100ms ease;
+  opacity: 1; pointer-events: auto; transition: opacity 100ms ease;
 }
-:is(#sb, #home) .msg-user:hover .bubble-fork,
-:is(#sb, #home) .bubble-fork:focus-visible { opacity: 1; pointer-events: auto; }
 :is(#sb, #home) .bubble-fork:hover { color: var(--accent); }
 :is(#sb, #home) .bubble-fork:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 
@@ -32,8 +30,22 @@ pub const CSS: &str = r#"
 .user-demo .mjs-chat.mode-sidebar { border-left: 0; }
 "#;
 
+fn fork_button(st: &str, v: &str) -> Node {
+    m("button")
+        .class("bubble-fork")
+        .attr("type", "button")
+        .attr("title", "Edit this prompt on a new branch")
+        .attr("aria-label", "Edit this prompt on a new branch")
+        .on("click", &format!("{st}.forkPrompt({v}.eventId, {v}.text)"))
+        .child(Node::icon("git-branch").class("ph ph-git-branch"))
+}
+
 pub fn parts(st: &str, v: &str) -> Vec<Node> {
-    let other = format!("({v}.from && {v}.from !== $store.ident.name)");
+    let other = format!("($store.ident.loaded && {v}.from && {v}.from !== $store.ident.name)");
+    let name_expr = format!(
+        "(({v}.from ? {v}.from : {}) + ({st}.runInfo.requestNote && {v}.from === {st}.runInfo.requester ? ' ' + {st}.runInfo.requestNote : ''))",
+        crate::components::presence::user_name(st)
+    );
     vec![
         m("div")
             .class("bubble-user")
@@ -41,7 +53,7 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
             .attr("title", "Click to expand or collapse")
             .bind(
                 "class",
-                &format!("(({other} ? 'from-other ' : '') + 'is-' + {})", crate::components::fold_card::lvl(v)),
+                &format!("(({other} ? 'from-other ' : '') + 'is-' + {} + ({v}.directReply ? ' direct-reply-bubble' : ''))", crate::components::fold_card::lvl(v)),
             )
             .on(
                 "click",
@@ -50,20 +62,16 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
             .child(m("div").class("md-body").inner_html(&format!("{v}.html"))),
         name_tag::user_byline_as(
             st,
-            &format!("(({v}.from ? {v}.from : {}) + ({st}.runInfo.requestNote && {v}.from === {st}.runInfo.requester ? ' ' + {st}.runInfo.requestNote : ''))", crate::components::presence::user_name(st)),
+            &name_expr,
             &format!("{v}.ts"),
             &format!("{v}.kind === 'user'"),
-            vec![m("button")
-                .class("bubble-fork")
-                .attr("type", "button")
-                .attr("title", "Edit this prompt on a new branch")
-                .attr("aria-label", "Edit this prompt on a new branch")
-                .on("click", &format!("{st}.forkPrompt({v}.eventId, {v}.text)"))
-                .child(Node::icon("git-branch").class("ph ph-git-branch")),
-            automation_chip::chip(
-                &format!("{st}.runInfo.automation"),
-                &format!("{st}.runInfo.automation && ({v}.from === {st}.runInfo.requestFrom || {v}.from === {st}.runInfo.createdBy || ({st}.runInfo.requester && {v}.from === {st}.runInfo.requester))"),
-            )],
+            vec![
+                fork_button(st, v),
+                automation_chip::chip(
+                    &format!("{st}.runInfo.automation"),
+                    &format!("{st}.runInfo.automation && ({v}.from === {st}.runInfo.requestFrom || {v}.from === {st}.runInfo.createdBy || ({st}.runInfo.requester && {v}.from === {st}.runInfo.requester))"),
+                ),
+            ],
         ),
     ]
 }
