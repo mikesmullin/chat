@@ -205,9 +205,13 @@ fn next_key(prefix: &str) -> String {
     })
 }
 
-fn later(ms: f64, f: impl FnOnce() + 'static) {
-    let cb = wasm_bindgen::closure::Closure::once_into_js(f);
-    js::call_global("setTimeout", &[cb, JsValue::from_f64(ms)]);
+// Note: a macro, not a generic fn — blaze's wasm codegen cannot monomorphize
+// a generic `f: impl FnOnce()` wrapper around Closure::once_into_js.
+macro_rules! later {
+    ($ms:expr, $f:expr $(,)?) => {{
+        let cb = wasm_bindgen::closure::Closure::once_into_js($f);
+        js::call_global("setTimeout", &[cb, JsValue::from_f64($ms)]);
+    }};
 }
 
 fn group_files(files: &Array) -> JsValue {
@@ -391,7 +395,7 @@ fn on_editor_input(_this: JsValue, args: Array) -> JsValue {
         n.set(n.get() + 1);
         n.get()
     });
-    later(AUTOSAVE_MS, move || {
+    later!(AUTOSAVE_MS, move || {
         if EDIT_SEQ.with(|n| n.get()) == seq {
             flush(None);
         }
@@ -451,7 +455,7 @@ fn open_commit(_this: JsValue, _args: Array) -> JsValue {
     js::set_str(&s, "commitResult", "");
     js::set(&s, "commitProblems", &Array::new().into());
     mjs::redraw();
-    later(0.0, || {
+    later!(0.0, || {
         if let Some(el) = js::query("#home .commit-msg") {
             js::call(&el, "focus", &[]);
         }
@@ -734,7 +738,7 @@ fn save_automation(_this: JsValue, _args: Array) -> JsValue {
                 load_automations(JsValue::UNDEFINED, Array::new());
                 load_files(JsValue::UNDEFINED, Array::new());
                 load_webhooks(JsValue::UNDEFINED, Array::new());
-                later(250.0, refresh_draft_triggers);
+                later!(250.0, refresh_draft_triggers);
             }
         }
         mjs::redraw();
@@ -1318,7 +1322,7 @@ fn toggle_run_prompt(_this: JsValue, _args: Array) -> JsValue {
     js::set_str(&s, "runError", "");
     mjs::redraw();
     if open {
-        later(0.0, || {
+        later!(0.0, || {
             if let Some(el) = js::query("#home .runs-page-prompt input") {
                 js::call(&el, "focus", &[]);
             }
@@ -1339,7 +1343,7 @@ fn clone_run_prompt(_this: JsValue, args: Array) -> JsValue {
     js::set_bool(&s, "runPromptOpen", true);
     js::set_str(&s, "runError", "");
     mjs::redraw();
-    later(0.0, || {
+    later!(0.0, || {
         if let Some(el) = js::query("#home .runs-page-prompt input") {
             js::call(&el, "focus", &[]);
         }
