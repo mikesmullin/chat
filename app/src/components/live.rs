@@ -287,6 +287,31 @@ fn edit_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn judge_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let live = mjs::store_ref(STORE);
+    let id = js::get_str(&live, "activeId");
+    if id.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let payload = js::obj();
+    js::set_str(&payload, "session", &id);
+    api::factory_post("session-judge", &payload, move |v| {
+        let s = mjs::store_ref(STORE);
+        let error = js::get(&v, "error");
+        let text = if error.is_undefined() {
+            let names: Vec<String> = js_sys::Array::from(&js::get(&v, "judges"))
+                .iter()
+                .filter_map(|n| n.as_string())
+                .collect();
+            format!("Judging this session with {}. The result appears on the judge's page.", names.join(", "))
+        } else {
+            error.as_string().unwrap_or_else(|| js::get_str(&error, "message"))
+        };
+        notice(&s, &text);
+    });
+    JsValue::UNDEFINED
+}
+
 fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     if id.is_empty() {
@@ -1336,6 +1361,7 @@ pub fn register() {
         .method("removeAgent", remove_agent)
         .method("openSessionRow", open_session_row)
         .method("editSession", edit_session)
+        .method("judgeSession", judge_session)
         .method("chatRows", chat_rows)
         .method("openSessionEditor", open_session_editor)
         .method("openGroupEditor", crate::components::group_editor::open)

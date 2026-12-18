@@ -88,10 +88,45 @@ pub fn map_catalog(v: &Value) -> Value {
     json!({ "default_model": default_ref.unwrap_or_default(), "models": models })
 }
 
-/// The model the scorers judge with. A System One decision model answers
+/// The model the judges judge with. A System One decision model answers
 /// typed questions in one forward pass: no prose, no agent session.
-pub fn scorer_model() -> String {
+pub fn judge_model() -> String {
     "local:h2o-lightning-4b".to_string()
+}
+
+/// Which decision adapter a model needs: a System One (`jev`) preset answers
+/// typed questions in one pass, while an LLM preset is asked the same questions
+/// through agl's LLM decider. Preset capabilities come from aigw's `/state`;
+/// remote models are LLMs.
+pub fn model_via(model: &str) -> agl::agent::DecisionVia {
+    let alias = model.strip_prefix("local:").unwrap_or(model);
+    let st = state();
+    if let Some(p) = st
+        .pointer("/state/presets")
+        .and_then(Value::as_array)
+        .and_then(|list| {
+            list.iter()
+                .find(|p| p.get("alias").and_then(Value::as_str) == Some(alias))
+        })
+    {
+        if p.get("jev").and_then(Value::as_bool) == Some(true) {
+            return agl::agent::DecisionVia::SystemOne;
+        }
+        if p.get("llm").and_then(Value::as_bool) == Some(true) {
+            return agl::agent::DecisionVia::Llm;
+        }
+    }
+    if model == judge_model() || alias == "h2o-lightning-4b" {
+        agl::agent::DecisionVia::SystemOne
+    } else {
+        agl::agent::DecisionVia::Llm
+    }
+}
+
+/// Make sure the preset serving `model` is running (swapping if needed).
+pub fn ensure_running(model: &str) -> Result<(), String> {
+    let base = url().ok_or_else(|| "AIGW_URL is not set".to_string())?;
+    ensure_preset(&base, model, 240)
 }
 
 /// Presets are exclusive on this host: asking for one may have to evict
@@ -161,7 +196,7 @@ pub fn phase_of(base: &str, alias: &str) -> String {
         .to_string()
 }
 
-/// Is the preset already serving? Sampling uses this so a background scorer
+/// Is the preset already serving? Sampling uses this so a background judge
 /// never evicts the model a person is chatting with.
 pub fn preset_running(model: &str) -> bool {
     let (Some(base), Some(alias)) = (url(), model.strip_prefix("local:")) else {

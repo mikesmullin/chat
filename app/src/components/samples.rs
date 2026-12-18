@@ -717,7 +717,7 @@ fn sample_automations() -> JsValue {
     out.into()
 }
 
-const SCORERS: &[(&str, &str, &str, f64, f64, f64, i64, bool)] = &[
+const JUDGES: &[(&str, &str, &str, f64, f64, f64, i64, bool)] = &[
     (
         "pr-quality",
         "pr-quality",
@@ -740,12 +740,12 @@ const SCORERS: &[(&str, &str, &str, f64, f64, f64, i64, bool)] = &[
     ),
 ];
 
-fn scorers_sample() -> JsValue {
+fn judges_sample() -> JsValue {
     let out = js_sys::Array::new();
-    for (slug, name, description, passing, sampling, avg, verdicts, si) in SCORERS {
+    for (slug, name, description, passing, sampling, avg, judgements, si) in JUDGES {
         let stats = js::obj();
-        js::set_num(&stats, "verdicts", *verdicts as f64);
-        js::set_num(&stats, "passed", (*verdicts as f64 * avg).round());
+        js::set_num(&stats, "judgements", *judgements as f64);
+        js::set_num(&stats, "passed", (*judgements as f64 * avg).round());
         js::set_num(&stats, "passRate", *avg);
         js::set_num(&stats, "avgScore", *avg);
         js::set_num(&stats, "cost", 0.0);
@@ -765,140 +765,51 @@ fn scorers_sample() -> JsValue {
     out.into()
 }
 
-fn scorer_sample_series() -> JsValue {
-    let out = js_sys::Array::new();
-    for (label, rate, cost) in [
-        ("2026-11-28", 0.62, 0.004),
-        ("2026-11-29", 0.71, 0.006),
-        ("2026-11-30", 0.68, 0.003),
-        ("2026-12-01", 0.80, 0.009),
-        ("2026-12-02", 0.75, 0.005),
-        ("2026-12-03", 0.90, 0.011),
-        ("2026-12-04", 0.86, 0.007),
-        ("2026-12-05", 0.93, 0.012),
-    ] {
-        let p = js::obj();
-        js::set_str(&p, "label", label);
-        js::set_num(&p, "passRate", rate);
-        js::set_num(&p, "cost", cost);
-        js::set_num(&p, "n", 4.0);
-        out.push(&p);
-    }
-    out.into()
+const JUDGE_SAMPLE: &str = r##"{"cost":"$0.04","judgeModel":"local:h2o-lightning-4b","workers":["coder"],"definedWorkers":["coder","shipper"],"judge":{"slug":"pr-quality","name":"pr-quality","description":"Checks that implementation runs open a scoped, tested pull request.","scopeMode":"worker","workers":["coder"],"stages":[],"rubric":"Return `pass` when the change is scoped and tested.","model":"","passingScore":1,"samplingRate":1,"selfImprovement":true,"labels":[{"value":"pass","description":"Scoped and tested.","score":1},{"value":"fail","description":"Unscoped or untested.","score":0}]},"trend":{"labels":["Nov 30","Dec 1","Dec 2","Dec 3","Dec 4","Dec 5","Dec 6","Dec 7"],"passRate":[100,75,null,80,50,null,90,100],"cost":[0.004,0.006,0,0.009,0.005,0,0.011,0.007],"range":"2026-11-30 – 2026-12-07","through":"Data through Dec 7"},"judgements":[{"id":3,"when":"12/7 at 5:08 PM","worker":"coder","sourceTitle":"Fix cart rounding","sourceSession":"sample","judgingSession":"","passed":false,"scoreText":"0.0","classification":"fail","runTime":"2min 0sec","costText":"$0.00","result":"fail"},{"id":2,"when":"12/7 at 10:36 AM","worker":"coder","sourceTitle":"Upgrade to Vite 6.2","sourceSession":"sample","judgingSession":"","passed":true,"scoreText":"1.0","classification":"pass","runTime":"268ms","costText":"$0.00","result":"pass"},{"id":1,"when":"12/6 at 9:00 AM","worker":"coder","sourceTitle":"Route Slack intake","sourceSession":"sample","judgingSession":"","passed":true,"scoreText":"1.0","classification":"pass","runTime":"1.2sec","costText":"$0.00","result":"pass"}],"candidates":[{"sessionId":"a","worker":"coder","title":"Add ember ring pickups"}]}"##;
+
+fn judge_sample() -> JsValue {
+    js_sys::JSON::parse(JUDGE_SAMPLE).unwrap_or_else(|_| js::obj().into())
 }
 
-fn scorer_sample() -> JsValue {
-    let scorer = js::obj();
-    js::set_str(&scorer, "slug", "pr-quality");
-    js::set_str(&scorer, "name", "pr-quality");
-    js::set_str(
-        &scorer,
-        "description",
-        "Does the run end in a change a senior reviewer would approve?",
-    );
-    js::set_str(&scorer, "scopeMode", "worker");
-    js::set_str(&scorer, "scopeRef", "implementer");
-    js::set_num(&scorer, "passingScore", 0.7);
-    js::set_num(&scorer, "samplingRate", 1.0);
-    js::set_str(&scorer, "model", "local:h2o-lightning-4b");
-    js::set_bool(&scorer, "selfImprovement", true);
-
-    let verdicts = js_sys::Array::new();
-    for (id, title, result, score, class, passed, ms) in [
-        (
-            3.0,
-            "Fix cart rounding on multi-currency baskets",
-            "clean (0.78) \u{b7} quality 0.91",
-            0.91,
-            "clean",
-            true,
-            268.0,
-        ),
-        (
-            2.0,
-            "Upgrade storefront to Vite 6.2",
-            "needs-work (0.61) \u{b7} quality 0.54",
-            0.54,
-            "needs-work",
-            false,
-            241.0,
-        ),
-        (
-            1.0,
-            "Route Slack intake through the blueprint",
-            "risky (0.55) \u{b7} quality 0.31",
-            0.31,
-            "risky",
-            false,
-            302.0,
-        ),
-    ] {
-        let v = js::obj();
-        js::set_num(&v, "id", id);
-        js::set_str(&v, "sourceSession", "2026-12-09T09-00-00_alpha");
-        js::set_str(&v, "sourceTitle", title);
-        js::set_str(&v, "result", result);
-        js::set_num(&v, "score", score);
-        js::set_str(&v, "classification", class);
-        js::set_bool(&v, "passed", passed);
-        js::set_num(&v, "durationMs", ms);
-        js::set_num(&v, "cost", 0.0);
-        verdicts.push(&v);
-    }
-
-    let candidates = js_sys::Array::new();
-    for (id, title) in [
-        (
-            "2026-12-10T02-02-36_a02da9",
-            "@researcher in the context of jenkins ci/cd pipeline (sequential\u{2026}",
-        ),
-        (
-            "2026-12-09T16-40-00_delta",
-            "Add ember ring pickups to the arcade HUD",
-        ),
-    ] {
-        let cand = js::obj();
-        js::set_str(&cand, "sessionId", id);
-        js::set_str(&cand, "title", title);
-        candidates.push(&cand);
-    }
-
-    let stats = js::obj();
-    js::set_num(&stats, "verdicts", 3.0);
-    js::set_num(&stats, "passed", 1.0);
-    js::set_num(&stats, "passRate", 0.34);
-    js::set_num(&stats, "avgScore", 0.59);
-
-    let out = js::obj();
-    js::set(&out, "scorer", &scorer.into());
-    js::set(&out, "stats", &stats.into());
-    js::set(&out, "verdicts", &verdicts.into());
-    js::set(&out, "candidates", &candidates.into());
-    js::set(&out, "series", &scorer_sample_series());
-    out.into()
+fn backfill_sample() -> JsValue {
+    let b = js::obj();
+    js::set_bool(&b, "open", false);
+    js::set_str(&b, "from", &crate::components::date_range::days_ago(29));
+    js::set_str(&b, "to", &crate::components::date_range::days_ago(0));
+    js::set_str(&b, "rejudge", "false");
+    let preview = js::obj();
+    js::set_num(&preview, "total", 14.0);
+    js::set_num(&preview, "judged", 5.0);
+    js::set_num(&preview, "eligible", 9.0);
+    js::set(&b, "preview", &preview.into());
+    b.into()
 }
 
-fn scorer_sample_chart(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let scorer = js::get(&s, "scorerSample");
-    crate::components::chart_line::layout(js::get(&scorer, "series"))
-}
-
-fn scorer_sample_open(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    js::set_str(&mjs::store_ref("home"), "primary", "scorer");
+fn backfill_sample_open(open: bool) -> JsValue {
+    let b = js::get(&mjs::store_ref(STORE), "judgeBackfill");
+    js::set_bool(&b, "open", open);
     mjs::redraw();
     JsValue::UNDEFINED
 }
 
-fn scorer_sample_close(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    js::set_str(&mjs::store_ref("home"), "primary", "scorers");
+fn judge_sample_set(_this: JsValue, args: js_sys::Array, key: &str) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, key, &js::arg_str(&args, 0));
+    let view = crate::components::judge_detail::view(&judge_sample(), &js::get_str(&s, "judgeMetric"), 0.0);
+    js::set(&s, "judgeView", &view);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn judge_sample_open(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    js::set_str(&mjs::store_ref("home"), "primary", "judge");
     mjs::redraw();
     JsValue::UNDEFINED
 }
 
 const DEFINITION_FILES: &[&str] = &[
     "factory.yaml",
-    "scorers/pr-quality/scorer.md",
+    "judges/pr-quality/judge.md",
     "benchmarks/code-worked/suite.yaml",
     "automations/linear-intake/automation.md",
     "agents/implementer/agent.md",
@@ -1107,7 +1018,7 @@ fn scope_route_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-const METRICS_SAMPLE: &str = r##"{"range":"30d","note":"","filters":{"users":["Alice","Bob"],"triggers":["manual","webhook"],"user":"","trigger":""},"tabs":{"spend":[{"type":"stats","key":"s","span":2,"cards":[{"label":"Total spend","help":"All priced spend","value":"$12.48","sub":"","delta":{"up":true,"good":false,"text":"18%","vs":"vs previous 30 days"}},{"label":"Tokens","help":"","value":"5.4M","sub":"4.8M in · 612k out","delta":null}]},{"type":"chart","key":"parts","span":1,"title":"Cost components","help":"","sub":"Inference vs background","kind":"stack","unit":"usd","labels":["Nov 16","Nov 23","Nov 30","Dec 7","Dec 14"],"series":[{"key":"inference","name":"Inference","slot":"0","values":[1.2,2.4,1.9,3.1,2.6]},{"key":"background","name":"Background","slot":"1","values":[0.2,0.3,0.5,0.4,0.6]}]},{"type":"chart","key":"cycle","span":1,"title":"Cycle time (DORA)","help":"","sub":"Median time per stage, merged PRs","kind":"line","unit":"minutes","labels":["Nov 16","Nov 23","Nov 30","Dec 7","Dec 14"],"series":[{"key":"total","name":"Kickoff → merge","slot":"0","values":[64,90,null,75,70]}],"stages":[{"label":"Kickoff → PR open","slot":"5","value":"43m","spark":[30,42,38,51,43]},{"label":"First review → merge","slot":"0","value":"14m","spark":[12,18,11,15,14]}],"plotTitle":"End-to-end cycle","plotSub":"Median · kickoff → merge"},{"type":"bars","key":"model","span":1,"title":"Spend by model","help":"","sub":"Top spend by LLM models","empty":"Nothing in this range.","rows":[{"label":"deepseek","value":"$12.44","frac":1,"slot":"0"},{"label":"qwen4-35b","value":"$0.04","frac":0.08,"slot":"1"}]},{"type":"table","key":"prs","span":2,"title":"Most expensive PRs","help":"","sub":"Cost drivers by model","cols":"minmax(160px, 2fr) 80px 72px 64px","heads":["PR","Owner","Cost","Status"],"empty":"No PRs.","rows":[{"key":1,"cells":[{"text":"#22 Add a new enemy mob","tone":""},{"text":"Alice","tone":"dim"},{"text":"$1.20","tone":"num"},{"text":"merged","tone":"ok"}]},{"key":2,"cells":[{"text":"#13 Carve the arena","tone":""},{"text":"Bob","tone":"dim"},{"text":"$0.80","tone":"num"},{"text":"rejected","tone":"err"}]}]},{"type":"spark","key":"quality","span":1,"title":"pr-quality","help":"","sub":"","slot":"0","spark":[62,71,68,80,75],"footer":"96 runs scored · +4.0 pts this window"}]}}"##;
+const METRICS_SAMPLE: &str = r##"{"range":"30d","note":"","filters":{"users":["Alice","Bob"],"triggers":["manual","webhook"],"user":"","trigger":""},"tabs":{"spend":[{"type":"stats","key":"s","span":2,"cards":[{"label":"Total spend","help":"All priced spend","value":"$12.48","sub":"","delta":{"up":true,"good":false,"text":"18%","vs":"vs previous 30 days"}},{"label":"Tokens","help":"","value":"5.4M","sub":"4.8M in · 612k out","delta":null}]},{"type":"chart","key":"parts","span":1,"title":"Cost components","help":"","sub":"Inference vs background","kind":"stack","unit":"usd","labels":["Nov 16","Nov 23","Nov 30","Dec 7","Dec 14"],"series":[{"key":"inference","name":"Inference","slot":"0","values":[1.2,2.4,1.9,3.1,2.6]},{"key":"background","name":"Background","slot":"1","values":[0.2,0.3,0.5,0.4,0.6]}]},{"type":"chart","key":"cycle","span":1,"title":"Cycle time (DORA)","help":"","sub":"Median time per stage, merged PRs","kind":"line","unit":"minutes","labels":["Nov 16","Nov 23","Nov 30","Dec 7","Dec 14"],"series":[{"key":"total","name":"Kickoff → merge","slot":"0","values":[64,90,null,75,70]}],"stages":[{"label":"Kickoff → PR open","slot":"5","value":"43m","spark":[30,42,38,51,43]},{"label":"First review → merge","slot":"0","value":"14m","spark":[12,18,11,15,14]}],"plotTitle":"End-to-end cycle","plotSub":"Median · kickoff → merge"},{"type":"bars","key":"model","span":1,"title":"Spend by model","help":"","sub":"Top spend by LLM models","empty":"Nothing in this range.","rows":[{"label":"deepseek","value":"$12.44","frac":1,"slot":"0"},{"label":"qwen4-35b","value":"$0.04","frac":0.08,"slot":"1"}]},{"type":"table","key":"prs","span":2,"title":"Most expensive PRs","help":"","sub":"Cost drivers by model","cols":"minmax(160px, 2fr) 80px 72px 64px","heads":["PR","Owner","Cost","Status"],"empty":"No PRs.","rows":[{"key":1,"cells":[{"text":"#22 Add a new enemy mob","tone":""},{"text":"Alice","tone":"dim"},{"text":"$1.20","tone":"num"},{"text":"merged","tone":"ok"}]},{"key":2,"cells":[{"text":"#13 Carve the arena","tone":""},{"text":"Bob","tone":"dim"},{"text":"$0.80","tone":"num"},{"text":"rejected","tone":"err"}]}]},{"type":"spark","key":"quality","span":1,"title":"pr-quality","help":"","sub":"","slot":"0","spark":[62,71,68,80,75],"footer":"96 runs judged · +4.0 pts this window"}]}}"##;
 
 fn metrics_sample() -> JsValue {
     js_sys::JSON::parse(METRICS_SAMPLE).unwrap_or_else(|_| js::obj().into())
@@ -1201,7 +1112,7 @@ fn suite_sample() -> JsValue {
     );
     js::set_str(&suite, "scopeMode", "task");
     js::set_str(&suite, "scopeRef", "coder");
-    js::set_str(&suite, "correctnessScorer", "pr-quality");
+    js::set_str(&suite, "correctnessJudge", "pr-quality");
 
     let tasks = js_sys::Array::new();
     for (slug, title) in [
@@ -1318,13 +1229,13 @@ fn suite_close_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
 fn suggestions_sample() -> JsValue {
     let out = js_sys::Array::new();
-    for (id, scorer, target, title, body, fails, status) in [
+    for (id, judge, target, title, body, fails, status) in [
         (
             "si-1",
             "pr-quality",
             "definition",
-            "Scope pr-quality scoring to runs that actually produce a code change",
-            "A third of the failing verdicts are personal conversations, not code tasks. Add a `when` guard to the scorer so it only considers runs that opened a PR or touched a worktree.",
+            "Scope pr-quality judging to runs that actually produce a code change",
+            "A third of the failing judgements are personal conversations, not code tasks. Add a `when` guard to the judge so it only considers runs that opened a PR or touched a worktree.",
             3.0,
             "review",
         ),
@@ -1358,7 +1269,7 @@ fn suggestions_sample() -> JsValue {
     ] {
         let o = js::obj();
         js::set_str(&o, "id", id);
-        js::set_str(&o, "scorer", scorer);
+        js::set_str(&o, "judge", judge);
         js::set_str(&o, "target", target);
         js::set_str(&o, "title", title);
         js::set_str(&o, "body", body);
@@ -2710,8 +2621,16 @@ pub fn register() {
         .str("sboxConfirmId", "")
         .str("sboxError", "")
         .val("automations", &sample_automations())
-        .val("scorersSample", &scorers_sample())
-        .val("scorerSample", &scorer_sample())
+        .val("judgesSample", &judges_sample())
+        .val("judgeSample", &judge_sample())
+        .val("judgeView", &crate::components::judge_detail::view(&judge_sample(), "passRate", 0.0))
+        .val("judgeDraft", &crate::components::judge_detail::draft(&judge_sample()))
+        .str("judgeTab", "details")
+        .str("judgeMetric", "passRate")
+        .str("judgeWorker", "")
+        .val("judgeBackfill", &backfill_sample())
+        .val("rangeSample", &crate::components::date_range::sample())
+        .str("judgeNote", "")
         .val("suggestionsSample", &suggestions_sample())
         .val("suggestionCounts", &suggestion_counts())
         .val("suitesSample", &suites_sample())
@@ -2778,10 +2697,22 @@ pub fn register() {
         .method("setSuggestionTab", suggestion_tab_sample)
         .method("setSuggestion", suggestion_set_sample)
         .method("runSelfImprovement", inert)
-        .method("openScorer", scorer_sample_open)
-        .method("closeScorer", scorer_sample_close)
-        .method("scoreRun", inert)
-        .method("scorerSampleChart", scorer_sample_chart)
+        .method("openJudge", judge_sample_open)
+                .method("judgeRun", inert)
+        .method("setJudgeTab", |t, a| judge_sample_set(t, a, "judgeTab"))
+        .method("setJudgeMetric", |t, a| judge_sample_set(t, a, "judgeMetric"))
+        .method("setJudgeWorker", |t, a| judge_sample_set(t, a, "judgeWorker"))
+        .method("openBackfill", |_t, _a| backfill_sample_open(true))
+        .method("closeBackfill", |_t, _a| backfill_sample_open(false))
+        .method("previewBackfill", inert)
+        .method("runBackfill", |_t, _a| backfill_sample_open(false))
+        .method("judgeSession", inert)
+        .method("pageJudge", inert)
+        .method("addJudgeWorker", inert)
+        .method("removeJudgeWorker", inert)
+        .method("addJudgeLabel", inert)
+        .method("removeJudgeLabel", inert)
+        .method("saveJudge", inert)
         .val("automationDraft", &automation_draft())
         .bool("automationFormOpen", true)
         .bool("automationConfirmDelete", false)

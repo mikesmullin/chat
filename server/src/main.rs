@@ -230,7 +230,7 @@ fn main() {
     automations::ensure_schedules(&api::project_root());
     jobs::scheduler::start(&api::project_root());
     jobs::orchestrator::start(&api::project_root());
-    factory::scorers::start(&api::project_root());
+    factory::judges::start(&api::project_root());
 
     let _ = api::angela(config.port);
     agents_files::sync_from_disk(&api::project_root());

@@ -54,8 +54,8 @@ struct Pr {
     reviews: Vec<i64>,
 }
 
-struct Verdict {
-    scorer: String,
+struct Judgement {
+    judge: String,
     session: String,
     passed: bool,
     cost: f64,
@@ -69,7 +69,7 @@ struct Data {
     runs: HashMap<i64, Run>,
     humans: HashSet<String>,
     prs: Vec<Pr>,
-    verdicts: Vec<Verdict>,
+    judgements: Vec<Judgement>,
     bench: Vec<(i64, f64)>,
 }
 
@@ -499,13 +499,13 @@ fn load(c: &Connection, factory_id: &str, team: &str, slug: &str) -> Data {
         })
         .collect();
 
-    let verdicts = rows(
+    let judgements = rows(
         c,
-        "SELECT scorer_slug, source_session, passed, cost_usd, created_at FROM scorer_verdicts WHERE factory_id = ?1",
+        "SELECT judge_slug, source_session, passed, cost_usd, created_at FROM judgements WHERE factory_id = ?1",
         [factory_id],
         |r| {
-            Ok(Verdict {
-                scorer: r.get(0)?,
+            Ok(Judgement {
+                judge: r.get(0)?,
                 session: r.get(1)?,
                 passed: r.get::<_, i64>(2)? != 0,
                 cost: r.get(3)?,
@@ -521,7 +521,7 @@ fn load(c: &Connection, factory_id: &str, team: &str, slug: &str) -> Data {
         |r| Ok((millis(&r.get::<_, String>(0)?), r.get::<_, f64>(1)?)),
     );
 
-    Data { slug: slug.to_string(), mine, sessions, runs, humans, prs, verdicts, bench }
+    Data { slug: slug.to_string(), mine, sessions, runs, humans, prs, judgements, bench }
 }
 
 impl Data {
@@ -570,7 +570,7 @@ impl Data {
                 .collect();
             self.mine = mine;
             self.prs.retain(|p| keep(&p.owner, &p.trigger));
-            self.verdicts.retain(|v| self.mine.contains(&v.session));
+            self.judgements.retain(|v| self.mine.contains(&v.session));
             self.bench.clear();
         }
         json!({ "users": users, "triggers": triggers, "user": user, "trigger": trigger })
@@ -697,13 +697,13 @@ fn bars(key: &str, span: u8, title: &str, help: &str, sub: &str, items: Vec<(Str
 
 fn spend_tab(d: &Data, now: Window, prev: Window, b: &Buckets, days: i64) -> Value {
     let turn_cost = |w: Window| d.turns().filter(|t| w.has(t.at)).map(|t| t.cost).sum::<f64>();
-    let score_cost = |w: Window| d.verdicts.iter().filter(|v| w.has(v.at)).map(|v| v.cost).sum::<f64>();
+    let judge_cost = |w: Window| d.judgements.iter().filter(|v| w.has(v.at)).map(|v| v.cost).sum::<f64>();
     let bench_cost = |w: Window| d.bench.iter().filter(|x| w.has(x.0)).map(|x| x.1).sum::<f64>();
     let improve_cost = |w: Window| d.improving().filter(|t| w.has(t.at)).map(|t| t.cost).sum::<f64>();
-    let total = |w: Window| turn_cost(w) + score_cost(w) + bench_cost(w);
+    let total = |w: Window| turn_cost(w) + judge_cost(w) + bench_cost(w);
 
     let inference = turn_cost(now) - improve_cost(now);
-    let background = score_cost(now) + bench_cost(now) + improve_cost(now);
+    let background = judge_cost(now) + bench_cost(now) + improve_cost(now);
     let (input, output) = d
         .turns()
         .filter(|t| now.has(t.at))
@@ -719,7 +719,7 @@ fn spend_tab(d: &Data, now: Window, prev: Window, b: &Buckets, days: i64) -> Val
         .map(|(a, i)| a - i)
         .collect();
     let other: Vec<(i64, f64)> = d
-        .verdicts
+        .judgements
         .iter()
         .map(|v| (v.at, v.cost))
         .chain(d.bench.iter().copied())
@@ -769,10 +769,10 @@ fn spend_tab(d: &Data, now: Window, prev: Window, b: &Buckets, days: i64) -> Val
 
     json!([
         stats("spend-stats", vec![
-            card("Total spend", "Agent turns, scoring and benchmarking, priced by the model catalog",
+            card("Total spend", "Agent turns, judging and benchmarking, priced by the model catalog",
                 money(total(now)), String::new(), delta(total(now), total(prev), false, days)),
             card("Inference spend", "Tokens of agent turns times the model price", money(inference), String::new(), Value::Null),
-            card("Background spend", "Scoring, benchmarking and self-improvement", money(background), String::new(), Value::Null),
+            card("Background spend", "Judging, benchmarking and self-improvement", money(background), String::new(), Value::Null),
             card("Tokens", "Prompt and completion tokens of agent turns", tokens(input + output),
                 format!("{} in · {} out", tokens(input), tokens(output)),
                 delta((input + output) as f64, prev_tokens as f64, false, days)),
@@ -785,8 +785,8 @@ fn spend_tab(d: &Data, now: Window, prev: Window, b: &Buckets, days: i64) -> Val
             format!("{} total{per_run}", hours(work_total)), "area", "hours", &b.labels, vec![series("hours", "Agent hours", "0", work)]),
         bars("spend-model", 1, "Spend by model", "Agent turns grouped by model", "Top spend by LLM models", pairs(models), false),
         bars("spend-worker", 1, "Spend by worker", "Agent turns grouped by the agent that ran them", "Workers, coordinator and chats", pairs(workers), false),
-        bars("spend-background", 1, "Background spend", "Work that is not a run", "Scoring, self improvement and benchmarking runs", vec![
-            ("Scoring".into(), score_cost(now), 0),
+        bars("spend-background", 1, "Background spend", "Work that is not a run", "Judging, self improvement and benchmarking runs", vec![
+            ("Judging".into(), judge_cost(now), 0),
             ("Benchmarking".into(), bench_cost(now), 0),
             ("Self improvement".into(), improve_cost(now),
                 d.improving().filter(|t| now.has(t.at)).map(|t| t.input + t.output).sum()),
@@ -991,23 +991,23 @@ fn productivity_tab(d: &Data, now: Window, prev: Window, b: &Buckets, daily: &Bu
     ])
 }
 
-fn scorers_tab(d: &Data, now: Window, b: &Buckets) -> Value {
-    let list: Vec<&Verdict> = d.verdicts.iter().filter(|v| now.has(v.at)).collect();
-    let rate = |v: &[&Verdict]| {
+fn judges_tab(d: &Data, now: Window, b: &Buckets) -> Value {
+    let list: Vec<&Judgement> = d.judgements.iter().filter(|v| now.has(v.at)).collect();
+    let rate = |v: &[&Judgement]| {
         if v.is_empty() {
             0.0
         } else {
             v.iter().filter(|x| x.passed).count() as f64 / v.len() as f64 * 100.0
         }
     };
-    let mut by: BTreeMap<&str, Vec<&Verdict>> = BTreeMap::new();
+    let mut by: BTreeMap<&str, Vec<&Judgement>> = BTreeMap::new();
     for v in &list {
-        by.entry(v.scorer.as_str()).or_default().push(v);
+        by.entry(v.judge.as_str()).or_default().push(v);
     }
     for v in by.values_mut() {
         v.sort_by_key(|x| x.at);
     }
-    let trend = |v: &[&Verdict]| {
+    let trend = |v: &[&Judgement]| {
         let (a, b) = v.split_at(v.len() / 2);
         if a.is_empty() || b.is_empty() {
             0.0
@@ -1017,7 +1017,7 @@ fn scorers_tab(d: &Data, now: Window, b: &Buckets) -> Value {
     };
     let lowest = by.iter().min_by(|a, b| rate(a.1).total_cmp(&rate(b.1)));
     let improving = by.values().filter(|v| trend(v) > 0.0).count();
-    let weekly = |v: &[&Verdict]| {
+    let weekly = |v: &[&Judgement]| {
         b.group(v.iter().map(|x| (x.at, if x.passed { 100.0 } else { 0.0 })))
             .iter()
             .map(|x| mean(x))
@@ -1028,22 +1028,22 @@ fn scorers_tab(d: &Data, now: Window, b: &Buckets) -> Value {
         .enumerate()
         .map(|(i, (name, v))| series(name, name, &(i % 6).to_string(), weekly(v)))
         .collect();
-    let scored: HashSet<&str> = list.iter().map(|v| v.session.as_str()).collect();
+    let judged: HashSet<&str> = list.iter().map(|v| v.session.as_str()).collect();
 
-    let mut trend_chart = chart("score-time", 2, "Pass rate by scorer", "Share of passing verdicts",
-        "Pass rate across every scorer with results".into(), "line", "pct", &b.labels, lines);
-    trend_chart["empty"] = json!("No scorer verdicts in this range. Scorers are defined in the factory's scorers/ folder.");
+    let mut trend_chart = chart("judge-time", 2, "Pass rate by judge", "Share of passing judgements",
+        "Pass rate across every judge with results".into(), "line", "pct", &b.labels, lines);
+    trend_chart["empty"] = json!("No judge judgements in this range. Judges are defined in the factory's judges/ folder.");
     let mut blocks = vec![
-        stats("score-stats", vec![
-            card("Overall pass rate", "Weighted across all scorers",
+        stats("judge-stats", vec![
+            card("Overall pass rate", "Weighted across all judges",
                 if list.is_empty() { "—".into() } else { format!("{}%", rate(&list).round()) },
-                "Weighted across all scorers".into(), Value::Null),
-            card("Runs evaluated", "Sessions with at least one verdict", scored.len().to_string(),
-                format!("{} scores reported in window", list.len()), Value::Null),
-            card("Lowest scorer", "Lowest pass rate in the range",
+                "Weighted across all judges".into(), Value::Null),
+            card("Runs evaluated", "Sessions with at least one judgement", judged.len().to_string(),
+                format!("{} judgements reported in window", list.len()), Value::Null),
+            card("Lowest judge", "Lowest pass rate in the range",
                 lowest.map(|(n, _)| n.to_string()).unwrap_or_else(|| "—".into()),
                 lowest.map(|(_, v)| format!("{}% pass rate", rate(v).round())).unwrap_or_default(), Value::Null),
-            card("Improving scorers", "Newer half of verdicts passes more often than the older half",
+            card("Improving judges", "Newer half of judgements passes more often than the older half",
                 if by.is_empty() { "—".into() } else { format!("{improving} of {}", by.len()) },
                 "Positive trend this window".into(), Value::Null),
         ]),
@@ -1051,9 +1051,9 @@ fn scorers_tab(d: &Data, now: Window, b: &Buckets) -> Value {
     ];
     for (i, (name, v)) in by.iter().enumerate() {
         blocks.push(json!({
-            "type": "spark", "key": format!("score-{name}"), "span": 1, "title": name, "help": "", "sub": "",
+            "type": "spark", "key": format!("judge-{name}"), "span": 1, "title": name, "help": "", "sub": "",
             "slot": (i % 6).to_string(), "spark": weekly(v),
-            "footer": format!("{} runs scored · {:+.1} pts this window", v.len(), trend(v)),
+            "footer": format!("{} runs judged · {:+.1} pts this window", v.len(), trend(v)),
         }));
     }
     json!(blocks)
@@ -1112,7 +1112,7 @@ pub fn summary(
                 "spend": spend_tab(&d, current, previous, &buckets, span),
                 "efficiency": efficiency_tab(&d, current, previous, &buckets, span),
                 "productivity": productivity_tab(&d, current, previous, &buckets, &daily, span),
-                "scorers": scorers_tab(&d, current, &buckets),
+                "judges": judges_tab(&d, current, &buckets),
                 "autonomy": autonomy_tab(&d, current, &buckets),
             },
         }))

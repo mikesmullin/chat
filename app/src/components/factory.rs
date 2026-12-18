@@ -91,7 +91,7 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
             js::set_str(&s, "pathDraft", "");
             set_runs(js_sys::Array::new());
             js::set(&s, "blueprint", &js::obj().into());
-            js::set(&s, "scorers", &js_sys::Array::new().into());
+            js::set(&s, "judges", &js_sys::Array::new().into());
             js::set(&s, "suggestions", &js_sys::Array::new().into());
             js::set(&s, "suites", &js_sys::Array::new().into());
             js::set(&s, "metrics", &js::obj().into());
@@ -132,7 +132,7 @@ fn set_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-fn load_scorers(_this: JsValue, _args: js_sys::Array) -> JsValue {
+fn load_judges(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let team = js::get_str(&s, "team");
     let slug = js::get_str(&s, "slug");
@@ -140,69 +140,329 @@ fn load_scorers(_this: JsValue, _args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     let q = format!("team={team}&slug={slug}");
-    api::factory_get("scorers", &q, |v| {
+    api::factory_get("judges", &q, |v| {
         let s = mjs::store_ref(STORE);
-        js::set(&s, "scorers", &js::get(&v, "scorers"));
+        js::set(&s, "judges", &js::get(&v, "judges"));
     });
     JsValue::UNDEFINED
 }
 
-fn open_scorer(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let slug = js::arg_str(&args, 0);
+fn open_judge(_this: JsValue, args: js_sys::Array) -> JsValue {
+    open_judge_at(js::arg_str(&args, 0), "details".to_string())
+}
+
+fn open_judge_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
+    open_judge_at(js::arg_str(&args, 0), js::arg_str(&args, 1))
+}
+
+fn open_judge_at(slug: String, tab: String) -> JsValue {
+    let tab = match tab.as_str() {
+        "details" | "config" => tab,
+        _ => "details".to_string(),
+    };
     let s = mjs::store_ref(STORE);
     let team = js::get_str(&s, "team");
     let factory = js::get_str(&s, "slug");
     if team.is_empty() || factory.is_empty() || slug.is_empty() {
         return JsValue::UNDEFINED;
     }
-    js::set_str(&s, "scorerSlug", &slug);
-    crate::components::factory_defs::push_route("scorers", &slug);
-    let q = format!("team={team}&slug={factory}&scorer={slug}");
-    api::factory_get("scorer", &q, |v| {
-        let s = mjs::store_ref(STORE);
-        js::set(&s, "scorer", &v);
-        js::set_str(&mjs::store_ref("home"), "primary", "scorer");
-        mjs::redraw();
-    });
-    JsValue::UNDEFINED
-}
-
-fn close_scorer(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    crate::components::factory_defs::push_route("scorers", "");
-    js::set_str(&mjs::store_ref("home"), "primary", "scorers");
+    if js::get_str(&s, "judgeSlug") != slug {
+        js::set_str(&s, "judgeSlug", &slug);
+        js::set_str(&s, "judgeMetric", "passRate");
+        js::set_str(&s, "judgeWorker", "");
+        js::set_num(&s, "judgePage", 0.0);
+        js::set(&s, "judge", &js::obj().into());
+    }
+    js::set_str(&s, "judgeTab", &tab);
+    js::set_str(&s, "judgeNote", "");
+    crate::components::factory_defs::push_judge_route(&slug, &tab);
+    js::set_str(&mjs::store_ref("home"), "primary", "judge");
+    load_judge(true);
     mjs::redraw();
     JsValue::UNDEFINED
 }
 
-fn score_run(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let scorer = js::arg_str(&args, 0);
-    let session = js::arg_str(&args, 1);
+fn load_judge(reset_draft: bool) {
     let s = mjs::store_ref(STORE);
-    let team = js::get_str(&s, "team");
-    let slug = js::get_str(&s, "slug");
-    let payload = js::obj();
-    js::set_str(&payload, "team", &team);
-    js::set_str(&payload, "slug", &slug);
-    js::set_str(&payload, "scorer", &scorer);
-    js::set_str(&payload, "session", &session);
-    api::factory_post("scorer-run", &payload, |_| {});
-    for ms in [1200.0, 3000.0] {
-        let cb = js::cb_void(move |_this, _args| {
-            let s = mjs::store_ref(STORE);
-            let slug = js::get_str(&s, "scorerSlug");
-            let args = js_sys::Array::new();
-            args.push(&slug.into());
-            open_scorer(JsValue::UNDEFINED, args);
-        });
-        js::call_global("setTimeout", &[cb, JsValue::from_f64(ms)]);
+    let slug = js::get_str(&s, "judgeSlug");
+    let enc = |v: String| js_sys::encode_uri_component(&v).as_string().unwrap_or_default();
+    let q = format!(
+        "team={}&slug={}&judge={}&worker={}",
+        js::get_str(&s, "team"),
+        js::get_str(&s, "slug"),
+        enc(slug.clone()),
+        enc(js::get_str(&s, "judgeWorker"))
+    );
+    api::factory_get("judge", &q, move |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get_str(&s, "judgeSlug") != slug || js::is_missing(&js::get(&v, "judge")) {
+            return;
+        }
+        js::set(&s, "judge", &v);
+        let batch_running = !js::get(&v, "batch").is_null() && !js::is_missing(&js::get(&v, "batch"));
+        if !batch_running && js::get_str(&s, "judgeNote").starts_with("Queued ") {
+            js::set_str(&s, "judgeNote", "");
+        }
+        if batch_running {
+            js::set_str(&s, "judgeNote", "");
+            if !js::get_bool(&s, "judgePolling") {
+                js::set_bool(&s, "judgePolling", true);
+                let cb = js::cb_void(move |_this, _args| {
+                    js::set_bool(&mjs::store_ref(STORE), "judgePolling", false);
+                    load_judge(false);
+                });
+                js::call_global("setTimeout", &[cb, JsValue::from_f64(3000.0)]);
+            }
+        }
+        if reset_draft || js::get_str(&js::get(&s, "judgeDraft"), "slug") != slug {
+            js::set(&s, "judgeDraft", &crate::components::judge_detail::draft(&v));
+        }
+        show_judge(&s);
+        mjs::redraw();
+    });
+}
+
+fn show_judge(s: &JsValue) {
+    let view = crate::components::judge_detail::view(
+        &js::get(s, "judge"),
+        &js::get_str(s, "judgeMetric"),
+        js::get_num(s, "judgePage"),
+    );
+    js::set(s, "judgeView", &view);
+}
+
+fn set_judge_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let tab = js::arg_str(&args, 0);
+    js::set_str(&s, "judgeTab", &tab);
+    js::set_str(&s, "judgeNote", "");
+    crate::components::factory_defs::push_judge_route(&js::get_str(&s, "judgeSlug"), &tab);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn set_judge_metric(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "judgeMetric", &js::arg_str(&args, 0));
+    show_judge(&s);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn set_judge_worker(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "judgeWorker", &js::arg_str(&args, 0));
+    js::set_num(&s, "judgePage", 0.0);
+    load_judge(false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn page_judge(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let page = js::get_num(&s, "judgePage") + js::arg_num(&args, 0, 0.0);
+    js::set_num(&s, "judgePage", page.max(0.0));
+    show_judge(&s);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn draft_list(key: &str) -> (JsValue, js_sys::Array) {
+    let draft = js::get(&mjs::store_ref(STORE), "judgeDraft");
+    let items = crate::components::list(&js::get(&draft, key));
+    (draft, items)
+}
+
+fn add_judge_worker(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let name = js::arg_str(&args, 0);
+    if !name.is_empty() {
+        let (draft, workers) = draft_list("workers");
+        let next = workers.slice(0, workers.length());
+        next.push(&name.into());
+        js::set(&draft, "workers", &next.into());
+        mjs::redraw();
     }
     JsValue::UNDEFINED
 }
 
-fn scorer_chart(_this: JsValue, _args: js_sys::Array) -> JsValue {
+fn remove_judge_worker(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let name = js::arg_str(&args, 0);
+    let (draft, workers) = draft_list("workers");
+    let next = js_sys::Array::new();
+    for w in workers.iter().filter(|w| w.as_string().as_deref() != Some(name.as_str())) {
+        next.push(&w);
+    }
+    js::set(&draft, "workers", &next.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn add_judge_label(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let (draft, labels) = draft_list("labels");
+    let label = js::obj();
+    js::set_str(&label, "value", "");
+    js::set_str(&label, "description", "");
+    js::set_num(&label, "score", 0.0);
+    let next = labels.slice(0, labels.length());
+    next.push(&label);
+    js::set(&draft, "labels", &next.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn remove_judge_label(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let index = js::arg_num(&args, 0, -1.0);
+    let (draft, labels) = draft_list("labels");
+    let next = js_sys::Array::new();
+    for (i, l) in labels.iter().enumerate() {
+        if i as f64 != index {
+            next.push(&l);
+        }
+    }
+    js::set(&draft, "labels", &next.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn backfill_payload(preview: bool) -> JsValue {
     let s = mjs::store_ref(STORE);
-    let scorer = js::get(&s, "scorer");
-    crate::components::chart_line::layout(js::get(&scorer, "series"))
+    let b = js::get(&s, "judgeBackfill");
+    let payload = js::obj();
+    for key in ["team", "slug"] {
+        js::set_str(&payload, key, &js::get_str(&s, key));
+    }
+    js::set_str(&payload, "judge", &js::get_str(&s, "judgeSlug"));
+    js::set_str(&payload, "from", &js::get_str(&b, "from"));
+    js::set_str(&payload, "to", &js::get_str(&b, "to"));
+    js::set_bool(&payload, "rejudge", js::get_str(&b, "rejudge") == "true");
+    js::set_bool(&payload, "preview", preview);
+    payload.into()
+}
+
+fn error_text(v: &JsValue) -> String {
+    let error = js::get(v, "error");
+    error.as_string().unwrap_or_else(|| js::get_str(&error, "message"))
+}
+
+fn open_backfill(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let b = js::obj();
+    js::set_bool(&b, "open", true);
+    js::set_str(&b, "from", &crate::components::date_range::days_ago(29));
+    js::set_str(&b, "to", &crate::components::date_range::days_ago(0));
+    js::set_str(&b, "rejudge", "false");
+    js::set_bool(&b, "busy", false);
+    js::set_str(&b, "error", "");
+    js::set_num(&b, "seq", 0.0);
+    js::set(&b, "preview", &JsValue::NULL);
+    js::set(&s, "judgeBackfill", &b.into());
+    js::call(&mjs::store_ref("daterange"), "reset", &[]);
+    preview_backfill(JsValue::UNDEFINED, js_sys::Array::new());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn close_backfill(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let b = js::get(&mjs::store_ref(STORE), "judgeBackfill");
+    js::set_bool(&b, "open", false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn preview_backfill(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let b = js::get(&mjs::store_ref(STORE), "judgeBackfill");
+    let seq = js::get_num(&b, "seq") + 1.0;
+    js::set_num(&b, "seq", seq);
+    js::set(&b, "preview", &JsValue::NULL);
+    js::set_str(&b, "error", "");
+    let cb = js::cb_void(move |_this, _args| {
+        let b = js::get(&mjs::store_ref(STORE), "judgeBackfill");
+        if js::get_num(&b, "seq") != seq {
+            return;
+        }
+        api::factory_post("judge-backfill", &backfill_payload(true), move |v| {
+            let b = js::get(&mjs::store_ref(STORE), "judgeBackfill");
+            if js::get_num(&b, "seq") != seq {
+                return;
+            }
+            if js::get_num(&v, "total").is_nan() || !js::get(&v, "error").is_undefined() {
+                js::set_str(&b, "error", &error_text(&v));
+            } else {
+                js::set(&b, "preview", &v);
+            }
+            mjs::redraw();
+        });
+    });
+    js::call_global("setTimeout", &[cb, JsValue::from_f64(60.0)]);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn run_backfill(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let b = js::get(&mjs::store_ref(STORE), "judgeBackfill");
+    js::set_bool(&b, "busy", true);
+    js::set_str(&b, "error", "");
+    api::factory_post("judge-backfill", &backfill_payload(false), |v| {
+        let s = mjs::store_ref(STORE);
+        let b = js::get(&s, "judgeBackfill");
+        js::set_bool(&b, "busy", false);
+        if !js::get(&v, "error").is_undefined() {
+            js::set_str(&b, "error", &error_text(&v));
+        } else {
+            js::set_bool(&b, "open", false);
+            js::set_str(&s, "judgeNote", &format!("Queued {} runs for judging.", js::get_num(&v, "queued")));
+            let cb = js::cb_void(|_this, _args| load_judge(false));
+            js::call_global("setTimeout", &[cb, JsValue::from_f64(1200.0)]);
+        }
+        mjs::redraw();
+    });
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn save_judge(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let draft = js::get(&s, "judgeDraft");
+    let payload: JsValue = js_sys::Object::assign(&js::obj(), &js_sys::Object::from(draft)).into();
+    for key in ["team", "slug"] {
+        js::set_str(&payload, key, &js::get_str(&s, key));
+    }
+    js::set_str(&payload, "judge", &js::get_str(&s, "judgeSlug"));
+    js::set_str(&s, "judgeNote", "Saving…");
+    api::factory_post("judge-save", &payload, |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get_bool(&v, "saved") {
+            js::set_str(&s, "judgeNote", "Saved to the judge file.");
+            load_judge(true);
+        } else {
+            let error = js::get(&v, "error");
+            let message = error.as_string().unwrap_or_else(|| js::get_str(&error, "message"));
+            let message = if message.is_empty() { "The judge was not saved.".to_string() } else { message };
+            js::set_str(&s, "judgeNote", &message);
+        }
+        mjs::redraw();
+    });
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn judge_run(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let judge = js::arg_str(&args, 0);
+    let session = js::arg_str(&args, 1);
+    let s = mjs::store_ref(STORE);
+    let payload = js::obj();
+    js::set_str(&payload, "team", &js::get_str(&s, "team"));
+    js::set_str(&payload, "slug", &js::get_str(&s, "slug"));
+    js::set_str(&payload, "judge", &judge);
+    js::set_str(&payload, "session", &session);
+    js::set_str(&s, "judgeNote", "Judging queued. The result appears here when the judge answers.");
+    api::factory_post("judge-run", &payload, |_| {});
+    for ms in [1500.0, 4000.0, 10000.0, 30000.0, 90000.0] {
+        let cb = js::cb_void(move |_this, _args| load_judge(false));
+        js::call_global("setTimeout", &[cb, JsValue::from_f64(ms)]);
+    }
+    mjs::redraw();
+    JsValue::UNDEFINED
 }
 
 fn load_suggestions(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -308,7 +568,7 @@ pub fn reload_scope() {
     load_runs(&team, &slug);
     load_run_blueprint();
     crate::components::live::reload_run_detail();
-    load_scorers(JsValue::UNDEFINED, js_sys::Array::new());
+    load_judges(JsValue::UNDEFINED, js_sys::Array::new());
     load_suggestions(JsValue::UNDEFINED, js_sys::Array::new());
     load_suites(JsValue::UNDEFINED, js_sys::Array::new());
     load_metrics(JsValue::UNDEFINED, js_sys::Array::new());
@@ -1324,9 +1584,18 @@ pub fn register() {
         .str("kindTab", "runs")
         .val("blueprint", &js::obj().into())
         .val("runs", &js_sys::Array::new().into())
-        .val("scorers", &js_sys::Array::new().into())
-        .val("scorer", &js::obj().into())
-        .str("scorerSlug", "")
+        .val("judges", &js_sys::Array::new().into())
+        .val("judge", &js::obj().into())
+        .val("judgeView", &js::obj().into())
+        .val("judgeDraft", &js::obj().into())
+        .val("judgeBackfill", &js::obj().into())
+        .bool("judgePolling", false)
+        .str("judgeTab", "details")
+        .str("judgeMetric", "passRate")
+        .str("judgeWorker", "")
+        .num("judgePage", 0.0)
+        .str("judgeNote", "")
+        .str("judgeSlug", "")
         .val("suggestions", &js_sys::Array::new().into())
         .val(
             "suggestionCounts",
@@ -1374,7 +1643,7 @@ pub fn register() {
         .method("iconOf", worker_icon)
         .method("accentOf", worker_accent)
         .method("workers", workers)
-        .method("loadScorers", load_scorers)
+        .method("loadJudges", load_judges)
         .method("loadSuggestions", load_suggestions)
         .method("loadSuites", load_suites)
         .method("loadRunners", load_runners)
@@ -1420,10 +1689,22 @@ pub fn register() {
         .method("setSuggestionTab", suggestion_tab)
         .method("setSuggestion", set_suggestion)
         .method("runSelfImprovement", run_self_improvement)
-        .method("openScorer", open_scorer)
-        .method("closeScorer", close_scorer)
-        .method("scoreRun", score_run)
-        .method("scorerChart", scorer_chart)
+        .method("openJudge", open_judge)
+        .method("openJudgeTab", open_judge_tab)
+        .method("judgeRun", judge_run)
+        .method("setJudgeTab", set_judge_tab)
+        .method("setJudgeMetric", set_judge_metric)
+        .method("setJudgeWorker", set_judge_worker)
+        .method("pageJudge", page_judge)
+        .method("addJudgeWorker", add_judge_worker)
+        .method("removeJudgeWorker", remove_judge_worker)
+        .method("addJudgeLabel", add_judge_label)
+        .method("removeJudgeLabel", remove_judge_label)
+        .method("saveJudge", save_judge)
+        .method("openBackfill", open_backfill)
+        .method("closeBackfill", close_backfill)
+        .method("previewBackfill", preview_backfill)
+        .method("runBackfill", run_backfill)
         .method("runningRun", running_run)
         .method("attach", attach);
     crate::components::factory_defs::extend(d);

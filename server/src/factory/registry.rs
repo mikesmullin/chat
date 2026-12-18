@@ -1148,6 +1148,79 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
         (Some(a), None) => Some(chrono::Utc::now().timestamp_millis() - a),
         _ => None,
     };
+    let factory_id = run["factoryId"].as_str().unwrap_or_default();
+    let mut judgements: Vec<Value> = crate::db::with(root, |c| {
+        let ids = json!(&sessions).to_string();
+        let mut out = Vec::new();
+        let Ok(mut stmt) = c.prepare(
+            "SELECT v.id, v.judge_slug, v.source_session, v.judging_session, v.result,
+                    v.score, v.classification, v.passed, v.cost_usd, v.duration_ms, v.created_at,
+                    COALESCE((SELECT c.title FROM conversation c WHERE c.id = v.source_session), ''),
+                    COALESCE((SELECT rt.worker FROM run_tasks rt WHERE rt.session_id = v.source_session AND rt.worker != '' LIMIT 1),
+                             (SELECT p.handle FROM participants p WHERE p.conversation_id = v.source_session AND p.kind = 'agent' ORDER BY p.id LIMIT 1), '')
+             FROM judgements v
+             WHERE v.factory_id = ?1 AND v.source_session IN (SELECT value FROM json_each(?2))
+             ORDER BY v.created_at DESC",
+        ) else { return out; };
+        if let Ok(it) = stmt.query_map(rusqlite::params![factory_id, ids], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "judgeSlug": r.get::<_, String>(1)?,
+                "sourceSession": r.get::<_, String>(2)?,
+                "judgingSession": r.get::<_, String>(3)?,
+                "result": r.get::<_, String>(4)?,
+                "score": r.get::<_, f64>(5)?,
+                "classification": r.get::<_, String>(6)?,
+                "passed": r.get::<_, i64>(7)? != 0,
+                "cost": r.get::<_, f64>(8)?,
+                "durationMs": r.get::<_, i64>(9)?,
+                "createdAt": r.get::<_, String>(10)?,
+                "sourceTitle": r.get::<_, String>(11)?,
+                "worker": r.get::<_, String>(12)?,
+            }))
+        }) {
+            out = it.flatten().collect();
+        }
+        out
+    })
+    .unwrap_or_default();
+    let judge_rows = tree
+        .as_ref()
+        .map(|t| super::judges::defined(t, factory_id))
+        .unwrap_or_default();
+    for s in &mut judgements {
+        let slug = s["judgeSlug"].as_str().unwrap_or_default().to_string();
+        let raw = s["classification"].as_str().unwrap_or_default().to_string();
+        let label_desc = judge_rows
+            .iter()
+            .find(|row| row["slug"].as_str() == Some(slug.as_str()))
+            .map(|row| {
+                s["judgeName"] = json!(row["name"].as_str().unwrap_or(&slug));
+                s["judgeDescription"] = json!(row["description"].as_str().unwrap_or_default());
+                row["labels"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|l| l["value"].as_str() == Some(raw.as_str()))
+                    .and_then(|l| l["description"].as_str())
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .unwrap_or_else(|| {
+                s["judgeName"] = json!(slug);
+                s["judgeDescription"] = json!("");
+                String::new()
+            });
+        let spaced = raw.replace('_', " ");
+        let mut chars = spaced.chars();
+        let title = match chars.next() {
+            Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+            None => String::new(),
+        };
+        s["classificationTitle"] = json!(title);
+        s["labelDescription"] = json!(label_desc);
+        s["key"] = json!(s["id"]);
+    }
     Ok(json!({
         "run": {
             "id": run["id"], "number": run["number"], "title": run["title"], "state": run["state"],
@@ -1157,6 +1230,7 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
         "viewing": if session == run_session { "run" } else { "worker" },
         "tasks": tasks,
         "timeline": visits,
+        "judgements": judgements,
         "artifacts": { "prs": prs, "sessions": sessions.iter().skip(if run_session.is_empty() { 0 } else { 1 }).collect::<Vec<_>>() },
         "metadata": {
             "id": run["id"],

@@ -97,7 +97,10 @@ use crate::components::{
     text_area,
     page_nav,
     blueprint_graph,
-    chart_line,
+    judge_detail,
+    action_menu,
+    modal,
+    date_range,
     meter_bar,
     dot_plot,
     time_chart,
@@ -301,8 +304,20 @@ pub fn register(rt: &mut Runtime) {
 
 
 
-    rt.route("/storybook/chart-line", "Chart Line", |_| {
-        route_def("route /storybook/chart-line", "Chart Line", chart_line::demo())
+    rt.route("/storybook/action-menu", "Action Menu", |_| {
+        route_def("route /storybook/action-menu", "Action Menu", action_menu::demo())
+    });
+
+    rt.route("/storybook/modal", "Modal", |_| {
+        route_def("route /storybook/modal", "Modal", modal::demo())
+    });
+
+    rt.route("/storybook/date-range", "Date Range", |_| {
+        route_def("route /storybook/date-range", "Date Range", date_range::demo())
+    });
+
+    rt.route("/storybook/judge-detail", "Judge Detail", |_| {
+        route_def("route /storybook/judge-detail", "Judge Detail", judge_detail::demo())
     });
 
     rt.route("/storybook/meter-bar", "Meter Bar", |_| {

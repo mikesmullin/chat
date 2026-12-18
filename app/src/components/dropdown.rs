@@ -100,35 +100,50 @@ pub const CSS: &str = r#"
 pub const LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 pub fn agent_option(field: &str, icon: &str) -> Node {
-    let key = format!("agent-{field}");
     let current = format!("$store.agents.draft.{field}");
-    let open = format!("$store.dropdown.open === '{key}'");
-    let row = |value: &str, label: &str| {
-        let selected = format!("{current} === '{value}'");
-        m("button").class("dropdown-item").attr("type", "button")
-            .bind("class", &format!("({selected} ? 'on' : '')"))
-            .on("click", &format!("$store.agents.pickOption('{field}', '{value}')"))
-            .kids(vec![m("span").class("dropdown-item-label").child(lit(label)),
-                       m("i").class("ph ph-check dropdown-item-check").show(&selected)])
-    };
-    let mut rows = vec![row("", "default")];
+    let pick = |value: &str| format!("$store.agents.pickOption('{field}', {value})");
+    let mut rows = vec![option(&current, "''", "default", &pick)];
     if field == "model" {
-        rows.push(m("button").class("dropdown-item").attr("type", "button")
-            .for_each("agentModel in $store.live.models")
-            .bind("class", "($store.agents.draft.model === agentModel ? 'on' : '')")
-            .on("click", "$store.agents.pickOption('model', agentModel)")
-            .kids(vec![m("span").class("dropdown-item-label").text("agentModel"),
-                m("i").class("ph ph-check dropdown-item-check").show("$store.agents.draft.model === agentModel")]));
+        rows.push(model_rows(&current, &pick));
     } else {
-        rows.extend(LEVELS.iter().map(|v| row(v, v)));
+        rows.extend(LEVELS.iter().map(|v| option(&current, &format!("'{v}'"), v, &pick)));
     }
+    shell(&format!("agent-{field}"), &current, icon, "'default'", rows)
+}
+
+pub fn model(key: &str, current: &str, icon: &str, fallback: &str, pick: &dyn Fn(&str) -> String) -> Node {
+    let rows = vec![option(current, "''", "default", pick), model_rows(current, pick)];
+    shell(key, current, icon, fallback, rows)
+}
+
+fn option(current: &str, value: &str, label: &str, pick: &dyn Fn(&str) -> String) -> Node {
+    let selected = format!("{current} === {value}");
+    m("button").class("dropdown-item").attr("type", "button")
+        .bind("class", &format!("({selected} ? 'on' : '')"))
+        .on("click", &pick(value))
+        .kids(vec![m("span").class("dropdown-item-label").child(lit(label)),
+                   m("i").class("ph ph-check dropdown-item-check").show(&selected)])
+}
+
+fn model_rows(current: &str, pick: &dyn Fn(&str) -> String) -> Node {
+    let selected = format!("{current} === agentModel");
+    m("button").class("dropdown-item").attr("type", "button")
+        .for_each("agentModel in $store.live.models")
+        .bind("class", &format!("({selected} ? 'on' : '')"))
+        .on("click", &pick("agentModel"))
+        .kids(vec![m("span").class("dropdown-item-label").text("agentModel"),
+            m("i").class("ph ph-check dropdown-item-check").show(&selected)])
+}
+
+fn shell(key: &str, current: &str, icon: &str, fallback: &str, rows: Vec<Node>) -> Node {
+    let open = format!("$store.dropdown.open === '{key}'");
     m("div").class("dropdown")
         .bind("class", &format!("({open} ? 'open' : '')"))
         .on("click.outside", &format!("$store.dropdown.closeIf('{key}')"))
         .kids(vec![m("button").class("dropdown-btn").attr("type", "button")
             .on("click", &format!("$store.dropdown.toggle('{key}')"))
             .kids(vec![m("i").class(&format!("ph ph-{icon} dropdown-icon")),
-                m("span").class("dropdown-value").text(&format!("{current} || 'default'")),
+                m("span").class("dropdown-value").text(&format!("{current} || {fallback}")),
                 m("i").class("ph ph-caret-down dropdown-caret")]),
             m("div").class("dropdown-menu").show(&open).kids(rows)])
 }

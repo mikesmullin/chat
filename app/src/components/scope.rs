@@ -33,7 +33,7 @@ pub fn primary_of(section: &str) -> &'static str {
         "workers" => "workers",
         "agents" => "agents",
         "automations" | "crons" => "crons",
-        "scorers" => "scorers",
+        "judges" => "judges",
         "self-improvement" => "self-improvement",
         "benchmarks" => "benchmarks",
         "definition" => "definition",
@@ -304,6 +304,16 @@ pub fn factory_path(section: &str, item: &str) -> Option<String> {
         Some(format!("/team/{}/activity/{}/{}", enc(&team), enc(&activity), enc(resource)))
     } else {
         Some(format!("/team/{}/activity/{}/{}/{}", enc(&team), enc(&activity), enc(resource), enc(item)))
+    }
+}
+
+/// A judge detail tab permalink: `/team/<team>/activity/<activity>/judges/<slug>/<tab>`.
+pub fn judge_path(slug: &str, tab: &str) -> Option<String> {
+    let base = factory_path("judges", slug)?;
+    if tab.is_empty() {
+        Some(base)
+    } else {
+        Some(format!("{base}/{}", enc(tab)))
     }
 }
 
@@ -812,18 +822,23 @@ pub fn apply_uri(uri: &str, navigated: bool) {
         ["prs", "new", repo] => call("vcs", "showPrForm", &[repo]),
         ["prs", repo, number] => call("vcs", "showPr", &[repo, number]),
         ["settings"] => call("settings", "openPanel", &[]),
-        [s @ ("worktrees" | "prs" | "mcps" | "automations" | "cycles" | "blueprint" | "scorers" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "definition")] => {
+        [s @ ("worktrees" | "prs" | "mcps" | "automations" | "cycles" | "blueprint" | "judges" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "definition")] => {
             call("home", "setPrimary", &[primary_of(s)]);
             js::set_str(&mjs::store_ref(STORE), "section", s);
             crate::components::factory_defs::reset_section(s);
-            if matches!(*s, "blueprint" | "workers" | "scorers" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "cycles") {
+            if matches!(*s, "blueprint" | "workers" | "judges" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "cycles") {
                 js::call(&mjs::store_ref("factory"), "load", &[]);
             }
             if *s == "blueprint" {
                 js::call(&mjs::store_ref("factory"), "setBlueprintRun", &[JsValue::from_str("")]);
             }
         }
-        [section, item] if matches!(*section, "blueprint" | "cycles" | "workers" | "scorers" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "definition") => {
+        ["judges", id, tab] => {
+            call("home", "setPrimary", &["judges"]);
+            js::set_str(&mjs::store_ref(STORE), "section", "judges");
+            crate::components::factory_defs::open_judge_from_route(id, tab);
+        }
+        [section, item] if matches!(*section, "blueprint" | "cycles" | "workers" | "judges" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "definition") => {
             let section = if *section == "cycles" { "blueprint" } else { section };
             call("home", "setPrimary", &[primary_of(section)]);
             js::set_str(&mjs::store_ref(STORE), "section", section);

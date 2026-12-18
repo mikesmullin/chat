@@ -39,11 +39,18 @@ fn enc(v: &str) -> String {
 }
 
 thread_local! {
-    static ROUTE_ITEM: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+    static ROUTE_ITEM: std::cell::RefCell<Option<(String, String, String)>> = const { std::cell::RefCell::new(None) };
 }
 
 pub fn push_route(section: &str, item: &str) {
     let Some(path) = crate::components::scope::factory_path(section, item) else { return };
+    if mjs::router_uri() != path {
+        mjs::router_set(&path);
+    }
+}
+
+pub fn push_judge_route(slug: &str, tab: &str) {
+    let Some(path) = crate::components::scope::judge_path(slug, tab) else { return };
     if mjs::router_uri() != path {
         mjs::router_set(&path);
     }
@@ -60,7 +67,15 @@ fn push_file(path: &str) {
 }
 
 pub fn open_from_route(section: &str, item: &str) {
-    ROUTE_ITEM.with(|p| *p.borrow_mut() = Some((section.to_string(), item.to_string())));
+    open_from_route_at(section, item, "");
+}
+
+pub fn open_judge_from_route(item: &str, tab: &str) {
+    open_from_route_at("judges", item, tab);
+}
+
+fn open_from_route_at(section: &str, item: &str, tab: &str) {
+    ROUTE_ITEM.with(|p| *p.borrow_mut() = Some((section.to_string(), item.to_string(), tab.to_string())));
     try_pending();
 }
 
@@ -89,7 +104,7 @@ pub fn clear_pending() {
 }
 
 pub fn try_pending() {
-    let Some((section, item)) = ROUTE_ITEM.with(|p| p.borrow().clone()) else { return };
+    let Some((section, item, tab)) = ROUTE_ITEM.with(|p| p.borrow().clone()) else { return };
     let want = mjs::store_ref("scope");
     let (url_team, url_slug) = (js::get_str(&want, "team"), js::get_str(&want, "slug"));
     let _ = url_slug;
@@ -105,7 +120,18 @@ pub fn try_pending() {
         ("workers", _) => found("workerDefs").map(|r| open_worker(worker_draft(&r))).is_some(),
         ("automations", _) => found("automations").map(|r| open_automation(draft_from(&r))).is_some(),
         ("webhooks", _) => found("webhooks").map(|r| open_webhook_row(&r)).is_some(),
-        ("scorers", _) => { js::call(&s, "openScorer", &[JsValue::from_str(&item)]); true }
+        ("judges", _) => {
+            if tab.is_empty() {
+                js::call(&s, "openJudge", &[JsValue::from_str(&item)]);
+            } else {
+                js::call(
+                    &s,
+                    "openJudgeTab",
+                    &[JsValue::from_str(&item), JsValue::from_str(&tab)],
+                );
+            }
+            true
+        }
         ("benchmarks", _) => { js::call(&s, "openSuite", &[JsValue::from_str(&item)]); true }
         ("dashboard" | "metrics", _) => { js::call(&s, "setMetricTab", &[JsValue::from_str(&item)]); true }
         ("self-improvement", _) => { js::call(&s, "setSuggestionTab", &[JsValue::from_str(&item)]); true }

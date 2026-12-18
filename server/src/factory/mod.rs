@@ -12,7 +12,7 @@ pub mod metrics;
 pub mod plan;
 pub mod run;
 pub mod registry;
-pub mod scorers;
+pub mod judges;
 pub mod store;
 pub mod suggestions;
 pub mod teams_yaml;
@@ -83,6 +83,22 @@ pub fn handle(
         detail["factory"] = json!({ "team": team, "slug": slug });
         return Ok((200, detail));
     }
+    if method == "POST" && action == "session-judge" {
+        let session = body.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
+        let factory = crate::db::with(root, |c| {
+            c.query_row(
+                "SELECT f.team_id, f.slug FROM session_factory sf JOIN factories f ON f.id = sf.factory_id WHERE sf.session_id = ?1",
+                [&session],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .ok()
+        })?;
+        let Some((team, slug)) = factory else {
+            return Err(ApiError::validation("This session is not part of a factory, so no judge applies to it."));
+        };
+        require_member(root, actor, &team)?;
+        return Ok((200, judges::judge_session(root, &team, &slug, &session)?));
+    }
     if !matches!(action, "team-create" | "teams") {
         if team.is_empty() {
             // Only the unscoped factory listing may omit the team; it filters
@@ -138,7 +154,7 @@ pub fn handle(
             }
             "webhooks" => registry::list_webhooks(root, &team, &slug)?,
             "runners" => registry::runners(root, &team, &slug)?,
-            "scorers" => scorers::list(root, &team, &slug)?,
+            "judges" => judges::list(root, &team, &slug)?,
             "benchmarks" => bench::list(root, &team, &slug)?,
             "metrics" => {
                 let range = crate::factory::query::query_value(query, "range");
@@ -154,9 +170,10 @@ pub fn handle(
                 let status = crate::factory::query::query_value(query, "status");
                 suggestions::list(root, &team, &slug, &status)?
             }
-            "scorer" => {
-                let scorer = crate::factory::query::query_value(query, "scorer");
-                scorers::detail(root, &team, &slug, &scorer)?
+            "judge" => {
+                let judge = crate::factory::query::query_value(query, "judge");
+                let worker = crate::factory::query::query_value(query, "worker");
+                judges::detail(root, &team, &slug, &judge, &worker)?
             }
             "team-members" => {
                 let members = crate::db::with(root, |c| {
@@ -248,13 +265,15 @@ pub fn handle(
             bench::start(root, &team, &slug, suite)?
         }
         "si-run" => {
-            let scorer = body.get("scorer").and_then(Value::as_str).unwrap_or_default();
+            let judge = body.get("judge").and_then(Value::as_str).unwrap_or_default();
             let agent = body.get("agent").and_then(Value::as_str).unwrap_or_default();
-            improve::start(root, &team, &slug, scorer, agent)?
+            improve::start(root, &team, &slug, judge, agent)?
         }
-        "scorer-run" => {
+        "judge-save" => judges::save(root, &team, &slug, body)?,
+        "judge-backfill" => judges::backfill(root, &team, &slug, body)?,
+        "judge-run" => {
             let actor_of = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-            scorers::score(root, &team, &slug, &actor_of("scorer"), &actor_of("session"))?
+            judges::judge(root, &team, &slug, &actor_of("judge"), &actor_of("session"))?
         }
         "run-start" | "cycle-start" => run::dispatch(root, &defs::resolve(root, &team, &slug)?, &run::Request::from_body(body, "manual", actor))?,
         "run-delete" | "cycle-delete" => run::delete(root, &team, &slug, body)?,
@@ -316,7 +335,7 @@ pub fn suggests(
     root: &std::path::Path,
     team: &str,
     slug: &str,
-    scorer: &str,
+    judge: &str,
     title: &str,
     body: &str,
     target: &str,
@@ -327,7 +346,7 @@ pub fn suggests(
         let factory_id = store::factory_id(c, team, slug).ok_or_else(|| {
             ApiError::not_found("factory_not_found", format!("factory '{slug}' not found"))
         })?;
-        suggestions::insert(c, &factory_id, scorer, title, body, target, run_session, fails)
+        suggestions::insert(c, &factory_id, judge, title, body, target, run_session, fails)
             .map_err(ApiError::validation)
     })?
 }

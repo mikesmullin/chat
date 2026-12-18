@@ -13,6 +13,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .vp-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 :is(#sb, #home) .vp-sub { font-size: 11.5px; color: var(--gray-dim); }
 :is(#sb, #home) .vp-help { font-size: 13px; color: var(--gray-dim); cursor: help; }
+:is(#sb, #home) .tc-figure { display: flex; flex-direction: column; min-width: 0; }
 :is(#sb, #home) .vp-empty { margin: 0; font-size: 12px; color: var(--gray-dim); }
 "#;
 

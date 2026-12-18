@@ -103,7 +103,7 @@ pub fn parts(st: &str) -> Vec<Node> {
             tab("Spend", "spend"),
             tab("Efficiency", "efficiency"),
             tab("Productivity", "productivity"),
-            tab("Scorers", "scorers"),
+            tab("Judges", "judges"),
             tab("Autonomy", "autonomy"),
         ])]),
         m("div").class("mx-filters").kids(vec![

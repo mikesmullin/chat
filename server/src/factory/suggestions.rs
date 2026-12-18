@@ -21,7 +21,7 @@ fn new_id() -> String {
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     Ok(json!({
         "id": r.get::<_, String>(0)?,
-        "scorer": r.get::<_, String>(1)?,
+        "judge": r.get::<_, String>(1)?,
         "title": r.get::<_, String>(2)?,
         "body": r.get::<_, String>(3)?,
         "target": r.get::<_, String>(4)?,
@@ -32,7 +32,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     }))
 }
 
-const COLS: &str = "id, scorer_slug, title, body, target, fails, run_session, status, created_at";
+const COLS: &str = "id, judge_slug, title, body, target, fails, run_session, status, created_at";
 
 pub fn rows(c: &Connection, factory_id: &str, status: Option<&str>) -> Vec<Value> {
     let sql = format!(
@@ -76,7 +76,7 @@ pub fn counts(c: &Connection, factory_id: &str) -> Value {
 pub fn insert(
     c: &Connection,
     factory_id: &str,
-    scorer: &str,
+    judge: &str,
     title: &str,
     body: &str,
     target: &str,
@@ -94,12 +94,12 @@ pub fn insert(
     let id = new_id();
     c.execute(
         "INSERT INTO improvement_suggestions
-           (id, factory_id, scorer_slug, title, body, target, fails, run_session, status, created_at)
+           (id, factory_id, judge_slug, title, body, target, fails, run_session, status, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'review', ?9)",
         rusqlite::params![
             id,
             factory_id,
-            scorer.trim(),
+            judge.trim(),
             title,
             body.trim(),
             target,

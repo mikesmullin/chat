@@ -1,6 +1,6 @@
 use rustex1_kit::h::{m, Node};
 
-use crate::components::{notification_toggle, presence, session_state};
+use crate::components::{action_menu, notification_toggle, presence, session_state};
 use crate::css;
 
 pub const CSS: &str = r#"
@@ -90,15 +90,25 @@ pub fn roster(st: &str) -> Node {
                     ),
                 ),
         )
-        .child(
+        .child(action_menu::menu(
+            "'session-actions'",
+            "right",
             m("button")
                 .class("roster-btn")
                 .attr("type", "button")
-                .attr("title", "Edit session")
-                .attr("aria-label", "Edit session")
-                .on("click", &format!("{st}.editSession()"))
-                .child(Node::icon("pencil-simple")),
-        )
+                .attr("title", "Session actions")
+                .attr("aria-label", "Session actions")
+                .child(Node::icon("dots-three-vertical")),
+            vec![
+                action_menu::item("'session-actions'", "Edit Session", "", &format!("{st}.editSession()")),
+                action_menu::item(
+                    "'session-actions'",
+                    "Judge Session",
+                    "run the judges that apply to this session",
+                    &format!("{st}.judgeSession()"),
+                ),
+            ],
+        ))
 }
 
 pub fn register() {

@@ -86,7 +86,7 @@ fn suites(tree: &super::defs::Tree) -> Vec<(Value, Vec<Value>, Value)> {
             "description": doc.get("description").and_then(Value::as_str).unwrap_or_default(),
             "scopeMode": scope_mode,
             "scopeRef": scope_ref,
-            "correctnessScorer": doc.get("correctnessScorer").and_then(Value::as_str).unwrap_or_default(),
+            "correctnessJudge": doc.get("correctnessJudge").and_then(Value::as_str).unwrap_or_default(),
             "id": slug,
         });
         out.push((row, tasks, doc));
@@ -322,7 +322,7 @@ fn judge(task: &Value, output: &str, flight: &str) -> f64 {
             },
         },
     });
-    let model = crate::aigw::scorer_model();
+    let model = crate::aigw::judge_model();
     match crate::aigw::systemone(&model, flight, &format!("{flight}-turn"), &question) {
         Ok(v) => {
             let level = v

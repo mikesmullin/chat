@@ -1,6 +1,6 @@
 # 💬 Chat
 
-The conversation half of the split: agents hold branching conversations, ask before they act, and work in real checkouts — written in Rust, compiled to wasm, served by one process. The factory features (blueprints, runs, scorers) live in the sibling [factory](https://github.com/mikesmullin/factory) app, which drives its work through these chat sessions.
+The conversation half of the split: agents hold branching conversations, ask before they act, and work in real checkouts — written in Rust, compiled to wasm, served by one process. The factory features (blueprints, runs, judges) live in the sibling [factory](https://github.com/mikesmullin/factory) app, which drives its work through these chat sessions.
 
 **📖 User guide:** <https://mikesmullin.github.io/chat/> — a self-contained tour of the whole surface.
 

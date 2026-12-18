@@ -162,7 +162,7 @@ pub fn check_with_workers(files: &[(String, String)], extra_workers: &[(String, 
     let mut runners = BTreeSet::new();
     let mut webhooks = BTreeSet::new();
     let mut automations = Vec::new();
-    let mut scorers = Vec::new();
+    let mut judges = Vec::new();
     let mut suites: BTreeMap<String, Doc> = BTreeMap::new();
     let mut tasks: Vec<(String, String, String)> = Vec::new();
     for (path, text) in files {
@@ -184,7 +184,7 @@ pub fn check_with_workers(files: &[(String, String)], extra_workers: &[(String, 
                 webhooks.insert(name);
             }
             "automation" => automations.push(Doc { path: path.clone(), name, doc: load(path, text, true) }),
-            "scorer" => scorers.push(Doc { path: path.clone(), name, doc: load(path, text, true) }),
+            "judge" => judges.push(Doc { path: path.clone(), name, doc: load(path, text, true) }),
             "benchmark_suite" => {
                 suites.insert(name.clone(), Doc { path: path.clone(), name, doc: load(path, text, false) });
             }
@@ -322,12 +322,12 @@ pub fn check_with_workers(files: &[(String, String)], extra_workers: &[(String, 
         }
     }
 
-    let mut scorer_names: BTreeMap<String, String> = BTreeMap::new();
-    for s in &scorers {
+    let mut judge_names: BTreeMap<String, String> = BTreeMap::new();
+    for s in &judges {
         let Some(map) = s.doc.as_object() else { continue };
         let display = map.get("name").and_then(Value::as_str).unwrap_or(&s.name).to_string();
-        if let Some(prev) = scorer_names.insert(display.clone(), s.path.clone()) {
-            out.push(Problem::new(&s.path, format!("scorer name '{display}' is already used by {prev}")));
+        if let Some(prev) = judge_names.insert(display.clone(), s.path.clone()) {
+            out.push(Problem::new(&s.path, format!("judge name '{display}' is already used by {prev}")));
         }
         for key in ["workers", "agents"] {
             for w in str_list(map.get(key)) {
@@ -338,7 +338,7 @@ pub fn check_with_workers(files: &[(String, String)], extra_workers: &[(String, 
         }
         if present(map, "stages") {
             if blueprint.is_none() {
-                out.push(Problem::new(&s.path, "a stage-targeted scorer requires a blueprint in factory.yaml"));
+                out.push(Problem::new(&s.path, "a stage-targeted judge requires a blueprint in factory.yaml"));
             }
             for st in str_list(map.get("stages")) {
                 if blueprint.is_some() && !stage_names.contains(&st) {

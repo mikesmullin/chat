@@ -38,7 +38,7 @@ pub const CSS: &str = r#"
 
 pub fn table(st: &str, field: &str) -> Vec<Node> {
     vec![
-        page::title("Scorers", "gavel").kids(vec![
+        page::title("Judges", "gavel").kids(vec![
             m("span")
                 .class("sc-head-count")
                 .text(&format!("{st}.{field}.length + ' configured'")),
@@ -52,12 +52,12 @@ pub fn table(st: &str, field: &str) -> Vec<Node> {
                     m("button")
                         .class("sc-name")
                         .attr("type", "button")
-                        .attr("title", "open this scorer")
-                        .on("click", &format!("{st}.openScorer(s.slug)"))
+                        .attr("title", "open this judge")
+                        .on("click", &format!("{st}.openJudge(s.slug)"))
                         .text("s.name"),
                     m("span")
                         .class("sc-meta")
-                        .text("s.stats.verdicts + (s.stats.verdicts === 1 ? ' classification' : ' classifications')"),
+                        .text("s.stats.judgements + (s.stats.judgements === 1 ? ' classification' : ' classifications')"),
                     m("span").class("sc-meta").show("s.scopeRef").text("s.scopeRef"),
                     m("span").class("sc-chip").text("'pass ' + s.passingScore"),
                     m("span")
@@ -68,13 +68,13 @@ pub fn table(st: &str, field: &str) -> Vec<Node> {
                         .show("s.selfImprovement")
                         .text("'self-improve'"),
                     m("span").class("sc-pct").text(
-                        "s.stats.verdicts > 0 ? Math.round(s.stats.passRate * 100) + '% pass' : 'no verdicts'",
+                        "s.stats.judgements > 0 ? Math.round(s.stats.passRate * 100) + '% pass' : 'no judgements'",
                     ),
                 ])]),
             m("p")
                 .class("sc-empty")
                 .show(&format!("{st}.{field}.length === 0"))
-                .child(lit("No scorers in this factory's definition yet.")),
+                .child(lit("No judges in this factory's definition yet.")),
         ]),
     ]
 }
@@ -83,9 +83,9 @@ pub fn table(st: &str, field: &str) -> Vec<Node> {
 pub fn demo() -> Node {
     m("div")
         .class("sc-table")
-        .kids(table(crate::components::samples::EXPR, "scorersSample"))
+        .kids(table(crate::components::samples::EXPR, "judgesSample"))
 }
 
 pub fn register() {
-    css::inject("scorers-table", CSS);
+    css::inject("judges-table", CSS);
 }

@@ -96,9 +96,9 @@ const VERBS: &[Verb] = &[
     verb(&["transcript"], "transcribing", "transcribed", "", "", &["url", "video", "id"]),
     verb(&["notify_supervisor"], "notifying supervisor", "notified supervisor", "", "", &["message", "text"]),
     verb(&["stage_outcome"], "reporting stage outcome", "reported stage outcome", "", "", &[]),
-    verb(&["factory_scorers"], "querying scorers", "queried scorers", "", "", &[]),
-    verb(&["scoring_sessions"], "listing scoring sessions", "listed scoring sessions", "", "", &[]),
-    verb(&["scoring_session_read"], "reading scoring session", "read scoring session", "", "", &[]),
+    verb(&["factory_judges"], "querying judges", "queried judges", "", "", &[]),
+    verb(&["judging_sessions"], "listing judging sessions", "listed judging sessions", "", "", &[]),
+    verb(&["judging_session_read"], "reading judging session", "read judging session", "", "", &[]),
     verb(&["self_improvement_suggest"], "suggesting improvement", "suggested improvement", "", "", &[]),
     verb(&["vcs_pr_detach"], "detaching PR", "detached PR", "", "", &[]),
 ];

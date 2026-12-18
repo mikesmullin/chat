@@ -235,8 +235,8 @@ pub fn session_kind(title: &str) -> Option<&'static str> {
         Some("improvement")
     } else if title.starts_with("Benchmark:") {
         Some("benchmark")
-    } else if title.starts_with("Scorer:") {
-        Some("scorer")
+    } else if title.starts_with("Judge:") {
+        Some("judge")
     } else {
         None
     }

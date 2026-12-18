@@ -6,27 +6,27 @@ use crate::err::ApiError;
 
 use super::agent_tool;
 
-fn prompt(factory: &str, scorer: &str, failing: usize) -> String {
-    let scope = if scorer.is_empty() {
-        "Look at every failing scoring session.".to_string()
+fn prompt(factory: &str, judge: &str, failing: usize) -> String {
+    let scope = if judge.is_empty() {
+        "Look at every failing judging session.".to_string()
     } else {
-        format!("Focus on the scorer `{scorer}`.")
+        format!("Focus on the judge `{judge}`.")
     };
     format!(
         "You are the foreman of the factory `{factory}` running a \
          self-improvement pass.\n\n\
-         {scope} There are {failing} failed verdict(s) right now.\n\n\
-         1. Call `factory__factory_scorers` to see the scorers and their pass rates.\n\
-         2. Call `factory__scoring_sessions` with failing_only=true to list the runs \
-         that failed, then `factory__scoring_session_read` on the ones that look \
+         {scope} There are {failing} failed judgement(s) right now.\n\n\
+         1. Call `factory__factory_judges` to see the judges and their pass rates.\n\
+         2. Call `factory__judging_sessions` with failing_only=true to list the runs \
+         that failed, then `factory__judging_session_read` on the ones that look \
          representative — read what the worker actually did, not just the score.\n\
          3. File one to three concrete suggestions with \
          `factory__self_improvement_suggest`. Each needs an imperative title, a body \
          that names the pattern you found and cites the runs by their ids, a \
-         `scorer`, a `fails` count and a `target`: `code` when the fix is in the \
+         `judge`, a `fails` count and a `target`: `code` when the fix is in the \
          application, `definition` when it is in the factory's own agent prompts \
          or blueprint.\n\n\
-         Do not invent verdicts — only cite what the tools returned. When you \
+         Do not invent judgements — only cite what the tools returned. When you \
          have filed them, answer with a two-line summary."
     )
 }
@@ -86,7 +86,7 @@ fn seat(session: &str, agent: &str) {
     server.dispatch(&req, &mut sink);
 }
 
-pub fn start(root: &Path, team: &str, slug: &str, scorer: &str, agent_hint: &str) -> Result<Value, ApiError> {
+pub fn start(root: &Path, team: &str, slug: &str, judge: &str, agent_hint: &str) -> Result<Value, ApiError> {
     let (factory_id, team_id, failing) = crate::db::with(root, |c| -> Result<(String, String, usize), ApiError> {
         let factory_id = super::store::factory_id(c, team, slug).ok_or_else(|| {
             ApiError::not_found("factory_not_found", format!("factory '{slug}' not found"))
@@ -96,7 +96,7 @@ pub fn start(root: &Path, team: &str, slug: &str, scorer: &str, agent_hint: &str
             .unwrap_or_default();
         let failing: i64 = c
             .query_row(
-                "SELECT COUNT(*) FROM scorer_verdicts WHERE factory_id = ?1 AND passed = 0",
+                "SELECT COUNT(*) FROM judgements WHERE factory_id = ?1 AND passed = 0",
                 [&factory_id],
                 |r| r.get(0),
             )
@@ -122,10 +122,10 @@ pub fn start(root: &Path, team: &str, slug: &str, scorer: &str, agent_hint: &str
         defined.first().cloned().unwrap_or_default()
     };
 
-    let title = if scorer.is_empty() {
+    let title = if judge.is_empty() {
         format!("Self-improvement: {slug}")
     } else {
-        format!("Self-improvement: {scorer}")
+        format!("Self-improvement: {judge}")
     };
     let base_allow = server
         .state
@@ -136,7 +136,7 @@ pub fn start(root: &Path, team: &str, slug: &str, scorer: &str, agent_hint: &str
         .unwrap_or_default();
     let allowlist = format!(
         "{base_allow}\n{}\n{}\n{}\n{}",
-        agent_tool::TOOL_SCORERS,
+        agent_tool::TOOL_JUDGES,
         agent_tool::TOOL_SESSIONS,
         agent_tool::TOOL_SESSION_READ,
         agent_tool::TOOL_SUGGEST
@@ -169,10 +169,10 @@ pub fn start(root: &Path, team: &str, slug: &str, scorer: &str, agent_hint: &str
     if !agent.is_empty() {
         seat(&session_id, &agent);
     }
-    dispatch(&session_id, prompt(slug, scorer, failing));
+    dispatch(&session_id, prompt(slug, judge, failing));
 
     let missing: Vec<&str> = [
-        agent_tool::TOOL_SCORERS,
+        agent_tool::TOOL_JUDGES,
         agent_tool::TOOL_SESSIONS,
         agent_tool::TOOL_SESSION_READ,
         agent_tool::TOOL_SUGGEST,
@@ -192,10 +192,10 @@ pub fn start(root: &Path, team: &str, slug: &str, scorer: &str, agent_hint: &str
         "agent": agent,
         "allowlistMissing": missing,
         "failing": failing,
-        "title": if scorer.is_empty() {
+        "title": if judge.is_empty() {
             format!("Self-improvement: {slug}")
         } else {
-            format!("Self-improvement: {scorer}")
+            format!("Self-improvement: {judge}")
         },
     }))
 }

@@ -55,7 +55,7 @@ const FACTORY_KEYS: &[&str] = &[
     "integrations",
     "workerDefaults",
     "agentDefaults",
-    "scorerDefaults",
+    "judgeDefaults",
     "selfImprovement",
     "blueprint",
     "coordinatorAgent",
@@ -134,7 +134,7 @@ pub const STAGE_TARGET_FORBIDDEN: &[&str] = &[
     "required_repos",
 ];
 
-const SCORER_KEYS: &[&str] = &[
+const JUDGE_KEYS: &[&str] = &[
     "scope_mode",
     "scopeMode",
     "name",
@@ -161,7 +161,7 @@ const SUITE_KEYS: &[&str] = &[
     "scopeMode",
     "name",
     "description",
-    "correctnessScorer",
+    "correctnessJudge",
     "worker",
     "agent",
     "configs",
@@ -265,11 +265,11 @@ pub fn classify(path: &str) -> (&'static str, String) {
         let name = segments[1].trim_end_matches(".yaml");
         return ("runner", name.to_string());
     }
-    if segments.len() == 3 && segments[0] == "scorers" && segments[2] == "scorer.md" {
-        return ("scorer", segments[1].to_string());
+    if segments.len() == 3 && segments[0] == "judges" && segments[2] == "judge.md" {
+        return ("judge", segments[1].to_string());
     }
-    if segments.len() == 2 && segments[0] == "scorers" && segments[1].ends_with(".md") {
-        return ("scorer", segments[1].trim_end_matches(".md").to_string());
+    if segments.len() == 2 && segments[0] == "judges" && segments[1].ends_with(".md") {
+        return ("judge", segments[1].trim_end_matches(".md").to_string());
     }
     if segments.len() == 2 && segments[0] == "benchmarks" && segments[1].ends_with(".yaml") {
         return ("benchmark_suite", segments[1].trim_end_matches(".yaml").to_string());
@@ -955,11 +955,11 @@ fn check_worker(doc: &Value, path: &str, out: &mut Vec<Problem>) {
     }
 }
 
-fn check_scorer(doc: &Value, body: &str, path: &str, out: &mut Vec<Problem>) {
+fn check_judge(doc: &Value, body: &str, path: &str, out: &mut Vec<Problem>) {
     let Some(map) = doc.as_object() else { return };
     let inherits = map.contains_key("extends");
     if body.trim().is_empty() && !inherits {
-        out.push(Problem::new(path, "the scorer's rubric (the Markdown body) must not be empty"));
+        out.push(Problem::new(path, "the judge's rubric (the Markdown body) must not be empty"));
     }
     let passing = map.get("passingScore").and_then(Value::as_f64);
     if map.get("passingScore").is_some_and(|v| !v.is_null()) && passing.is_none() {
@@ -1021,7 +1021,7 @@ fn check_scorer(doc: &Value, body: &str, path: &str, out: &mut Vec<Problem>) {
     let scope_task = scope_mode(map) == Some("task");
     let targets = (present(map, "workers") || present(map, "agents")) as u8 + present(map, "stages") as u8 + scope_task as u8;
     if !inherits && targets != 1 {
-        out.push(Problem::new(path, "a scorer must target exactly one of 'workers', 'stages' or 'scopeMode: task'"));
+        out.push(Problem::new(path, "a judge must target exactly one of 'workers', 'stages' or 'scopeMode: task'"));
     }
 }
 
@@ -1125,7 +1125,7 @@ pub fn validate_file(path: &str, text: &str) -> Vec<Problem> {
     let mut out = Vec::new();
     match kind {
         "factory" => return validate_factory_text(path, text),
-        "agent" | "worker" | "automation" | "scorer" => {
+        "agent" | "worker" | "automation" | "judge" => {
             let Some((doc, body)) = parse_markdown(path, text, &mut out) else {
                 return out;
             };
@@ -1134,9 +1134,9 @@ pub fn validate_file(path: &str, text: &str) -> Vec<Problem> {
                     unknown_keys(&doc, AUTOMATION_KEYS, path, &mut out);
                     check_automation(&doc, path, &mut out);
                 }
-                "scorer" => {
-                    unknown_keys(&doc, SCORER_KEYS, path, &mut out);
-                    check_scorer(&doc, &body, path, &mut out);
+                "judge" => {
+                    unknown_keys(&doc, JUDGE_KEYS, path, &mut out);
+                    check_judge(&doc, &body, path, &mut out);
                 }
                 _ => {
                     unknown_keys(&doc, AGENT_KEYS, path, &mut out);

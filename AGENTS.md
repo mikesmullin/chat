@@ -62,7 +62,7 @@ Everything scoped lives under:
 
 Factory definition trees live in `.factory/teams/<team>/<factory>/`
 (team-scoped; activity is not part of factory identity):
-`factory.yaml`, `automations/<name>.md`, `runners/`, `scorers/`, `benchmarks/`,
+`factory.yaml`, `automations/<name>.md`, `runners/`, `judges/`, `benchmarks/`,
 `stages/`, `skills/`, etc.
 
 Root `.factory/` also holds `config.yaml`, `inboxes.yaml`, `mcps.yaml`,
@@ -100,11 +100,11 @@ for shell tools), `reasoning`, `icon` (default `robot`), `system` (soul),
 
 - Scoped permalinks everywhere: `/team/:team/activity/:activity/<section>`
   (e.g. `chats`, `agents`, `sandboxes`, `jobs`, `crons`, `webhooks`,
-  `queues`, `blueprint`, `cycles`, `workers`, `scorers`,
+  `queues`, `blueprint`, `cycles`, `workers`, `judges`,
   `self-improvement`, `benchmarks`, `metrics`, `mcps`).
 - Left nav groups: **Inference** (Chats, Agents, Sandboxes) · **Version
   Control** (Repos, Worktrees, Pull Requests) · **Automation** (Crons,
-  Webhooks, Queues, Jobs) · **Factory** (Blueprint, Cycles, Workers, Scorers,
+  Webhooks, Queues, Jobs) · **Factory** (Blueprint, Cycles, Workers, Judges,
   Self-Improvement, Benchmarks, Metrics) · **Global** (MCPs).
 - **Pipelines** page/nav is removed; job runs live under Jobs.
 - Editor forms for **Agents/Workers** and **Sandboxes** render in the
@@ -318,7 +318,7 @@ server/src/
 ├── teams.rs           teams.yaml/scope discovery + membership cache
 ├── automations.rs     automation md loader/firing/scheduler/webhooks
 ├── jobs/              Jobfile validation, registry/sync, orchestrator, drivers, scheduler
-├── factory/           merged factory: registry, defs, grammar/invariants, workers, run/cycles, scorers, intake, tasks
+├── factory/           merged factory: registry, defs, grammar/invariants, workers, run/cycles, judges, intake, tasks
 ├── vcs/               repos.yaml, git, PRs, worktrees
 ├── inbox/             durable queue/inboxes.yaml
 ├── mcp.rs, mcps_yaml.rs, toolfns.rs, tool_acl.rs  MCP + tool catalog/ACL
@@ -335,7 +335,7 @@ app/src/
     ├── live.rs         app store
     ├── agents*.rs, agent_editor.rs, tool_access.rs
     ├── target_form.rs, sandboxes_menu.rs, session*.rs
-    ├── factory*.rs, blueprint*.rs, runs_panel/run_panel, scorers/benchmarks/metrics
+    ├── factory*.rs, blueprint*.rs, runs_panel/run_panel, judges/benchmarks/metrics
     └── *_card.rs       transcript row kinds
 ```
 

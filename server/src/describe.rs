@@ -21,7 +21,7 @@ pub fn describe(root: &Path, resource: &str, id: &str) -> Result<Option<String>,
         "queue" => queue_detail(root, id),
         "job" => job_detail(root, id),
         "blueprint" => blueprint_detail(root, id),
-        "scorer" => scorer_detail(root, id),
+        "judge" => judge_detail(root, id),
         "si" => si_detail(root, id),
         "bench" => bench_detail(root, id),
         "mcp" => mcp_detail(root, id),
@@ -46,7 +46,7 @@ fn canonical(resource: &str) -> Option<&'static str> {
         "blueprint" | "blueprints" | "bp" => Some("blueprint"),
         "cycle" | "cycles" | "cy" => Some("cycle"),
         "worker" | "workers" | "w" => Some("worker"),
-        "scorer" | "scorers" | "s" => Some("scorer"),
+        "judge" | "judges" | "s" => Some("judge"),
         "si" => Some("si"),
         "bench" | "benches" | "b" => Some("bench"),
         "mcp" | "mcps" => Some("mcp"),
@@ -460,14 +460,14 @@ fn blueprint_detail(root: &Path, id: &str) -> Result<Option<String>, String> {
     Ok(Some(yaml(&view)?))
 }
 
-fn scorer_detail(root: &Path, id: &str) -> Result<Option<String>, String> {
+fn judge_detail(root: &Path, id: &str) -> Result<Option<String>, String> {
     for factory in factories(root) {
         let scope = query(&[
             ("team", factory.get("teamId").and_then(Value::as_str).unwrap_or_default()),
             ("slug", factory.get("slug").and_then(Value::as_str).unwrap_or_default()),
-            ("scorer", id),
+            ("judge", id),
         ]);
-        if let Ok(detail) = factory_get(root, "scorer", &scope) {
+        if let Ok(detail) = factory_get(root, "judge", &scope) {
             return Ok(Some(yaml(&detail)?));
         }
     }

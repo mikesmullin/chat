@@ -13,7 +13,7 @@ use crate::components::{
     scope, scope_switcher,
     resource_editor, sandboxes_menu, session_editor, session_panel, share_dialog, target_form, worktrees_menu,
     blueprint_page, factory, factory_definition, metrics_page, run_panel, runs_panel,
-    scorers_table, scorer_detail, suggestions_table,
+    judges_table, judge_detail, suggestions_table,
     benchmarks_table, suite_detail, meter_bar,
 };
 use crate::css;
@@ -389,9 +389,9 @@ fn main_col() -> Node {
                 .show("$store.home.primary == 'runs'")
                 .child(runs_panel::page(factory::EXPR)),
             page::page()
-                .show("$store.home.primary == 'scorers'")
-                .init("$store.factory.loadScorers()")
-                .kids(scorers_table::table(factory::EXPR, "scorers")),
+                .show("$store.home.primary == 'judges'")
+                .init("$store.factory.loadJudges()")
+                .kids(judges_table::table(factory::EXPR, "judges")),
             page::page()
                 .show("$store.home.primary == 'self-improvement'")
                 .init("$store.factory.loadSuggestions()")
@@ -418,8 +418,8 @@ fn main_col() -> Node {
                 .kids(metrics_page::parts(factory::EXPR)),
             m("div")
                 .class("home-page page-pad")
-                .show("$store.home.primary == 'scorer'")
-                .kids(scorer_detail::parts(factory::EXPR, "scorer")),
+                .show("$store.home.primary == 'judge'")
+                .kids(judge_detail::parts(factory::EXPR, "judge")),
             m("div")
                 .class("home-page")
                 .show("$store.home.primary == 'run'")

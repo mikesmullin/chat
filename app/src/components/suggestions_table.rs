@@ -99,7 +99,7 @@ pub fn table(st: &str, field: &str, tab: &str) -> Vec<Node> {
                         m("span").class("sg-name").text("s.title"),
                         m("span").class("sg-body").text("s.body"),
                         m("div").class("sg-meta").kids(vec![
-                            m("span").class("sg-chip").show("s.scorer").text("s.scorer"),
+                            m("span").class("sg-chip").show("s.judge").text("s.judge"),
                             m("span").class("sg-chip").text("s.target"),
                             m("span")
                                 .class("sg-chip")

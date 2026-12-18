@@ -28,6 +28,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .tc-grid { position: absolute; left: 0; right: 0; height: 1px; background: var(--border); }
 :is(#sb, #home) .tc-area { fill: var(--c); opacity: .22; stroke: none; }
 :is(#sb, #home) .tc-line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+:is(#sb, #home) .tc-line.gap { stroke-width: 1.4; stroke-dasharray: 4 4; }
 :is(#sb, #home) .tc-dot {
   position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 999px;
   border: 1.6px solid var(--c); background: var(--panel);
@@ -173,6 +174,9 @@ pub fn layout(block: &JsValue, hidden: &JsValue) -> JsValue {
         xticks.push(&obj(&[("key", &i.to_string()), ("label", &labels[i]), ("style", &style)]).into());
     }
 
+    let bridge = js::get_bool(block, "bridge");
+    let isolated = js::get_str(block, "dots") == "isolated";
+
     let paths = js_sys::Array::new();
     let dots = js_sys::Array::new();
     let mut base = vec![0.0; n];
@@ -184,15 +188,33 @@ pub fn layout(block: &JsValue, hidden: &JsValue) -> JsValue {
             continue;
         }
         let mut line = String::new();
+        let mut gaps = String::new();
         let mut pen = false;
+        let mut last: Option<(usize, f64)> = None;
         let mut upper = Vec::with_capacity(n);
         for i in 0..n {
             let value = if stacked { Some(base[i] + at(i).unwrap_or(0.0)) } else { at(i) };
-            let Some(value) = value else { continue };
+            let Some(value) = value else {
+                if bridge {
+                    pen = false;
+                }
+                continue;
+            };
+            if let Some((from, before)) = last.filter(|(from, _)| bridge && *from + 1 < i) {
+                gaps.push_str(&format!(
+                    "M{:.2} {:.2} L{:.2} {:.2} ",
+                    x(from) * 10.0,
+                    y(before) * 10.0,
+                    x(i) * 10.0,
+                    y(value) * 10.0
+                ));
+            }
+            last = Some((i, value));
             line.push_str(&format!("{}{:.2} {:.2} ", if pen { "L" } else { "M" }, x(i) * 10.0, y(value) * 10.0));
             pen = true;
             upper.push((i, value));
-            if kind == "line" {
+            let alone = (i == 0 || at(i - 1).is_none()) && at(i + 1).is_none();
+            if kind == "line" && (!isolated || alone) {
                 let style = format!("left:{};top:{}", pct(x(i)), pct(y(value)));
                 dots.push(&obj(&[("key", &format!("{}-{i}", s.key)), ("cls", &format!("viz-c{}", s.slot)), ("style", &style)]).into());
             }
@@ -210,7 +232,7 @@ pub fn layout(block: &JsValue, hidden: &JsValue) -> JsValue {
                 base[i] = v;
             }
         }
-        paths.push(&obj(&[("key", &s.key), ("cls", &format!("viz-c{}", s.slot)), ("line", &line), ("area", &area)]).into());
+        paths.push(&obj(&[("key", &s.key), ("cls", &format!("viz-c{}", s.slot)), ("line", &line), ("gaps", &gaps), ("area", &area)]).into());
     }
 
     let cols = js_sys::Array::new();
@@ -251,6 +273,65 @@ pub fn layout(block: &JsValue, hidden: &JsValue) -> JsValue {
     out.into()
 }
 
+pub fn plot(v: &str) -> Node {
+    let g = format!("{v}.g");
+    m("div").class("tc-figure").kids(vec![
+        m("p")
+            .class("vp-empty")
+            .show(&format!("{g}.empty"))
+            .text(&format!("{v}.empty || 'No data in this range.'")),
+        m("div").class("tc-body").show(&format!("!{g}.empty")).kids(vec![
+            m("div").class("tc-y").kids(vec![m("span")
+                .for_each(&format!("t in {g}.yticks"))
+                .key("t.key")
+                .bind("style", "'top:' + t.top")
+                .text("t.label")]),
+            m("div").class("tc-plot").kids(vec![
+                m("div").kids(vec![m("div")
+                    .class("tc-grid")
+                    .for_each(&format!("t in {g}.yticks"))
+                    .key("t.key")
+                    .bind("style", "'top:' + t.top")]),
+                m("svg")
+                    .attr("viewBox", "0 0 1000 1000")
+                    .attr("preserveAspectRatio", "none")
+                    .kids(vec![m("g")
+                        .for_each(&format!("p in {g}.paths"))
+                        .key("p.key")
+                        .bind("class", "p.cls")
+                        .kids(vec![
+                            m("path").class("tc-area").bind("d", "p.area"),
+                            m("path").class("tc-line").bind("d", "p.line"),
+                            m("path").class("tc-line gap").bind("d", "p.gaps"),
+                        ])]),
+                m("div").kids(vec![m("span")
+                    .for_each(&format!("d in {g}.dots"))
+                    .key("d.key")
+                    .bind("class", "'tc-dot ' + d.cls")
+                    .bind("style", "d.style")]),
+                m("div").kids(vec![m("div")
+                    .class("tc-col")
+                    .for_each(&format!("h in {g}.cols"))
+                    .key("h.key")
+                    .bind("style", "h.style")
+                    .kids(vec![m("div").bind("class", "'tc-tip' + (h.flip ? ' flip' : '')").kids(vec![
+                        m("b").text("h.label"),
+                        m("div").kids(vec![m("div")
+                            .for_each("r in h.rows")
+                            .key("r.key")
+                            .bind("class", "'tc-tip-row ' + r.cls")
+                            .kids(vec![m("i"), m("span").text("r.name"), m("b").text("r.value")])]),
+                    ])])]),
+            ]),
+            m("div").class("tc-x").kids(vec![m("span")
+                .for_each(&format!("t in {g}.xticks"))
+                .key("t.key")
+                .bind("style", "t.style")
+                .text("t.label")]),
+        ]),
+    ])
+}
+
 pub fn card(st: &str, v: &str) -> Node {
     let g = format!("{v}.g");
     m("div").class("vp").kids(vec![
@@ -284,58 +365,7 @@ pub fn card(st: &str, v: &str) -> Node {
             m("b").text(&format!("{v}.plotTitle")),
             m("span").text(&format!("{v}.plotSub")),
         ]),
-        m("p")
-            .class("vp-empty")
-            .show(&format!("{g}.empty"))
-            .text(&format!("{v}.empty || 'No data in this range.'")),
-        m("div").class("tc-body").show(&format!("!{g}.empty")).kids(vec![
-            m("div").class("tc-y").kids(vec![m("span")
-                .for_each(&format!("t in {g}.yticks"))
-                .key("t.key")
-                .bind("style", "'top:' + t.top")
-                .text("t.label")]),
-            m("div").class("tc-plot").kids(vec![
-                m("div").kids(vec![m("div")
-                    .class("tc-grid")
-                    .for_each(&format!("t in {g}.yticks"))
-                    .key("t.key")
-                    .bind("style", "'top:' + t.top")]),
-                m("svg")
-                    .attr("viewBox", "0 0 1000 1000")
-                    .attr("preserveAspectRatio", "none")
-                    .kids(vec![m("g")
-                        .for_each(&format!("p in {g}.paths"))
-                        .key("p.key")
-                        .bind("class", "p.cls")
-                        .kids(vec![
-                            m("path").class("tc-area").bind("d", "p.area"),
-                            m("path").class("tc-line").bind("d", "p.line"),
-                        ])]),
-                m("div").kids(vec![m("span")
-                    .for_each(&format!("d in {g}.dots"))
-                    .key("d.key")
-                    .bind("class", "'tc-dot ' + d.cls")
-                    .bind("style", "d.style")]),
-                m("div").kids(vec![m("div")
-                    .class("tc-col")
-                    .for_each(&format!("h in {g}.cols"))
-                    .key("h.key")
-                    .bind("style", "h.style")
-                    .kids(vec![m("div").bind("class", "'tc-tip' + (h.flip ? ' flip' : '')").kids(vec![
-                        m("b").text("h.label"),
-                        m("div").kids(vec![m("div")
-                            .for_each("r in h.rows")
-                            .key("r.key")
-                            .bind("class", "'tc-tip-row ' + r.cls")
-                            .kids(vec![m("i"), m("span").text("r.name"), m("b").text("r.value")])]),
-                    ])])]),
-            ]),
-            m("div").class("tc-x").kids(vec![m("span")
-                .for_each(&format!("t in {g}.xticks"))
-                .key("t.key")
-                .bind("style", "t.style")
-                .text("t.label")]),
-        ]),
+        plot(v),
         m("span")
             .class("vp-sub")
             .show(&format!("{v}.footer"))

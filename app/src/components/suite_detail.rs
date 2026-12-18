@@ -69,8 +69,8 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
                 .text(&format!("{s}.configs.join(' · ')")),
             m("span")
                 .class("bd-chip")
-                .show(&format!("{s}.suite.correctnessScorer"))
-                .text(&format!("'scorer ' + {s}.suite.correctnessScorer")),
+                .show(&format!("{s}.suite.correctnessJudge"))
+                .text(&format!("'judge ' + {s}.suite.correctnessJudge")),
         ]),
         m("div").class("bd-tasks").kids(vec![m("div")
             .for_each(&format!("t in {s}.tasks"))

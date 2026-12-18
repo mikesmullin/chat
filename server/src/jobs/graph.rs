@@ -216,7 +216,7 @@ pub struct Decision {
 
 impl Decision {
     pub fn fallback() -> Self {
-        Decision { model: crate::aigw::scorer_model(), via: agl::agent::DecisionVia::SystemOne }
+        Decision { model: crate::aigw::judge_model(), via: agl::agent::DecisionVia::SystemOne }
     }
 
 
@@ -248,15 +248,33 @@ impl Decision {
     }
 
     pub fn ask(&self, state: &str, questions: &serde_json::Value) -> Option<serde_json::Value> {
+        self.ask_flight(state, questions, "decision", "decision-t")
+    }
+
+    /// Same adapter as `ask`, but attribute the flight to the caller's
+    /// session/turn so judges and other jobs get their own aigw gate usage.
+    pub fn ask_flight(
+        &self,
+        state: &str,
+        questions: &serde_json::Value,
+        session: &str,
+        turn: &str,
+    ) -> Option<serde_json::Value> {
         let server = crate::api::angela(0);
         let gateway = server.state.aigw.as_ref();
         if self.via == agl::agent::DecisionVia::SystemOne {
             if gateway.is_some() {
                 let body = serde_json::json!({ "state": state, "questions": questions });
-                return crate::aigw::systemone(&self.model, "decision", "decision-t", &body)
+                return crate::aigw::systemone(&self.model, session, turn, &body)
                     .map_err(|e| eprintln!("decision model {} (systemone) failed: {e}", self.model))
                     .ok()
                     .and_then(|v| v.get("answers").cloned());
+            }
+        }
+        if crate::aigw::url().is_some() {
+            if let Err(e) = crate::aigw::ensure_running(&self.model) {
+                eprintln!("decision model {} ({}) could not start: {e}", self.model, self.via_name());
+                return None;
             }
         }
         let mut factory = agl::agent::Factory {
@@ -270,8 +288,8 @@ impl Decision {
             factory.ca_file = g.ca_file().map(String::from);
             factory.api_key = g.url().starts_with("https").then(|| g.api_key().to_string());
             factory.headers = Some(vec![
-                ("x-aigw-session".to_string(), "decision".to_string()),
-                ("x-aigw-turn".to_string(), "decision-t".to_string()),
+                ("x-aigw-session".to_string(), session.to_string()),
+                ("x-aigw-turn".to_string(), turn.to_string()),
                 ("x-aigw-agent".to_string(), "decision".to_string()),
                 ("x-aigw-model".to_string(), self.model.clone()),
             ]);

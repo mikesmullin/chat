@@ -42,7 +42,7 @@ pub fn parts(st: &str) -> Vec<Node> {
         ("tasks", "Task sessions"),
         ("improvement", "Self-improvement"),
         ("benchmark", "Benchmarks"),
-        ("scorer", "Scorers"),
+        ("judge", "Judges"),
     ] {
         kids.push(m("button")
             .class("st-tab")

@@ -83,7 +83,7 @@ pub fn print_help() {
     println!();
     line(s.green, "resources:");
     line(s.green, "  chats, users, agents, sandboxes, repos, worktrees, pullreqs, crons, webhooks,");
-    line(s.green, "  queues, jobs, blueprints, cycles, workers, scorers, si, benches, mcps");
+    line(s.green, "  queues, jobs, blueprints, cycles, workers, judges, si, benches, mcps");
 }
 
 pub fn lock_path(data: &Path) -> PathBuf {
@@ -583,18 +583,18 @@ fn rows_workers(root: &Path) -> Vec<Value> {
     out
 }
 
-fn rows_scorers(root: &Path) -> Vec<Value> {
+fn rows_judges(root: &Path) -> Vec<Value> {
     let mut out = Vec::new();
     for f in crate::factory::defs::all(root) {
         let tree = crate::factory::defs::committed(&f.dir);
         for (path, text) in tree.files.iter() {
             let (kind, name) = crate::factory::grammar::classify(path);
-            if kind != "scorer" { continue; }
+            if kind != "judge" { continue; }
             let (front, _body) = crate::factory::defs::split_frontmatter(text);
             out.push(json!({
                 "team": f.team,
                 "factory": f.slug,
-                "scorer": name,
+                "judge": name,
                 "name": front.get("name").and_then(Value::as_str).unwrap_or(&name),
                 "passingScore": front.get("passingScore").cloned().unwrap_or(Value::Null),
                 "path": path,
@@ -605,8 +605,8 @@ fn rows_scorers(root: &Path) -> Vec<Value> {
 }
 
 fn rows_si(root: &Path) -> Vec<Value> {
-    query(root, "SELECT id, factory_id, scorer_slug, title, target, status, COALESCE(created_at,'') FROM improvement_suggestions ORDER BY created_at DESC", |r| {
-        Ok(json!({"id": r.get::<_, String>(0)?, "factory": r.get::<_, String>(1)?, "scorer": r.get::<_, String>(2)?, "title": r.get::<_, String>(3)?, "target": r.get::<_, String>(4)?, "status": r.get::<_, String>(5)?, "created_at": r.get::<_, String>(6)?}))
+    query(root, "SELECT id, factory_id, judge_slug, title, target, status, COALESCE(created_at,'') FROM improvement_suggestions ORDER BY created_at DESC", |r| {
+        Ok(json!({"id": r.get::<_, String>(0)?, "factory": r.get::<_, String>(1)?, "judge": r.get::<_, String>(2)?, "title": r.get::<_, String>(3)?, "target": r.get::<_, String>(4)?, "status": r.get::<_, String>(5)?, "created_at": r.get::<_, String>(6)?}))
     })
 }
 
@@ -647,7 +647,7 @@ fn resource_rows(root: &Path, resource: &str) -> Option<(&'static str, Vec<Value
         "blueprint" | "blueprints" | "bp" => ("blueprints", rows_blueprints(root)),
         "cycle" | "cycles" | "cy" => ("cycles", rows_cycles(root)),
         "worker" | "workers" | "w" => ("workers", rows_workers(root)),
-        "scorer" | "scorers" | "s" => ("scorers", rows_scorers(root)),
+        "judge" | "judges" | "s" => ("judges", rows_judges(root)),
         "si" => ("si", rows_si(root)),
         "bench" | "benches" | "b" => ("benches", rows_benches(root)),
         "mcp" | "mcps" => ("mcps", rows_mcps(root)),
@@ -748,7 +748,7 @@ fn value_id(value: &Value) -> Option<String> {
 fn row_matches(row: &Value, id: &str) -> bool {
     const KEYS: &[&str] = &[
         "id", "name", "worker", "session", "container", "repo", "path", "slug",
-        "suite", "mcp", "scorer", "sessionId", "containerId", "repoId", "factory", "number",
+        "suite", "mcp", "judge", "sessionId", "containerId", "repoId", "factory", "number",
     ];
     KEYS.iter().any(|key| row.get(*key).and_then(value_id).as_deref() == Some(id))
 }
@@ -844,7 +844,7 @@ pub fn run_get(root: &Path, args: &[String]) -> i32 {
             ("blueprints", rows_blueprints(root)),
             ("cycles", rows_cycles(root)),
             ("workers", rows_workers(root)),
-            ("scorers", rows_scorers(root)),
+            ("judges", rows_judges(root)),
             ("si", rows_si(root)),
             ("benches", rows_benches(root)),
             ("mcps", rows_mcps(root)),

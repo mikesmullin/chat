@@ -692,6 +692,23 @@ DROP TABLE IF EXISTS inbox_items;
 DROP TABLE IF EXISTS inbox_folders;
 "#,
     ),
+
+    (
+        "0018_judges",
+        r#"
+ALTER TABLE scorer_verdicts RENAME TO judgements;
+ALTER TABLE judgements RENAME COLUMN scorer_slug TO judge_slug;
+ALTER TABLE judgements RENAME COLUMN scoring_session TO judging_session;
+ALTER TABLE improvement_suggestions RENAME COLUMN scorer_slug TO judge_slug;
+DROP INDEX IF EXISTS idx_verdicts_factory;
+DROP INDEX IF EXISTS idx_verdicts_scorer;
+CREATE INDEX IF NOT EXISTS idx_judgements_factory ON judgements (factory_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_judgements_judge ON judgements (factory_id, judge_slug, created_at);
+UPDATE conversation SET title = 'Judge:' || substr(title, 8) WHERE title LIKE 'Scorer:%';
+UPDATE conversation SET title = 'Judging:' || substr(title, 9) WHERE title LIKE 'Scoring:%';
+UPDATE participants SET handle = 'judge', display_name = 'Judge' WHERE handle = 'scorer' AND kind = 'agent';
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {

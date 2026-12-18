@@ -55,7 +55,7 @@ pub fn list() -> Vec<Node> {
         item("blueprint", "Blueprint", "blueprint", "$store.home.primary", "blueprint"),
         item("fan", "Cycles", "cycles", "$store.home.primary", "runs"),
         item("hard-hat", "Workers", "workers", "$store.home.primary", "workers"),
-        item("gavel", "Scorers", "scorers", "$store.home.primary", "scorers"),
+        item("gavel", "Judges", "judges", "$store.home.primary", "judges"),
         item("lightbulb-filament", "Self-Improvement", "self-improvement", "$store.home.primary", "self-improvement"),
         item("flag-checkered", "Benchmarks", "benchmarks", "$store.home.primary", "benchmarks"),
         item("chart-donut", "Metrics", "metrics", "$store.home.primary", "metrics"),

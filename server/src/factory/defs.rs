@@ -1,7 +1,6 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
@@ -31,11 +30,6 @@ impl Tree {
     }
 }
 
-fn cache() -> &'static Mutex<HashMap<(PathBuf, String), Arc<Tree>>> {
-    static C: OnceLock<Mutex<HashMap<(PathBuf, String), Arc<Tree>>>> = OnceLock::new();
-    C.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
@@ -45,31 +39,6 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).to_string())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
-}
-
-fn git_input(dir: &Path, args: &[&str], input: &str) -> Result<Vec<u8>, String> {
-    use std::io::Write;
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    child
-        .stdin
-        .take()
-        .ok_or("no stdin")?
-        .write_all(input.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(out.stdout)
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
@@ -135,7 +104,7 @@ fn yaml_bundle(rel: &str, text: &str, out: &mut BTreeMap<String, String>) {
                 front.remove("name");
                 Some((format!("workers/{name}.md"), markdown(&Value::Object(front), &body)))
             }
-            "Scorer" => {
+            "Judge" => {
                 let mut front = stripped.clone();
                 let body = ["rubric", "body", "prompt"]
                     .iter()
@@ -143,7 +112,7 @@ fn yaml_bundle(rel: &str, text: &str, out: &mut BTreeMap<String, String>) {
                     .and_then(|v| v.as_str().map(str::to_string))
                     .unwrap_or_default();
                 front.remove("name");
-                Some((format!("scorers/{name}.md"), markdown(&Value::Object(front), &body)))
+                Some((format!("judges/{name}.md"), markdown(&Value::Object(front), &body)))
             }
             "Automation" => {
                 let mut front = stripped.clone();
@@ -226,59 +195,11 @@ pub fn working(dir: &Path) -> Tree {
 }
 
 pub fn committed(dir: &Path) -> Tree {
-    at(dir, "")
+    working(dir)
 }
 
-pub fn at(dir: &Path, rev: &str) -> Tree {
-    let rev = if rev.trim().is_empty() { "HEAD" } else { rev.trim() };
-    let Some(sha) = git(dir, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-    else {
-        return working(dir);
-    };
-    let key = (dir.to_path_buf(), sha.clone());
-    if let Some(t) = cache().lock().unwrap().get(&key) {
-        return (**t).clone();
-    }
-    let listing = git(dir, &["ls-tree", "-r", "--name-only", &sha, "--", "."]).unwrap_or_default();
-    let paths: Vec<String> = listing
-        .lines()
-        .map(str::to_string)
-        .filter(|p| {
-            if p.split('/').any(|seg| seg.starts_with('.')) {
-                return false;
-            }
-            p.ends_with(".yaml") || p.ends_with(".yml") || grammar::classify(p).0 != "unrelated"
-        })
-        .collect();
-    let mut files = BTreeMap::new();
-    if !paths.is_empty() {
-        let input: String = paths.iter().map(|p| format!("{sha}:./{p}\n")).collect();
-        if let Ok(raw) = git_input(dir, &["cat-file", "--batch"], &input) {
-            let mut i = 0usize;
-            for p in &paths {
-                let Some(nl) = raw[i..].iter().position(|b| *b == b'\n') else { break };
-                let header = String::from_utf8_lossy(&raw[i..i + nl]).to_string();
-                i += nl + 1;
-                let size: usize = header.split_whitespace().nth(2).and_then(|s| s.parse().ok()).unwrap_or(0);
-                if header.ends_with("missing") {
-                    continue;
-                }
-                let body = String::from_utf8_lossy(&raw[i..(i + size).min(raw.len())]).replace("\r\n", "\n");
-                i += size + 1;
-                if p.ends_with(".yaml") || p.ends_with(".yml") {
-                    yaml_bundle(p, &body, &mut files);
-                } else {
-                    files.insert(p.clone(), body);
-                }
-            }
-        }
-    }
-    let tree = Tree { sha, files };
-    cache().lock().unwrap().insert(key, Arc::new(tree.clone()));
-    tree
+pub fn at(dir: &Path, _rev: &str) -> Tree {
+    working(dir)
 }
 
 pub fn dirty(dir: &Path) -> Vec<String> {
