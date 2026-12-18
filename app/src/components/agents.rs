@@ -137,7 +137,7 @@ const TEXT_FIELDS: &[&str] = &[
     "accentColor",
     "icon",
     "maxTurns",
-    "containerFile",
+    "sandboxImage",
     "isolation",
 ];
 

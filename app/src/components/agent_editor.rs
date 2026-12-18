@@ -431,11 +431,11 @@ pub fn agent_editor() -> Node {
                     .text(&format!("{ST}.isolationLabel({ST}.draft.isolation)")),
             ]),
             field(
-                "Containerfile",
-                "absolute host path; sandbox isolation requires one",
+                "Sandbox image",
+                "image reference; sandbox isolation requires one",
 
-                &format!("{ST}.draft.containerFile"),
-                "/workspace/models/sbox/video/Containerfile",
+                &format!("{ST}.draft.sandboxImage"),
+                "sbox-video:latest",
                 0,
             ),
             m("div").class("ae-field").kids(vec![

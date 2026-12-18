@@ -141,7 +141,7 @@ fn agent_upsert_schema() -> Value {
             "soul": { "type": "string", "description": "The agent's soul — its system prompt." },
             "toolAcl": { "type": "object", "description": "Per-tool access: {tool name: none|always|ask}. Omitted tools default to none." },
             "isolation": { "type": "string", "description": "host or sandbox." },
-            "containerFile": { "type": "string", "description": "Sandbox Containerfile host path (required when isolation is sandbox and unset)." }
+            "sandboxImage": { "type": "string", "description": "Sandbox image reference (required when isolation is sandbox and unset)." }
         }),
         &["name"],
     )
@@ -260,7 +260,7 @@ pub(crate) fn agent_upsert(args: &Value) -> Result<String, String> {
     if let Some(iso) = arg(args, "isolation").filter(|v| *v == "host" || *v == "sandbox") {
         def.isolation = iso.to_string();
     }
-    if let Some(cf) = arg(args, "containerFile").filter(|v| !v.trim().is_empty()) {
+    if let Some(cf) = arg(args, "sandboxImage").filter(|v| !v.trim().is_empty()) {
         def.containerfile = cf.to_string();
     }
     let previous = existing.as_ref().map(|_| name.as_str());

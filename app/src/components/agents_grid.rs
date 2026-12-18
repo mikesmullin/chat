@@ -33,7 +33,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .agent-card-desc { font-size: 11.5px; color: var(--gray-dim); }
 :is(#sb, #home) .agent-card-meta { display: flex; flex-wrap: wrap; gap: 4px; }
 :is(#sb, #home) .agent-card-chip {
-  font-size: 10.5px; color: var(--gray); white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--gray); overflow-wrap: anywhere; min-width: 0;
 }
 :is(#sb, #home) .agents-grid-empty { grid-column: 1 / -1; font-size: 12px; color: var(--gray-dim); }
 "#;
@@ -78,7 +78,8 @@ pub fn grid_with(kind: &str, st: &str) -> Vec<Node> {
                             .show("a.description")
                             .text("a.description"),
                         m("div").class("agent-card-meta").kids(vec![
-                            m("span").class("agent-card-chip").text("(a.model || 'default')"),
+                            m("span").class("agent-card-chip").kids(vec![Node::icon("brain"), m("span").text("(a.model || 'default')")]),
+                            m("span").class("agent-card-chip").show("a.sandboxImage").kids(vec![Node::icon("shipping-container"), m("span").text("a.sandboxImage")]),
                         ]),
                     ]),
                 m("p")

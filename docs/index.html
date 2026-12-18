@@ -525,8 +525,8 @@ Use at most 20 words. Work from this message alone.</pre>
           <figcaption>The middle of the editor: icon, accent colour, model, model deps, reasoning, max turns and isolation.</figcaption>
         </figure>
         <figure id="fig-agent-edit-3">
-          <img class="shot" src="shots/agent-edit-3.png" width="1641" height="1066" alt="The bottom of the agent editor: Containerfile, MCP servers, allowlist and aliases.">
-          <figcaption>The bottom of the editor: Containerfile, MCP servers, allowlist and aliases.</figcaption>
+          <img class="shot" src="shots/agent-edit-3.png" width="1641" height="1066" alt="The bottom of the agent editor: sandbox image, MCP servers, allowlist and aliases.">
+          <figcaption>The bottom of the editor: sandbox image, MCP servers, allowlist and aliases.</figcaption>
         </figure>
         <h2 id="roster">Seat both profiles</h2>
         <p>In <strong>Edit session → Participants</strong>, invite the two handles, or send each command below separately. Skip anyone already seated. Unseating an agent leaves their earlier messages in the tree.</p>
@@ -651,7 +651,7 @@ git status --short</pre>
             <tr><td>Sandbox + workspace root</td><td>With no worktree, the explicit root is mounted at <code>/work</code>. It must be an absolute existing directory. Two sessions with that root can edit the same files.</td></tr>
           </tbody>
         </table>
-        <p>For sandbox isolation, set <strong>Sandbox</strong> and an absolute host path to the <strong>Containerfile</strong> on the agent. Check <a href="#start-services">sbox-b</a>, then start a turn.</p>
+        <p>For sandbox isolation, set <strong>Sandbox</strong> and an image reference in <strong>Sandbox image</strong> on the agent. Check <a href="#start-services">sbox-b</a>, then start a turn.</p>
         <figure id="fig-sandboxes">
           <img class="shot" src="shots/sandboxes.png" width="1641" height="1066" alt="The Sandboxes page: runner classes with image chips at the top and a tree of running sandboxes below.">
           <figcaption>Sandboxes and runner classes: which image each class uses and what is running now.</figcaption>
@@ -1140,7 +1140,7 @@ tail -n 60 /tmp/sbox-b.log</pre>
           <li>Check the <a href="#roster">roster</a>. A message can be recorded with no active agent. Invite a known agent, clear an old Reply target and try a direct question.</li>
           <li>Look for an active turn, a queued prompt, an <a href="#approval">approval</a> or a <a href="#questions">question</a>. Expand the latest error in Advanced Mode. If Stop was never confirmed, check the live state and retry Stop.</li>
           <li>Compare <code>/api/models</code> with <code>/api/aigw/state</code>. Check the gateway URL, certificate, selected model and required dependencies. For Relevant agents, verify the decision endpoint too.</li>
-          <li>Try the <a href="#first-message">text-only exercise</a>. If that works, inspect the failing agent’s workspace, Containerfile, MCP preset and tool result.</li>
+          <li>Try the <a href="#first-message">text-only exercise</a>. If that works, inspect the failing agent’s workspace, sandbox image, MCP preset and tool result.</li>
         </ol>
         <h2 id="worktree-errors">The checkout is missing or wrong</h2>
         <p>For “worktree not provisioned” or “worktree missing”, verify the repository path on the server, the branch and <a href="#patterns">pattern syntax</a>. Compare inherited settings with the actual provisioned path. A live sandbox may still have old mounts. <a href="#preserve-work">Preserve its contents</a> before replacing it.</p>
