@@ -174,12 +174,18 @@ pub fn get(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
 pub fn remove(root: &Path, body: &Value) -> Result<Value, ApiError> {
     let (_team_id, team_slug) = team_for(root, body)?;
     let slug = body.get("slug").and_then(Value::as_str).unwrap_or_default().to_string();
-    crate::db::with(root, |c| {
+    let run_ids: Vec<i64> = crate::db::with(root, |c| -> Result<Vec<i64>, ApiError> {
         let id = store::factory_id(c, &team_slug, &slug)
             .ok_or_else(|| ApiError::not_found("factory_not_found", format!("factory '{slug}' not found")))?;
+        let ids: Vec<i64> = c
+            .prepare("SELECT id FROM runs WHERE factory_id = ?1")
+            .and_then(|mut st| st.query_map([&id], |r| r.get::<_, i64>(0)).map(|it| it.flatten().collect()))
+            .unwrap_or_default();
         store::delete_factory(c, &id)?;
-        Ok(json!({ "deleted": slug }))
-    })?
+        Ok(ids)
+    })??;
+    crate::artifacts::cleanup_runs(root, &run_ids);
+    Ok(json!({ "deleted": slug }))
 }
 
 pub fn set_enabled(root: &Path, body: &Value) -> Result<Value, ApiError> {
@@ -1001,7 +1007,37 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
         Ok((run, stages, journal))
     })??;
     if run.is_null() {
-        return Ok(json!({ "run": null }));
+        let files = crate::artifacts::list_for_session(root, session);
+        let prs: Vec<Value> = crate::db::with(root, |c| {
+            let mut out = Vec::new();
+            let author = format!("agent:{session}");
+            let Ok(mut stmt) = c.prepare(
+                "SELECT COALESCE(r.name, ''), p.number, p.title, p.state, p.source_branch
+                 FROM prs p LEFT JOIN repos r ON r.id = p.repo_id
+                 WHERE p.author = ?1 ORDER BY p.number",
+            ) else {
+                return out;
+            };
+            if let Ok(iter) = stmt.query_map([&author], |row| {
+                Ok(json!({
+                    "repo": row.get::<_, String>(0)?,
+                    "number": row.get::<_, i64>(1)?,
+                    "title": row.get::<_, String>(2)?,
+                    "state": row.get::<_, String>(3)?,
+                    "branch": row.get::<_, String>(4)?,
+                }))
+            }) {
+                for row in iter.flatten() {
+                    out.push(row);
+                }
+            }
+            out
+        })
+        .unwrap_or_default();
+        return Ok(json!({
+            "run": null,
+            "artifacts": { "prs": prs, "sessions": [], "files": files },
+        }));
     }
     let mut open: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
     let mut visits: Vec<Value> = Vec::new();
@@ -1017,7 +1053,7 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
                     "start": at,
                     "end": Value::Null,
                     "state": "running",
-                    "session": Value::Null,
+                    "session": data.get("session").cloned().unwrap_or(Value::Null),
                 }));
             }
             "llm" => {
@@ -1089,6 +1125,31 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
     })
     .unwrap_or_default();
     let cost: f64 = usage.iter().filter_map(|u| u["cost"].as_f64()).sum();
+    let session_usage = |sid: &str| -> Vec<Value> {
+        crate::db::with(root, |c| {
+            let mut out = Vec::new();
+            let Ok(mut stmt) = c.prepare(
+                "SELECT COALESCE(json_extract(payload, '$.model'), ''), COALESCE(SUM(gen_prompt_tokens), 0), COALESCE(SUM(gen_completion_tokens), 0)
+                 FROM nodes WHERE conversation_id = ?1 AND (gen_prompt_tokens IS NOT NULL OR gen_completion_tokens IS NOT NULL)
+                 GROUP BY 1",
+            ) else {
+                return out;
+            };
+            if let Ok(it) = stmt.query_map([sid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
+                for (model, i, o) in it.flatten() {
+                    let cost = crate::aigw::price_of(&model).cost(i as u64, o as u64, 0);
+                    out.push(json!({ "model": model, "inputTokens": i, "outputTokens": o, "cost": cost }));
+                }
+            }
+            out
+        })
+        .unwrap_or_default()
+    };
+    for v in visits.iter_mut() {
+        if let Some(sid) = v["session"].as_str().filter(|s| !s.is_empty()).map(str::to_string) {
+            v["usage"] = json!(session_usage(&sid));
+        }
+    }
     let mut prs: Vec<Value> = stages
         .iter()
         .flat_map(|s| s["artifacts"].as_array().cloned().unwrap_or_default())
@@ -1098,7 +1159,7 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
         for sid in &sessions {
             let author = format!("agent:{sid}");
             let mut stmt = match c.prepare(
-                "SELECT COALESCE(r.name, ''), p.number, p.title, p.state
+                "SELECT COALESCE(r.name, ''), p.number, p.title, p.state, p.source_branch
                  FROM prs p LEFT JOIN repos r ON r.id = p.repo_id
                  WHERE p.author = ?1 ORDER BY p.number",
             ) {
@@ -1111,6 +1172,7 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
                     "number": row.get::<_, i64>(1)?,
                     "title": row.get::<_, String>(2)?,
                     "state": row.get::<_, String>(3)?,
+                    "branch": row.get::<_, String>(4)?,
                 }))
             });
             if let Ok(rows) = rows {
@@ -1126,12 +1188,47 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
             prs.push(pr);
         }
     }
+    for pr in &mut prs {
+        if pr.get("branch").and_then(Value::as_str).unwrap_or("").is_empty() {
+            let repo = pr["repo"].as_str().unwrap_or_default().to_string();
+            let number = pr["number"].as_i64().unwrap_or(0);
+            let branch: String = crate::db::with(root, |c| {
+                c.query_row(
+                    "SELECT COALESCE(p.source_branch, '') FROM prs p LEFT JOIN repos r ON r.id = p.repo_id WHERE COALESCE(r.name, '') = ?1 AND p.number = ?2 LIMIT 1",
+                    rusqlite::params![repo, number],
+                    |r| r.get::<_, String>(0),
+                ).unwrap_or_default()
+            }).ok().unwrap_or_default();
+            pr["branch"] = json!(branch);
+        }
+    }
     let factory = run["factoryId"].as_str().and_then(|id| super::defs::by_id(root, id));
     if factory.as_ref().map(|f| f.team.as_str()) != Some(team) {
         return Err(ApiError::new(403, "forbidden", format!("that run does not belong to team '{team}'")));
     }
     let tree = factory.as_ref().map(|f| super::defs::at(&f.dir, run["definitionSha"].as_str().unwrap_or_default()));
     let doc = tree.as_ref().map(|t| t.factory()).unwrap_or(Value::Null);
+    let coordinator = doc.pointer("/blueprint/worker").and_then(Value::as_str).unwrap_or_default().to_string();
+    let run_start = run["startedAt"].as_str().or_else(|| run["createdAt"].as_str()).unwrap_or_default().to_string();
+    if !coordinator.is_empty() && !run_start.is_empty() {
+        let state = match run["state"].as_str().unwrap_or("running") {
+            "success" | "failure" | "aborted" | "blocked" => run["state"].clone(),
+            _ => json!("running"),
+        };
+        visits.insert(0, json!({
+            "stage": "run",
+            "path": "run",
+            "worker": coordinator,
+            "visit": 1,
+            "scope": false,
+            "coordinator": true,
+            "start": run_start,
+            "end": run["endedAt"].clone(),
+            "state": state,
+            "session": if run_session.is_empty() { Value::Null } else { json!(run_session) },
+            "usage": if run_session.is_empty() { json!([]) } else { json!(session_usage(&run_session)) },
+        }));
+    }
     let defaults = doc.get("workerDefaults").or_else(|| doc.get("agentDefaults")).cloned().unwrap_or(Value::Null);
     let runner_name = defaults.get("runner").and_then(Value::as_str).unwrap_or_default().to_string();
     let runner = tree
@@ -1221,6 +1318,122 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
         s["labelDescription"] = json!(label_desc);
         s["key"] = json!(s["id"]);
     }
+    let stage_blueprint = doc.get("blueprint").cloned().unwrap_or(Value::Null);
+    let stage_defs = stage_blueprint.get("stages").cloned().unwrap_or(Value::Null);
+    let stage_root_worker = stage_blueprint
+        .get("worker")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let mut stage_known: Vec<StageNode> = Vec::new();
+    if let Some(t) = tree.as_ref() {
+        collect_stages(t, &stage_defs, "", &stage_root_worker, &mut stage_known);
+    }
+    let mut stage_paths: Vec<String> = stage_known
+        .iter()
+        .filter(|n| !n.reserved)
+        .map(|n| n.path.clone())
+        .collect();
+    stage_paths.sort();
+    stage_paths.dedup();
+    let stage_look = |path: &str, title: &str| -> (String, String) {
+        let node = stage_known
+            .iter()
+            .find(|n| n.path == path || n.id == path)
+            .or_else(|| stage_known.iter().find(|n| n.title.eq_ignore_ascii_case(title)));
+        let Some(node) = node else {
+            return ("cube".to_string(), "var(--gray-dim)".to_string());
+        };
+        let kind = path.rsplit('/').next().unwrap_or(path);
+        let icon = if node.reserved && kind == "start" {
+            "chat"
+        } else if node.reserved && kind == "end" {
+            "check-circle"
+        } else {
+            "cube"
+        };
+        let color = if node.reserved {
+            "var(--gray-dim)".to_string()
+        } else {
+            let index = stage_paths.iter().position(|p| p == &node.path).unwrap_or(0);
+            rainbow_hex(index as f64 / stage_paths.len().max(1) as f64)
+        };
+        (icon.to_string(), color)
+    };
+    let artifact_sessions: Vec<Value> = {
+        let visible: Vec<String> = sessions
+            .iter()
+            .skip(if run_session.is_empty() { 0 } else { 1 })
+            .cloned()
+            .collect();
+        crate::db::with(root, |c| {
+            let mut out = Vec::new();
+            for sid in visible {
+                let (title, status, at): (String, String, String) = c
+                    .query_row(
+                        "SELECT COALESCE(title, ''), COALESCE(status, ''), COALESCE(NULLIF(updated_at, ''), created_at, '') FROM conversation WHERE id = ?1",
+                        [&sid],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .unwrap_or_default();
+                let worker: String = c
+                    .query_row(
+                        "SELECT handle FROM participants WHERE conversation_id = ?1 AND kind = 'agent' ORDER BY id LIMIT 1",
+                        [&sid],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or_default();
+                let prompt: String = c
+                    .query_row(
+                        "SELECT COALESCE(NULLIF(content, ''), json_extract(payload, '$.content'), '')
+                         FROM nodes
+                         WHERE conversation_id = ?1 AND (role = 'user' OR kind = 'context_window')
+                           AND COALESCE(content, json_extract(payload, '$.content'), '') <> ''
+                         ORDER BY seq ASC LIMIT 1",
+                        [&sid],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or_default();
+                let (stage, stage_path): (String, String) = c
+                    .query_row(
+                        "SELECT COALESCE(NULLIF(stage_title, ''), stage_path), stage_path FROM run_tasks
+                         WHERE session_id = ?1 AND run_id = ?2 ORDER BY id DESC LIMIT 1",
+                        rusqlite::params![&sid, run["id"].as_i64().unwrap_or(0)],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap_or_default();
+                let (stage_icon, stage_color) = if stage_path.is_empty() {
+                    (String::new(), String::new())
+                } else {
+                    stage_look(&stage_path, &stage)
+                };
+                let short_id: String = sid.chars().take(8).collect();
+                let tone = match status.as_str() {
+                    "ready" | "success" => "done",
+                    "error" => "error",
+                    "running" | "queued" => "working",
+                    "blocked" => "blocked",
+                    _ => "idle",
+                };
+                out.push(json!({
+                    "key": sid,
+                    "id": sid,
+                    "shortId": short_id,
+                    "title": title,
+                    "status": status,
+                    "tone": tone,
+                    "worker": worker,
+                    "stage": stage,
+                    "stageIcon": stage_icon,
+                    "stageColor": stage_color,
+                    "prompt": prompt,
+                    "at": at,
+                }));
+            }
+            out
+        })
+        .unwrap_or_default()
+    };
     Ok(json!({
         "run": {
             "id": run["id"], "number": run["number"], "title": run["title"], "state": run["state"],
@@ -1231,7 +1444,7 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
         "tasks": tasks,
         "timeline": visits,
         "judgements": judgements,
-        "artifacts": { "prs": prs, "sessions": sessions.iter().skip(if run_session.is_empty() { 0 } else { 1 }).collect::<Vec<_>>() },
+        "artifacts": { "prs": prs, "sessions": artifact_sessions, "files": crate::artifacts::list_for_session(root, session) },
         "metadata": {
             "id": run["id"],
             "factory": factory.as_ref().map(|f| f.slug.clone()),
@@ -1261,7 +1474,7 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
 pub fn sync_from_disk(root: &Path) {
     let base = defs::factories_root(root);
     let Ok(teams) = std::fs::read_dir(&base) else { return };
-    let reserved = ["bin", "media", "agents", "jobs", "automations", "webhooks", "projects", "worktrees"];
+    let reserved = ["bin", "artifacts", "agents", "jobs", "automations", "webhooks", "projects", "worktrees"];
     for tentry in teams.flatten() {
         let tpath = tentry.path();
         if !tpath.is_dir() { continue; }
@@ -1296,4 +1509,26 @@ pub fn sync_from_disk(root: &Path) {
             });
         }
     }
+}
+
+fn rainbow_hex(t: f64) -> String {
+    const CH_A: f64 = -0.14861;
+    const CH_B: f64 = 1.78277;
+    const CH_C: f64 = -0.29227;
+    const CH_D: f64 = -0.90649;
+    const CH_E: f64 = 1.97294;
+    let t = if t < 0.0 || t > 1.0 { t - t.floor() } else { t };
+    let ts = (t - 0.5).abs();
+    let h = (360.0 * t - 100.0 + 120.0).to_radians();
+    let s = 1.5 - 1.5 * ts;
+    let l = 0.8 - 0.9 * ts;
+    let a = s * l * (1.0 - l);
+    let (cosh, sinh) = (h.cos(), h.sin());
+    let px = |v: f64| (v.max(0.0).min(1.0) * 255.0).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        px(l + a * (CH_A * cosh + CH_B * sinh)),
+        px(l + a * (CH_C * cosh + CH_D * sinh)),
+        px(l + a * (CH_E * cosh)),
+    )
 }

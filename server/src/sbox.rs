@@ -164,9 +164,29 @@ pub fn create(
     worktree_path: &str,
     repo_git_dir: &str,
 ) -> Result<String, String> {
+    create_with_artifacts(root, image, worktree_path, repo_git_dir, None)
+}
+
+pub fn create_with_artifacts(
+    root: &Path,
+    image: &str,
+    worktree_path: &str,
+    repo_git_dir: &str,
+    ns: Option<&str>,
+) -> Result<String, String> {
     let payload = json!({ "image": image, "network": true, "resources": { "cpus": 0 } });
 
     let mut volumes: Vec<Value> = Vec::new();
+    if let Some(ns) = ns.filter(|n| !n.trim().is_empty()) {
+        if let Ok(dir) = crate::artifacts::ensure_ns(root, ns) {
+            volumes.push(json!({
+                "type": "bind",
+                "path": dir.to_string_lossy(),
+                "mount": "/artifacts",
+                "mode": "rw",
+            }));
+        }
+    }
     if !worktree_path.trim().is_empty() {
         if !Path::new(worktree_path).is_dir() {
             return Err(format!("worktree path is not a directory: {worktree_path}"));
@@ -292,7 +312,7 @@ pub struct SboxBackend {
     pub root: std::path::PathBuf,
 }
 
-fn runtime_bin() -> String {
+pub(crate) fn runtime_bin() -> String {
     for bin in ["container", "podman", "docker"] {
         let found = std::env::var("PATH")
             .unwrap_or_default()
@@ -306,9 +326,62 @@ fn runtime_bin() -> String {
     "podman".to_string()
 }
 
+pub fn exec_command(container: &str, guest: &[String]) -> std::process::Command {
+    let mut command = std::process::Command::new(runtime_bin());
+    command.args(["exec", "-i", container]);
+    command.args(guest);
+    command
+}
+
+pub fn read_file(container: &str, path: &str) -> Result<Vec<u8>, String> {
+    let guest = vec!["cat".to_string(), "--".to_string(), path.to_string()];
+    let out = exec_command(container, &guest)
+        .output()
+        .map_err(|e| format!("could not run container exec: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "could not read {path} from sandbox: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out.stdout)
+}
+
+pub fn write_file(container: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let script = "mkdir -p -- \"$(dirname -- \"$1\")\" && cat > \"$1\"";
+    let guest = vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        script.to_string(),
+        "sh".to_string(),
+        path.to_string(),
+    ];
+    let mut child = exec_command(container, &guest)
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not run container exec: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(bytes).map_err(|e| e.to_string())?;
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(format!(
+            "could not write {path} into sandbox: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
 impl angela::sandbox::Backend for SboxBackend {
     fn create(&self, image: &str, worktree_path: &str, repo_git_dir: &str) -> Result<String, String> {
         create(&self.root, image, worktree_path, repo_git_dir)
+    }
+    fn create_for(&self, image: &str, worktree_path: &str, repo_git_dir: &str, session: &str) -> Result<String, String> {
+        let ns = crate::artifacts::ns_for_session(&self.root, session);
+        create_with_artifacts(&self.root, image, worktree_path, repo_git_dir, Some(&ns))
     }
     fn prepare_worktree(&self, id: &str) -> Result<(), String> {
         let output = std::process::Command::new(runtime_bin())

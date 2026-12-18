@@ -66,7 +66,7 @@ Factory definition trees live in `.factory/teams/<team>/<factory>/`
 `stages/`, `skills/`, etc.
 
 Root `.factory/` also holds `config.yaml`, `inboxes.yaml`, `mcps.yaml`,
-`mcp.json`, `conversations.db`, `media/`, `hosts.json`, `perimeter.json`.
+`mcp.json`, `conversations.db`, `artifacts/`, `hosts.json`, `perimeter.json`.
 
 **Kind-driven YAML:** every resource is `apiVersion: chat/v1` + `kind` +
 `metadata: {team, activity, name, description?}` + `spec: {...}`.

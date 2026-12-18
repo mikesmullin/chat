@@ -17,7 +17,7 @@ pub const CSS: &str = r#"
 .pr-pill.p-open { background: #166534; }
 .pr-pill.p-review { background: var(--mjs-yellow); color: #201a05; }
 .pr-pill.p-approved { background: var(--accent); }
-.pr-pill.p-merged { background: var(--pastel-purple, #a78bfa); }
+.pr-pill.p-merged { background: #6d28d9; }
 .pr-pill.p-rejected { background: var(--danger, #d9534f); }
 .pr-pill-demo { display: flex; gap: 10px; flex-wrap: wrap; }
 "#;
@@ -47,7 +47,7 @@ pub fn register() {
                     "class",
                     &format!(
                         "'ph ' + {}",
-                        "({open:'ph-git-pull-request',review:'ph-eye',approved:'ph-seal-check',merged:'ph-git-merge',rejected:'ph-prohibit'}[state] || 'ph-question')"
+                        "({open:'ph-git-pull-request',review:'ph-eye',approved:'ph-seal-check',merged:'ph-git-branch',rejected:'ph-prohibit'}[state] || 'ph-question')"
                     ),
                 ),
                 m("span").text(

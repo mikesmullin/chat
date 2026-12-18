@@ -59,7 +59,8 @@ pub(crate) fn angela(port: u16) -> &'static AngelaServer {
             crate::hostgit::session_properties_ready(&root_check, meta, def)
         }));
         angela::session_props::set_on_deleted(Arc::new(move |sid| {
-            crate::hostgit::reap_session_worktree(&root_delete, sid)
+            crate::hostgit::reap_session_worktree(&root_delete, sid);
+            crate::artifacts::cleanup_for_session(&root_delete, sid);
         }));
         eprintln!(
             "angela embedded · conversations in {}",
@@ -1218,11 +1219,11 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             .unwrap_or_default()
             .as_nanos();
         let file = format!("{nanos:x}.{ext}");
-        let dir = angela::db::data_dir(&project_root()).join("media");
+        let dir = crate::artifacts::artifacts_root(&project_root());
         let _ = std::fs::create_dir_all(&dir);
         match std::fs::write(dir.join(&file), &req.body) {
             Ok(()) => {
-                let _ = out.json(200, &serde_json::json!({"ok": true, "url": format!("/media/{file}")}));
+                let _ = out.json(200, &serde_json::json!({"ok": true, "url": format!("/artifacts/{file}")}));
             }
             Err(e) => {
                 let _ = out.json(500, &serde_json::json!({"ok": false, "error": e.to_string()}));
@@ -1230,18 +1231,32 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         }
         return;
     }
-    if req.method == "GET" && req.path.starts_with("/media/") {
-        let f = req.path.trim_start_matches("/media/");
-        let path = angela::db::data_dir(&project_root()).join("media").join(f);
-        let safe = !f.is_empty() && !f.contains('/') && !f.contains('\\') && !f.contains("..");
-        let bytes = if safe { std::fs::read(&path).ok() } else { None };
+    if req.method == "GET" && (req.path.starts_with("/artifacts/") || req.path.starts_with("/media/")) {
+        let rel = if let Some(rest) = req.path.strip_prefix("/artifacts/") {
+            rest
+        } else {
+            req.path.trim_start_matches("/media/")
+        };
+        let path = crate::artifacts::artifacts_root(&project_root());
+        let bytes = crate::artifacts::read_under(&path, rel);
         match bytes {
             Some(data) => {
-                let ctype = match f.rsplit('.').next().unwrap_or("") {
+                let ext = rel.rsplit('.').next().unwrap_or("").to_lowercase();
+                let ctype = match ext.as_str() {
                     "png" => "image/png",
                     "jpg" | "jpeg" => "image/jpeg",
                     "gif" => "image/gif",
                     "webp" => "image/webp",
+                    "svg" => "image/svg+xml",
+                    "mp4" => "video/mp4",
+                    "webm" => "video/webm",
+                    "mov" => "video/quicktime",
+                    "mp3" => "audio/mpeg",
+                    "wav" => "audio/wav",
+                    "ogg" => "audio/ogg",
+                    "m4a" => "audio/mp4",
+                    "pdf" => "application/pdf",
+                    "txt" | "md" | "log" | "json" | "yaml" | "yml" | "csv" => "text/plain; charset=utf-8",
                     _ => "application/octet-stream",
                 };
                 let _ = out.start(200, &[("content-type", ctype), ("cache-control", "public, max-age=31536000, immutable")]);

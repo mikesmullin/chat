@@ -191,16 +191,17 @@ fn detail(st: &str) -> Node {
                         m("a")
                             .attr("target", "_blank")
                             .attr("rel", "noopener")
-                            .bind("href", &format!("'/api/vcs/pr-attachment?id=' + at.id"))
+                            .bind("href", &format!("(at.url || ('/api/vcs/pr-attachment?id=' + at.id))"))
+                            .bind("title", &format!("(at.auto ? 'artifact from this run' : '')"))
                             .kids(vec![
-                                Node::icon("paperclip"),
+                                Node::icon_dyn("({image:'image',video:'film-strip',audio:'waveform'}[at.kind] || 'paperclip')"),
                                 m("span").text("at.name"),
                             ]),
                         m("button")
                             .class("prp-unattach")
                             .attr("type", "button")
                             .attr("title", "'remove ' + at.name")
-                            .show(&format!("{st}.pr.state !== 'merged' && {st}.pr.state !== 'rejected'"))
+                            .show(&format!("!at.auto && {st}.pr.state !== 'merged' && {st}.pr.state !== 'rejected'"))
                             .on("click", &format!("{st}.detachAttachment(at.id)"))
                             .kids(vec![Node::icon("x")]),
                     ]),

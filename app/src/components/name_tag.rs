@@ -60,6 +60,14 @@ pub fn who_link(icon: &str, accent: &str, name: &str, on: &str) -> Node {
         .child(who(icon, name))
 }
 
+pub fn labeled(icon: &str, accent: &str, name: &str) -> Node {
+    m("span")
+        .class("name-tag")
+        .bind("style", &format!("('--agent-accent: ' + ({accent}))"))
+        .bind("title", name)
+        .child(who(icon, name))
+}
+
 pub fn inline(st: &str, handle_expr: &str) -> Node {
     m("span")
         .class("name-tag")

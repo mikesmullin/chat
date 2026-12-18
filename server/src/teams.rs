@@ -33,7 +33,7 @@ fn validate_part(raw: &str, team: bool) -> Result<String, String> {
 }
 
 const RESERVED: &[&str] = &[
-    "bin", "media", "agents", "jobs", "automations", "webhooks", "worktrees", "projects",
+    "bin", "artifacts", "agents", "jobs", "automations", "webhooks", "worktrees", "projects",
 ];
 
 fn reserved(name: &str) -> bool {

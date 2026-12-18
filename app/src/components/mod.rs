@@ -26,6 +26,7 @@ pub mod assistant_card;
 pub mod browser_pane;
 pub mod composer;
 pub mod confirm_delete;
+pub mod copy_button;
 pub mod decision_card;
 pub mod demo;
 pub mod diff_card;
@@ -283,6 +284,7 @@ pub fn register() {
     inbox::register();
     pr_state_badge::register();
     pr_state_pill::register();
+    copy_button::register();
     run_state_badge::register();
     pr_avatar::register();
     ui_duration::register();

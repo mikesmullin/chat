@@ -575,7 +575,9 @@ pub fn delete(root: &Path, team: &str, slug: &str, body: &Value) -> Result<Value
             return Err(ApiError::not_found("run_not_found", format!("run {run_id} not found")));
         }
         Ok(json!({ "deleted": run_id }))
-    })?
+    })??;
+    crate::artifacts::cleanup_run(root, run_id);
+    Ok(json!({ "deleted": run_id }))
 }
 
 pub fn prune_orphans(root: &Path) {
@@ -585,7 +587,14 @@ pub fn prune_orphans(root: &Path) {
     if crate::harness::endpoint().is_some() {
         return;
     }
-    let _ = crate::db::with(root, |c| {
+    let orphan_ids: Vec<i64> = crate::db::with(root, |c| {
+        let ids: Vec<i64> = c
+            .prepare(
+                "SELECT id FROM runs WHERE session_id IS NOT NULL AND session_id <> ''
+                   AND NOT EXISTS (SELECT 1 FROM conversation cv WHERE cv.id = runs.session_id)",
+            )
+            .and_then(|mut st| st.query_map([], |r| r.get::<_, i64>(0)).map(|it| it.flatten().collect()))
+            .unwrap_or_default();
         let _ = c.execute(
             "DELETE FROM runs WHERE session_id IS NOT NULL AND session_id <> ''
                AND NOT EXISTS (SELECT 1 FROM conversation cv WHERE cv.id = runs.session_id)",
@@ -595,5 +604,8 @@ pub fn prune_orphans(root: &Path) {
             "DELETE FROM session_factory WHERE NOT EXISTS (SELECT 1 FROM conversation cv WHERE cv.id = session_factory.session_id)",
             [],
         );
-    });
+        ids
+    })
+    .unwrap_or_default();
+    crate::artifacts::cleanup_runs(root, &orphan_ids);
 }

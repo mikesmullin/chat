@@ -1826,7 +1826,7 @@ fn run_detail_sample() -> JsValue {
     let iso = |offset: f64| js_sys::Date::new(&JsValue::from_f64(base + offset)).to_iso_string().as_string().unwrap_or_default();
     let timeline = js_sys::Array::new();
     let visits: &[(&str, &str, &str, f64, f64, f64, &str, &str)] = &[
-        ("triage", "triage", "foreman", 1.0, 0.0, 6_000.0, "success", ""),
+        ("triage", "triage", "triager", 1.0, 0.0, 6_000.0, "success", "s-triage"),
         ("plan", "delivery/plan", "planner", 1.0, 7_000.0, 21_000.0, "success", "s-plan"),
         ("implement", "delivery/implement", "implementer", 1.0, 22_000.0, 48_000.0, "failure", "s-impl-1"),
         ("implement", "delivery/implement", "implementer", 2.0, 50_000.0, 78_000.0, "success", "s-impl-2"),
@@ -1843,8 +1843,28 @@ fn run_detail_sample() -> JsValue {
         js::set(&v, "end", &if *end < 0.0 { JsValue::NULL } else { JsValue::from_str(&iso(*end)) });
         js::set_str(&v, "state", state);
         js::set(&v, "session", &if session.is_empty() { JsValue::NULL } else { JsValue::from_str(session) });
+        if !session.is_empty() {
+            js::set(
+                &v,
+                "usage",
+                &js_sys::JSON::parse(r#"[{"model":"muse:sonnet","inputTokens":48210,"outputTokens":3120},{"model":"muse:haiku","inputTokens":9400,"outputTokens":610}]"#)
+                    .unwrap_or_else(|_| js_sys::Array::new().into()),
+            );
+        }
         timeline.push(&v.into());
     }
+    let lead = js::obj();
+    js::set_str(&lead, "stage", "run");
+    js::set_str(&lead, "path", "run");
+    js::set_str(&lead, "worker", "foreman");
+    js::set_num(&lead, "visit", 1.0);
+    js::set_bool(&lead, "scope", false);
+    js::set_bool(&lead, "coordinator", true);
+    js::set_str(&lead, "start", &iso(0.0));
+    js::set(&lead, "end", &JsValue::NULL);
+    js::set_str(&lead, "state", "running");
+    js::set_str(&lead, "session", "samples");
+    timeline.unshift(&lead.into());
     let tasks = js_sys::Array::new();
     for (id, state) in [(1.0, "success"), (2.0, "blocked")] {
         let t = js::obj();
@@ -1863,12 +1883,50 @@ fn run_detail_sample() -> JsValue {
     js::set_str(&pr, "repo", "acme/api-service");
     js::set_num(&pr, "number", 412.0);
     js::set_str(&pr, "title", "Run-session view");
-    js::set_str(&pr, "state", "open");
+    js::set_str(&pr, "state", "merged");
+    js::set_str(&pr, "branch", "feat/run-session-view");
     let prs = js_sys::Array::new();
     prs.push(&pr.into());
     let artifacts = js::obj();
     js::set(&artifacts, "prs", &prs.into());
-    js::set(&artifacts, "sessions", &crate::helpers::str_array(&["s-plan", "s-impl-1", "s-impl-2", "s-review"]));
+    let sessions = js_sys::Array::new();
+    for (sid, title, status, worker, stage, ago) in [
+        ("22c478fc909325653be9f1d51910a7c9", "add a new enemy mob: the party parrot · Implement", "ready", "coder", "Implement", -1800.0),
+        ("a986aac333012cf4102ebd55b740b54d", "add a new enemy mob: the party parrot · Proof", "ready", "coder-video", "Proof", -900.0),
+    ] {
+        let s = js::obj();
+        js::set_str(&s, "key", sid);
+        js::set_str(&s, "id", sid);
+        js::set_str(&s, "shortId", &sid[..8]);
+        js::set_str(&s, "title", title);
+        js::set_str(&s, "status", status);
+        js::set_str(&s, "tone", "done");
+        js::set_str(&s, "worker", worker);
+        js::set_str(&s, "stage", stage);
+        js::set_str(&s, "stageIcon", "cube");
+        js::set_str(&s, "stageColor", "#7c7ef8");
+        js::set_str(&s, "prompt", &format!("Initial prompt for {title}."));
+        js::set_str(&s, "at", &iso(ago));
+        sessions.push(&s.into());
+    }
+    js::set(&artifacts, "sessions", &sessions.into());
+    let files = js_sys::Array::new();
+    for (name, kind, mime, size) in [
+        ("snapshot-8f3a.png", "image", "image/png", 428_000.0),
+        ("snapshot-b7c1.png", "image", "image/png", 512_000.0),
+        ("demo.mp4", "video", "video/mp4", 2_300_000.0),
+        ("report.md", "text", "text/plain", 2_400.0),
+    ] {
+        let f = js::obj();
+        js::set_str(&f, "key", &format!("61/{name}"));
+        js::set_str(&f, "name", name);
+        js::set_str(&f, "kind", kind);
+        js::set_str(&f, "mime", mime);
+        js::set_num(&f, "size", size);
+        js::set_str(&f, "url", &format!("/artifacts/61/{name}"));
+        files.push(&f.into());
+    }
+    js::set(&artifacts, "files", &files.into());
     let meta = js_sys::JSON::parse(
         r#"{"id":61,"factory":"smoke-factory","team":"acme-engineering","definitionSha":"3d768f08f6cc5cce4e327484fb2e23c796e6b509","source":"manual","createdBy":"Alice","coordinator":"foreman","params":{"BRANCH":"feature-rs","MODE":"normal"},"runner":{"name":"lab","image":"alpine-desktop:spacesd","shape":{"vcpus":2,"memoryGb":4}},"harness":"angela","models":[{"model":"muse:opus","inputTokens":21550,"outputTokens":2110,"cost":0.4123},{"model":"muse:sonnet","inputTokens":8800,"outputTokens":930,"cost":0.0412}],"cost":0.4535,"runtimeMs":95000}"#,
     )
@@ -1882,6 +1940,16 @@ fn run_detail_sample() -> JsValue {
     js::set(&d, "metadata", &meta);
     js::set(&d, "tasks", &tasks.into());
     d.into()
+}
+
+fn toggle_run_group_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let key = js::arg_str(&args, 0);
+    let groups = js::get(&s, "runCollapsed");
+    let open = !js::get_bool(&groups, &key);
+    js::set_bool(&groups, &key, open);
+    mjs::redraw();
+    JsValue::UNDEFINED
 }
 
 fn toggle_run_details_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -2548,6 +2616,16 @@ pub fn register() {
     let icons = js::obj();
     js::set_str(&icons, "fish", "fish");
     js::set_str(&icons, "joker", "mask-happy");
+    for (handle, icon, color) in [
+        ("foreman", "hard-hat", "#d28e05"),
+        ("triager", "funnel", "#9a9ca6"),
+        ("planner", "compass", "#00a888"),
+        ("implementer", "code", "#7c7ef8"),
+        ("reviewer", "chats-circle", "#e24d8b"),
+    ] {
+        js::set_str(&accents, handle, color);
+        js::set_str(&icons, handle, icon);
+    }
 
     let others = js_sys::Array::new();
     for (i, (handle, icon, accent)) in
@@ -2792,6 +2870,14 @@ pub fn register() {
         .method("toggleRunTimeline", |_, _| flip("runTimeline"))
         .method("toggleRunDetails", toggle_run_details_sample)
         .method("setRunTab", |_, a| set_from_arg("runTab", &a))
+        .val("runCollapsed", &js::obj().into())
+        .str("mediaView", "tile")
+        .num("rdWidth", 320.0)
+        .method("toggleRunGroup", toggle_run_group_sample)
+        .method("setMediaView", |_, a| set_from_arg("mediaView", &a))
+        .method("rdGutterDown", |_, a| crate::components::run_details::rd_gutter_down("samples", &a))
+        .method("rdGutterMove", |_, a| crate::components::run_details::rd_gutter_move("samples", &a))
+        .method("rdGutterUp", |_, a| crate::components::run_details::rd_gutter_up("samples", &a))
         .method("runTimelineLayout", |_, _| crate::components::run_timeline::layout(&js::get(&mjs::store_ref(STORE), "runDetail")))
         .bool("runPromptOpen", true)
         .str("runPrompt", "")

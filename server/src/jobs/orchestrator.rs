@@ -1007,7 +1007,8 @@ fn ensure_sandbox(ctx: &mut RunContext, _stage: &Value, name: &str) -> bool {
         .or_else(|| ctx.run_env.get("REPO_PATH").cloned())
         .unwrap_or_default();
     let git_dir = crate::vcs::git::git_common_dir(Path::new(&wt)).unwrap_or_default();
-    match drivers::sandbox_provision(&ctx.root, &wt, &git_dir) {
+    let ns = run_id(ctx).to_string();
+    match drivers::sandbox_provision(&ctx.root, &wt, &git_dir, Some(&ns)) {
         Ok(sandbox) => {
             ctx.sandbox = Some(sandbox.container_id.clone());
             set_stage(

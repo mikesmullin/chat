@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 const RESERVED: &[&str] = &[
-    "bin", "media", "agents", "jobs", "automations", "webhooks", "worktrees", "projects",
+    "bin", "artifacts", "agents", "jobs", "automations", "webhooks", "worktrees", "projects",
 ];
 
 fn reserved(name: &str) -> bool {

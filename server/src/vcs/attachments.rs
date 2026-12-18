@@ -162,15 +162,16 @@ pub fn read_attachment(
     c: &rusqlite::Connection,
     attachment_id: i64,
 ) -> Result<(String, Vec<u8>), ApiError> {
-    let _ = root;
-    let (name, path) = c
+    let (name, path, pr_id) = c
         .query_row(
-            "SELECT name, path FROM pr_attachments WHERE id = ?1",
+            "SELECT name, path, pr_id FROM pr_attachments WHERE id = ?1",
             [attachment_id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
         )
         .map_err(|_| ApiError::not_found("attachment_not_found", "attachment not found"))?;
-    let bytes = std::fs::read(&path).map_err(|e| ApiError::internal(e.to_string()))?;
+    let bytes = std::fs::read(&path)
+        .or_else(|_| std::fs::read(attachments_dir(root, pr_id).join(&name)))
+        .map_err(|e| ApiError::internal(e.to_string()))?;
     Ok((name, bytes))
 }
 

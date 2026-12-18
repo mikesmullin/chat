@@ -19,12 +19,12 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .roster .roster-btn.is-on { color: var(--accent); background: var(--panel-2); }
 "#;
 
-fn run_toggle(st: &str, label: &str, icon: &str, on: &str, click: &str) -> Node {
+fn run_toggle(_st: &str, label: &str, icon: &str, on: &str, click: &str, show: &str) -> Node {
     m("button")
         .attr("type", "button")
         .attr("title", label)
         .attr("aria-label", label)
-        .show(&format!("{st}.runDetail.run"))
+        .show(show)
         .bind("class", &format!("({on} ? 'roster-btn is-on' : 'roster-btn')"))
         .bind("aria-pressed", &format!("({on} ? 'true' : 'false')"))
         .on("click", click)
@@ -41,13 +41,15 @@ pub fn roster(st: &str) -> Node {
             "chart-bar-horizontal",
             &format!("{st}.runTimeline"),
             &format!("{st}.toggleRunTimeline()"),
+            &format!("{st}.runDetail.run"),
         ))
         .child(run_toggle(
             st,
             "Toggle pinned details",
-            "sidebar-simple",
+            "paperclip",
             &format!("{st}.runTab"),
             &format!("{st}.toggleRunDetails()"),
+            &format!("({st}.runDetail.run || {st}.runInfo.hasArtifacts)"),
         ))
         .child(notification_toggle::button(st))
         .child(

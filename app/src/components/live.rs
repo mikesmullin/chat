@@ -1242,6 +1242,9 @@ pub fn register() {
         .bool("runTimeline", timeline_on)
         .str("runTab", &run_tab)
         .str("runTabLast", &tab_last)
+        .val("runCollapsed", &js::obj().into())
+        .str("mediaView", "tile")
+        .num("rdWidth", crate::components::run_details::saved_width())
         .val("mcps", &js_sys::Array::new().into())
         .str("mcpBusy", "")
         .str("mcpError", "")
@@ -1302,6 +1305,11 @@ pub fn register() {
         .method("toggleRunDetails", toggle_run_details)
         .method("reloadRunDetail", |_t, _a| { reload_run_detail(); JsValue::UNDEFINED })
         .method("setRunTab", set_run_tab)
+        .method("toggleRunGroup", toggle_run_group)
+        .method("setMediaView", set_media_view)
+        .method("rdGutterDown", |_, a| crate::components::run_details::rd_gutter_down("live", &a))
+        .method("rdGutterMove", |_, a| crate::components::run_details::rd_gutter_move("live", &a))
+        .method("rdGutterUp", |_, a| crate::components::run_details::rd_gutter_up("live", &a))
         .method("runTimelineLayout", run_timeline_layout)
         .method("toggleNotifications", crate::components::notification_toggle::toggle)
         .method("markSessionRead", crate::components::notification_toggle::mark_read)
@@ -3970,13 +3978,17 @@ fn load_run_detail(id: &str, seq: u32) {
             load_stage_vars(&js::get_str(&owner, "team"), &js::get_str(&owner, "slug"));
         }
         let run = js::get(&v, "run");
-        if js::is_missing(&run) {
+        let info = crate::components::run_details::view(&v);
+        if js::is_missing(&run) && !js::get_bool(&info, "hasArtifacts") {
             js::set(&s, "runDetail", &js::obj().into());
             js::set(&s, "runInfo", &js::obj().into());
             return;
         }
-        js::set(&s, "runInfo", &crate::components::run_details::view(&v));
+        js::set(&s, "runInfo", &info);
         js::set(&s, "runDetail", &v);
+        if js::is_missing(&run) {
+            return;
+        }
         if js::is_missing(&js::get(&run, "endedAt")) {
             let again = want.clone();
             let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
@@ -4013,6 +4025,23 @@ fn toggle_run_details(_this: JsValue, _args: js_sys::Array) -> JsValue {
         remember_stored(LS_RUN_TAB, &tab);
         remember_stored(LS_RUN_SIDEBAR, "0");
     }
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn toggle_run_group(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let key = js::arg_str(&args, 0);
+    let groups = js::get(&s, "runCollapsed");
+    let open = !js::get_bool(&groups, &key);
+    js::set_bool(&groups, &key, open);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn set_media_view(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "mediaView", &js::arg_str(&args, 0));
     mjs::redraw();
     JsValue::UNDEFINED
 }

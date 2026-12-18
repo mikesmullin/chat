@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 mod agents_files;
+mod artifacts;
 mod api;
 mod ask;
 mod assets;
@@ -201,6 +202,7 @@ fn main() {
             crate::vcs::agent_tool::register(agent, gate);
             crate::factory::tasks::register(agent, gate);
             crate::factory::agent_tool::register(agent, gate);
+            crate::artifacts::register_tools(agent, gate);
             let allow = gate.allow_text.clone();
             if crate::tool_acl::extra_included(&allow, crate::ask::TOOL_ASK) {
                 crate::ask::register(agent, gate);
@@ -232,6 +234,16 @@ fn main() {
     jobs::orchestrator::start(&api::project_root());
     factory::judges::start(&api::project_root());
 
+    angela::media::set_namespace_resolver(std::sync::Arc::new(|session: &str| {
+        crate::artifacts::ns_for_session(&api::project_root(), session)
+    }));
+    angela::media::set_artifact_registrar(std::sync::Arc::new(|session: &str, rel: &str| {
+        crate::artifacts::register_rel(&api::project_root(), session, rel, "media");
+    }));
+    angela::media::set_tool_hook(std::sync::Arc::new(|session: &str, tool: &str, _args: &serde_json::Value, text: &mut String| {
+        let root = api::project_root();
+        *text = crate::artifacts::after_tool_result(&root, session, tool, text);
+    }));
     let _ = api::angela(config.port);
     agents_files::sync_from_disk(&api::project_root());
     watch_yaml::start(api::project_root());
@@ -244,6 +256,7 @@ fn main() {
         .raw("/api/", api::handle_api)
         .raw("/wh/", api::handle_api)
         .raw("/media/", api::handle_api)
+        .raw("/artifacts/", api::handle_api)
         .raw("/mcp", mcp::handle)
         .on_start(|state| {
             events::start(state);
@@ -252,6 +265,8 @@ fn main() {
             std::thread::spawn(|| {
                 factory::run::prune_orphans(&api::project_root());
                 factory::run::backfill_sessions(&api::project_root());
+                artifacts::adopt_legacy(&api::project_root());
+                artifacts::adopt_pr_attachments(&api::project_root());
             });
             factory::intake::start(&api::project_root());
         });
@@ -377,7 +392,7 @@ fn init(data: &Path) -> ! {
         eprintln!("chat init: cannot create {}: {e}", data.display());
         std::process::exit(1);
     }
-    for sub in ["bin", "media"] {
+    for sub in ["bin", "artifacts"] {
         if let Err(e) = std::fs::create_dir_all(data.join(sub)) {
             eprintln!("chat init: cannot create {}: {e}", data.join(sub).display());
         }
@@ -413,7 +428,7 @@ fn init(data: &Path) -> ! {
 !**/state.json
 !bin/**
 !.gitignore
-media/
+artifacts/
 vcs/
 worktrees/
 ";

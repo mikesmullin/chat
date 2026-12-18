@@ -245,7 +245,36 @@ pub fn get_pr_json(c: &Connection, repo_name: &str, raw_number: &str) -> Result<
     ));
     out["reviews"] = Value::Array(store::list_reviews(c, pr_id));
     out["events"] = Value::Array(store::list_events(c, pr_id));
-    out["attachments"] = Value::Array(store::list_attachments(c, pr_id));
+    let mut attachments = store::list_attachments(c, pr_id);
+    for at in &mut attachments {
+        at["auto"] = json!(false);
+        if let Some(id) = at.get("id").and_then(Value::as_i64) {
+            at["url"] = json!(format!("/api/vcs/pr-attachment?id={id}"));
+        }
+    }
+    if let Some(session) = out
+        .get("author")
+        .and_then(Value::as_str)
+        .and_then(|a| a.strip_prefix("agent:"))
+    {
+        for art in crate::artifacts::list_for_session_conn(c, session) {
+            let name = art["name"].as_str().unwrap_or_default();
+            if !name.is_empty() && attachments.iter().any(|at| at["name"].as_str() == Some(name)) {
+                continue;
+            }
+            attachments.push(json!({
+                "id": Value::Null,
+                "auto": true,
+                "name": art["name"],
+                "size": art["size"],
+                "mime": art["mime"],
+                "kind": art["kind"],
+                "url": art["url"],
+                "createdAt": art["createdAt"],
+            }));
+        }
+    }
+    out["attachments"] = Value::Array(attachments);
     out["approvals"] = json!(store::count_approvals(c, pr_id));
     out["latestDecisive"] = json!(store::latest_decisive(c, pr_id));
     out["approved"] = json!(is_approval_policy_met(

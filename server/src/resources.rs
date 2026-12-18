@@ -47,7 +47,7 @@ fn walk_yaml(dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         }
         if path.is_dir() {
-            if matches!(name, "media" | "worktrees" | "bin" | "vcs") {
+            if matches!(name, "artifacts" | "worktrees" | "bin" | "vcs") {
                 continue;
             }
             walk_yaml(&path, out);

@@ -69,6 +69,7 @@ use crate::components::{
     pr_panel,
     pr_state_badge,
     pr_state_pill,
+    copy_button,
     pr_thread,
     prs_menu,
     radio_input,
@@ -561,6 +562,9 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/storybook/pr-state-pill", "PR State Pill", |_| {
         route_def("route /storybook/pr-state-pill", "PR State Pill", pr_state_pill::demo())
+    });
+    rt.route("/storybook/copy-button", "Copy Button", |_| {
+        route_def("route /storybook/copy-button", "Copy Button", copy_button::demo())
     });
     rt.route("/storybook/pr-avatar", "PR Avatar", |_| {
         route_def("route /storybook/pr-avatar", "PR Avatar", pr_avatar::demo())

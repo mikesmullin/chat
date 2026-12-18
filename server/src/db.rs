@@ -709,6 +709,26 @@ UPDATE conversation SET title = 'Judging:' || substr(title, 9) WHERE title LIKE 
 UPDATE participants SET handle = 'judge', display_name = 'Judge' WHERE handle = 'scorer' AND kind = 'agent';
 "#,
     ),
+    (
+        "0019_artifacts",
+        r#"
+CREATE TABLE IF NOT EXISTS artifacts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_kind TEXT NOT NULL CHECK (owner_kind IN ('session','cycle')),
+  owner_id TEXT NOT NULL,
+  session_id TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'file',
+  name TEXT NOT NULL DEFAULT '',
+  mime TEXT NOT NULL DEFAULT '',
+  size INTEGER NOT NULL DEFAULT 0,
+  path TEXT NOT NULL UNIQUE,
+  source TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_artifacts_owner ON artifacts (owner_kind, owner_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_artifacts_session ON artifacts (session_id);
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {

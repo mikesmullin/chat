@@ -76,9 +76,10 @@ pub fn sandbox_provision(
     root: &Path,
     worktree_path: &str,
     repo_git_dir: &str,
+    ns: Option<&str>,
 ) -> Result<StageSandbox, String> {
     let image = sandbox_image(root);
-    let id = crate::sbox::create(root, &image, worktree_path, repo_git_dir)?;
+    let id = crate::sbox::create_with_artifacts(root, &image, worktree_path, repo_git_dir, ns)?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
     loop {
         match crate::sbox::state(&id) {
