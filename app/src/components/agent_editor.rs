@@ -25,7 +25,8 @@ pub const CSS: &str = r#"
   color: var(--gray-dim); opacity: .7; font-size: 10px;
 }
 :is(#sb, #home) .ae-field input,
-:is(#sb, #home) .ae-field textarea {
+:is(#sb, #home) .ae-field textarea,
+:is(#sb, #home) .ae-field select {
   width: 100%; box-sizing: border-box;
   background: var(--panel-2); color: var(--fg);
   border: 1px solid transparent; border-radius: 8px;
@@ -45,6 +46,12 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .ae-field input::placeholder,
 :is(#sb, #home) .ae-field textarea::placeholder { color: var(--gray-dim); }
+
+:is(#sb, #home) .ae-field > .dropdown { display: flex; }
+:is(#sb, #home) .ae-field > .dropdown > .dropdown-btn {
+  width: 100%; padding: 7px 9px; background: var(--panel-2); border-radius: 8px;
+}
+:is(#sb, #home) .ae-field > .dropdown .dropdown-value { flex: 1; text-align: left; }
 
 :is(#sb, #home) .ae-deps { display: flex; flex-direction: column; gap: 6px; }
 :is(#sb, #home) .ae-dep {
@@ -430,14 +437,13 @@ pub fn agent_editor() -> Node {
                     .class("ae-mode-note")
                     .text(&format!("{ST}.isolationLabel({ST}.draft.isolation)")),
             ]),
-            field(
-                "Sandbox image",
-                "image reference; sandbox isolation requires one",
-
-                &format!("{ST}.draft.sandboxImage"),
-                "sbox-video:latest",
-                0,
-            ),
+            m("div").class("ae-field").show(&format!("{ST}.draft.isolation === 'sandbox'")).kids(vec![
+                m("label").class("ae-label").kids(vec![
+                    m("span").child(lit("Sandbox")),
+                    m("span").class("hint").child(lit("required; defined in .factory")),
+                ]),
+                dropdown::agent_sandbox(),
+            ]),
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").kids(vec![
                     m("span").child(lit("Tools")),

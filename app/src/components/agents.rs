@@ -115,7 +115,7 @@ fn open_from_route() {
 
 fn pick_option(_this: JsValue, args: js_sys::Array) -> JsValue {
     let key = js::arg_str(&args, 0);
-    if key == "model" || key == "reasoning" {
+    if key == "model" || key == "reasoning" || key == "sandbox" {
         let s = mjs::store_ref(STORE);
         js::set_str(&js::get(&s, "draft"), &key, &js::arg_str(&args, 1));
         js::set_str(&s, "saved", "");
@@ -137,7 +137,7 @@ const TEXT_FIELDS: &[&str] = &[
     "accentColor",
     "icon",
     "maxTurns",
-    "sandboxImage",
+    "sandbox",
     "isolation",
 ];
 
@@ -201,6 +201,12 @@ fn load_agents(_this: JsValue, _args: js_sys::Array) -> JsValue {
         js::set(&s, "choices", &js::get(&v, "agents"));
     });
     load_tools();
+    let url = format!("/api/sandbox-definitions?{}", crate::api::scope_query());
+    rustex1_kit::api::get(&url, None, |v| {
+        let s = mjs::store_ref(STORE);
+        js::set(&s, "sandboxDefinitions", &js::get(&v, "sandboxes"));
+        mjs::redraw();
+    });
     JsValue::UNDEFINED
 }
 
@@ -503,9 +509,18 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
         mjs::redraw();
         return JsValue::UNDEFINED;
     }
+    let sandbox = js::get_str(&draft, "isolation") == "sandbox";
+    if sandbox && js::get_str(&draft, "sandbox").trim().is_empty() {
+        crate::components::validation_info::note("agents", "error", "Choose a sandbox");
+        mjs::redraw();
+        return JsValue::UNDEFINED;
+    }
     let payload = js::obj();
     for f in TEXT_FIELDS {
         js::set_str(&payload, f, draft_text(&draft, f).trim_end());
+    }
+    if !sandbox {
+        js::set_str(&payload, "sandbox", "");
     }
     js::set_str(&payload, "name", &name);
     js::set(&payload, "toolAcl", &js::get(&s, "toolAcl"));
@@ -623,6 +638,7 @@ fn isolation_label(_this: JsValue, args: js_sys::Array) -> JsValue {
 pub fn register() {
     let mut d = Def::new().named("store agents");
     d.val("agents", &js_sys::Array::new().into())
+        .val("sandboxDefinitions", &js_sys::Array::new().into())
         .val("engagements", &js_sys::Array::new().into())
         .val("isolations", &js_sys::Array::new().into())
         .val("toolGroups", &js_sys::Array::new().into())

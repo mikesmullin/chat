@@ -36,7 +36,7 @@ pub fn upsert_agent(
         body["isolation"] = json!(isolation);
     }
     if !containerfile.trim().is_empty() {
-        body["sandboxImage"] = json!(containerfile);
+        body["sandbox"] = json!(containerfile);
     }
     crate::mcp::agent_upsert(&body)
 }

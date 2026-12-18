@@ -651,7 +651,7 @@ git status --short</pre>
             <tr><td>Sandbox + workspace root</td><td>With no worktree, the explicit root is mounted at <code>/work</code>. It must be an absolute existing directory. Two sessions with that root can edit the same files.</td></tr>
           </tbody>
         </table>
-        <p>For sandbox isolation, set <strong>Sandbox</strong> and an image reference in <strong>Sandbox image</strong> on the agent. Check <a href="#start-services">sbox-b</a>, then start a turn.</p>
+        <p>For sandbox isolation, set <strong>Sandbox</strong> and a named definition from <code>.factory/teams/&lt;team&gt;/&lt;activity&gt;/sandboxes/</code> in <strong>Sandbox</strong> on the agent. Check <a href="#start-services">sbox-b</a>, then start a turn.</p>
         <figure id="fig-sandboxes">
           <img class="shot" src="shots/sandboxes.png" width="1641" height="1066" alt="The Sandboxes page: runner classes with image chips at the top and a tree of running sandboxes below.">
           <figcaption>Sandboxes and runner classes: which image each class uses and what is running now.</figcaption>

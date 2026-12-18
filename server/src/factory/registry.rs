@@ -1096,7 +1096,7 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
         let mut rows = Vec::new();
         for sid in &sessions {
             let mut stmt = match c.prepare(
-                "SELECT COALESCE(json_extract(payload, '$.model'), ''), COALESCE(SUM(gen_prompt_tokens), 0), COALESCE(SUM(gen_completion_tokens), 0)
+                "SELECT COALESCE(json_extract(payload, '$.model'), ''), COALESCE(SUM(gen_prompt_tokens), 0), COALESCE(SUM(gen_completion_tokens), 0), COALESCE(SUM(COALESCE(json_extract(payload, '$.cached_tokens'), 0)), 0)
                  FROM nodes WHERE conversation_id = ?1 AND (gen_prompt_tokens IS NOT NULL OR gen_completion_tokens IS NOT NULL)
                  GROUP BY 1",
             ) {
@@ -1104,41 +1104,46 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
                 Err(_) => continue,
             };
             let it = stmt
-                .query_map([sid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
+                .query_map([sid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))
                 .map(|it| it.flatten().collect::<Vec<_>>())
                 .unwrap_or_default();
             rows.extend(it);
         }
-        let mut by_model: std::collections::BTreeMap<String, (i64, i64)> = std::collections::BTreeMap::new();
-        for (m, i, o) in rows {
+        let mut by_model: std::collections::BTreeMap<String, (i64, i64, i64)> = std::collections::BTreeMap::new();
+        for (m, i, o, c) in rows {
             let e = by_model.entry(m).or_default();
             e.0 += i;
             e.1 += o;
+            e.2 += c;
         }
         by_model
             .into_iter()
-            .map(|(model, (i, o))| {
+            .map(|(model, (i, o, cached))| {
                 let cost = crate::aigw::price_of(&model).cost(i as u64, o as u64, 0);
-                json!({ "model": model, "inputTokens": i, "outputTokens": o, "cost": cost })
+                json!({ "model": model, "inputTokens": i, "outputTokens": o, "cachedTokens": cached, "cost": cost })
             })
             .collect()
     })
     .unwrap_or_default();
     let cost: f64 = usage.iter().filter_map(|u| u["cost"].as_f64()).sum();
+    let sum_tokens = |key: &str| -> i64 { usage.iter().filter_map(|u| u[key].as_i64()).sum() };
+    let input_tokens = sum_tokens("inputTokens");
+    let output_tokens = sum_tokens("outputTokens");
+    let cached_tokens = sum_tokens("cachedTokens");
     let session_usage = |sid: &str| -> Vec<Value> {
         crate::db::with(root, |c| {
             let mut out = Vec::new();
             let Ok(mut stmt) = c.prepare(
-                "SELECT COALESCE(json_extract(payload, '$.model'), ''), COALESCE(SUM(gen_prompt_tokens), 0), COALESCE(SUM(gen_completion_tokens), 0)
+                "SELECT COALESCE(json_extract(payload, '$.model'), ''), COALESCE(SUM(gen_prompt_tokens), 0), COALESCE(SUM(gen_completion_tokens), 0), COALESCE(SUM(COALESCE(json_extract(payload, '$.cached_tokens'), 0)), 0)
                  FROM nodes WHERE conversation_id = ?1 AND (gen_prompt_tokens IS NOT NULL OR gen_completion_tokens IS NOT NULL)
                  GROUP BY 1",
             ) else {
                 return out;
             };
-            if let Ok(it) = stmt.query_map([sid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
-                for (model, i, o) in it.flatten() {
+            if let Ok(it) = stmt.query_map([sid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))) {
+                for (model, i, o, cached) in it.flatten() {
                     let cost = crate::aigw::price_of(&model).cost(i as u64, o as u64, 0);
-                    out.push(json!({ "model": model, "inputTokens": i, "outputTokens": o, "cost": cost }));
+                    out.push(json!({ "model": model, "inputTokens": i, "outputTokens": o, "cachedTokens": cached, "cost": cost }));
                 }
             }
             out
@@ -1465,6 +1470,9 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
             "harness": "angela",
             "models": usage,
             "cost": cost,
+            "inputTokens": input_tokens,
+            "outputTokens": output_tokens,
+            "cachedTokens": cached_tokens,
             "runtimeMs": runtime_ms,
             "createdAt": run["createdAt"],
         },

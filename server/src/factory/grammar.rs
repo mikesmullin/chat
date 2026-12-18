@@ -72,7 +72,7 @@ const AGENT_KEYS: &[&str] = &[
     "allowlist",
     "toolAcl",
     "isolation",
-    "sandboxImage",
+    "sandbox",
     "accentColor",
     "icon",
     "extends",

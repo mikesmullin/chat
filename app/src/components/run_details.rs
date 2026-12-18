@@ -196,6 +196,24 @@ fn money(v: f64) -> String {
     format!("${v:.2}")
 }
 
+fn tokens(v: f64) -> String {
+    let n = v.abs().round();
+    let text = if n >= 999_950_000.0 {
+        format!("{:.1}B", n / 1e9)
+    } else if n >= 999_500.0 {
+        format!("{:.1}M", n / 1e6)
+    } else if n >= 1_000.0 {
+        format!("{:.0}K", n / 1e3)
+    } else {
+        format!("{n:.0}")
+    };
+    if v < 0.0 {
+        format!("-{text}")
+    } else {
+        text
+    }
+}
+
 fn entries(v: &JsValue) -> Vec<(String, JsValue)> {
     if !v.is_object() {
         return Vec::new();
@@ -267,6 +285,9 @@ pub fn view(detail: &JsValue) -> JsValue {
     row_copy(&rows, "runner", &runner_text, &runner_name);
     row(&rows, "harness", &js::get_str(&meta, "harness"));
     row(&rows, "total cost", &money(js::get_num(&meta, "cost")));
+    row(&rows, "input tokens", &tokens(js::get_num(&meta, "inputTokens")));
+    row(&rows, "cached tokens", &tokens(js::get_num(&meta, "cachedTokens")));
+    row(&rows, "output tokens", &tokens(js::get_num(&meta, "outputTokens")));
     row(&rows, "run time", &duration(js::get_num(&meta, "runtimeMs")));
     let created = js::get_str(&meta, "createdAt");
     if !created.is_empty() {

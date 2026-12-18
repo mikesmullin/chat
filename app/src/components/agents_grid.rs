@@ -79,7 +79,7 @@ pub fn grid_with(kind: &str, st: &str) -> Vec<Node> {
                             .text("a.description"),
                         m("div").class("agent-card-meta").kids(vec![
                             m("span").class("agent-card-chip").kids(vec![Node::icon("brain"), m("span").text("(a.model || 'default')")]),
-                            m("span").class("agent-card-chip").show("a.sandboxImage").kids(vec![Node::icon("shipping-container"), m("span").text("a.sandboxImage")]),
+                            m("span").class("agent-card-chip").show("a.sandbox").kids(vec![Node::icon("shipping-container").show("a.sandboxImage"), Node::icon("cube").show("!a.sandboxImage"), m("span").text("(a.sandboxImage || a.sandbox)")]),
                         ]),
                     ]),
                 m("p")

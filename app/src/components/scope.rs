@@ -190,6 +190,7 @@ fn reload_active(section: &str) {
         }
         "sandboxes" => {
             js::call(&mjs::store_ref("live"), "loadTargets", &[]);
+            js::call(&mjs::store_ref("live"), "loadSandboxDefinitions", &[]);
         }
         "repos" | "worktrees" => {
             js::call(&mjs::store_ref("vcs"), "loadRepos", &[]);
