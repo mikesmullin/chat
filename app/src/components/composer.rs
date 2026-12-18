@@ -180,20 +180,6 @@ pub const CSS: &str = r#"
 }
 .mjs-chat .composer-reply-x:hover { background: var(--panel-2); color: var(--text); }
 .mjs-chat .composer-reply-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.mjs-chat .composer-reply-direct {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 4px 1px 6px;
-  border: 1px solid var(--mjs-line);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--agent-accent, var(--mjs-accent)) 18%, transparent);
-  color: var(--mjs-ink);
-  font-size: 11px;
-  line-height: 16px;
-}
-.mjs-chat .composer-reply-direct i { font-size: 12px; line-height: 16px; }
-.mjs-chat .composer-reply-direct .composer-reply-x { width: 16px; height: 16px; }
 
 .mjs-chat .composer-box .draft-ta,
 .mjs-chat.mode-sidebar .composer-box .draft-ta {
@@ -367,7 +353,7 @@ pub fn panel(st: &str) -> Node {
         m("div").class("composer-inner").kids(vec![
             m("div")
                 .class("composer-reply")
-                .show(&format!("{st}.replyTo"))
+                .show(&format!("{st}.replyToEvent"))
                 .bind(
                     "style",
                     &format!("('--agent-accent: ' + {st}.accentOf({st}.replyTo))"),
@@ -375,25 +361,11 @@ pub fn panel(st: &str) -> Node {
                 .kids(vec![
                     m("span").child(lit("Replying to ")),
                     name_tag::inline(st, &format!("{st}.replyTo")),
-                    m("span")
-                        .class("composer-reply-direct")
-                        .show(&format!("{st}.replyToEvent"))
-                        .kids(vec![
-                            Node::icon("arrow-elbow-left"),
-                            m("span").child(lit("direct reply")),
-                            m("button")
-                                .class("composer-reply-x")
-                                .attr("type", "button")
-                                .attr("title", "Clear the direct reply target")
-                                .attr("aria-label", "Clear the direct reply target")
-                                .on("click", &format!("{st}.cancelDirectReply()"))
-                                .child(Node::icon("x")),
-                        ]),
                     m("button")
                         .class("composer-reply-x")
                         .attr("type", "button")
-                        .attr("title", "Stop replying to this agent")
-                        .attr("aria-label", "Stop replying to this agent")
+                        .attr("title", "Cancel direct reply")
+                        .attr("aria-label", "Cancel direct reply")
                         .on("click", &format!("{st}.cancelReply()"))
                         .child(Node::icon("x")),
                 ]),
