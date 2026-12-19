@@ -1225,53 +1225,48 @@ fn suite_close_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
 fn suggestions_sample() -> JsValue {
     let out = js_sys::Array::new();
-    for (id, judge, target, title, body, fails, status) in [
+    for (id, problem, solution, status) in [
         (
             "si-1",
-            "pr-quality",
-            "definition",
             "Scope pr-quality judging to runs that actually produce a code change",
             "A third of the failing judgements are personal conversations, not code tasks. Add a `when` guard to the judge so it only considers runs that opened a PR or touched a worktree.",
-            3.0,
             "review",
         ),
         (
             "si-2",
-            "spec-adherence",
-            "code",
             "Show the approved spec in the implementer's context",
             "Five runs drifted from the spec because the implementer never saw it. Pass the spec stage's `outputs` into the implement stage's prompt.",
-            5.0,
             "review",
         ),
         (
             "si-3",
-            "pr-quality",
-            "definition",
             "Require a test run before a PR is opened",
             "The reviewer rejected two changes for missing tests. Make `implement` fail when no test file changed.",
-            2.0,
             "approved",
         ),
         (
             "si-4",
-            "spec-adherence",
-            "code",
             "Stop truncating the diff in the reviewer prompt",
             "The reviewer approved a change it could not see. The diff is cut at 8k characters; raise it or summarise instead.",
-            1.0,
             "rejected",
         ),
     ] {
         let o = js::obj();
         js::set_str(&o, "id", id);
-        js::set_str(&o, "judge", judge);
-        js::set_str(&o, "target", target);
-        js::set_str(&o, "title", title);
-        js::set_str(&o, "body", body);
-        js::set_num(&o, "fails", fails);
+        js::set_str(&o, "problem", problem);
+        js::set_str(&o, "solution", solution);
         js::set_str(&o, "status", status);
         js::set_str(&o, "createdAt", "2026-12-09T10:00:00Z");
+        out.push(&o);
+    }
+    out.into()
+}
+
+fn si_workers_sample() -> JsValue {
+    let out = js_sys::Array::new();
+    for name in ["si-analyst", "foreman"] {
+        let o = js::obj();
+        js::set_str(&o, "name", name);
         out.push(&o);
     }
     out.into()
@@ -2708,6 +2703,10 @@ pub fn register() {
         .str("judgeNote", "")
         .val("suggestionsSample", &suggestions_sample())
         .val("suggestionCounts", &suggestion_counts())
+        .str("siAgent", "si-analyst")
+        .str("siAgentDraft", "si-analyst")
+        .bool("siFormOpen", false)
+        .val("siWorkers", &si_workers_sample())
         .val("suitesSample", &suites_sample())
         .val("suiteSample", &suite_sample())
         .val("dotPlotSample", &crate::components::dot_plot::sample_layout())
@@ -2774,6 +2773,12 @@ pub fn register() {
         .method("setSuggestionTab", suggestion_tab_sample)
         .method("setSuggestion", suggestion_set_sample)
         .method("runSelfImprovement", inert)
+        .method("loadSiSettings", inert)
+        .method("loadSiWorkers", inert)
+        .method("toggleSiForm", |_t, _a| JsValue::UNDEFINED)
+        .method("setSiAgentDraft", |_t, _a| JsValue::UNDEFINED)
+        .method("saveSiAgent", inert)
+        .method("cycleSuggestion", inert)
         .method("openJudge", judge_sample_open)
                 .method("judgeRun", inert)
         .method("setJudgeTab", |t, a| judge_sample_set(t, a, "judgeTab"))

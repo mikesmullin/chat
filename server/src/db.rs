@@ -756,6 +756,25 @@ CREATE INDEX IF NOT EXISTS idx_benchmark_trials_run ON benchmark_trials (run_id)
 DROP TABLE IF EXISTS benchmark_results;
 "#,
     ),
+    (
+        "0021_si_simplify",
+        r#"
+CREATE TABLE improvement_suggestions_new (
+  id TEXT PRIMARY KEY, factory_id TEXT NOT NULL,
+  problem TEXT NOT NULL DEFAULT '', solution TEXT NOT NULL DEFAULT '',
+  run_session TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'review' CHECK (status IN ('review','approved','rejected')),
+  created_at TEXT NOT NULL
+);
+INSERT INTO improvement_suggestions_new (id, factory_id, problem, solution, run_session, status, created_at)
+SELECT id, factory_id, title, body, run_session, status, created_at FROM improvement_suggestions;
+DROP TABLE improvement_suggestions;
+ALTER TABLE improvement_suggestions_new RENAME TO improvement_suggestions;
+CREATE TABLE si_settings (
+  factory_id TEXT PRIMARY KEY, agent TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+);
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {

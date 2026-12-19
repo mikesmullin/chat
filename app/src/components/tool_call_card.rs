@@ -99,7 +99,7 @@ const VERBS: &[Verb] = &[
     verb(&["factory_judges"], "querying judges", "queried judges", "", "", &[]),
     verb(&["judging_sessions"], "listing judging sessions", "listed judging sessions", "", "", &[]),
     verb(&["judging_session_read"], "reading judging session", "read judging session", "", "", &[]),
-    verb(&["self_improvement_suggest"], "suggesting improvement", "suggested improvement", "", "", &[]),
+    verb(&["si_suggest"], "suggesting improvement", "suggested improvement", "", "", &[]),
     verb(&["vcs_pr_detach"], "detaching PR", "detached PR", "", "", &[]),
 ];
 

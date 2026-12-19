@@ -173,6 +173,7 @@ pub fn handle(
                 let status = crate::factory::query::query_value(query, "status");
                 suggestions::list(root, &team, &slug, &status)?
             }
+            "si-settings" => improve::settings_get(root, &team, &slug)?,
             "judge" => {
                 let judge = crate::factory::query::query_value(query, "judge");
                 let worker = crate::factory::query::query_value(query, "worker");
@@ -270,10 +271,14 @@ pub fn handle(
             }
             bench::start(root, &team, &slug, name)?
         }
-        "si-run" => {
-            let judge = body.get("judge").and_then(Value::as_str).unwrap_or_default();
+        "si-run" => improve::start(root, &team, &slug)?,
+        "si-settings" => {
             let agent = body.get("agent").and_then(Value::as_str).unwrap_or_default();
-            improve::start(root, &team, &slug, judge, agent)?
+            improve::settings_set(root, &team, &slug, agent)?
+        }
+        "si-cycle" => {
+            let id = body.get("id").and_then(Value::as_str).unwrap_or_default();
+            improve::cycle(root, &team, &slug, id)?
         }
         "judge-save" => judges::save(root, &team, &slug, body)?,
         "judge-backfill" => judges::backfill(root, &team, &slug, body)?,
@@ -341,18 +346,15 @@ pub fn suggests(
     root: &std::path::Path,
     team: &str,
     slug: &str,
-    judge: &str,
-    title: &str,
-    body: &str,
-    target: &str,
+    problem: &str,
+    solution: &str,
     run_session: &str,
-    fails: i64,
 ) -> Result<Value, ApiError> {
     crate::db::with(root, |c| -> Result<Value, ApiError> {
         let factory_id = store::factory_id(c, team, slug).ok_or_else(|| {
             ApiError::not_found("factory_not_found", format!("factory '{slug}' not found"))
         })?;
-        suggestions::insert(c, &factory_id, judge, title, body, target, run_session, fails)
+        suggestions::insert(c, &factory_id, problem, solution, run_session)
             .map_err(ApiError::validation)
     })?
 }
