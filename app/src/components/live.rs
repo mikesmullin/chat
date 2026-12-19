@@ -13,6 +13,12 @@ fn load_sessions(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn root_name(this: JsValue, _args: js_sys::Array) -> JsValue {
+    let root = js::get_str(&this, "projectRoot");
+    let trimmed = root.trim_end_matches('/');
+    JsValue::from_str(trimmed.rsplit('/').next().unwrap_or(""))
+}
+
 pub(crate) fn apply_sessions(v: JsValue) {
         let s = mjs::store_ref(STORE);
         let rows = js::get(&v, "sessions");
@@ -1341,6 +1347,7 @@ pub fn register() {
         .num("treeIndex", 0.0)
         .val("treeRows", &js_sys::Array::new().into())
         .method("loadSessions", load_sessions)
+        .method("rootName", root_name)
         .method("openSession", open_session)
         .method("toggleRunTimeline", toggle_run_timeline)
         .method("toggleRunDetails", toggle_run_details)

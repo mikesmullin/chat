@@ -1,6 +1,6 @@
 use crate::css;
 use rustex1_kit::h::{lit, m};
-use rustex1_kit::{js, mjs, Runtime};
+use rustex1_kit::{mjs, Runtime};
 use rustex1_kit::mjs::Def;
 use wasm_bindgen::prelude::*;
 
@@ -11,14 +11,10 @@ pub fn register(rt: &mut Runtime) {
     mjs::router_set_mode("path");
     // document.title is `{{title}} | Chat`; an empty route title (the home
     // route) falls back to the bare app name.
-    js::call(
-        &mjs::router(),
-        "setTitleFormat",
-        &[js::fn1(|t: JsValue| match t.as_string() {
-            Some(title) if !title.is_empty() => JsValue::from_str(&format!("{title} | Chat")),
-            _ => JsValue::from_str("Chat"),
-        })],
-    );
+    mjs::router_set_title_format(|t: JsValue| match t.as_string() {
+        Some(title) if !title.is_empty() => JsValue::from_str(&format!("{title} | Chat")),
+        _ => JsValue::from_str("Chat"),
+    });
     home::register();
     rt.route("/", "", |_params| {
         let mut d = Def::new().named("route /");

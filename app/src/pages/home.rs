@@ -128,8 +128,16 @@ pub const CSS: &str = r#"
   flex: 0 0 auto;
   display: flex; align-items: center; gap: 6px;
   padding: 10px 2px 8px;
+  position: relative;
 }
 .home-tabs-spacer { flex: 1 1 auto; }
+.home-tabs-name {
+  position: absolute; left: 50%; top: 50%;
+  transform: translateX(-50%) translateY(-50%);
+  max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; font-weight: 600; color: var(--muted);
+  pointer-events: none; user-select: none;
+}
 .tabs-toggle {
   flex: 0 0 auto;
   width: 30px; height: 30px;
@@ -293,6 +301,10 @@ fn main_col() -> Node {
                     .bind("aria-expanded", "($store.home.railOpen ? 'true' : 'false')")
                     .on("click", "$store.home.toggleRail()")
                     .child(Node::icon("sidebar-simple")),
+                m("span")
+                    .class("home-tabs-name")
+                    .bind("title", "$store.live.projectRoot")
+                    .text("$store.live.rootName()"),
                 m("span").class("home-tabs-spacer"),
                 perf_badge::badge().show("$store.mode.advanced"),
                 aside_toggle(),
