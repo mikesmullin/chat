@@ -397,7 +397,7 @@ fn main_col() -> Node {
                 .init("$store.factory.loadSuggestions()")
                 .kids({
                     let mut nodes = meter_bar::parts(factory::EXPR, "suggestionCounts");
-                    nodes.extend(suggestions_table::table(factory::EXPR, "suggestions", "suggestionTab"));
+                    nodes.extend(suggestions_table::table(factory::EXPR, "suggestionRows", "suggestionTab"));
                     nodes
                 }),
             page::page()

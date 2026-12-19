@@ -478,6 +478,7 @@ fn load_suggestions(_this: JsValue, _args: js_sys::Array) -> JsValue {
         let s = mjs::store_ref(STORE);
         js::set(&s, "suggestions", &js::get(&v, "suggestions"));
         js::set(&s, "suggestionCounts", &js::get(&v, "counts"));
+        filter_suggestion_rows(&s);
     });
     JsValue::UNDEFINED
 }
@@ -486,22 +487,24 @@ fn suggestion_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let tab = js::arg_str(&args, 0);
     js::set_str(&s, "suggestionTab", &tab);
-    crate::components::factory_defs::push_route("self-improvement", &tab);
+    filter_suggestion_rows(&s);
     mjs::redraw();
     JsValue::UNDEFINED
 }
 
-fn suggestion_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let tab = js::get_str(&s, "suggestionTab");
-    let rows = js_sys::Array::try_from(js::get(&s, "suggestions")).unwrap_or_default();
+/// The rows the table renders: `suggestions` filtered by the active tab.
+/// A plain field (not a method) so the template's for_each and the empty
+/// check can read it.
+fn filter_suggestion_rows(s: &JsValue) {
+    let tab = js::get_str(s, "suggestionTab");
+    let rows = js_sys::Array::try_from(js::get(s, "suggestions")).unwrap_or_default();
     let out = js_sys::Array::new();
     for row in rows.iter() {
         if tab.is_empty() || js::get_str(&row, "status") == tab {
             out.push(&row);
         }
     }
-    out.into()
+    js::set(s, "suggestionRows", &out.into());
 }
 
 fn set_suggestion(_this: JsValue, args: js_sys::Array) -> JsValue {
@@ -542,6 +545,93 @@ fn run_self_improvement(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn load_si_settings(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let team = js::get_str(&s, "team");
+    let slug = js::get_str(&s, "slug");
+    if team.is_empty() || slug.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let q = format!("team={team}&slug={slug}");
+    api::factory_get("si-settings", &q, |v| {
+        let s = mjs::store_ref(STORE);
+        let agent = js::get_str(&v, "agent");
+        js::set_str(&s, "siAgent", &agent);
+        js::set_str(&s, "siAgentDraft", &agent);
+    });
+    JsValue::UNDEFINED
+}
+
+fn load_si_workers(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let team = js::get_str(&s, "team");
+    let slug = js::get_str(&s, "slug");
+    if team.is_empty() || slug.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let q = format!("team={team}&slug={slug}");
+    api::factory_get("workers", &q, |v| {
+        let s = mjs::store_ref(STORE);
+        js::set(&s, "siWorkers", &js::get(&v, "workers"));
+    });
+    JsValue::UNDEFINED
+}
+
+fn toggle_si_form(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let open = js::flag(&s, "siFormOpen", false);
+    js::set_bool(&s, "siFormOpen", !open);
+    if !open {
+        load_si_workers(JsValue::UNDEFINED, js_sys::Array::new());
+    }
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn set_si_agent_draft(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "siAgentDraft", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn save_si_agent(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let team = js::get_str(&s, "team");
+    let slug = js::get_str(&s, "slug");
+    let agent = js::get_str(&s, "siAgentDraft");
+    let payload = js::obj();
+    js::set_str(&payload, "team", &team);
+    js::set_str(&payload, "slug", &slug);
+    js::set_str(&payload, "agent", &agent);
+    api::factory_post("si-settings", &payload, |v| {
+        let s = mjs::store_ref(STORE);
+        let agent = js::get_str(&v, "agent");
+        js::set_str(&s, "siAgent", &agent);
+        js::set_str(&s, "siAgentDraft", &agent);
+        js::set_bool(&s, "siFormOpen", false);
+        mjs::redraw();
+    });
+    JsValue::UNDEFINED
+}
+
+/// One click on a suggestion row: send it as the input prompt of a new
+/// blueprint cycle, then jump to the Jobs page to watch it.
+fn cycle_suggestion(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let id = js::arg_str(&args, 0);
+    let s = mjs::store_ref(STORE);
+    let team = js::get_str(&s, "team");
+    let slug = js::get_str(&s, "slug");
+    let payload = js::obj();
+    js::set_str(&payload, "team", &team);
+    js::set_str(&payload, "slug", &slug);
+    js::set_str(&payload, "id", &id);
+    api::factory_post("si-cycle", &payload, |_v| {
+        js::call(&mjs::store_ref("scope"), "go", &[JsValue::from_str("jobs")]);
+    });
+    JsValue::UNDEFINED
+}
+
 /// Seed the Factory page's path input from the factory record (the scope's
 /// storage location), without touching the file itself.
 pub fn seed_path(team: &str, slug: &str) {
@@ -571,6 +661,8 @@ pub fn reload_scope() {
     crate::components::live::reload_run_detail();
     load_judges(JsValue::UNDEFINED, js_sys::Array::new());
     load_suggestions(JsValue::UNDEFINED, js_sys::Array::new());
+    load_si_settings(JsValue::UNDEFINED, js_sys::Array::new());
+    load_si_workers(JsValue::UNDEFINED, js_sys::Array::new());
     load_benchmarks(JsValue::UNDEFINED, js_sys::Array::new());
     load_metrics(JsValue::UNDEFINED, js_sys::Array::new());
     crate::components::factory_defs::reload_defs();
@@ -1508,6 +1600,10 @@ pub fn register() {
             &js::obj().into(),
         )
         .str("suggestionTab", "review")
+        .str("siAgent", "")
+        .str("siAgentDraft", "")
+        .bool("siFormOpen", false)
+        .val("siWorkers", &js_sys::Array::new().into())
         .val("benchmarks", &js_sys::Array::new().into())
         .val("benchmark", &js::obj().into())
         .val("benchDraft", &crate::components::bench_ui::empty_draft())
@@ -1605,10 +1701,16 @@ pub fn register() {
         .method("setMetricRange", set_metric_range)
         .method("setMetricFilter", set_metric_filter)
         .method("toggleSeries", toggle_series)
-        .method("suggestionRows", suggestion_rows)
+        .val("suggestionRows", &js_sys::Array::new().into())
         .method("setSuggestionTab", suggestion_tab)
         .method("setSuggestion", set_suggestion)
         .method("runSelfImprovement", run_self_improvement)
+        .method("loadSiSettings", load_si_settings)
+        .method("loadSiWorkers", load_si_workers)
+        .method("toggleSiForm", toggle_si_form)
+        .method("setSiAgentDraft", set_si_agent_draft)
+        .method("saveSiAgent", save_si_agent)
+        .method("cycleSuggestion", cycle_suggestion)
         .method("openJudge", open_judge)
         .method("openJudgeTab", open_judge_tab)
         .method("judgeRun", judge_run)

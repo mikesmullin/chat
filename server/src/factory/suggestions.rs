@@ -21,18 +21,15 @@ fn new_id() -> String {
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     Ok(json!({
         "id": r.get::<_, String>(0)?,
-        "judge": r.get::<_, String>(1)?,
-        "title": r.get::<_, String>(2)?,
-        "body": r.get::<_, String>(3)?,
-        "target": r.get::<_, String>(4)?,
-        "fails": r.get::<_, i64>(5)?,
-        "runSession": r.get::<_, String>(6)?,
-        "status": r.get::<_, String>(7)?,
-        "createdAt": r.get::<_, String>(8)?,
+        "problem": r.get::<_, String>(1)?,
+        "solution": r.get::<_, String>(2)?,
+        "runSession": r.get::<_, String>(3)?,
+        "status": r.get::<_, String>(4)?,
+        "createdAt": r.get::<_, String>(5)?,
     }))
 }
 
-const COLS: &str = "id, judge_slug, title, body, target, fails, run_session, status, created_at";
+const COLS: &str = "id, problem, solution, run_session, status, created_at";
 
 pub fn rows(c: &Connection, factory_id: &str, status: Option<&str>) -> Vec<Value> {
     let sql = format!(
@@ -76,34 +73,28 @@ pub fn counts(c: &Connection, factory_id: &str) -> Value {
 pub fn insert(
     c: &Connection,
     factory_id: &str,
-    judge: &str,
-    title: &str,
-    body: &str,
-    target: &str,
+    problem: &str,
+    solution: &str,
     run_session: &str,
-    fails: i64,
 ) -> Result<Value, String> {
-    let title = title.trim();
-    if title.is_empty() {
-        return Err("a suggestion needs a title".into());
+    let problem = problem.trim();
+    let solution = solution.trim();
+    if problem.is_empty() {
+        return Err("a suggestion needs a problem".into());
     }
-    let target = match target.trim() {
-        "definition" => "definition",
-        _ => "code",
-    };
+    if solution.is_empty() {
+        return Err("a suggestion needs a solution".into());
+    }
     let id = new_id();
     c.execute(
         "INSERT INTO improvement_suggestions
-           (id, factory_id, judge_slug, title, body, target, fails, run_session, status, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'review', ?9)",
+           (id, factory_id, problem, solution, run_session, status, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'review', ?6)",
         rusqlite::params![
             id,
             factory_id,
-            judge.trim(),
-            title,
-            body.trim(),
-            target,
-            fails,
+            problem,
+            solution,
             run_session,
             crate::db::now_iso()
         ],
@@ -137,6 +128,15 @@ pub fn set_status(c: &Connection, id: &str, status: &str) -> Result<Value, Strin
         row,
     )
     .map_err(|e| e.to_string())
+}
+
+pub fn get(c: &Connection, id: &str) -> Option<Value> {
+    c.query_row(
+        &format!("SELECT {COLS} FROM improvement_suggestions WHERE id = ?1"),
+        [id],
+        row,
+    )
+    .ok()
 }
 
 pub fn list(root: &Path, team: &str, slug: &str, status: &str) -> Result<Value, ApiError> {
