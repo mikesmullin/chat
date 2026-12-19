@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use js_sys::Array;
 use rustex1_kit::h::{m, Node};
 use rustex1_kit::js;
+use rustex1_kit::lifecycle;
 use rustex1_kit::mjs;
 use rustex1_kit::mjs::Def;
 use wasm_bindgen::JsValue;
@@ -17,6 +18,7 @@ pub const CSS: &str = r#"
   position: relative; margin: 0 12px 8px; border: 0; border-radius: 10px; overflow: hidden;
   background: var(--bg, #121212); color: var(--muted); font-size: 11.5px; user-select: none; -webkit-user-select: none;
 }
+:is(#sb, #home) .tl-view { contain: content; }
 :is(#sb, #home) .tl-wrap { position: relative; }
 :is(#sb, #home) .tl-scroll { touch-action: pan-y; max-height: 232px; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
 :is(#sb, #home) .tl-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); min-height: 32px; border-top: 1px solid #2a2a2a; }
@@ -36,8 +38,17 @@ pub const CSS: &str = r#"
   border: 0; border-radius: 4px; background: transparent; color: var(--gray); cursor: pointer;
 }
 :is(#sb, #home) .tl-reset:hover { background: var(--panel-2); color: var(--text); }
-:is(#sb, #home) .tl-track { position: relative; min-width: 0; overflow: hidden; cursor: crosshair; }
-:is(#sb, #home) .tl-tick { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid #2a2a2a; }
+:is(#sb, #home) .tl-track { position: relative; min-width: 0; overflow: hidden; overflow: clip; cursor: crosshair; }
+:is(#sb, #home) .tl-span {
+  --l: calc((var(--a) - var(--w0)) * var(--z) * 100%);
+  --r: calc((var(--b) - var(--w0)) * var(--z) * 100%);
+  --x: max(var(--l), min(0%, var(--r) - 12px));
+  position: absolute; top: 50%; left: var(--x); width: max(.2%, min(100%, var(--r)) - var(--x));
+}
+:is(#sb, #home) .tl-tick {
+  position: absolute; top: 0; bottom: 0; left: calc((var(--t) - var(--w0)) * var(--z) * 100%); width: 0;
+  border-left: 1px solid #2a2a2a;
+}
 :is(#sb, #home) .tl-tick > span {
   position: absolute; top: 8px; left: 5px; font-size: 11px; line-height: 14px; color: var(--gray-dim);
   font-variant-numeric: tabular-nums; white-space: nowrap;
@@ -45,11 +56,11 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .tl-tick.is-end > span { left: auto; right: 5px; }
 :is(#sb, #home) .tl-tick.is-zero { border-left-color: transparent; }
 :is(#sb, #home) .tl-seg {
-  position: absolute; top: 50%; height: 4px; min-width: 3px; margin-top: -2px; border-radius: 99px;
+  height: 4px; min-width: 3px; margin-top: -2px; border-radius: 99px;
   background: var(--c, var(--accent));
 }
 :is(#sb, #home) .tl-bar {
-  position: absolute; top: 50%; height: 20px; min-width: 4px; margin-top: -10px;
+  height: 20px; min-width: 4px; margin-top: -10px;
   display: flex; align-items: center; gap: 4px; padding: 0 5px; overflow: hidden;
   border: 0; border-radius: 2px; background: var(--c, #6d6f7a); color: #fff; opacity: .8;
   font: inherit; font-size: 10.5px; line-height: 1; white-space: nowrap; text-align: left; cursor: default;
@@ -89,14 +100,18 @@ pub const CSS: &str = r#"
   background: color-mix(in srgb, #ffffff 10%, transparent);
 }
 :is(#sb, #home) .tl-ov-thumb {
-  position: absolute; top: 50%; height: 4px; margin-top: -2px; border-radius: 99px; background: var(--gray-dim);
+  position: absolute; top: 50%; left: calc(var(--w0) * 100%); width: calc(100% / var(--z));
+  height: 4px; margin-top: -2px; border-radius: 99px; background: var(--gray-dim);
   cursor: grab; touch-action: none;
 }
 :is(#sb, #home) .tl-ov-thumb::after { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
 :is(#sb, #home) .tl-ov-handle {
   position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box;
   border: 0; border-radius: 50%; background: transparent; cursor: ew-resize; touch-action: none;
-}:is(#sb, #home) .tl-tip {
+}
+:is(#sb, #home) .tl-ov-handle.is-left { left: calc(var(--w0) * 100%); }
+:is(#sb, #home) .tl-ov-handle.is-right { left: calc(var(--w0) * 100% + 100% / var(--z)); }
+:is(#sb, #home) .tl-tip {
   position: fixed; z-index: 100000; width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 12px;
   border: 1px solid #2a2a2a; border-radius: 8px; background: #121212; color: var(--text);
   box-shadow: 0 12px 16px -4px rgba(0, 0, 0, .55), 0 4px 6px -2px rgba(0, 0, 0, .4); pointer-events: none;
@@ -135,6 +150,23 @@ struct Geo {
     key: String,
     total: f64,
 }
+
+#[derive(Clone, PartialEq)]
+struct View {
+    key: String,
+    w0: f64,
+    w1: f64,
+}
+
+struct Cached {
+    detail: JsValue,
+    now: f64,
+    view: Option<View>,
+    out: JsValue,
+}
+
+const SETTLE_MS: f64 = 180.0;
+const MAX_STALE_MS: f64 = 1500.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
@@ -180,6 +212,9 @@ struct Pan {
 }
 
 thread_local! {
+    static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
+    static CACHE: RefCell<Option<Cached>> = const { RefCell::new(None) };
+    static SETTLE: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
     static TOUCHES: RefCell<Vec<Touch>> = const { RefCell::new(Vec::new()) };
     static PINCH: RefCell<Option<Pinch>> = const { RefCell::new(None) };
     static PAN: RefCell<Option<Pan>> = const { RefCell::new(None) };
@@ -292,10 +327,9 @@ fn state_icon(state: &str) -> &'static str {
 }
 
 fn view(total: f64, key: &str) -> (f64, f64, bool) {
-    let s = mjs::store_ref(STORE);
-    if js::get_bool(&s, "zoomed") && js::get_str(&s, "vkey") == key {
-        let w0 = js::get_num(&s, "w0").clamp(0.0, total);
-        let w1 = js::get_num(&s, "w1").clamp(w0, total);
+    if let Some(v) = VIEW.with(|v| v.borrow().clone()).filter(|v| v.key == key) {
+        let w0 = v.w0.clamp(0.0, total);
+        let w1 = v.w1.clamp(w0, total);
         if w1 - w0 > 1.0 && w1 - w0 < total - 1.0 {
             return (w0, w1, true);
         }
@@ -303,10 +337,33 @@ fn view(total: f64, key: &str) -> (f64, f64, bool) {
     (0.0, total, false)
 }
 
+fn view_style(w0: f64, w1: f64, total: f64) -> String {
+    format!("--w0: {:.8}; --z: {:.6}", w0 / total, total / (w1 - w0))
+}
+
 pub fn layout(detail: &JsValue) -> JsValue {
+    let now = (js_sys::Date::now() / 1000.0).floor() * 1000.0;
+    let view = VIEW.with(|v| v.borrow().clone());
+    let hit = CACHE.with(|c| {
+        c.borrow()
+            .as_ref()
+            .filter(|c| c.detail == *detail && c.view == view && (c.now == 0.0 || c.now == now))
+            .map(|c| c.out.clone())
+    });
+    if let Some(out) = hit {
+        return out;
+    }
+    let (out, open) = build(detail, now);
+    CACHE.with(|c| {
+        *c.borrow_mut() = Some(Cached { detail: detail.clone(), now: if open { now } else { 0.0 }, view, out: out.clone() })
+    });
+    out
+}
+
+fn build(detail: &JsValue, now: f64) -> (JsValue, bool) {
     let out = js::obj();
     let visits = list(&js::get(detail, "timeline"));
-    let now = js_sys::Date::now();
+    let mut any_open = false;
     let mut t0 = f64::INFINITY;
     let mut t1 = f64::NEG_INFINITY;
     let mut spans: Vec<(JsValue, f64, f64)> = Vec::new();
@@ -316,7 +373,8 @@ pub fn layout(detail: &JsValue) -> JsValue {
             continue;
         }
         let end = ms(&js::get_str(&v, "end"));
-        let end = if end.is_finite() { end } else { now };
+        any_open |= !end.is_finite();
+        let end = if end.is_finite() { end } else { now.max(start) };
         t0 = t0.min(start);
         t1 = t1.max(end);
         spans.push((v, start, end));
@@ -328,17 +386,15 @@ pub fn layout(detail: &JsValue) -> JsValue {
         js::set(&out, "ticks", &Array::new().into());
         js::set_str(&out, "span", "");
         js::set_bool(&out, "zoomed", false);
-        js::set_str(&out, "ov", "left:0%;width:100%");
-        js::set_str(&out, "ovL", "left:0%");
-        js::set_str(&out, "ovR", "left:100%");
-        return out.into();
+        js::set_str(&out, "view", &view_style(0.0, 1.0, 1.0));
+        return (out.into(), false);
     }
     let total = (t1 - t0).max(1.0);
     let key = format!("{}|{}", js::get_str(&js::get(detail, "run"), "id"), t0 as i64);
     GEO.with(|g| *g.borrow_mut() = Geo { key: key.clone(), total });
     let (w0, w1, zoomed) = view(total, &key);
     let span = w1 - w0;
-    let x = |t: f64| (t - t0 - w0) / span * 100.0;
+    let frac = |t: f64| (t - t0) / total;
 
     let mut rows: Vec<(String, bool, String, Array)> = Vec::new();
     let stages = Array::new();
@@ -357,20 +413,11 @@ pub fn layout(detail: &JsValue) -> JsValue {
         let visit = js::get_num(v, "visit") as i64;
         let color = format!("var({}, var(--accent))", crate::helpers::stage_var(&path));
 
-        if end < &(t0 + w0) || start > &(t0 + w1) {
-            if !rows.iter().any(|(l, ..)| l == &label) {
-                rows.push((label.clone(), agent, color.clone(), Array::new()));
-            }
-            continue;
-        }
-
-        let raw_left = x(*start);
-        let left = raw_left.max(0.0);
-        let width = ((raw_left + (end - start) / span * 100.0).min(100.0) - left).max(0.2);
+        let place = format!("--a: {:.8}; --b: {:.8}", frac(*start), frac(*end));
         if !scope && !coordinator {
             let seg = js::obj();
             js::set_str(&seg, "key", &format!("s{i}"));
-            js::set_str(&seg, "style", &format!("left: {left:.3}%; width: {width:.3}%; --c: {color}"));
+            js::set_str(&seg, "style", &format!("{place}; --c: {color}"));
             js::set_str(&seg, "title", &format!("{stage} · {}", duration(end - start)));
             stages.push(&seg.into());
         }
@@ -411,8 +458,8 @@ pub fn layout(detail: &JsValue) -> JsValue {
         js::set_str(&b, "text", &if coordinator { "run".to_string() } else { stage.clone() });
         js::set_str(&b, "icon", state_icon(&state));
         js::set_str(&b, "session", &session);
-        js::set_str(&b, "cls", &format!("tl-bar is-{state}{}", if session.is_empty() { "" } else { " has-session" }));
-        js::set_str(&b, "style", &format!("left: {left:.3}%; width: {width:.3}%"));
+        js::set_str(&b, "cls", &format!("tl-span tl-bar is-{state}{}", if session.is_empty() { "" } else { " has-session" }));
+        js::set_str(&b, "style", &place);
         js::set(&b, "tip", &tip.into());
         match rows.iter().find(|(l, ..)| l == &label) {
             Some((_, _, _, bars)) => {
@@ -438,18 +485,18 @@ pub fn layout(detail: &JsValue) -> JsValue {
     let want = span / 6.0;
     let step = STEPS.iter().copied().find(|s| *s >= want).unwrap_or(STEPS[STEPS.len() - 1]);
     let ticks = Array::new();
-    let mut k = (w0 / step).ceil();
-    while k * step <= w1 {
+    let mut k = ((w0 - span).max(0.0) / step).ceil();
+    let last = (w1 + span).min(total);
+    while k * step <= last {
         let t = k * step;
-        let pos = (t - w0) / span * 100.0;
         let tick = js::obj();
         js::set_str(&tick, "key", &format!("t{}", k as i64));
         js::set_str(
             &tick,
             "cls",
-            &format!("tl-tick{}{}", if pos > 88.0 { " is-end" } else { "" }, if pos < 0.01 { " is-zero" } else { "" }),
+            &format!("tl-tick{}{}", if t > total - span * 0.12 { " is-end" } else { "" }, if t < 1.0 { " is-zero" } else { "" }),
         );
-        js::set_str(&tick, "style", &format!("left: {pos:.3}%"));
+        js::set_str(&tick, "style", &format!("--t: {:.8}", t / total));
         js::set_str(&tick, "label", &rel(t, step));
         ticks.push(&tick.into());
         k += 1.0;
@@ -461,10 +508,8 @@ pub fn layout(detail: &JsValue) -> JsValue {
     js::set_str(&out, "span", &duration(total));
     js::set_str(&out, "visible", &duration(span));
     js::set_bool(&out, "zoomed", zoomed);
-    js::set_str(&out, "ov", &format!("left: {:.3}%; width: {:.3}%", w0 / total * 100.0, span / total * 100.0));
-    js::set_str(&out, "ovL", &format!("left: {:.3}%", w0 / total * 100.0));
-    js::set_str(&out, "ovR", &format!("left: {:.3}%", w1 / total * 100.0));
-    out.into()
+    js::set_str(&out, "view", &view_style(w0, w1, total));
+    (out.into(), any_open)
 }
 
 fn geo() -> Geo {
@@ -503,13 +548,54 @@ fn set_view(w0: f64, w1: f64) {
     let min = (total / 2000.0).max(200.0).min(total);
     let span = (w1 - w0).clamp(min, total);
     let w0 = w0.clamp(0.0, total - span);
-    let s = mjs::store_ref(STORE);
-    js::set_bool(&s, "zoomed", span < total - 1.0);
-    js::set_num(&s, "w0", w0);
-    js::set_num(&s, "w1", w0 + span);
-    js::set_str(&s, "vkey", &g.key);
+    let next = (span < total - 1.0).then(|| View { key: g.key, w0, w1: w0 + span });
+    VIEW.with(|v| *v.borrow_mut() = next);
+    paint();
     set_tip_off();
+    settle();
+}
+
+fn paint() {
+    let g = geo();
+    if g.total <= 0.0 {
+        return;
+    }
+    let (w0, w1) = current(g.total);
+    let style = JsValue::from_str(&view_style(w0, w1, g.total));
+    let Some(nodes) = js::query_all(".tl-view") else {
+        return;
+    };
+    for el in Array::from(&nodes).iter() {
+        js::call(&el, "setAttribute", &[JsValue::from_str("style"), style.clone()]);
+    }
+}
+
+fn settle() {
+    let now = js_sys::Date::now();
+    let waiting = SETTLE.with(|s| s.get());
+    SETTLE.with(|s| s.set(Some((waiting.map_or(now, |w| w.0), now))));
+    if waiting.is_none() {
+        lifecycle::after(SETTLE_MS, settled);
+    }
+}
+
+fn settled() {
+    let Some((first, last)) = SETTLE.with(|s| s.get()) else {
+        return;
+    };
+    let now = js_sys::Date::now();
+    let idle = now - last;
+    if idle < SETTLE_MS - 10.0 && now - first < MAX_STALE_MS {
+        lifecycle::after(SETTLE_MS - idle, settled);
+        return;
+    }
+    commit();
+}
+
+fn commit() {
+    SETTLE.with(|s| s.set(None));
     mjs::redraw();
+    paint();
 }
 
 fn current(total: f64) -> (f64, f64) {
@@ -639,8 +725,8 @@ fn touch_down(ev: &JsValue) {
         return;
     };
     let target = js::get(ev, "target");
-    if !js::is_missing(&target) && js::call(&target, "closest", &[JsValue::from_str(".tl-bar")]).is_null() && set_tip_off() {
-        mjs::redraw();
+    if !js::is_missing(&target) && js::call(&target, "closest", &[JsValue::from_str(".tl-bar")]).is_null() {
+        set_tip_off();
     }
     let trusted = js::get_bool(ev, "isTrusted");
     let id = js::get_num(ev, "pointerId");
@@ -666,7 +752,6 @@ fn touch_down(ev: &JsValue) {
             }
         }
         set_tip_off();
-        mjs::redraw();
     } else if count == 1 {
         PAN.with(|p| *p.borrow_mut() = Some(Pan { x0: x, w0, w1, width, moved: false }));
     }
@@ -756,6 +841,7 @@ fn touch_up(ev: &JsValue, cancelled: bool) {
         let f = ((pan.x0 - left) / width).clamp(0.0, 1.0);
         let anchor = w0 + f * (w1 - w0);
         set_view(anchor - f * span, anchor + (1.0 - f) * span);
+        commit();
     } else {
         TAP.with(|t| t.set((now, pan.x0)));
     }
@@ -806,7 +892,6 @@ fn move_(_this: JsValue, args: Array) -> JsValue {
         drag.moved = true;
         js::call(&scroll, "setPointerCapture", &[JsValue::from_f64(js::get_num(&ev, "pointerId"))]);
         set_tip_off();
-        mjs::redraw();
     }
     if drag.moved {
         let a = drag.x0.clamp(drag.left, drag.left + drag.width);
@@ -833,6 +918,7 @@ fn up(_this: JsValue, args: Array) -> JsValue {
         let ta = d.w0 + (d.x0.clamp(d.left, d.left + d.width) - d.left) / d.width * span;
         let tb = d.w0 + (x - d.left) / d.width * span;
         set_view(ta.min(tb), ta.max(tb));
+        commit();
     }
     JsValue::UNDEFINED
 }
@@ -871,10 +957,9 @@ fn reset(_this: JsValue, args: Array) -> JsValue {
 }
 
 fn reset_view(_this: JsValue, _args: Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    js::set_bool(&s, "zoomed", false);
+    VIEW.with(|v| *v.borrow_mut() = None);
     set_tip_off();
-    mjs::redraw();
+    commit();
     JsValue::UNDEFINED
 }
 
@@ -916,7 +1001,6 @@ fn show_tip(el: &JsValue, bar: &JsValue) {
     js::set_str(&t, "hint", &format!("{verb} to open the worker session"));
     js::set(&t, "usage", &js::get(&data, "usage"));
     js::set(&mjs::store_ref(STORE), "tip", &t.into());
-    mjs::redraw();
 }
 
 fn tip_on(_this: JsValue, args: Array) -> JsValue {
@@ -947,7 +1031,6 @@ fn tip_off(_this: JsValue, _args: Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     set_tip_off();
-    mjs::redraw();
     JsValue::UNDEFINED
 }
 
@@ -1046,7 +1129,7 @@ pub fn parts(st: &str) -> Vec<Node> {
     let stages = m("div").class("tl-row is-stages").kids(vec![
         m("div").class("tl-cell").child(m("span").text("'Stages'")),
         m("div").class("tl-track").kids(vec![m("span")
-            .class("tl-seg")
+            .class("tl-span tl-seg")
             .bind("style", "g.style")
             .bind("title", "g.title")
             .for_each(&format!("g in {lay}.stages"))
@@ -1073,23 +1156,20 @@ pub fn parts(st: &str) -> Vec<Node> {
         .kids(vec![
             m("div")
                 .class("tl-ov-thumb")
-                .bind("style", &format!("{lay}.ov"))
                 .on("pointerdown.stop", &format!("{tl}.ovDown($event, 'm')"))
                 .on("pointermove", &format!("{tl}.ovMove($event)"))
                 .on("pointerup", &format!("{tl}.ovUp($event)"))
                 .on("pointercancel", &format!("{tl}.ovUp($event)")),
             m("div")
-                .class("tl-ov-handle")
+                .class("tl-ov-handle is-left")
                 .attr("title", "Drag to zoom")
-                .bind("style", &format!("{lay}.ovL"))
                 .on("pointerdown.stop", &format!("{tl}.ovDown($event, 'l')"))
                 .on("pointermove", &format!("{tl}.ovMove($event)"))
                 .on("pointerup", &format!("{tl}.ovUp($event)"))
                 .on("pointercancel", &format!("{tl}.ovUp($event)")),
             m("div")
-                .class("tl-ov-handle")
+                .class("tl-ov-handle is-right")
                 .attr("title", "Drag to zoom")
-                .bind("style", &format!("{lay}.ovR"))
                 .on("pointerdown.stop", &format!("{tl}.ovDown($event, 'r')"))
                 .on("pointermove", &format!("{tl}.ovMove($event)"))
                 .on("pointerup", &format!("{tl}.ovUp($event)"))
@@ -1129,22 +1209,24 @@ pub fn parts(st: &str) -> Vec<Node> {
         .class("tl")
         .show(&format!("{st}.runTimeline && {st}.runDetail.run"))
         .kids(vec![
-            m("div").class("tl-wrap").kids(vec![
-                m("div")
-                    .class("tl-scroll")
-                    .on("wheel", &format!("{tl}.wheel($event)"))
-                    .on("pointerdown", &format!("{tl}.down($event)"))
-                    .on("pointermove", &format!("{tl}.move($event)"))
-                    .on("pointerup", &format!("{tl}.up($event)"))
-                    .on("pointercancel", &format!("{tl}.cancel($event)"))
-                    .on("pointerleave", &format!("{tl}.leave($event)"))
-                    .on("dblclick", &format!("{tl}.reset($event)"))
-                    .kids(vec![head, stages, rows]),
-                m("div").class("tl-brush"),
-                m("div").class("tl-hair"),
-                m("div").class("tl-pill"),
+            m("div").class("tl-view").bind("style", &format!("{lay}.view")).kids(vec![
+                m("div").class("tl-wrap").kids(vec![
+                    m("div")
+                        .class("tl-scroll")
+                        .on("wheel", &format!("{tl}.wheel($event)"))
+                        .on("pointerdown", &format!("{tl}.down($event)"))
+                        .on("pointermove", &format!("{tl}.move($event)"))
+                        .on("pointerup", &format!("{tl}.up($event)"))
+                        .on("pointercancel", &format!("{tl}.cancel($event)"))
+                        .on("pointerleave", &format!("{tl}.leave($event)"))
+                        .on("dblclick", &format!("{tl}.reset($event)"))
+                        .kids(vec![head, stages, rows]),
+                    m("div").class("tl-brush"),
+                    m("div").class("tl-hair"),
+                    m("div").class("tl-pill"),
+                ]),
+                overview,
             ]),
-            overview,
             tip,
         ])]
 }
@@ -1156,11 +1238,7 @@ pub fn demo() -> Node {
 pub fn register() {
     css::inject("run-timeline", CSS);
     let mut d = Def::new().named("store timeline");
-    d.bool("zoomed", false)
-        .num("w0", 0.0)
-        .num("w1", 0.0)
-        .str("vkey", "")
-        .val("tip", &{
+    d.val("tip", &{
             let t = js::obj();
             js::set_bool(&t, "on", false);
             t.into()
