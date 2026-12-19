@@ -214,6 +214,13 @@ pub fn resource_to_agent_json(r: &crate::resources::Resource) -> Value {
     if let Some(v) = spec.remove("reasoningEffort") {
         spec.entry("reasoning".to_string()).or_insert(v);
     }
+    // The on-disk resource stores the system prompt as `system`; the UI and
+    // angela's agent JSON speak `soul`.
+    if !spec.contains_key("soul") {
+        if let Some(system) = spec.get("system").and_then(Value::as_str) {
+            spec.insert("soul".into(), Value::String(system.to_string()));
+        }
+    }
 
     if let Some(tools) = tools_value.as_ref().and_then(tool_map) {
         spec.remove("allowlist");

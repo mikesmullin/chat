@@ -24,6 +24,7 @@ fn use_kind(_this: JsValue, args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     js::set_str(&s, "kind", kind);
+    js::set(&s, "agents", &js_sys::Array::new().into());
     js::set_bool(&s, "open", false);
     js::set_str(&s, "editing", "");
     js::set(&s, "draft", &blank_draft());
@@ -181,7 +182,11 @@ fn load_agents(_this: JsValue, _args: js_sys::Array) -> JsValue {
         String::new()
     };
     let kind = if primary == "workers" { KIND_WORKER } else { KIND_AGENT };
+    if js::get_str(&s0, "kind") != kind {
+        js::set(&s0, "agents", &js_sys::Array::new().into());
+    }
     js::set_str(&s0, "kind", kind);
+    let wanted = kind.to_string();
     let (_, base) = kind_base(&s0);
     let q = crate::api::scope_query();
     let url = if q.is_empty() {
@@ -189,8 +194,11 @@ fn load_agents(_this: JsValue, _args: js_sys::Array) -> JsValue {
     } else {
         format!("/api/{base}?{q}")
     };
-    rustex1_kit::api::get(&url, None, |v| {
+    rustex1_kit::api::get(&url, None, move |v| {
         let s = mjs::store_ref(STORE);
+        if js::get_str(&s, "kind") != wanted {
+            return;
+        }
         js::set(&s, "agents", &js::get(&v, "agents"));
         js::set(&s, "engagements", &js::get(&v, "engagements"));
         js::set(&s, "isolations", &js::get(&v, "isolations"));
@@ -862,18 +870,41 @@ fn combo_matches(name: &str, q: &str) -> bool {
 
 fn combo_filtered_list(q: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    if combo_matches("default", q) {
+        out.push("default".to_string());
+    }
     let live = mjs::store_ref("live");
     let models = js::get(&live, "models");
     if js_sys::Array::is_array(&models) {
         for m in js_sys::Array::from(&models).iter() {
             if let Some(name) = m.as_string() {
-                if combo_matches(&name, q) {
+                if name != "default" && combo_matches(&name, q) {
                     out.push(name);
                 }
             }
         }
     }
     out
+}
+
+fn model_tags(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let model = js::arg_str(&args, 0);
+    let out = js_sys::Array::new();
+    for tag in [
+        ("llm", "LLM"),
+        ("vlm", "VLM"),
+        ("jev", "JEV"),
+    ] {
+        let live = mjs::store_ref("live");
+        let specs = js::get(&live, "specializations");
+        let entry = js::get(&specs, &model);
+        if !entry.is_undefined() && !entry.is_null() {
+            if js::get_bool(&entry, tag.0) {
+                out.push(&JsValue::from_str(tag.1));
+            }
+        }
+    }
+    out.into()
 }
 
 fn combo_chars(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -1392,6 +1423,7 @@ pub fn register() {
         .method("comboCloseIf", combo_close_if)
         .method("comboFiltered", combo_filtered)
         .method("comboChars", combo_chars)
+        .method("modelTags", model_tags)
         .method("comboInput", combo_input)
         .method("comboPick", combo_pick)
         .method("comboKey", combo_key)

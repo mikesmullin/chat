@@ -255,7 +255,7 @@ fn rail() -> Node {
                         .class("rail-settings")
                         .attr("type", "button")
                         .attr("aria-label", "Settings")
-                        .on("click", "$store.settings.togglePanel()")
+                        .on("click", "$store.settings.openPage()")
                         .kids(vec![
                             Node::icon("gear").class("ph ph-gear"),
                             m("span").child(lit("Settings")),
@@ -302,8 +302,7 @@ fn main_col() -> Node {
                 .class("home-page")
                 .show("$store.home.primary == '' && $store.live.tabs.length > 0")
                 .child(session_panel::session_panel()),
-            m("div")
-                .class("home-page")
+            page::page()
                 .iff("$store.home.primary == 'session-edit'")
                 .child(session_editor::panel(LIVE)),
             page::page()
@@ -330,8 +329,7 @@ fn main_col() -> Node {
             page::page()
                 .iff("$store.home.primary == 'prs'")
                 .kids(vec![prs_menu::page()]),
-            m("div")
-                .class("home-page page-pad")
+            page::page()
                 .iff("$store.home.primary == 'pr'")
                 .kids(vec![pr_panel::panel()]),
             page::page()
@@ -355,6 +353,9 @@ fn main_col() -> Node {
             page::page()
                 .iff("$store.home.primary == 'mcps'")
                 .kids(vec![mcp_menu::page(LIVE)]),
+            page::page()
+                .iff("$store.home.primary == 'settings'")
+                .child(agent_editor::settings_panel()),
             page::page()
                 .iff("$store.home.primary == 'chats'")
                 .child(chats_panel::page(LIVE)),
@@ -415,8 +416,7 @@ fn main_col() -> Node {
                 .class("home-page")
                 .iff("$store.home.primary == 'run'")
                 .child(run_panel::panel()),
-            m("div")
-                .class("home-page")
+            page::page()
                 .iff("$store.home.primary == 'blueprint'")
                 .kids(blueprint_page::parts(factory::EXPR, "blueprint")),
         ]),
@@ -432,7 +432,6 @@ fn aside() -> Node {
             m("div").class("home-aside-toggle-row").child(aside_toggle()),
             m("div").class("home-aside-body").kids(vec![
                 m("div").class("aside-forms").kids(vec![
-                agent_editor::settings_panel(),
                 profile_panel::panel(),
                 target_form::panel(),
                 share_dialog::panel(),

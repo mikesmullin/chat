@@ -92,9 +92,6 @@ fn read_aside() -> Option<AsideSpec> {
     if !mjs::has_store("home") { return None; }
     let home = mjs::store_ref("home");
     if !js::get_bool(&home, "asideOpen") { return None; }
-    if mjs::has_store("settings") && js::get_bool(&mjs::store_ref("settings"), "open") {
-        return Some(AsideSpec { panel: "settings".into(), ..Default::default() });
-    }
     if mjs::has_store("ident") && js::get_bool(&mjs::store_ref("ident"), "panelOpen") {
         return Some(AsideSpec { panel: "profile".into(), ..Default::default() });
     }
@@ -360,7 +357,6 @@ fn ready(spec: &AsideSpec) -> bool {
                 )
             }
         }
-        "settings" => mjs::has_store("settings") && js::get_bool(&mjs::store_ref("settings"), "open"),
         "profile" => mjs::has_store("ident") && js::get_bool(&mjs::store_ref("ident"), "panelOpen"),
         "target" => {
             mjs::has_store("tform") && {

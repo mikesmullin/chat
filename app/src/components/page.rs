@@ -11,6 +11,7 @@ use crate::css;
 pub const PAGE: &str = "uiPage";
 pub const TITLE: &str = "uiPageTitle";
 pub const ACTION: &str = "uiPageAction";
+pub const TOOLBAR: &str = "uiPageToolbar";
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .page-head {
@@ -39,6 +40,10 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .page-action[disabled] { opacity: .5; cursor: default; }
 :is(#sb, #home) .page-action .ph { font-size: 13px; line-height: 1; }
 :is(#sb, #home) .page-action:empty { display: none; }
+:is(#sb, #home) .page-toolbar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  min-width: 0;
+}
 /* Page content wrappers align their heading row with a 12px gap. */
 :is(#sb, #home) .repos-menu,
 :is(#sb, #home) .worktrees-menu,
@@ -70,6 +75,11 @@ pub fn title(label: &str, icon: &str) -> Node {
 /// Page heading with JS expressions for dynamic label/icon.
 pub fn title_expr(label_expr: &str, icon_expr: &str) -> Node {
     Node::host_bound(TITLE, &[("label", label_expr), ("icon", icon_expr)])
+}
+
+/// Optional page toolbar row rendered above the heading.
+pub fn toolbar(kids: Vec<Node>) -> Node {
+    Node::host(TOOLBAR, &[]).kids(kids)
 }
 
 /// Header action button. `variant` is "" or "primary"; `tip` is the hover
@@ -110,6 +120,7 @@ pub fn demo() -> Node {
     m("div")
         .class("home-page page-pad")
         .kids(vec![
+            toolbar(vec![]),
             title("Page Title", "robot").kids(vec![action("New thing", "plus", "primary", "create one")]),
             m("p").child(rustex1_kit::h::lit("Page body content.")),
         ])
@@ -142,6 +153,10 @@ pub fn register() {
             ]),
         );
     mjs::component(TITLE, &t.finish());
+
+    let mut tb = Def::new().named(TOOLBAR);
+    tb.tree(m("div").class("page-toolbar").child(m("slot")));
+    mjs::component(TOOLBAR, &tb.finish());
 
     let mut a = Def::new().named(ACTION);
     a.prop_str("label", "")

@@ -213,18 +213,16 @@ pub fn panel(st: &str) -> Node {
                 )
                 .show(&format!("{d}.id")),
             ]),
-            m("div").class("automation-form-head").kids(vec![
-                Node::icon("lightning"),
-                m("span")
-                    .class("automation-form-title")
-                    .text(&format!("({d}.id ? 'Edit automation' : 'New automation')")),
-                switch::switch(
-                    &format!("{d}.enabled"),
-                    &format!("{st}.toggleDraftEnabled()"),
-                    Some(state.as_str()),
-                    None,
-                ),
-            ]),
+            crate::components::page::title_expr(
+                &format!("({d}.id ? 'Edit automation' : 'New automation')"),
+                "'lightning'",
+            )
+            .kids(vec![switch::switch(
+                &format!("{d}.enabled"),
+                &format!("{st}.toggleDraftEnabled()"),
+                Some(state.as_str()),
+                None,
+            )]),
             m("p")
                 .class("af-error")
                 .show(&format!("{st}.automationError"))

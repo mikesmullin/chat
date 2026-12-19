@@ -74,7 +74,11 @@ pub const CSS: &str = r#"
   border: 1px solid var(--border); background: transparent; color: var(--gray-dim);
   font-family: var(--mono, monospace);
 }
-:is(#sb, #home) .ae-pill.ae-pill-default { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+:is(#sb, #home) .ae-pill.ae-pill-default,
+:is(#sb, #home) .ae-pill.ae-pill-spec { color: #7c7ef8; border-color: color-mix(in srgb, currentColor 50%, transparent); }
+:is(#sb, #home) .ae-pill.spec-llm { color: #7c7ef8; }
+:is(#sb, #home) .ae-pill.spec-jev { color: #22c55e; }
+:is(#sb, #home) .ae-pill.spec-vlm { color: #f0b072; }
 :is(#sb, #home) button.ae-pill { cursor: pointer; }
 :is(#sb, #home) button.ae-pill:hover { color: var(--pastel-amber, #f0b072); }
 :is(#sb, #home) button.ae-pill.is-on { color: var(--pastel-amber, #f0b072); border-color: currentColor; }
@@ -221,9 +225,15 @@ pub fn field(st: &str) -> Node {
                                 .on("input", &format!("{st}.comboInput($event, i, -1)"))
                                 .on("keydown", &format!("{st}.comboKey($event, i, -1)")),
                             m("span")
-                                .class("ae-pill ae-pill-default")
-                                .show("i === 0")
-                                .child(lit("default")),
+                                .class("ae-pill ae-pill-spec")
+                                .bind("class", "('ae-pill ae-pill-spec spec-' + tag.toLowerCase())")
+                                .bind(
+                                    "title",
+                                    "(tag === 'LLM' ? 'Large language model' : tag === 'JEV' ? '(Jev-like) System One decision model' : tag === 'VLM' ? 'Vision-Language model' : '')",
+                                )
+                                .for_each(&format!("tag in {st}.modelTags(d.ref)"))
+                                .key("tag")
+                                .text("tag"),
                             m("button")
                                 .class("ae-pill ae-pill-opt")
                                 .attr("type", "button")

@@ -41,11 +41,11 @@ pub fn panel(st: &str) -> Node {
                 )
                 .show(&format!("{d}.original")),
             ]),
-            m("div").class("wf-head").kids(vec![
-                Node::icon_dyn(&format!("({d}.icon || 'robot')")),
-                m("span")
-                    .class("wf-title")
-                    .text(&format!("({d}.original ? 'Worker ' + {d}.original : 'New worker')")),
+            crate::components::page::title_expr(
+                &format!("({d}.original ? 'Worker ' + {d}.original : 'New worker')"),
+                &format!("({d}.icon || 'robot')"),
+            )
+            .kids(vec![
                 m("span").class("wf-path").show(&format!("{d}.path")).text(&format!("{d}.path")),
             ]),
             m("p")

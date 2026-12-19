@@ -232,21 +232,22 @@ pub fn panel() -> Node {
                 &format!("(({ST}.original ? 'Edit ' : 'New ') + ({ST}.kind === 'Webhook' ? 'webhook' : 'cron'))"),
                 &format!("({ST}.kind === 'Webhook' ? 'webhooks-logo' : 'clock')"),
             )
-            .kids(vec![m("span")
-                .class("res-edit-path")
-                .show(&format!("{ST}.path"))
-                .bind("title", &format!("{ST}.path"))
-                .text(&format!("{ST}.path"))]),
-            m("div").class("res-edit-actions").kids(vec![
-                m("button")
-                    .class("res-edit-btn primary")
-                    .attr("type", "button")
+            .kids(vec![
+                m("span")
+                    .class("res-edit-path")
+                    .show(&format!("{ST}.path"))
+                    .bind("title", &format!("{ST}.path"))
+                    .text(&format!("{ST}.path")),
+                m("div").class("res-edit-actions").kids(vec![
+                    crate::components::page::action_expr(
+                        &format!("({ST}.saving ? 'Saving…' : 'Save')"),
+                        "floppy-disk",
+                        "primary",
+                        "save",
+                    )
                     .bind("disabled", &format!("{ST}.saving"))
-                    .on("click", &format!("{ST}.save()"))
-                    .kids(vec![
-                        Node::icon_dyn(&format!("({ST}.saving ? 'circle-notch' : 'floppy-disk')")),
-                        m("span").text(&format!("({ST}.saving ? 'Saving…' : 'Save')")),
-                    ]),
+                    .on("click", &format!("{ST}.save()")),
+                ]),
             ]),
             m("p").class("res-edit-error").show(&format!("{ST}.error")).text(&format!("{ST}.error")),
             m("textarea")

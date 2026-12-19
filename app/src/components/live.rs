@@ -111,6 +111,12 @@ pub fn open_session_by_id(id: &str) {
         js::set(&s, "messages", &msgs.clone().into());
         virt_schedule();
         js::set(&s, "session", &js::get(&v, "session"));
+        if mjs::has_store("sessionDraft") {
+            let d = mjs::store_ref("sessionDraft");
+            if js::get_bool(&d, "open") && !js::get_bool(&d, "hydrated") {
+                open_session_editor(JsValue::UNDEFINED, js_sys::Array::new());
+            }
+        }
         let queue = js::get(&v, "queue");
         let empty = empty_queue();
         js::set(
@@ -328,6 +334,10 @@ fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     js::set_bool(&s, "treeOpen", false);
     js::set_num(&s, "treeEscapeAt", 0.0);
     crate::components::group_editor::deselect();
+    let prev = js::get_str(&s, "activeId");
+    if !prev.is_empty() && prev != id {
+        autodelete_session(&prev);
+    }
     close_preview_on_leave(&s, &id);
     js::set_bool(&s, "compacted", false);
     js::set(&s, "threads", &js_sys::Array::new().into());
@@ -421,6 +431,10 @@ fn new_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
         }
         let id = js::get_str(&js::get(&v, "session"), "id");
         if !id.is_empty() {
+            let prev = js::get_str(&s, "activeId");
+            if !prev.is_empty() && prev != id {
+                autodelete_session(&prev);
+            }
             close_preview_on_leave(&s, &id);
             crate::components::composer::reset_history(&s);
             js::set_bool(&s, "treeOpen", false);
@@ -1073,6 +1087,10 @@ pub(crate) fn apply_models(v: JsValue) {
         }
         let changed = !same_json(&js::get(&s, "models"), &models);
         if changed { js::set(&s, "models", &models); }
+        let specs = js::get(&v, "specializations");
+        if !specs.is_undefined() && !specs.is_null() && !same_json(&js::get(&s, "specializations"), &specs) {
+            js::set(&s, "specializations", &specs);
+        }
     }
 
 fn queue_key(v: &JsValue) -> String {
@@ -1225,6 +1243,7 @@ pub fn register() {
     let mut d = Def::new().named("store live");
     d.val("sessions", &js_sys::Array::new().into())
         .val("models", &default_models())
+        .val("specializations", &js::obj().into())
         .val("tabs", &js_sys::Array::new().into())
         .bool("sessionsLoaded", false)
         .str("previewId", "")
@@ -1386,6 +1405,7 @@ pub fn register() {
         .method("toggleTarget", toggle_target)
         .method("createTarget", create_target)
         .method("loadView", load_view)
+        .method("reloadRoster", reload_roster)
         .method("compact", compact)
         .method("toggleThread", toggle_thread)
         .method("removeAgent", remove_agent)
@@ -1457,6 +1477,42 @@ pub(crate) fn rel_ago(_this: JsValue, args: js_sys::Array) -> JsValue {
         format!("{d} day{} ago", if d == 1 { "" } else { "s" })
     };
     JsValue::from_str(&out)
+}
+
+pub fn autodelete_session(id: &str) {
+    if id.is_empty() {
+        return;
+    }
+    let closed_id = id.to_string();
+    let cb_id = closed_id.clone();
+    api::delete_session_if_empty(&closed_id, move |result| {
+        if !js::get_bool(&result, "deleted") {
+            return;
+        }
+        let s = mjs::store_ref(STORE);
+        let keep = js_sys::Array::new();
+        for row in js_sys::Array::from(&js::get(&s, "sessions")).iter() {
+            if js::get_str(&row, "id") != cb_id {
+                keep.push(&row);
+            }
+        }
+        js::set(&s, "sessions", &keep.into());
+        remove_open_id(&cb_id);
+        rebuild_tabs(&s);
+        if js::get_str(&s, "activeId") == cb_id {
+            set_active(&s, "");
+            js::set(&s, "messages", &js_sys::Array::new().into());
+            clear_stream(&s);
+        }
+        if mjs::has_store("sessionDraft") {
+            let d = mjs::store_ref("sessionDraft");
+            if js::get_str(&d, "id") == cb_id {
+                js::set_bool(&d, "open", false);
+                js::set_str(&d, "id", "");
+            }
+        }
+        mjs::redraw();
+    });
 }
 
 fn delete_session(_this: JsValue, args: js_sys::Array) -> JsValue {
@@ -2459,6 +2515,20 @@ fn apply_projects(list: &JsValue) {
         return;
     }
     js::set(&mjs::store_ref(STORE), "projects", list);
+    if mjs::has_store("groupDraft") {
+        let draft = mjs::store_ref("groupDraft");
+        if js::get_bool(&draft, "open") && !js::get_bool(&draft, "hydrated") {
+            let name = js::get_str(&draft, "name");
+            if !name.is_empty() {
+                js::call(
+                    &draft,
+                    "seed",
+                    &[JsValue::from_str(&name), mjs::store_ref(STORE), JsValue::from_str("live")],
+                );
+                mjs::redraw();
+            }
+        }
+    }
 }
 
 pub(crate) fn load_targets(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -3424,6 +3494,12 @@ fn store_roster(s: &JsValue, list: &js_sys::Array) {
     js::set(s, "handles", &by_id);
     js::set_num(s, "agentCount", agents);
     js::set_bool(s, "isGroup", agents > 1.0);
+    if mjs::has_store("sessionDraft") {
+        let draft = mjs::store_ref("sessionDraft");
+        if js::get_bool(&draft, "open") {
+            js::call(&draft, "syncParticipants", &[]);
+        }
+    }
 }
 
 pub fn chat_rows_of(sessions: &JsValue) -> JsValue {
@@ -3504,8 +3580,10 @@ fn open_session_editor(_this: JsValue, _args: js_sys::Array) -> JsValue {
         seats.push(&copy);
     }
     js::set(&draft, "seats", &seats.into());
+    js::set(&draft, "participants", &js_sys::Array::new().into());
     js::set_str(&draft, "inviteHandle", "");
     js::set_bool(&draft, "open", true);
+    js::call(&draft, "syncParticipants", &[]);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -3523,6 +3601,15 @@ fn remove_agent(_this: JsValue, args: js_sys::Array) -> JsValue {
         }
         mjs::redraw();
     });
+    JsValue::UNDEFINED
+}
+
+fn reload_roster(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let id = js::get_str(&s, "activeId");
+    if !id.is_empty() {
+        load_roster(&id);
+    }
     JsValue::UNDEFINED
 }
 

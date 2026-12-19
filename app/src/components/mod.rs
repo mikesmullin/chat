@@ -2,6 +2,7 @@ use crate::css;
 
 pub mod agent_editor;
 pub mod model_field;
+pub mod routing_fields;
 pub mod agents;
 pub mod workers_grid;
 pub mod worker_form;
@@ -205,6 +206,7 @@ pub fn register() {
     factory::register();
     agent_editor::register();
     model_field::register();
+    routing_fields::register();
     agents::register();
     settings::register();
     approval_card::register();

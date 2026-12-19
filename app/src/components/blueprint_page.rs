@@ -28,7 +28,8 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .bp-panel {
   position: absolute; top: 10px; right: 10px; z-index: 6;
   display: flex; flex-direction: column; gap: 10px;
-  width: min(380px, 46%);
+  width: fit-content;
+  max-width: min(380px, 46%);
   max-height: calc(100% - 20px);
   padding: 12px;
   overflow: hidden;

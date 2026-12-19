@@ -12,6 +12,8 @@ const SETTING_KEYS: &[&str] = &[
     "worktree",
     "soul",
     "agents",
+    "lead",
+    "leadReasoning",
 ];
 
 #[derive(Clone)]

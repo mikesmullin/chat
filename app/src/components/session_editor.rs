@@ -66,6 +66,8 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .se-worktree-actions { display: flex; }
 
 .se-editor-demo { width: 340px; }
+:is(#sb, #home) .ae-mode[disabled] { opacity: .45; cursor: not-allowed; }
+:is(#sb, #home) .ae-mode[disabled]:hover { color: var(--gray-dim); }
 
 :is(#sb, #home) .ae-id-text {
   margin: 0; box-sizing: border-box;
@@ -98,29 +100,47 @@ pub(crate) fn field(label: &str, hint: &str, model: &str, placeholder: &str, row
             input.bind("placeholder", &format!("({model} ? '{}' : ({inherited} ? '-' : '{}'))", placeholder, placeholder))
         } else { input }
     } else { input };
+    let mut head = vec![m("span").child(lit(label))];
+    if !hint.is_empty() {
+        head.push(m("span").class("hint").child(lit(hint)));
+    }
     m("div").class("ae-field").kids(vec![
-        m("label").class("ae-label").kids(vec![
-            m("span").child(lit(label)),
-            m("span").class("hint").child(lit(hint)),
-        ]),
+        m("label").class("ae-label").kids(head),
         input,
     ])
 }
 
-fn mode(draft: &str, value: &str, label: &str, icon: &str) -> Node {
-    m("button")
+fn mode(draft: &str, value: &str, label: &str, icon: &str, on_expr: &str, disabled_expr: &str) -> Node {
+    let mut btn = m("button")
         .class("ae-mode")
         .attr("type", "button")
-        .bind("class", &format!("({draft}.routing === '{value}' ? 'is-on' : '')"))
+        .bind("class", on_expr)
         .on("click", &format!("{draft}.setRouting('{value}')"))
-        .kids(vec![m("i").class(&format!("ph {icon}")), m("span").child(lit(label))])
+        .kids(vec![m("i").class(&format!("ph {icon}")), m("span").child(lit(label))]);
+    if !disabled_expr.is_empty() {
+        btn = btn.bind("disabled", disabled_expr);
+    }
+    btn
 }
 
 pub(crate) fn routing_modes(draft: &str) -> Node {
+    let session = draft == ST;
+    if !session {
+        let on = |v: &str| format!("({draft}.routing === '{v}' ? 'is-on' : '')");
+        return m("div").class("ae-modes").kids(vec![
+            mode(draft, "", "Inherit", "ph-arrow-up", &on(""), ""),
+            mode(draft, "everyone", "Everyone", "ph-chats-circle", &on("everyone"), ""),
+            mode(draft, "lead", "Lead", "ph-megaphone", &on("lead"), ""),
+        ]);
+    }
+    let group_inherit = format!("(!{draft}.inherited || !{draft}.inherited.routing)");
+    let on_inherit = format!("({draft}.routing === '' && !{group_inherit} ? 'is-on' : '')");
+    let on_everyone = format!("(({draft}.routing === 'everyone' || ({group_inherit} && {draft}.routing === '')) ? 'is-on' : '')");
+    let on_lead = format!("({draft}.routing === 'lead' ? 'is-on' : '')");
     m("div").class("ae-modes").kids(vec![
-        mode(draft, "", "Inherit", "ph-arrow-up"),
-        mode(draft, "everyone", "Everyone", "ph-chats-circle"),
-        mode(draft, "lead", "Lead", "ph-megaphone"),
+        mode(draft, "", "Inherit", "ph-arrow-up", &on_inherit, &group_inherit),
+        mode(draft, "everyone", "Everyone", "ph-chats-circle", &on_everyone, ""),
+        mode(draft, "lead", "Lead", "ph-megaphone", &on_lead, ""),
     ])
 }
 
@@ -162,20 +182,14 @@ fn participants() -> Node {
 
 fn project_block(st: &str) -> Node {
     m("div").class("ae-field se-project").kids(vec![
-        m("label").class("ae-label").kids(vec![
-            m("span").child(lit("Project")),
-            m("span").class("hint").child(lit("the folder this conversation is filed under")),
-        ]),
+        m("label").class("ae-label").child(m("span").child(lit("Project"))),
         picker::project(st),
     ])
 }
 
 pub(crate) fn worktree_config(st: &str, draft: &str) -> Vec<Node> {
     vec![
-        m("label").class("ae-label").kids(vec![
-            m("span").child(lit("Worktree")),
-            m("span").class("hint").child(lit("optional — pick a repo, or none")),
-        ]),
+        m("label").class("ae-label").child(m("span").child(lit("Worktree"))),
         picker::repo(st, draft),
         field("Branch pattern", "the branch to check out; {{hex}} draws a fresh suffix", &format!("{draft}.worktreeBranchPattern"), "chat/{{hex}}", 0).show(&format!("{draft}.worktreeRepoId")),
         field("Path pattern", "where the checkout lands", &format!("{draft}.worktreePathPattern"), "{{parent}}/{{repo}}/{{prefix}}-{{hash}}", 0).show(&format!("{draft}.worktreeRepoId")),
@@ -199,6 +213,7 @@ pub fn panel(st: &str) -> Node {
     m("div")
         .class("agent-editor session-editor")
         .show(&format!("{ST}.open"))
+        .init("$store.routeUi.loadOptions()")
         .kids(vec![
         form_toolbar::bar(vec![
             form_toolbar::tool_save("'Save'", "sessionDraft", &format!("{ST}.save()")),
@@ -216,43 +231,47 @@ pub fn panel(st: &str) -> Node {
             "({ST}.messageTone === 'error' ? {ST}.message : '')"
         )),
         m("div").class("ae-field").kids(vec![
-            m("label").class("ae-label").kids(vec![
-                m("span").child(lit("Session id")),
-                m("span")
-                    .class("hint")
-                    .child(lit("the stable identity of this session; not editable")),
-            ]),
+            m("label").class("ae-label").child(m("span").child(lit("Session id"))),
             m("div")
                 .class("ae-id-text")
                 .attr("title", &format!("({ST}.id)"))
                 .text(&format!("chatShortSession({ST}.id)")),
         ]),
-        field(
-            "Title",
-            "the tab's tooltip; the tab itself shows the number",
-            &format!("{ST}.title"),
-            "iran war status",
-            0,
-        ),
-        field(
-            "Purpose",
-            "one line: what this conversation is for",
-            &format!("{ST}.purpose"),
-            "track the ceasefire talks",
-            0,
-        ),
-        field("Notes", "free text", &format!("{ST}.notes"), "", 3),
-        field("Soul appendage", "added to each agent's soul; blank inherits", &format!("{ST}.soulAppendage"), "", 4),
+        field("Title", "", &format!("{ST}.title"), "iran war status", 0),
+        field("Purpose", "", &format!("{ST}.purpose"), "track the ceasefire talks", 0),
         m("div").class("ae-field").kids(vec![
-            m("label").class("ae-label").kids(vec![
-                m("span").child(lit("Routing")),
-                m("span")
-                    .class("hint")
-                    .child(lit("who takes a turn in a group round")),
-            ]),
-            routing_modes(ST),
-            m("p").class("ae-mode-note").text(&format!("{ST}.routingNote()")),
+            m("label").class("ae-label").child(m("span").child(lit("Notes"))),
+            crate::components::auto_textarea::auto_textarea(
+                &format!("{ST}.notes"),
+                "",
+                4,
+                "var(--mono, monospace)",
+            ),
         ]),
+        m("div").class("ae-field").kids(vec![
+            m("label").class("ae-label").child(m("span").child(lit("Soul appendage"))),
+            crate::components::auto_textarea::auto_textarea(
+                &format!("{ST}.soulAppendage"),
+                "",
+                4,
+                "var(--mono, monospace)",
+            ),
+        ]),
+        m("div").class("ae-field").kids(vec![
+            m("label").class("ae-label").child(m("span").child(lit("Routing"))),
+            routing_modes(ST),
+            m("p").class("ae-mode-note").inner_html(&format!("{ST}.routingNoteHtml()")),
+        ]),
+        crate::components::routing_fields::participants_field(
+            ST,
+            &format!("{ST}.participants"),
+            "sp",
+        ),
+        crate::components::routing_fields::lead_field(
+            ST,
+            &format!("{ST}.leadAgent"),
+            "sl",
+        ),
         m("div").class("ae-field").kids(vec![
             m("label").class("ae-label").kids(vec![
                 m("span").child(lit("Memory budget")),
@@ -273,7 +292,6 @@ pub fn panel(st: &str) -> Node {
             0,
         ),
         worktree_section(st),
-        participants(),
     ])
 }
 
@@ -342,14 +360,56 @@ fn set_routing(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+pub(crate) fn routing_note_text(routing: &str) -> &'static str {
+    match routing {
+        "lead" => "one agent decides who speaks each round",
+        "everyone" => "every seated agent takes a turn",
+        "" | "inherit" => "inherited from project group",
+        _ => "",
+    }
+}
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn routing_note_html(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let routing = js::get_str(&s, "routing");
+    let html = match routing.as_str() {
+        "" | "inherit" => {
+            let mut project = js::get_str(&s, "project");
+            if project.is_empty() {
+                let live = mjs::store_ref("live");
+                project = js::get_str(&js::get(&live, "session"), "project");
+            }
+            let group_routing = js::get_str(&js::get(&s, "inherited"), "routing");
+            if project.is_empty() {
+                if group_routing.is_empty() {
+                    "project group inherits — falls back to everyone".to_string()
+                } else {
+                    "inherited from project group".to_string()
+                }
+            } else {
+                let enc = js_sys::encode_uri_component(&project).as_string().unwrap_or_default();
+                let suffix = if group_routing.is_empty() { " — falls back to everyone" } else { "" };
+                format!(
+                    "inherited from project group <a href=\"/sessions/group/{enc}\">{}</a>{suffix}",
+                    escape_html(&project)
+                )
+            }
+        }
+        other => routing_note_text(other).to_string(),
+    };
+    JsValue::from_str(&html)
+}
+
 fn routing_note(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    let note = if js::get_str(&s, "routing") == "lead" {
-        "one agent decides who speaks each round"
-    } else {
-        "every seated agent takes a turn"
-    };
-    JsValue::from_str(note)
+    JsValue::from_str(routing_note_text(&js::get_str(&s, "routing")))
 }
 
 fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -373,6 +433,8 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set_str(&payload, "notes", &js::get_str(&s, "notes").trim().to_string());
     js::set_str(&payload, "soulAppendage", &js::get_str(&s, "soulAppendage"));
     js::set_str(&payload, "routing", &js::get_str(&s, "routing"));
+    js::set_str(&payload, "lead", &js::get_str(&s, "leadAgent"));
+    js::set_str(&payload, "leadReasoning", &js::get_str(&s, "leadReasoning"));
     let mh = js::get(&s, "memoryHigh");
     if mh.is_null() || mh.is_undefined() || mh.as_f64().is_none() {
         js::set(&payload, "memoryHigh", &JsValue::NULL);
@@ -446,6 +508,44 @@ fn delete(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn sync_participants(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    if !js::get_bool(&s, "open") {
+        return JsValue::UNDEFINED;
+    }
+    let live = mjs::store_ref("live");
+    let sid = js::get_str(&s, "id");
+    let active = js::get_str(&live, "activeId");
+    if !sid.is_empty() && !active.is_empty() && sid != active {
+        return JsValue::UNDEFINED;
+    }
+    let existing = js_sys::Array::from(&js::get(&s, "participants"));
+    let temps: Vec<JsValue> = existing
+        .iter()
+        .filter(|r| js::get_num(r, "id") <= 0.0)
+        .collect();
+    let out = js_sys::Array::new();
+    let people = js::get(&live, "participants");
+    if js_sys::Array::is_array(&people) {
+        for p in js_sys::Array::from(&people).iter() {
+            if js::get_str(&p, "kind") != "agent" || !js::get_bool(&p, "active") {
+                continue;
+            }
+            let row = js::obj();
+            js::set(&row, "id", &js::get(&p, "id"));
+            js::set_str(&row, "ref", &js::get_str(&p, "handle"));
+            js::set_str(&row, "reasoning", &js::get_str(&p, "reasoningEffort"));
+            out.push(&row);
+        }
+    }
+    for t in temps {
+        out.push(&t);
+    }
+    js::set(&s, "participants", &out.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn seed(_this: JsValue, args: js_sys::Array) -> JsValue {
     let meta = args.get(0);
     let from = args.get(1).as_string().unwrap_or_else(|| "live".to_string());
@@ -462,12 +562,17 @@ fn seed(_this: JsValue, args: js_sys::Array) -> JsValue {
         if title.is_empty() { title = row_id; }
     }
     js::set_str(&s, "title", &title);
-    js::set_str(&s, "id", &js::get_str(&meta, "id"));
+    let mid = js::get_str(&meta, "id");
+    js::set_bool(&s, "hydrated", !mid.is_empty());
+    js::set_str(&s, "id", &mid);
+    js::set_str(&s, "project", &js::get_str(&meta, "project"));
     js::set_str(&s, "purpose", &js::get_str(&meta, "purpose"));
     js::set_str(&s, "notes", &js::get_str(&meta, "notes"));
     js::set_str(&s, "soulAppendage", &js::get_str(&meta, "soulAppendage"));
     let routing = js::get_str(&meta, "routing");
     js::set_str(&s, "routing", &routing);
+    js::set_str(&s, "leadAgent", &js::get_str(&meta, "lead"));
+    js::set_str(&s, "leadReasoning", &js::get_str(&meta, "leadReasoning"));
     let mh = js::get(&meta, "memoryHigh");
     if mh.is_null() || mh.is_undefined() || mh.as_f64().is_none() {
         js::set(&s, "memoryHigh", &JsValue::NULL);
@@ -536,14 +641,18 @@ fn store_register() {
     }
     let mut d = Def::new().named("store sessionDraft");
     d.bool("open", false)
+        .bool("hydrated", false)
         .bool("confirmDelete", false)
         .val("inherited", &js::obj().into())
         .str("id", "")
         .str("title", "iran war status")
-        .str("purpose", "")
+        .str("project", "").str("purpose", "")
         .str("notes", "")
         .str("soulAppendage", "")
         .str("routing", "everyone")
+        .str("leadAgent", "")
+        .str("leadReasoning", "")
+        .val("participants", &js_sys::Array::new().into())
         .str("memoryHigh", "")
         .str("workspaceRoot", "")
         .str("worktreeRepoId", "")
@@ -555,10 +664,11 @@ fn store_register() {
         .val("seats", &seats.into())
         .method("invite", invite)
         .method("seed", seed)
+        .method("syncParticipants", sync_participants)
         .method("pickRepo", pick_repo)
         .method("removeWorktree", remove_worktree)
         .method("setRouting", set_routing)
-        .method("routingNote", routing_note)
+        .method("routingNote", routing_note).method("routingNoteHtml", routing_note_html)
         .method("save", save)
         .method("delete", delete)
         .method("close", close);

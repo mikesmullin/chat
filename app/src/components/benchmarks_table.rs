@@ -63,12 +63,10 @@ fn form(st: &str) -> Node {
     let judges = format!("{opts}.judges");
 
     m("div").class("bf").show(&format!("{st}.benchFormOpen")).kids(vec![
-        m("div").class("bf-head").kids(vec![
-            Node::icon("flag-checkered"),
-            m("span")
-                .class("bf-title")
-                .text(&format!("({d}.original ? 'Edit benchmark ' + {d}.original : 'New benchmark')")),
-        ]),
+        crate::components::page::title_expr(
+            &format!("({d}.original ? 'Edit benchmark ' + {d}.original : 'New benchmark')"),
+            "'flag-checkered'",
+        ),
         m("p").class("bf-error").show(&format!("{st}.benchError")).text(&format!("{st}.benchError")),
         m("div").class("bf-pair").kids(vec![
             field(

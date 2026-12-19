@@ -326,6 +326,46 @@ pub fn state() -> Value {
     }
 }
 
+static SPEC_CACHE: std::sync::Mutex<Option<(Instant, Value)>> = std::sync::Mutex::new(None);
+
+/// Map model refs (e.g. `local:qwen4-...`) to their aigw preset capabilities
+/// (`llm` / `vlm` / `jev`), sourced from aigw's `/state`.
+pub fn specializations() -> Value {
+    let base = match base() {
+        Some(b) => b,
+        None => return json!({}),
+    };
+    if let Some((at, body)) = SPEC_CACHE.lock().unwrap().as_ref() {
+        if at.elapsed() < TTL {
+            return body.clone();
+        }
+    }
+    let Some(client) = client() else { return json!({}); };
+    let Ok(resp) = client.get(format!("{base}/state")).send() else {
+        return json!({});
+    };
+    let Ok(v) = resp.json::<Value>() else { return json!({}); };
+    let mut out = serde_json::Map::new();
+    if let Some(presets) = v.get("presets").and_then(Value::as_array) {
+        for p in presets {
+            let alias = p.get("alias").and_then(Value::as_str).unwrap_or("");
+            if alias.is_empty() {
+                continue;
+            }
+            let flags = json!({
+                "llm": p.get("llm").and_then(Value::as_bool).unwrap_or(false),
+                "vlm": p.get("vlm").and_then(Value::as_bool).unwrap_or(false),
+                "jev": p.get("jev").and_then(Value::as_bool).unwrap_or(false),
+            });
+            out.insert(format!("local:{alias}"), flags.clone());
+            out.insert(alias.to_string(), flags);
+        }
+    }
+    let body = Value::Object(out);
+    *SPEC_CACHE.lock().unwrap() = Some((Instant::now(), body.clone()));
+    body
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

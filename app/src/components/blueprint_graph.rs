@@ -99,27 +99,12 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .bp-edges .bp-edge.is-dim { opacity: 0.25; }
 :is(#sb, #home) .bp-edges .bp-edge-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
 
-:is(#sb, #home) .bp-controls {
-  position: absolute; left: 10px; bottom: 32px; z-index: 5;
-  display: flex; gap: 4px; align-items: center;
-  padding: 4px; border: 1px solid var(--border); border-radius: 10px;
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
-}
-:is(#sb, #home) .bp-ctl {
-  width: 26px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
-  border: 0; border-radius: 7px; background: transparent; color: var(--gray-dim);
-  font: inherit; font-size: 13px; cursor: pointer;
-}
-:is(#sb, #home) .bp-ctl:hover { background: var(--panel-2); color: var(--fg); }
-:is(#sb, #home) .bp-ctl.is-wide { width: auto; padding: 0 8px; font-size: 11px; }
 :is(#sb, #home) .bp-hint {
   position: absolute; left: 10px; bottom: 8px; z-index: 4;
   font-size: 10.5px; color: var(--gray-dim); max-width: calc(100% - 20px); pointer-events: none;
 }
 :is(#sb, #home) .bp-touch-hint { display: none; }
 @media (any-pointer: coarse) {
-  :is(#sb, #home) .bp-ctl { min-width: 44px; height: 44px; font-size: 18px; }
-  :is(#sb, #home) .bp-ctl.is-wide { font-size: 14px; }
   :is(#sb, #home) .bp-mouse-hint { display: none; }
   :is(#sb, #home) .bp-touch-hint { display: inline; }
 }
@@ -693,28 +678,6 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
         .class("bp-graph")
         .bind("style", &format!("'width:' + {graph}.width + 'px; height:' + {graph}.height + 'px'"))
         .kids(vec![scopes, edges, node]);
-    let controls = m("div").class("bp-controls").kids(vec![
-        m("button")
-            .class("bp-ctl")
-            .attr("type", "button")
-            .attr("title", "Zoom out")
-            .attr("aria-label", "Zoom out")
-            .attr("data-bp-control", "out")
-            .child(lit("−")),
-        m("button")
-            .class("bp-ctl")
-            .attr("type", "button")
-            .attr("title", "Zoom in")
-            .attr("aria-label", "Zoom in")
-            .attr("data-bp-control", "in")
-            .child(lit("+")),
-        m("button")
-            .class("bp-ctl is-wide")
-            .attr("type", "button")
-            .attr("title", "Fit graph")
-            .attr("data-bp-control", "fit")
-            .child(lit("Fit")),
-    ]);
     let hint = m("div").class("bp-hint").kids(vec![
         m("span").class("bp-mouse-hint").child(lit(
             "Scroll to zoom · drag stages to move · drag canvas or arrow keys to pan · double-click to zoom in · Tab to focus stages",
@@ -731,7 +694,6 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
             m("div").class("bp-grid").attr("aria-hidden", "true"),
             m("div").class("bp-world").child(canvas),
             hint,
-            controls,
         ])]
 }
 

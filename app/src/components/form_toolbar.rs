@@ -8,12 +8,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::css;
 
 pub const CSS: &str = r#"
-:is(#sb, #home) .ae-toolbar {
-  position: sticky; top: -12px; z-index: 30;
-  display: flex; align-items: center; gap: 6px;
-  margin: -8px -12px 0; padding: 8px 12px;
-  background: var(--panel);
-}
 :is(#sb, #home) .ae-tool {
   display: inline-flex; align-items: center; justify-content: center;
   width: 30px; height: 28px; padding: 0; flex: 0 0 auto;
@@ -60,7 +54,7 @@ pub fn saved_flash(store: &str) {
 }
 
 pub fn bar(kids: Vec<Node>) -> Node {
-    m("div").class("ae-toolbar").kids(kids)
+    crate::components::page::toolbar(kids)
 }
 
 fn tool_base(title: &str, click: &str) -> Node {

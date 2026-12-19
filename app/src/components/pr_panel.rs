@@ -7,7 +7,6 @@ use crate::css;
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .pr-panel { display: flex; flex-direction: column; gap: 10px; }
-:is(#sb, #home) .home-main .pr-panel { padding: 12px; }
 :is(#sb, #home) .prp-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 :is(#sb, #home) .prp-detail > .page-head + .agent-editor-head { margin-top: 10px; }
 :is(#sb, #home) .prp-title {

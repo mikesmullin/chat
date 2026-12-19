@@ -62,6 +62,7 @@ pub fn register(rt: &mut Runtime) {
         ("/team/:team/activity/:activity/queues/:id/new", "New Queue Item"),
         ("/team/:team/activity/:activity/queues/:id", "Queue Folder"),
         ("/team/:team/activity/:activity/mcps", "MCPs"),
+        ("/team/:team/activity/:activity/settings", "Settings"),
         ("/team/:team/activity/:activity/automations", "Automations"),
         ("/team/:team/activity/:activity/crons", "Crons"),
         ("/team/:team/activity/:activity/crons/:id", "Cron"),

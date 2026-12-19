@@ -255,12 +255,20 @@ pub fn models() -> Value {
     // (fresh fetch, stale cache on failure). Only when aigw is configured but
     // unreachable *and* nothing is cached do we fall back to the legacy list,
     // so the picker degrades instead of emptying.
-    if crate::aigw::url().is_some() {
+    let mut body = if crate::aigw::url().is_some() {
         if let Some(v) = crate::aigw::catalog_or_stale() {
-            return v;
+            v
+        } else {
+            legacy_models()
         }
+    } else {
+        legacy_models()
+    };
+    let specs = crate::aigw::specializations();
+    if specs.as_object().map(|o| !o.is_empty()).unwrap_or(false) {
+        body["specializations"] = specs;
     }
-    legacy_models()
+    body
 }
 
 fn legacy_models() -> Value {
@@ -2547,7 +2555,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                 let patch = body.get("patch").cloned().unwrap_or(Value::Null);
                 let validate = (|| -> Result<(), String> {
                     let obj = patch.as_object().ok_or("settings must be an object")?;
-                    for key in ["purpose", "notes", "routing", "workspaceRoot", "soul"] {
+                    for key in ["purpose", "notes", "routing", "workspaceRoot", "soul", "lead", "leadReasoning"] {
                         if obj.get(key).is_some_and(|v| !v.is_null() && !v.is_string()) { return Err(format!("{key} must be text")); }
                     }
                     if let Some(agents) = obj.get("agents").filter(|v| !v.is_null()) {

@@ -294,14 +294,14 @@ fn field(label: &str, hint: &str, model: &str, placeholder: &str, rows: usize) -
     ])
 }
 
-fn auto_field(label: &str, hint: &str, model: &str, placeholder: &str, max_rows: u32) -> Node {
+fn auto_field(label: &str, hint: &str, model: &str, placeholder: &str, max_rows: u32, font: &str) -> Node {
     let mut head = vec![m("span").child(lit(label))];
     if !hint.is_empty() {
         head.push(m("span").class("hint").child(lit(hint)));
     }
     m("div").class("ae-field").kids(vec![
         m("label").class("ae-label").kids(head),
-        crate::components::auto_textarea::auto_textarea(model, placeholder, max_rows),
+        crate::components::auto_textarea::auto_textarea(model, placeholder, max_rows, font),
     ])
 }
 
@@ -411,6 +411,7 @@ pub fn agent_editor() -> Node {
                     &format!("{ST}.draft.description"),
                     "",
                     4,
+                    "",
                 ),
             ]),
             ]),
@@ -434,6 +435,7 @@ pub fn agent_editor() -> Node {
                 &format!("{ST}.draft.soul"),
                 "You are Scout, a terse ops engineer.",
                 4,
+                "var(--mono, monospace)",
             ),
             auto_field(
                 "Goals",
@@ -441,6 +443,7 @@ pub fn agent_editor() -> Node {
                 &format!("{ST}.draft.goals"),
                 "Keep deploys healthy.",
                 4,
+                "",
             ),
             auto_field(
                 "Blackboard",
@@ -448,6 +451,7 @@ pub fn agent_editor() -> Node {
                 &format!("{ST}.draft.memory"),
                 "(empty)",
                 4,
+                "",
             ),
             ]),
             section(ST, "model", "cpu", "Model", vec![
@@ -502,13 +506,9 @@ pub fn settings_panel() -> Node {
     let st = "$store.settings";
     m("div")
         .class("agent-editor settings-panel")
-        .iff(&format!("{st}.open"))
         .init("$store.ident.loadPerimeter()")
         .kids(vec![
-            m("div").class("agent-editor-head").kids(vec![
-                Node::icon("gear").class("ph ph-gear"),
-                m("span").class("agent-editor-title").child(lit("Settings")),
-            ]),
+            crate::components::page::title("Settings", "gear"),
             validation_info::error("$store.ident.error"),
             m("div").class("ae-field").show("$store.ident.admin").kids(vec![
                 m("label").class("ae-label").kids(vec![

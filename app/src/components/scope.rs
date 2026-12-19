@@ -578,6 +578,18 @@ pub fn apply_uri(uri: &str, navigated: bool) {
         segs
     };
     let parts: Vec<&str> = segs.iter().map(String::as_str).collect();
+    if mjs::has_store("live") {
+        let live = mjs::store_ref("live");
+        let active = js::get_str(&live, "activeId");
+        let stays = match parts.as_slice() {
+            ["sessions", id] => *id == active,
+            ["sessions", id, "edit"] => *id == active,
+            _ => false,
+        };
+        if !active.is_empty() && !stays {
+            crate::components::live::autodelete_session(&active);
+        }
+    }
     js::set_bool(&mjs::store_ref(STORE), "groupView", false);
     match parts.as_slice() {
         ["runs", "job", id] => call("jobs", "openRun", &[id]),
@@ -830,7 +842,10 @@ pub fn apply_uri(uri: &str, navigated: bool) {
         ["prs", "new"] => call("vcs", "showPrForm", &[""]),
         ["prs", "new", repo] => call("vcs", "showPrForm", &[repo]),
         ["prs", repo, number] => call("vcs", "showPr", &[repo, number]),
-        ["settings"] => call("settings", "openPanel", &[]),
+        ["settings"] => {
+            call("home", "setPrimary", &["settings"]);
+            js::call(&mjs::store_ref("settings"), "load", &[]);
+        }
         [s @ ("worktrees" | "prs" | "mcps" | "automations" | "cycles" | "blueprint" | "judges" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "definition")] => {
             call("home", "setPrimary", &[primary_of(s)]);
             js::set_str(&mjs::store_ref(STORE), "section", s);

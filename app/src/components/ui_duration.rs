@@ -67,22 +67,23 @@ fn tick() {
             .as_string()
             .and_then(|v| v.parse::<f64>().ok())
             .unwrap_or(0.0);
-        if start <= 0.0 {
-            continue;
-        }
         let attr = |name: &str| {
             js::call(&node, "getAttribute", &[JsValue::from_str(name)]).as_string()
         };
-        let fine = attr("data-tick-fine").is_some();
-        let short = attr("data-tick-short").is_some();
-        let prefix = attr("data-tick-prefix").unwrap_or_default();
-        let ms = now - start;
-        let text = if short {
-            format!("{prefix}{}", format_short(ms))
-        } else if fine {
-            format_secs(ms)
+        let text = if start <= 0.0 {
+            attr("data-tick-text").unwrap_or_default()
         } else {
-            format_ms(ms)
+            let fine = attr("data-tick-fine").is_some();
+            let short = attr("data-tick-short").is_some();
+            let prefix = attr("data-tick-prefix").unwrap_or_default();
+            let ms = now - start;
+            if short {
+                format!("{prefix}{}", format_short(ms))
+            } else if fine {
+                format_secs(ms)
+            } else {
+                format_ms(ms)
+            }
         };
         if js::get_str(&node, "textContent") != text {
             js::set_str(&node, "textContent", &text);
@@ -133,23 +134,26 @@ pub fn fill_empty() {
             .as_string()
             .and_then(|v| v.parse::<f64>().ok())
             .unwrap_or(0.0);
-        if start <= 0.0 {
-            continue;
-        }
         let attr = |name: &str| {
             js::call(&node, "getAttribute", &[JsValue::from_str(name)]).as_string()
         };
-        let short = attr("data-tick-short").is_some();
-        let prefix = attr("data-tick-prefix").unwrap_or_default();
-        let ms = now - start;
-        let text = if short {
-            format!("{prefix}{}", format_short(ms))
-        } else if attr("data-tick-fine").is_some() {
-            format_secs(ms)
+        let text = if start <= 0.0 {
+            attr("data-tick-text").unwrap_or_default()
         } else {
-            format_ms(ms)
+            let short = attr("data-tick-short").is_some();
+            let prefix = attr("data-tick-prefix").unwrap_or_default();
+            let ms = now - start;
+            if short {
+                format!("{prefix}{}", format_short(ms))
+            } else if attr("data-tick-fine").is_some() {
+                format_secs(ms)
+            } else {
+                format_ms(ms)
+            }
         };
-        js::set_str(&node, "textContent", &text);
+        if !text.is_empty() {
+            js::set_str(&node, "textContent", &text);
+        }
     }
 }
 
@@ -163,6 +167,9 @@ pub fn start_ticker() {
     let id = js::call(&g, "setInterval", &[cb.as_ref().clone(), JsValue::from_f64(1000.0)]);
     js::set(&g, "__durationTicker", &id);
     cb.forget();
+    let fill = Closure::<dyn FnMut()>::new(fill_empty);
+    js::set(&g, "__durationFill", fill.as_ref());
+    fill.forget();
 }
 
 /// Live duration in the pipeline/compact format, prefixed with `+` and updated
@@ -175,13 +182,17 @@ pub fn live_short(start_expr: &str) -> Node {
         .bind("data-tick-start", &format!("({start_expr} || '')"))
         .attr("data-tick-short", "")
         .attr("data-tick-prefix", "+")
+        .text("''")
+        .init("window.__durationFill && window.__durationFill()")
 }
 
 pub fn live(start_expr: &str, text_expr: &str, fine: bool) -> Node {
     let mut node = m("span")
         .class("ui-duration")
         .bind("data-tick-start", &format!("({start_expr} || '')"))
-        .text(text_expr);
+        .bind("data-tick-text", &format!("({text_expr} || '')"))
+        .text("''")
+        .init("window.__durationFill && window.__durationFill()");
     if fine {
         node = node.attr("data-tick-fine", "");
     }

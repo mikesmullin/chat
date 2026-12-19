@@ -32,7 +32,7 @@ pub fn page(st: &str) -> Node {
     css::inject("chats-panel", CSS);
     m("div").class("runs-page").kids(vec![
         page::title("Chats", "chat-circle")
-            .show("!$store.scope.groupView")
+            .show("!$store.groupDraft.open")
             .kids(vec![
                 page::action("New Group", "folder-plus", "", "Create a new project group")
                     .on("click", &format!("{st}.createTarget('project')")),

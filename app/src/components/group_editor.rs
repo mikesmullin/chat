@@ -8,7 +8,7 @@ const ST: &str = "$store.groupDraft";
 
 pub fn panel(st: &str) -> Node {
     let field = session_editor::field;
-    m("div").class("agent-editor session-editor").show(&format!("{ST}.open")).kids(vec![
+    m("div").class("agent-editor session-editor").show(&format!("{ST}.open")).init("$store.routeUi.loadOptions()").kids(vec![
         form_toolbar::bar(vec![
             form_toolbar::tool_save("'Save'", "groupDraft", &format!("{ST}.save()")),
             form_toolbar::tool(
@@ -19,7 +19,12 @@ pub fn panel(st: &str) -> Node {
             .class("ae-tool danger")
             .bind("class", &format!("({ST}.confirmDelete ? ' is-confirm' : '')")),
         ]),
-        page::title("Edit group", "folder-open"),
+        page::title("Edit group", "folder-open").kids(vec![
+            page::action("New Group", "folder-plus", "", "Create a new project group")
+                .on("click", &format!("{st}.createTarget('project')")),
+            page::action("New chat", "plus", "primary", "Start a new chat session")
+                .on("click", &format!("{st}.newSession()")),
+        ]),
         m("div").class("ae-field").kids(vec![
             m("label").class("ae-label").kids(vec![m("span").child(lit("Name"))]),
             m("span").class("tform-value").kids(vec![
@@ -30,13 +35,66 @@ pub fn panel(st: &str) -> Node {
         validation_info::error(&format!(
             "({ST}.messageTone === 'error' ? {ST}.message : '')"
         )),
-        field("Purpose", "optional", &format!("{ST}.purpose"), "", 0),
-        field("Notes", "optional", &format!("{ST}.notes"), "", 3),
-        field("Soul", "added to each agent's soul; blank inherits", &format!("{ST}.soul"), "", 4),
-        field("Agents", "one agent name per line; blank inherits", &format!("{ST}.agents"), "coder", 3),
-        m("div").class("ae-field").kids(vec![m("label").class("ae-label").kids(vec![m("span").child(lit("Routing")), m("span").class("hint").child(lit("optional"))]), session_editor::routing_modes(ST)]),
-        field("Memory budget", "optional", &format!("{ST}.memoryHigh"), "", 0),
-        field("Workspace root", "optional absolute path", &format!("{ST}.workspaceRoot"), "", 0),
+        field("Purpose", "", &format!("{ST}.purpose"), "", 0),
+        m("div").class("ae-field").kids(vec![
+            m("label").class("ae-label").child(m("span").child(lit("Notes"))),
+            crate::components::auto_textarea::auto_textarea(
+                &format!("{ST}.notes"),
+                "",
+                4,
+                "var(--mono, monospace)",
+            ),
+        ]),
+        m("div").class("ae-field").kids(vec![
+            m("label").class("ae-label").kids(vec![
+                m("span").child(lit("Soul")),
+                m("span")
+                    .class("hint")
+                    .child(lit("appended to each agent")),
+            ]),
+            crate::components::auto_textarea::auto_textarea(
+                &format!("{ST}.soul"),
+                "",
+                4,
+                "var(--mono, monospace)",
+            ),
+        ]),
+        m("div").class("ae-field").kids(vec![
+            m("label").class("ae-label").child(m("span").child(lit("Routing"))),
+            session_editor::routing_modes(ST),
+            m("p").class("ae-mode-note").text(&format!("{ST}.routingNote()")),
+        ]),
+        crate::components::routing_fields::participants_field(
+            ST,
+            &format!("{ST}.agentsList"),
+            "gp",
+        ),
+        crate::components::routing_fields::lead_field(
+            ST,
+            &format!("{ST}.leadAgent"),
+            "gl",
+        ),
+        m("div").class("ae-field").kids(vec![
+            m("label").class("ae-label").kids(vec![
+                m("span").child(lit("Memory budget")),
+                m("span")
+                    .class("hint")
+                    .child(lit("bytes before a thread is summarised")),
+            ]),
+            m("input")
+                .class("ae-num")
+                .attr("type", "number")
+                .attr("min", "0")
+                .attr("step", "1")
+                .model(&format!("{ST}.memoryHigh")),
+        ]),
+        field(
+            "Workspace root",
+            "optional — absolute path; blank falls back to the project root",
+            &format!("{ST}.workspaceRoot"),
+            "",
+            0,
+        ),
         m("div").class("se-worktree").kids(session_editor::worktree_config(st, ST)),
     ])
 }
@@ -53,14 +111,30 @@ fn seed(_this: JsValue, args: js_sys::Array) -> JsValue {
     let from = args.get(2).as_string().unwrap_or_else(|| "samples".to_string());
     js::set_str(&draft, "from", &from);
     let mut props = js::obj().into();
+    let mut found = false;
     for row in js_sys::Array::from(&js::get(&source, "projects")).iter() {
-        if js::get_str(&row, "name") == name { props = js::get(&row, "props"); break; }
+        if js::get_str(&row, "name") == name {
+            props = js::get(&row, "props");
+            found = true;
+            break;
+        }
     }
+    js::set_bool(&draft, "hydrated", found);
     for key in ["purpose", "notes", "routing", "workspaceRoot", "soul"] { js::set_str(&draft, key, &js::get_str(&props, key)); }
+    js::set_str(&draft, "leadAgent", &js::get_str(&props, "lead"));
+    js::set_str(&draft, "leadReasoning", &js::get_str(&props, "leadReasoning"));
     let value = js::get(&props, "agents");
     let names: Vec<String> = if js_sys::Array::is_array(&value) {
         js_sys::Array::from(&value).iter().filter_map(|v| v.as_string()).collect()
     } else { Vec::new() };
+    let list = js_sys::Array::new();
+    for n in &names {
+        let row = js::obj();
+        js::set_str(&row, "ref", n);
+        js::set_str(&row, "reasoning", "");
+        list.push(&row);
+    }
+    js::set(&draft, "agentsList", &list.into());
     js::set_str(&draft, "agents", &names.join("\n"));
     let n = js::get(&props, "memoryHigh");
     js::set_str(&draft, "memoryHigh", &n.as_f64().map(|n| n.to_string()).unwrap_or_default());
@@ -145,6 +219,11 @@ fn set_routing(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn routing_note(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref("groupDraft");
+    JsValue::from_str(session_editor::routing_note_text(&js::get_str(&s, "routing")))
+}
+
 fn pick_repo(_this: JsValue, args: js_sys::Array) -> JsValue {
     let draft = mjs::store_ref("groupDraft");
     let id = js::arg_str(&args, 0);
@@ -170,13 +249,17 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set_str(&payload, "name", &js::get_str(&s, "name"));
     let patch = js::obj();
     for key in ["purpose", "notes", "routing", "workspaceRoot", "soul"] { js::set_str(&patch, key, &js::get_str(&s, key)); }
-    let names_text = js::get_str(&s, "agents");
     let names = js_sys::Array::new();
-    for name in names_text.lines().map(str::trim).map(|s| s.trim_start_matches('@')).filter(|s| !s.is_empty()) {
-        names.push(&JsValue::from_str(name));
+    for row in js_sys::Array::from(&js::get(&s, "agentsList")).iter() {
+        let name = js::get_str(&row, "ref").trim().trim_start_matches('@').to_string();
+        if !name.is_empty() {
+            names.push(&JsValue::from_str(&name));
+        }
     }
     if names.length() == 0 { js::set(&patch, "agents", &JsValue::NULL); }
     else { js::set(&patch, "agents", &names.into()); }
+    js::set_str(&patch, "lead", &js::get_str(&s, "leadAgent").trim().to_string());
+    js::set_str(&patch, "leadReasoning", &js::get_str(&s, "leadReasoning").trim().to_string());
     let memory = js::get_str(&s, "memoryHigh");
     if memory.trim().is_empty() { js::set(&patch, "memoryHigh", &JsValue::NULL); }
     else if let Ok(n) = memory.trim().parse::<u64>() { js::set(&patch, "memoryHigh", &JsValue::from_f64(n as f64)); }
@@ -235,6 +318,6 @@ fn remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
 pub fn register() {
     let mut d = Def::new().named("store groupDraft");
-    d.bool("open", false).bool("confirmDelete", false).str("from", "samples").str("name", "").str("purpose", "").str("notes", "").str("soul", "").str("agents", "").str("routing", "").str("memoryHigh", "").str("workspaceRoot", "").str("worktreeRepoId", "").str("worktreeBranchPattern", "").str("worktreePathPattern", "").str("message", "").str("messageTone", "").method("seed", seed).method("save", save).method("remove", remove).method("pickRepo", pick_repo).method("setRouting", set_routing);
+    d.bool("open", false).bool("confirmDelete", false).str("from", "samples").str("name", "").str("purpose", "").str("notes", "").str("soul", "").str("agents", "").val("agentsList", &js_sys::Array::new().into()).str("leadAgent", "").str("leadReasoning", "").bool("hydrated", false).str("routing", "").str("memoryHigh", "").str("workspaceRoot", "").str("worktreeRepoId", "").str("worktreeBranchPattern", "").str("worktreePathPattern", "").str("message", "").str("messageTone", "").method("seed", seed).method("save", save).method("remove", remove).method("pickRepo", pick_repo).method("setRouting", set_routing).method("routingNote", routing_note);
     mjs::store("groupDraft", &d.finish());
 }

@@ -145,9 +145,11 @@ pub fn panel(st: &str) -> Node {
             )
             .show(&format!("{d}.original")),
         ]),
-        m("div").class("whf-head").kids(vec![
-            Node::icon("webhooks-logo"),
-            m("span").class("whf-title").text(&format!("({d}.original ? 'Webhook ' + {d}.original : 'New webhook')")),
+        crate::components::page::title_expr(
+            &format!("({d}.original ? 'Webhook ' + {d}.original : 'New webhook')"),
+            "'webhooks-logo'",
+        )
+        .kids(vec![
             m("span").class("whf-path").show(&format!("{d}.path")).text(&format!("{d}.path")),
         ]),
         m("p").class("whf-error").show(&format!("{st}.webhookError")).text(&format!("{st}.webhookError")),

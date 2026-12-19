@@ -30,8 +30,24 @@ fn open_panel(_this: JsValue, _args: js_sys::Array) -> JsValue {
     crate::components::aside_panels::close();
     js::set_bool(&s, "open", true);
     js::set_str(&s, "saved", "");
-    js::set_bool(&mjs::store_ref("home"), "asideOpen", true);
+    js::set_str(&mjs::store_ref("home"), "primary", "settings");
     load(JsValue::UNDEFINED, js_sys::Array::new());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn open_page(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref("scope");
+    let team = js::get_str(&s, "team");
+    let slug = js::get_str(&s, "slug");
+    let enc = |v: &str| js_sys::encode_uri_component(v).as_string().unwrap_or_default();
+    let path = if team.is_empty() || slug.is_empty() {
+        "/settings".to_string()
+    } else {
+        format!("/team/{}/activity/{}/settings", enc(&team), enc(&slug))
+    };
+    mjs::router_set(&path);
+    crate::components::scope::apply_uri(&path, true);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -88,6 +104,7 @@ pub fn register() {
         .str("saved", "")
         .method("load", load)
         .method("openPanel", open_panel)
+        .method("openPage", open_page)
         .method("togglePanel", toggle_panel)
         .method("close", close)
         .method("save", save);
