@@ -157,6 +157,30 @@ pub const CSS: &str = r#"
   display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center;
   margin-top: 6px;
 }
+:is(#sb, #home) .ae-bans-head { display: flex; flex-direction: column; gap: 1px; }
+:is(#sb, #home) .ae-bans-title { font-size: 12px; font-weight: 700; color: var(--fg); line-height: 1.4; }
+:is(#sb, #home) .ae-bans-hint { font-size: 10px; color: var(--gray-dim); opacity: .7; }
+:is(#sb, #home) .ae-ban-add {
+  display: flex; align-items: center; gap: 6px; margin-top: 2px;
+}
+:is(#sb, #home) .ae-ban-add input {
+  flex: 1 1 auto; min-width: 0;
+  background: var(--panel-2); color: var(--fg);
+  border: 1px solid transparent; border-radius: 8px;
+  padding: 6px 9px; font: 400 12px/1.5 var(--mono);
+}
+:is(#sb, #home) .ae-ban-add input:focus { outline: none; border-color: var(--gray-dim); }
+:is(#sb, #home) .ae-ban-btn {
+  flex: none; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel-2); color: var(--gray); font: inherit; font-size: 11.5px;
+  cursor: pointer;
+}
+:is(#sb, #home) .ae-ban-btn:hover { color: var(--fg); border-color: var(--accent); }
+:is(#sb, #home) .ae-ban-error,
+:is(#sb, #home) .ae-bans-empty {
+  margin: 4px 0 0; font-size: 11.5px; color: var(--gray-dim);
+}
+:is(#sb, #home) .ae-ban-error { color: var(--danger, #d9534f); }
 
 "#;
 
@@ -483,6 +507,24 @@ pub fn settings_panel() -> Node {
                     )),
                 )
                 .attr("title", "Toggle shields"),
+            ]),
+            m("div").class("ae-field").show("$store.ident.admin").kids(vec![
+                m("div").class("ae-bans-head").kids(vec![
+                    m("span").class("ae-bans-title").child(lit("Ban list")),
+                    m("span").class("ae-bans-hint").child(lit("IPs blocked from reaching this instance")),
+                ]),
+                m("div").class("ae-ban-add").kids(vec![
+                    m("input")
+                        .attr("type", "text")
+                        .attr("placeholder", "IP address")
+                        .model("$store.ident.banIp"),
+                    m("button")
+                        .class("ae-ban-btn")
+                        .attr("type", "button")
+                        .on("click", "$store.ident.ban()")
+                        .child(lit("Ban")),
+                ]),
+                m("p").class("ae-ban-error").show("$store.ident.banError").text("$store.ident.banError"),
                 m("div")
                     .class("ae-bans")
                     .for_each("ip in $store.ident.bans")
@@ -493,8 +535,9 @@ pub fn settings_panel() -> Node {
                             .attr("type", "button")
                             .attr("title", "Unban")
                             .on("click", "$store.ident.unban(ip)")
-                            .child(Node::icon("x").class("ph ph-x")),
+                            .child(Node::icon("trash").class("ph ph-trash")),
                     ]),
+                m("p").class("ae-bans-empty").show("$store.ident.bans.length === 0").child(lit("No banned IPs.")),
             ]),
         ])
 }

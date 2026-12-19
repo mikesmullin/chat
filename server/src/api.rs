@@ -1032,8 +1032,16 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             let _ = out.json(200, &serde_json::json!({"ok": true, "bans": p.bans()}));
         } else {
             let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-            let ip = body.get("ip").and_then(Value::as_str).unwrap_or("");
-            p.unban(ip);
+            let ip = body.get("ip").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let action = body.get("action").and_then(Value::as_str).unwrap_or("unban");
+            if ip.is_empty() || ip.parse::<std::net::IpAddr>().is_err() {
+                let _ = out.json(400, &serde_json::json!({"ok": false, "error": "a valid IP address is required"}));
+                return;
+            }
+            match action {
+                "ban" => p.ban(&ip),
+                _ => p.unban(&ip),
+            }
             let _ = out.json(200, &serde_json::json!({"ok": true, "bans": p.bans()}));
         }
         return;

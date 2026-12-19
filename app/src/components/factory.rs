@@ -789,63 +789,33 @@ fn apply_blueprint(s: &JsValue, bp: &JsValue) {
         }
     }
     js::set(s, "blueprint", bp);
-    SAVE_SEQ.with(|seq| seq.set(seq.get() + 1));
-    let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
-        let doc = js::get(&js::global(), "document");
-        let wrap = js::call(&doc, "querySelector", &[JsValue::from_str("#home .bp-graph-wrap")]);
-        if !js::is_missing(&wrap) {
-            let args = js_sys::Array::new();
-            args.push(&wrap);
-            fit_graph(JsValue::UNDEFINED, args);
-        }
-    });
-    js::call_global("setTimeout", &[cb, JsValue::from_f64(100.0)]);
 }
 
-fn save_graph() {
-    SAVE_SEQ.with(|seq| {
-        let next = seq.get() + 1;
-        seq.set(next);
-        let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
-            if SAVE_SEQ.with(|seq| seq.get()) != next { return; }
-            let s = mjs::store_ref(STORE);
-            let bp = js::get(&s, "blueprint");
-            let state = js::get(&bp, "graphState");
-            let state = if js::is_missing(&state) { js::obj().into() } else { state };
-            let pan = js::obj();
-            js::set_num(&pan, "x", js::get_num(&s, "bpPanX"));
-            js::set_num(&pan, "y", js::get_num(&s, "bpPanY"));
-            let zoom = js::obj();
-            js::set_num(&zoom, "z", js::get_num(&s, "bpZoom"));
-            js::set(&state, "pan", &pan.into());
-            js::set(&state, "zoom", &zoom.into());
-            let graph = layout_cache();
-            let nodes = js_sys::Array::try_from(js::get(&graph, "nodes")).unwrap_or_default();
-            let positions = js::obj();
-            for item in nodes.iter() {
-                let p = js::obj();
-                js::set_num(&p, "x", js::get_num(&item, "x"));
-                js::set_num(&p, "y", js::get_num(&item, "y"));
-                js::set(&positions, &js::get_str(&js::get(&item, "node"), "path"), &p.into());
-            }
-            js::set(&state, "nodes", &positions.into());
-            js::set(&bp, "graphState", &state);
-            let payload = js::obj();
-            js::set_str(&payload, "team", &js::get_str(&s, "team"));
-            js::set_str(&payload, "slug", &js::get_str(&s, "slug"));
-            js::set(&payload, "state", &state);
-            api::factory_post("graph-state", &payload.into(), |_| {});
-        });
-        js::call_global("setTimeout", &[cb, JsValue::from_f64(200.0)]);
-    });
-}
-
-thread_local! {
-    static SAVE_SEQ: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    static DRAG: std::cell::RefCell<Option<(String, f64, f64, f64, f64)>> = const { std::cell::RefCell::new(None) };
-    static MOVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static PAN: std::cell::RefCell<(f64, f64, f64, f64)> = const { std::cell::RefCell::new((0.0, 0.0, 0.0, 0.0)) };
+fn save_graph(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let state = js::obj();
+    let pan = js::obj();
+    js::set_num(&pan, "x", js::arg_num(&args, 0, 0.0));
+    js::set_num(&pan, "y", js::arg_num(&args, 1, 0.0));
+    let zoom = js::obj();
+    js::set_num(&zoom, "z", js::arg_num(&args, 2, 1.0));
+    js::set(&state, "pan", &pan.into());
+    js::set(&state, "zoom", &zoom.into());
+    let graph = crate::components::blueprint_graph::layout_of(STORE, "blueprint");
+    let positions = js::obj();
+    for item in js_sys::Array::from(&js::get(&graph, "nodes")).iter() {
+        let p = js::obj();
+        js::set_num(&p, "x", js::get_num(&item, "x"));
+        js::set_num(&p, "y", js::get_num(&item, "y"));
+        js::set(&positions, &js::get_str(&js::get(&item, "node"), "path"), &p.into());
+    }
+    js::set(&state, "nodes", &positions.into());
+    let payload = js::obj();
+    js::set_str(&payload, "team", &js::get_str(&s, "team"));
+    js::set_str(&payload, "slug", &js::get_str(&s, "slug"));
+    js::set(&payload, "state", &state.into());
+    api::factory_post("graph-state", &payload.into(), |_| {});
+    JsValue::UNDEFINED
 }
 
 fn bp_node(path: &str) -> JsValue {
@@ -855,7 +825,6 @@ fn bp_node(path: &str) -> JsValue {
 
 fn select_stage(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    if MOVED.with(|m| m.replace(false)) { return JsValue::UNDEFINED; }
     js::set_str(&s, "bpHoverStage", "");
     js::set_str(&s, "bpHoverWorker", "");
     js::set_str(&s, "bpHoverEdge", "");
@@ -893,204 +862,6 @@ fn set_stage_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn toggle_inspector(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_bool(&s, "inspectorCollapsed", !js::get_bool(&s, "inspectorCollapsed"));
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn set_zoom(s: &JsValue, z: f64) {
-    js::set_num(s, "bpZoom", z.clamp(0.05, 2.5));
-}
-
-fn zoom_in(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let z = js::get_num(&s, "bpZoom");
-    set_zoom(&s, if z <= 0.0 { 1.0 } else { z * 1.2 });
-    save_graph();
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn zoom_out(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let z = js::get_num(&s, "bpZoom");
-    set_zoom(&s, if z <= 0.0 { 1.0 } else { z / 1.2 });
-    save_graph();
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn fit_graph(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let el = js::arg(&args, 0);
-    let wrap = js::call(&el, "closest", &[JsValue::from_str(".bp-graph-wrap")]);
-    let page = js::call(&el, "closest", &[JsValue::from_str(".bp-page")]);
-    // The inspector floats over the right edge; keep fitted content out from
-    // under it.
-    let panel_w = if js::is_missing(&page) {
-        0.0
-    } else {
-        let panel = js::call(&page, "querySelector", &[JsValue::from_str(".bp-panel")]);
-        if js::is_missing(&panel) { 0.0 } else { js::get_num(&panel, "offsetWidth") + 20.0 }
-    };
-    let w = if js::is_missing(&wrap) {
-        0.0
-    } else {
-        (js::get_num(&wrap, "clientWidth") - panel_w).max(120.0)
-    };
-    let h = if js::is_missing(&wrap) { 0.0 } else { js::get_num(&wrap, "clientHeight") };
-    let graph = layout_cache();
-    let gw = js::get_num(&graph, "width");
-    let gh = js::get_num(&graph, "height");
-    if w <= 0.0 || h <= 0.0 || gw <= 0.0 || gh <= 0.0 {
-        set_zoom(&s, 1.0);
-        js::set_num(&s, "bpPanX", 10.0);
-        js::set_num(&s, "bpPanY", 10.0);
-        return JsValue::UNDEFINED;
-    }
-    let z = ((w - 24.0) / gw).min((h - 24.0) / gh).clamp(0.05, 2.5);
-    set_zoom(&s, z);
-    js::set_num(&s, "bpPanX", (w - gw * z) / 2.0 - js::get_num(&graph, "minX") * z);
-    js::set_num(&s, "bpPanY", (h - gh * z) / 2.0 - js::get_num(&graph, "minY") * z);
-    JsValue::UNDEFINED
-}
-
-fn fit_graph_user(this: JsValue, args: js_sys::Array) -> JsValue {
-    let result = fit_graph(this, args);
-    save_graph();
-    result
-}
-
-fn layout_cache() -> JsValue {
-    let s = mjs::store_ref(STORE);
-    crate::components::blueprint_graph::layout(&js::get(&s, "blueprint"))
-}
-
-/// Wheel over the canvas zooms, anchored on the pointer: the point under the
-/// cursor stays put. No modifier needed, and the page never scrolls underneath
-/// (the handler is on the canvas only).
-fn wheel(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let ev = js::arg(&args, 0);
-    js::call(&ev, "preventDefault", &[]);
-    let s = mjs::store_ref(STORE);
-    let z0 = {
-        let z = js::get_num(&s, "bpZoom");
-        if z <= 0.0 { 1.0 } else { z }
-    };
-    let dy = js::get_num(&ev, "deltaY");
-    let z1 = (if dy < 0.0 { z0 * 1.1 } else { z0 / 1.1 }).clamp(0.05, 2.5);
-    if (z1 - z0).abs() < 1e-6 {
-        return JsValue::UNDEFINED;
-    }
-    let wrap = js::get(&ev, "currentTarget");
-    let rect = js::call(&wrap, "getBoundingClientRect", &[]);
-    let mx = js::get_num(&ev, "clientX") - js::get_num(&rect, "left");
-    let my = js::get_num(&ev, "clientY") - js::get_num(&rect, "top");
-    let px = js::get_num(&s, "bpPanX");
-    let py = js::get_num(&s, "bpPanY");
-    let k = z1 / z0;
-    js::set_num(&s, "bpPanX", mx - (mx - px) * k);
-    js::set_num(&s, "bpPanY", my - (my - py) * k);
-    set_zoom(&s, z1);
-    save_graph();
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn pan_start(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let ev = js::arg(&args, 0);
-    let target = js::get(&ev, "target");
-    let node = js::call(&target, "closest", &[JsValue::from_str("[data-bp-node]")]);
-    let ctl = js::call(&target, "closest", &[JsValue::from_str(".bp-controls")]);
-    if !js::is_missing(&ctl) { return JsValue::UNDEFINED; }
-    let s = mjs::store_ref(STORE);
-    let x = js::get_num(&ev, "clientX");
-    let y = js::get_num(&ev, "clientY");
-    MOVED.with(|m| m.set(false));
-    BACKGROUND.with(|b| b.set(crate::components::blueprint_graph::is_background(&target)));
-    if !js::is_missing(&node) {
-        let path = js::call(&node, "getAttribute", &[JsValue::from_str("data-path")]).as_string().unwrap_or_default();
-        let graph = layout_cache();
-        let nodes = js_sys::Array::try_from(js::get(&graph, "nodes")).unwrap_or_default();
-        for item in nodes.iter() {
-            if js::get_str(&js::get(&item, "node"), "path") == path {
-                DRAG.with(|d| *d.borrow_mut() = Some((path.clone(), x, y, js::get_num(&item, "x"), js::get_num(&item, "y"))));
-                break;
-            }
-        }
-    } else {
-        PAN.with(|p| *p.borrow_mut() = (x, y, js::get_num(&s, "bpPanX"), js::get_num(&s, "bpPanY")));
-    }
-    let capture = if js::is_missing(&node) { js::get(&ev, "currentTarget") } else { node };
-    js::call(&capture, "setPointerCapture", &[js::get(&ev, "pointerId")]);
-    JsValue::UNDEFINED
-}
-
-fn pan_move(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let ev = js::arg(&args, 0);
-    let drag = DRAG.with(|d| d.borrow().clone());
-    if let Some((path, x0, y0, px, py)) = drag {
-        let dx = js::get_num(&ev, "clientX") - x0;
-        let dy = js::get_num(&ev, "clientY") - y0;
-        if dx.abs() + dy.abs() < 3.0 && !MOVED.with(|m| m.get()) { return JsValue::UNDEFINED; }
-        MOVED.with(|m| m.set(true));
-        let s = mjs::store_ref(STORE);
-        let bp = js::get(&s, "blueprint");
-        let state = js::get(&bp, "graphState");
-        let state = if js::is_missing(&state) { js::obj().into() } else { state };
-        let nodes = js::get(&state, "nodes");
-        let nodes = if js::is_missing(&nodes) { js::obj().into() } else { nodes };
-        let pos = js::obj();
-        let z = js::get_num(&s, "bpZoom").max(0.05);
-        js::set_num(&pos, "x", px + dx / z);
-        js::set_num(&pos, "y", py + dy / z);
-        js::set(&nodes, &path, &pos.into());
-        js::set(&state, "nodes", &nodes);
-        js::set(&bp, "graphState", &state);
-        save_graph();
-        mjs::redraw();
-        return JsValue::UNDEFINED;
-    }
-    let (x0, y0, px, py) = PAN.with(|p| *p.borrow());
-    if x0 == 0.0 && y0 == 0.0 {
-        return JsValue::UNDEFINED;
-    }
-    let ev = js::arg(&args, 0);
-    let dx = js::get_num(&ev, "clientX") - x0;
-    let dy = js::get_num(&ev, "clientY") - y0;
-    if dx.abs() + dy.abs() >= 3.0 {
-        BACKGROUND.with(|b| b.set(false));
-    }
-    let s = mjs::store_ref(STORE);
-    js::set_num(&s, "bpPanX", px + dx);
-    js::set_num(&s, "bpPanY", py + dy);
-    save_graph();
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn pan_end(_this: JsValue, args: js_sys::Array) -> JsValue {
-    PAN.with(|p| *p.borrow_mut() = (0.0, 0.0, 0.0, 0.0));
-    DRAG.with(|d| *d.borrow_mut() = None);
-    if BACKGROUND.with(|b| b.replace(false)) && js::get_str(&js::arg(&args, 0), "type") == "pointerup" {
-        clear_stage(JsValue::UNDEFINED, js_sys::Array::new());
-    }
-    JsValue::UNDEFINED
-}
-
-fn bp_key(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let ev = js::arg(&args, 0);
-    let key = js::get_str(&ev, "key");
-    let s = mjs::store_ref(STORE);
-    let step = 40.0;
-    match key.as_str() {
-        "ArrowLeft" => js::set_num(&s, "bpPanX", js::get_num(&s, "bpPanX") + step),
-        "ArrowRight" => js::set_num(&s, "bpPanX", js::get_num(&s, "bpPanX") - step),
-        "ArrowUp" => js::set_num(&s, "bpPanY", js::get_num(&s, "bpPanY") + step),
-        "ArrowDown" => js::set_num(&s, "bpPanY", js::get_num(&s, "bpPanY") - step),
-        _ => return JsValue::UNDEFINED,
-    }
-    js::call(&ev, "preventDefault", &[]);
-    save_graph();
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -1655,9 +1426,6 @@ pub fn register() {
         .str("inspectorTab", "overview")
         .str("stageTab", "overview")
         .bool("inspectorCollapsed", false)
-        .num("bpZoom", 1.0)
-        .num("bpPanX", 10.0)
-        .num("bpPanY", 10.0)
         .str("metricTab", "spend")
         .str("metricRange", "90d")
         .val("selRuns", &js_sys::Array::new().into())
@@ -1686,14 +1454,8 @@ pub fn register() {
         .method("setInspectorTab", set_inspector_tab)
         .method("setStageTab", set_stage_tab)
         .method("toggleInspector", toggle_inspector)
-        .method("zoomIn", zoom_in)
-        .method("zoomOut", zoom_out)
-        .method("fitGraph", fit_graph_user)
-        .method("wheel", wheel)
-        .method("panStart", pan_start)
-        .method("panMove", pan_move)
-        .method("panEnd", pan_end)
-        .method("bpKey", bp_key)
+        .method("mountGraph", crate::components::blueprint_graph::mount)
+        .method("saveGraph", save_graph)
         .method("stageNode", bp_stage_node)
         .method("stageRuns", bp_stage_runs)
         .method("stageIncoming", bp_stage_incoming)

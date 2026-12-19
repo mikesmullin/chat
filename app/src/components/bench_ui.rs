@@ -692,14 +692,19 @@ fn factor_label(id: &str) -> String {
 
 const DOT_COLORS: [&str; 8] = [
     "var(--accent)",
-    "#38bdf8",
-    "#a78bfa",
-    "#f472b6",
-    "#facc15",
-    "#34d399",
-    "#fb923c",
-    "#60a5fa",
+    "#00a888",
+    "#d28e05",
+    "#e24d8b",
+    "#338ced",
+    "#e76624",
+    "var(--pastel-violet)",
+    "var(--pastel-green)",
 ];
+
+fn dot_color(config_names: &[String], label: &str) -> &'static str {
+    let i = config_names.iter().position(|c| c == label).unwrap_or(0);
+    DOT_COLORS[i % DOT_COLORS.len()]
+}
 
 pub fn refresh_view(s: &JsValue) {
     let detail = js::get(s, "benchmark");
@@ -886,7 +891,7 @@ pub fn refresh_view(s: &JsValue) {
             js::set_str(&o, "key", &format!("p{i}"));
             js::set_num(&o, "cx", cx);
             js::set_num(&o, "cy", cy);
-            js::set_str(&o, "color", DOT_COLORS[i % DOT_COLORS.len()]);
+            js::set_str(&o, "color", dot_color(&config_names, &p.label));
             js::set_str(&o, "label", &p.label);
             js::set_num(&o, "labelX", cx);
             js::set_num(&o, "labelY", (cy - 10.0).max(12.0));
@@ -987,6 +992,7 @@ pub fn refresh_view(s: &JsValue) {
         let row = js::obj();
         js::set_str(&row, "key", cfg);
         js::set_str(&row, "config", cfg);
+        js::set_str(&row, "color", DOT_COLORS[i % DOT_COLORS.len()]);
         js::set(&row, "cells", &cells.into());
         js::set_str(
             &row,

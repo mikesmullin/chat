@@ -1,6 +1,6 @@
 use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::{js, mjs};
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{prelude::wasm_bindgen, JsCast, JsValue};
 
 use crate::css;
 
@@ -9,13 +9,21 @@ pub const CSS: &str = r#"
   position: relative; flex: 1 1 auto; min-width: 0; overflow: hidden;
   height: 100%; min-height: 0; border-radius: 10px; touch-action: none;
   background-color: var(--panel-2);
+  contain: layout paint; user-select: none; -webkit-user-select: none;
+  overscroll-behavior: contain;
+}
+:is(#sb, #home) .bp-world, :is(#sb, #home) .bp-grid {
+  position: absolute; top: 0; left: 0; transform-origin: 0 0;
+}
+:is(#sb, #home) .bp-graph-wrap[data-moving] > :is(.bp-world, .bp-grid) { will-change: transform; }
+:is(#sb, #home) .bp-grid {
+  bottom: -64px; right: -64px; pointer-events: none;
   background-image: radial-gradient(
     circle,
     color-mix(in srgb, var(--gray-dim) 38%, transparent) 1.1px,
     transparent 1.4px
   );
   background-size: 24px 24px;
-  background-position: 10px 10px;
 }
 :is(#sb, #home) .bp-graph { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 :is(#sb, #home) .bp-scope {
@@ -106,7 +114,14 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .bp-ctl.is-wide { width: auto; padding: 0 8px; font-size: 11px; }
 :is(#sb, #home) .bp-hint {
   position: absolute; left: 10px; bottom: 8px; z-index: 4;
-  font-size: 10.5px; color: var(--gray-dim); max-width: calc(100% - 20px);
+  font-size: 10.5px; color: var(--gray-dim); max-width: calc(100% - 20px); pointer-events: none;
+}
+:is(#sb, #home) .bp-touch-hint { display: none; }
+@media (any-pointer: coarse) {
+  :is(#sb, #home) .bp-ctl { min-width: 44px; height: 44px; font-size: 18px; }
+  :is(#sb, #home) .bp-ctl.is-wide { font-size: 14px; }
+  :is(#sb, #home) .bp-mouse-hint { display: none; }
+  :is(#sb, #home) .bp-touch-hint { display: inline; }
 }
 "#;
 
@@ -202,7 +217,9 @@ fn route(
         ys.extend([y - STUB, y + NODE_H + STUB]);
     }
     xs.sort_by(f64::total_cmp);
+    xs.dedup();
     ys.sort_by(f64::total_cmp);
+    ys.dedup();
     let mut candidates = vec![
         vec![start, a, (b.0, a.1), b, end],
         vec![start, a, (a.0, b.1), b, end],
@@ -238,22 +255,16 @@ fn route(
         }
         (crossings, length + bends as f64 * 12.0)
     };
-    candidates.into_iter().min_by(|a, b| {
-        let (ac, al) = score(a);
-        let (bc, bl) = score(b);
-        ac.cmp(&bc).then_with(|| al.total_cmp(&bl))
-    }).unwrap_or_else(|| vec![start, end])
+    candidates.into_iter().map(|points| (score(&points), points))
+        .min_by(|((ac, al), _), ((bc, bl), _)| ac.cmp(bc).then_with(|| al.total_cmp(bl)))
+        .map(|(_, points)| points).unwrap_or_else(|| vec![start, end])
 }
 
-pub fn layout(bp: &JsValue) -> JsValue {
-    let nodes = js_sys::Array::try_from(js::get(bp, "nodes")).unwrap_or_default();
-    let edges = js_sys::Array::try_from(js::get(bp, "edges")).unwrap_or_default();
+fn layout(bp: &JsValue) -> JsValue {
+    let nodes = js::get(bp, "nodes").dyn_into::<js_sys::Array>().unwrap_or_default();
+    let edges = js::get(bp, "edges").dyn_into::<js_sys::Array>().unwrap_or_default();
     let start = js::get_str(bp, "start");
 
-    let mut ids: Vec<String> = Vec::new();
-    for n in nodes.iter() {
-        ids.push(node_path(&n));
-    }
     let mut pairs: Vec<(String, String, String)> = Vec::new();
     for e in edges.iter() {
         let from = js::get_str(&e, "from");
@@ -261,25 +272,28 @@ pub fn layout(bp: &JsValue) -> JsValue {
         pairs.push((from, to, js::get_str(&e, "when")));
     }
 
-    let mut depth: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut depth: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     if !start.is_empty() {
         depth.insert(start.clone(), 0);
-        let mut queue = vec![start.clone()];
-        while !queue.is_empty() {
-            let id = queue.remove(0);
-            let d = depth.get(&id).copied().unwrap_or(0);
-            for (from, to, _) in &pairs {
-                if from == &id && !depth.contains_key(to) {
-                    depth.insert(to.clone(), d + 1);
-                    queue.push(to.clone());
+        let mut next: std::collections::HashMap<&str, Vec<&str>> = Default::default();
+        for (from, to, _) in &pairs {
+            next.entry(from).or_default().push(to);
+        }
+        let mut queue = std::collections::VecDeque::from([start.as_str()]);
+        while let Some(id) = queue.pop_front() {
+            let d = depth[id];
+            for &to in next.get(id).into_iter().flatten() {
+                if !depth.contains_key(to) {
+                    depth.insert(to.to_owned(), d + 1);
+                    queue.push_back(to);
                 }
             }
         }
     }
-    let max_depth = depth.values().max().copied().unwrap_or(0).max(0) as usize;
+    let max_depth = depth.values().max().copied().unwrap_or(0);
     let mut cols: Vec<Vec<JsValue>> = vec![Vec::new(); max_depth + 1];
     for n in nodes.iter() {
-        let d = depth.get(&node_path(&n)).copied().unwrap_or(0).max(0) as usize;
+        let d = depth.get(&node_path(&n)).copied().unwrap_or(0);
         cols[d].push(n.clone());
     }
 
@@ -526,13 +540,32 @@ pub fn layout(bp: &JsValue) -> JsValue {
     out.into()
 }
 
-pub fn layout_of(store: &str, field: &str) -> JsValue {
-    let s = mjs::store_ref(store);
-    layout(&js::get(&s, field))
+#[wasm_bindgen(raw_module = "/blueprint-viewport.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = mountGraph)]
+    fn mount_graph(wrap: &JsValue, store: &JsValue, field: &str, blueprint: &JsValue);
 }
 
-pub fn is_background(target: &JsValue) -> bool {
-    js::is_missing(&js::call(target, "closest", &[JsValue::from_str("[data-bp-node], [data-edge], .bp-controls, .bp-hint")]))
+pub fn mount(store: JsValue, args: js_sys::Array) -> JsValue {
+    mount_graph(&args.get(0), &store, &js::arg_str(&args, 1), &args.get(2));
+    JsValue::UNDEFINED
+}
+
+pub fn layout_of(store: &str, field: &str) -> JsValue {
+    thread_local! {
+        static CACHE: std::cell::RefCell<Option<(JsValue, JsValue, JsValue)>> = const { std::cell::RefCell::new(None) };
+    }
+    let bp = js::get(&mjs::store_ref(store), field);
+    let positions = js::get(&js::get(&bp, "graphState"), "nodes");
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((previous, saved, graph)) = &*cache {
+            if previous == &bp && saved == &positions { return graph.clone(); }
+        }
+        let graph = layout(&bp);
+        *cache = Some((bp, positions, graph.clone()));
+        graph
+    })
 }
 
 pub fn stage_icon(st: &str, path: &str) -> Node {
@@ -569,8 +602,8 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
         .bind("aria-pressed", &format!("({st}.selectedStage === item.node.path ? 'true' : 'false')"))
         .bind("aria-label", "item.node.title + ': ' + item.node.worker")
         .bind("title", "item.node.path")
-        .on("mouseenter", &format!("{st}.bpHovered = item.node.path"))
-        .on("mouseleave", &format!("{st}.bpHovered = ''"))
+        .on("pointerenter", &format!("if ($event.pointerType === 'mouse' && !$event.buttons) {st}.bpHovered = item.node.path"))
+        .on("pointerleave", &format!("if ({st}.bpHovered) {st}.bpHovered = ''"))
         .on("click", &format!("{st}.selectStage(item.node.path)"))
         .kids(vec![
             m("div").class("bp-node-id").kids(vec![
@@ -641,8 +674,8 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
             m("g")
                 .for_each(&format!("e in {graph}.edges"))
                 .key("e.key")
-                .on("mouseenter", &format!("{st}.bpGraphEdge = e.key"))
-                .on("mouseleave", &format!("{st}.bpGraphEdge = ''"))
+                .on("pointerenter", &format!("if ($event.pointerType === 'mouse' && !$event.buttons) {st}.bpGraphEdge = e.key"))
+                .on("pointerleave", &format!("if ({st}.bpGraphEdge) {st}.bpGraphEdge = ''"))
                 .kids(vec![m("path")
                     .class("bp-edge")
                     .bind("class", &format!("'bp-edge' + (({st}.bpHoverEdge && {st}.bpHoverEdge !== e.key) || {st}.bpHoverStage || {st}.bpHoverWorker || ({st}.bpHovered && {st}.bpHovered !== e.from) ? ' is-dim' : '')"))
@@ -658,13 +691,7 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
         ]);
     let canvas = m("div")
         .class("bp-graph")
-        .bind(
-            "style",
-            &format!(
-                "'width:' + {graph}.width + 'px; height:' + {graph}.height + 'px; transform: translate(' \
-                 + {st}.bpPanX + 'px,' + {st}.bpPanY + 'px) scale(' + {st}.bpZoom + ')'"
-            ),
-        )
+        .bind("style", &format!("'width:' + {graph}.width + 'px; height:' + {graph}.height + 'px'"))
         .kids(vec![scopes, edges, node]);
     let controls = m("div").class("bp-controls").kids(vec![
         m("button")
@@ -672,46 +699,40 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
             .attr("type", "button")
             .attr("title", "Zoom out")
             .attr("aria-label", "Zoom out")
-            .on("click", &format!("{st}.zoomOut()"))
+            .attr("data-bp-control", "out")
             .child(lit("−")),
         m("button")
             .class("bp-ctl")
             .attr("type", "button")
             .attr("title", "Zoom in")
             .attr("aria-label", "Zoom in")
-            .on("click", &format!("{st}.zoomIn()"))
+            .attr("data-bp-control", "in")
             .child(lit("+")),
         m("button")
             .class("bp-ctl is-wide")
             .attr("type", "button")
             .attr("title", "Fit graph")
-            .on("click", &format!("{st}.fitGraph($el)"))
+            .attr("data-bp-control", "fit")
             .child(lit("Fit")),
     ]);
-    let hint = m("div")
-        .class("bp-hint")
-        .child(lit(
+    let hint = m("div").class("bp-hint").kids(vec![
+        m("span").class("bp-mouse-hint").child(lit(
             "Scroll to zoom · drag stages to move · drag canvas or arrow keys to pan · double-click to zoom in · Tab to focus stages",
-        ));
+        )),
+        m("span").class("bp-touch-hint").child(lit(
+            "Drag to pan · pinch to zoom · tap a stage to inspect",
+        )),
+    ]);
     vec![m("div")
         .class("bp-graph-wrap")
         .attr("tabindex", "0")
-        .bind(
-            "style",
-            &format!(
-                "'background-size:' + (24 * {st}.bpZoom) \
-                 + 'px ' + (24 * {st}.bpZoom) + 'px; \
-                 background-position:' + {st}.bpPanX + 'px ' + {st}.bpPanY + 'px'"
-            ),
-        )
-        .on("pointerdown", &format!("{st}.panStart($event)"))
-        .on("pointermove", &format!("{st}.panMove($event)"))
-        .on("pointerup", &format!("{st}.panEnd($event)"))
-        .on("pointercancel", &format!("{st}.panEnd($event)"))
-        .on("dblclick", &format!("{st}.zoomIn()"))
-        .on("wheel", &format!("{st}.wheel($event)"))
-        .on("keydown", &format!("{st}.bpKey($event)"))
-        .kids(vec![canvas, hint, controls])]
+        .effect(&format!("{st}.mountGraph($el, '{field}', {st}.{field})"))
+        .kids(vec![
+            m("div").class("bp-grid").attr("aria-hidden", "true"),
+            m("div").class("bp-world").child(canvas),
+            hint,
+            controls,
+        ])]
 }
 
 pub fn demo() -> Node {

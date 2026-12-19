@@ -128,6 +128,8 @@ pub fn register() {
         .val("users", &js_sys::Array::new().into())
         .val("devices", &js_sys::Array::new().into())
         .val("bans", &js_sys::Array::new().into())
+        .str("banIp", "")
+        .str("banError", "")
         .val("capabilities", &js_sys::Array::new().into())
         .str("error", "")
         .str("shields", "up")
@@ -142,6 +144,7 @@ pub fn register() {
         .method("loadPerimeter", load_perimeter)
         .method("revoke", revoke)
         .method("setShields", set_shields)
+        .method("ban", ban)
         .method("unban", unban)
         .val("pats", &js_sys::Array::new().into())
         .bool("patFormOpen", false)
@@ -431,8 +434,35 @@ fn set_shields(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn unban(_this: JsValue, args: js_sys::Array) -> JsValue {
     let body = js::obj();
     js::set_str(&body, "ip", &js::arg_str(&args, 0));
+    js::set_str(&body, "action", "unban");
     rustex1_kit::api::post_json("/api/admin/bans", &body.into(), |_| {
         load_perimeter(JsValue::UNDEFINED, js_sys::Array::new());
+    });
+    JsValue::UNDEFINED
+}
+
+fn ban(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let ip = js::get_str(&s, "banIp").trim().to_string();
+    if ip.is_empty() {
+        js::set_str(&s, "banError", "enter an IP address to ban");
+        mjs::redraw();
+        return JsValue::UNDEFINED;
+    }
+    let body = js::obj();
+    js::set_str(&body, "ip", &ip);
+    js::set_str(&body, "action", "ban");
+    rustex1_kit::api::post_json("/api/admin/bans", &body.into(), |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get_bool(&v, "ok") {
+            js::set_str(&s, "banIp", "");
+            js::set_str(&s, "banError", "");
+            load_perimeter(JsValue::UNDEFINED, js_sys::Array::new());
+        } else {
+            let err = js::get_str(&v, "error");
+            js::set_str(&s, "banError", if err.is_empty() { "that ban did not save" } else { &err });
+        }
+        mjs::redraw();
     });
     JsValue::UNDEFINED
 }

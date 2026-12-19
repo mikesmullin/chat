@@ -3,23 +3,22 @@ use rustex1_kit::h::{m, Node};
 use crate::css;
 
 pub const CSS: &str = r#"
-:is(#sb, #home) .mb { display: flex; flex-direction: column; gap: 6px; }
 :is(#sb, #home) .mb-head { display: flex; align-items: baseline; gap: 10px; }
-:is(#sb, #home) .mb-big { font-size: 22px; font-weight: 800; color: var(--fg); font-variant-numeric: tabular-nums; }
-:is(#sb, #home) .mb-label { font-size: 11px; color: var(--gray-dim); }
+:is(#sb, #home) .mb-big { font-size: 25px; line-height: 1.2; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+:is(#sb, #home) .mb-label { font-size: 11.5px; color: var(--gray-dim); }
 :is(#sb, #home) .mb-track {
   display: flex; height: 8px; width: 100%; overflow: hidden;
   border-radius: 999px; background: var(--panel-2);
 }
 :is(#sb, #home) .mb-seg { height: 100%; }
-:is(#sb, #home) .mb-seg.ok { background: var(--accent); }
-:is(#sb, #home) .mb-seg.no { background: var(--danger, #d9534f); }
+:is(#sb, #home) .mb-seg.ok { background: var(--ok); }
+:is(#sb, #home) .mb-seg.no { background: var(--err); }
 :is(#sb, #home) .mb-seg.wait { background: color-mix(in srgb, var(--gray-dim) 55%, transparent); }
-:is(#sb, #home) .mb-legend { display: flex; gap: 10px; font-size: 10.5px; color: var(--gray-dim); }
-:is(#sb, #home) .mb-key { display: inline-flex; align-items: center; gap: 4px; }
-:is(#sb, #home) .mb-swatch { width: 8px; height: 8px; border-radius: 2px; }
-:is(#sb, #home) .mb-swatch.ok { background: var(--accent); }
-:is(#sb, #home) .mb-swatch.no { background: var(--danger, #d9534f); }
+:is(#sb, #home) .mb-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+:is(#sb, #home) .mb-key { display: inline-flex; align-items: center; gap: 6px; }
+:is(#sb, #home) .mb-swatch { width: 8px; height: 8px; border-radius: 999px; }
+:is(#sb, #home) .mb-swatch.ok { background: var(--ok); }
+:is(#sb, #home) .mb-swatch.no { background: var(--err); }
 :is(#sb, #home) .mb-swatch.wait { background: color-mix(in srgb, var(--gray-dim) 55%, transparent); }
 "#;
 
@@ -32,17 +31,14 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
             "(function(){{ var t = {total}; return t > 0 ? Math.round((({c}.{part} || 0) / t) * 100) : 0; }})()"
         )
     };
-    vec![m("div").class("mb").kids(vec![
+    vec![m("div").class("mb vp").kids(vec![
         m("div").class("mb-head").kids(vec![
             m("span")
                 .class("mb-big")
-                .text(&format!(
-                    "({c}.approved || 0) + '/' + ({total}) + ' ' + {} + '%'",
-                    pct("approved")
-                )),
+                .text(&format!("{} + '%'", pct("approved"))),
             m("span")
                 .class("mb-label")
-                .text(&format!("'approved of ' + ({total}) + ' suggestions'")),
+                .text(&format!("({c}.approved || 0) + ' of ' + ({total}) + ' suggestions approved'")),
         ]),
         m("div").class("mb-track").kids(vec![
             m("div")

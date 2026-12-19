@@ -8,16 +8,13 @@ use crate::css;
 pub const NAME: &str = "uiDotPlot";
 
 pub const CSS: &str = r#"
-:is(#sb, #home) .ui-dp { display: flex; flex-direction: column; gap: 6px; max-width: 820px; }
-:is(#sb, #home) .ui-dp-head { display: flex; align-items: baseline; gap: 10px; }
-:is(#sb, #home) .ui-dp-title { font-size: 12px; font-weight: 700; color: var(--fg); }
-:is(#sb, #home) .ui-dp-axis { margin-left: auto; font-size: 10.5px; color: var(--gray-dim); }
+:is(#sb, #home) .ui-dp { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 820px; margin: 0 auto; }
 :is(#sb, #home) .ui-dp-plot { width: 100%; height: auto; display: block; overflow: visible; aspect-ratio: 640 / 240; }
 :is(#sb, #home) .ui-dp-grid line, :is(#sb, #home) .ui-dp-xgrid line { stroke: var(--border); stroke-width: 1; }
 :is(#sb, #home) .ui-dp-axis { stroke: var(--gray-dim); stroke-width: 1; opacity: .55; }
 :is(#sb, #home) .ui-dp-tick { fill: var(--gray-dim); font-size: 9px; }
 :is(#sb, #home) .ui-dp-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 1.5; }
-:is(#sb, #home) .ui-dp-label { fill: var(--fg); font-size: 10px; font-weight: 600; }
+:is(#sb, #home) .ui-dp-label { fill: var(--text); font-size: 10px; font-weight: 600; }
 :is(#sb, #home) .ui-dp-val { fill: var(--gray-dim); font-size: 9px; }
 :is(#sb, #home) .ui-dp-empty { font-size: 12px; color: var(--gray-dim); }
 :is(#sb, #home) .ui-dp-x { font-size: 10px; color: var(--gray-dim); text-align: center; }
@@ -55,7 +52,10 @@ pub fn mount(layout: &str) -> Node {
 
 #[allow(dead_code)]
 pub fn demo() -> Node {
-    mount("$store.samples.dotPlotSample")
+    m("div").class("vp").kids(vec![
+        m("span").class("vp-title").text("$store.samples.dotPlotSample.title"),
+        mount("$store.samples.dotPlotSample"),
+    ])
 }
 
 pub fn register() {
@@ -78,12 +78,6 @@ pub fn register() {
         .prop_str("ylabel", "")
         .prop_num("dotr", 5.0)
         .tree(m("div").class("ui-dp").kids(vec![
-            m("div").class("ui-dp-head").kids(vec![
-                Node::icon("chart-scatter"),
-                m("span")
-                    .class("ui-dp-title")
-                    .text("(ylabel || xlabel) ? ((ylabel || '') + ' vs ' + (xlabel || '')) : (title || '')"),
-            ]),
             m("p")
                 .class("ui-dp-empty")
                 .show("empty")
