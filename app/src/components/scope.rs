@@ -615,6 +615,8 @@ pub fn apply_uri(uri: &str, navigated: bool) {
                 let args = js_sys::Array::new();
                 args.push(&JsValue::from_str(session));
                 crate::components::live::open_session_public(args);
+            } else if navigated {
+                crate::components::live::resume_chat();
             } else {
                 js::call(&live, "reloadRunDetail", &[]);
             }
@@ -833,8 +835,8 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             call("home", "setPrimary", &[primary_of(s)]);
             js::set_str(&mjs::store_ref(STORE), "section", s);
             crate::components::factory_defs::reset_section(s);
-            if navigated && matches!(*s, "blueprint" | "workers" | "judges" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "cycles") {
-                js::call(&mjs::store_ref("factory"), "load", &[]);
+            if navigated {
+                crate::components::factory::refresh_section(s);
             }
             if *s == "blueprint" {
                 js::call(&mjs::store_ref("factory"), "setBlueprintRun", &[JsValue::from_str("")]);
@@ -851,9 +853,9 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             js::set_str(&mjs::store_ref(STORE), "section", section);
             if section == "blueprint" {
                 let f = mjs::store_ref("factory");
-                if navigated { js::call(&f, "load", &[]); }
                 js::call(&f, "setBlueprintRun", &[JsValue::from_str(item)]);
             } else {
+                if navigated { crate::components::factory::refresh_section(section); }
                 crate::components::factory_defs::open_from_route(section, item);
             }
         }

@@ -179,23 +179,9 @@ fn apply_shields(state: &str) {
     );
 }
 
-thread_local! {
-    static POLLING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn poll_shields() {
-    let later = wasm_bindgen::closure::Closure::once_into_js(move |_v: JsValue| {
-        if !rustex1_kit::lifecycle::am_current() { return; }
-        rustex1_kit::api::get("/api/me", None, |v| {
-            apply_shields(&js::get_str(&v, "shields"));
-        });
-        poll_shields();
-    });
-    js::call(
-        &js::global(),
-        "setTimeout",
-        &[later, JsValue::from_f64(15_000.0)],
-    );
+pub fn receive_shields(state: &str) {
+    js::set_str(&mjs::store_ref(STORE), "shields", state);
+    apply_shields(state);
 }
 
 fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -226,12 +212,6 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
     rustex1_kit::api::get("/api/users", None, |v| {
         let s = mjs::store_ref(STORE);
         js::set(&s, "users", &js::get(&v, "users"));
-    });
-    POLLING.with(|p| {
-        if !p.get() {
-            p.set(true);
-            poll_shields();
-        }
     });
     JsValue::UNDEFINED
 }

@@ -226,7 +226,7 @@ where
     let resp = JsFuture::from(Promise::from(js::call(
         &global,
         "fetch",
-        &[JsValue::from_str("/api/chat"), init.into()],
+        &[JsValue::from_str(&format!("/api/chat?client={}", crate::events::client())), init.into()],
     )))
     .await?;
 

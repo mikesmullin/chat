@@ -455,7 +455,10 @@ pub fn completed(id: &str, turn_id: &str, completed_at: Option<f64>) {
             let rows = js_sys::Array::from(&rows);
             if rows.iter().any(|row| js::get_str(&row, "id") == session_id) {
                 crate::components::live::apply_sessions(v);
-                completed(&session_id, &turn, completed_at);
+                let visible = js_sys::Array::from(&js::get(&mjs::store_ref("live"), "sessions"));
+                if visible.iter().any(|row| js::get_str(&row, "id") == session_id) {
+                    completed(&session_id, &turn, completed_at);
+                }
             }
         });
         return;

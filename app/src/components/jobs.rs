@@ -498,9 +498,12 @@ fn refresh_run() {
         let run = js::get(&v, "run");
         let started = js::get_str(&run, "startedAt");
         let ended = js::get_str(&run, "endedAt");
+        let journal = enrich_all(&js::get(&v, "journalTail"), &started, &ended).into();
+        if crate::components::live::same_json(&js::get(&s, "run"), &run)
+            && crate::components::live::same_json(&js::get(&s, "journal"), &journal) { return; }
         journal_tail::before_refresh(js_sys::Array::from(&js::get(&s, "journal")).length() == 0);
         js::set(&s, "run", &run);
-        js::set(&s, "journal", &enrich_all(&js::get(&v, "journalTail"), &started, &ended).into());
+        js::set(&s, "journal", &journal);
         fetch_sandbox_states(&run);
         redraw();
         rustex1_kit::lifecycle::after(30.0, crate::components::ui_duration::fill_empty);
@@ -1206,7 +1209,7 @@ pub fn apply_topic(v: JsValue) {
     if team.is_empty() || activity.is_empty() {
         js::set(&s, "jobs", &jobs);
         js::set(&s, "runs", &js::get(&v, "runs"));
-        if js::get_bool(&s, "runOpen") {
+        if viewing_run(&s) {
             refresh_run();
         }
         return;
@@ -1229,14 +1232,19 @@ pub fn apply_topic(v: JsValue) {
     js::set(&s, "jobs", &keep.into());
     js::set(&s, "runs", &runs.into());
     // SSE jobs-topic push: keep the open run detail in sync (state/stage changes).
-    if js::get_bool(&s, "runOpen") {
+    if viewing_run(&s) {
         refresh_run();
     }
 }
 
+fn viewing_run(s: &JsValue) -> bool {
+    js::get_bool(s, "runOpen") && crate::events::visible()
+        && js::get_str(&mjs::store_ref("home"), "primary") == "run"
+}
+
 fn poll_tick(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    if js::get_bool(&s, "runOpen") {
+    if viewing_run(&s) && js::is_missing(&js::get(&js::get(&s, "run"), "endedAt")) {
         refresh_run();
     }
     JsValue::UNDEFINED
@@ -1309,11 +1317,8 @@ pub fn register() {
         .method("pendingQuestion", pending_question)
         .method("pendingSession", pending_session)
         .method("pollTick", poll_tick);
-    let store = mjs::store(STORE, &d.finish());
-    let tick = wasm_bindgen::closure::Closure::wrap(Box::new(move || {
+    mjs::store(STORE, &d.finish());
+    rustex1_kit::lifecycle::every(2000.0, || {
         poll_tick(JsValue::UNDEFINED, js_sys::Array::new());
-    }) as Box<dyn FnMut()>)
-    .into_js_value();
-    js::set(&store, "__pollTick", &tick);
-    js::call(&js::global(), "setInterval", &[tick, JsValue::from_f64(2000.0)]);
+    });
 }

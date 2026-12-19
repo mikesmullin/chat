@@ -2,13 +2,14 @@ use rustex1_devserver::{State, Stream};
 use serde_json::{json, Value};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 struct Snapshot {
-    values: [Option<Value>; 13],
-    versions: [u64; 13],
+    values: [Option<Value>; TOPICS.len()],
+    versions: [u64; TOPICS.len()],
+    chat_views: HashMap<String, usize>,
     turns: HashMap<u64, Turn>,
     turn_version: u64,
     read_version: u64,
@@ -25,6 +26,7 @@ pub fn session_read(user_id: i64, session_id: &str, turns: Vec<String>) {
     f.changed.notify_all();
 }
 struct Turn {
+    client: String,
     session_id: String,
     baseline: Vec<Value>,
     prompt: String,
@@ -49,13 +51,13 @@ pub fn bump_sessions() {
 }
 
 pub fn bump_queues() {
-    publish(4, crate::api::queues_topic(0));
+    if watched(4) { publish(4, crate::api::queues_topic(0)); }
 }
 
 pub fn bump_jobs() {
-    publish(5, crate::api::jobs_topic(0));
+    if watched(5) { publish(5, crate::api::jobs_topic(0)); }
     bump_blueprint();
-    publish(12, factory_runs_topic());
+    if watched(12) { publish(12, factory_runs_topic()); }
 }
 
 fn factory_runs_topic() -> Value {
@@ -86,7 +88,7 @@ fn factory_runs_visible_to(viewer: Option<i64>, value: &Value) -> Value {
 }
 
 pub fn bump_blueprint() {
-    publish(11, blueprint_topic());
+    if watched(11) { publish(11, blueprint_topic()); }
 }
 
 fn blueprint_topic() -> Value {
@@ -153,11 +155,11 @@ fn blueprint_topic() -> Value {
 }
 
 pub fn bump_inbox() {
-    publish(7, crate::api::inbox_topic(0));
+    if watched(7) { publish(7, crate::api::inbox_topic(0)); }
 }
 
 pub fn bump_prs() {
-    publish(6, crate::api::prs_topic(0));
+    if watched(6) { publish(6, crate::api::prs_topic(0)); }
 }
 
 pub(crate) fn publish_models(value: Value) {
@@ -176,6 +178,8 @@ fn publish(index: usize, value: Value) {
 pub fn stage_activity(session: &str, stage: Value) {
     let f = feed();
     let mut snapshot = f.snapshot.lock().unwrap();
+    let previous = snapshot.values[10].as_ref().and_then(|v| v.get(session));
+    if previous.unwrap_or(&Value::Null) == &stage { return; }
     let mut stages = snapshot.values[10].as_ref().and_then(Value::as_object).cloned().unwrap_or_default();
     if stage.is_null() { stages.remove(session); } else { stages.insert(session.to_string(), stage); }
     snapshot.values[10] = Some(Value::Object(stages));
@@ -184,12 +188,16 @@ pub fn stage_activity(session: &str, stage: Value) {
 }
 
 pub fn begin_turn(session_id: &str, baseline: Vec<Value>, prompt: String) -> u64 {
+    begin_client_turn("", session_id, baseline, prompt)
+}
+
+pub fn begin_client_turn(client: &str, session_id: &str, baseline: Vec<Value>, prompt: String) -> u64 {
     static NEXT: OnceLock<AtomicU64> = OnceLock::new();
     let id = NEXT.get_or_init(|| AtomicU64::new(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64)).fetch_add(1, Ordering::Relaxed);
     let f = feed();
     let mut s = f.snapshot.lock().unwrap();
     s.turns.retain(|_, t| t.completed.is_none_or(|at| at.elapsed() < Duration::from_secs(120)));
-    s.turns.insert(id, Turn { session_id: session_id.to_string(), baseline, prompt, rows: Vec::new(), completed: None, completed_at_ms: None });
+    s.turns.insert(id, Turn { client: client.to_string(), session_id: session_id.to_string(), baseline, prompt, rows: Vec::new(), completed: None, completed_at_ms: None });
     s.turn_version += 1;
     f.changed.notify_all();
     id
@@ -318,12 +326,21 @@ fn turn_visible(viewer: Option<i64>, session_id: &str) -> bool {
     crate::api::session_open_to(viewer, session_id, "read")
 }
 
+pub fn publish_shields() {
+    publish(9, json!(if crate::auth::instance().shields_down() { "down" } else { "up" }));
+}
+
 pub fn start(state: Arc<State>) {
+    publish_shields();
     let port = state.config.port;
     std::thread::spawn(move || {
         let server = crate::api::angela(port);
         let mut last = json!([]);
         loop {
+            if !watched(3) {
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
             let up = match angela::sandbox::list_for_menu(&server.state.store) {
                 Ok(mut rows) => {
                     crate::api::attach_sandbox_scopes(&crate::api::project_root(), &mut rows);
@@ -341,7 +358,6 @@ pub fn start(state: Arc<State>) {
     });
     std::thread::spawn(move || {
         let server = crate::api::angela(state.config.port);
-        let mut sessions = Value::Null;
         let mut session_at = Instant::now() - Duration::from_secs(4);
         let mut model_at = Instant::now() - Duration::from_secs(600);
         let mut jobs_at = Instant::now() - Duration::from_secs(3);
@@ -349,41 +365,47 @@ pub fn start(state: Arc<State>) {
         let mut inbox_at = Instant::now() - Duration::from_secs(2);
         loop {
             if session_at.elapsed() >= Duration::from_secs(4) {
-                sessions = crate::api::sessions(state.config.port);
-                publish(0, sessions.clone());
+                publish(0, crate::api::sessions(state.config.port));
                 session_at = Instant::now();
             }
             if model_at.elapsed() >= Duration::from_secs(600) {
                 publish(1, crate::api::models());
                 model_at = Instant::now();
             }
-            publish(4, crate::api::queues_topic(state.config.port));
+            if watched(4) { publish(4, crate::api::queues_topic(state.config.port)); }
             if jobs_at.elapsed() >= Duration::from_secs(2) {
-                publish(5, crate::api::jobs_topic(state.config.port));
-                publish(11, blueprint_topic());
-                publish(12, factory_runs_topic());
+                if watched(5) { publish(5, crate::api::jobs_topic(state.config.port)); }
+                if watched(11) { publish(11, blueprint_topic()); }
+                if watched(12) { publish(12, factory_runs_topic()); }
                 jobs_at = Instant::now();
             }
             if prs_at.elapsed() >= Duration::from_secs(2) {
-                publish(6, crate::api::prs_topic(state.config.port));
+                if watched(6) { publish(6, crate::api::prs_topic(state.config.port)); }
                 prs_at = Instant::now();
             }
-            if inbox_at.elapsed() >= Duration::from_secs(2) {
+            if watched(7) && inbox_at.elapsed() >= Duration::from_secs(2) {
                 publish(7, crate::api::inbox_topic(state.config.port));
                 inbox_at = Instant::now();
             }
-            let mut pending = serde_json::Map::new();
-            if let Some(rows) = sessions.get("sessions").and_then(Value::as_array) {
-                for row in rows {
-                    if let Some(id) = row.get("id").and_then(Value::as_str) {
-                        let questions = server.state.approvals.pending(id);
-                        if !questions.is_empty() {
-                            pending.insert(id.to_string(), json!(questions));
-                        }
+            if watched(2) {
+                let ids: Vec<String> = {
+                    let snapshot = feed().snapshot.lock().unwrap();
+                    if snapshot.chat_views.contains_key("") {
+                        snapshot.values[0].as_ref().and_then(|v| v["sessions"].as_array())
+                            .into_iter().flatten().filter_map(|v| v["id"].as_str().map(str::to_owned)).collect()
+                    } else {
+                        snapshot.chat_views.keys().cloned().collect()
+                    }
+                };
+                let mut pending = serde_json::Map::new();
+                for id in ids {
+                    let questions = server.state.approvals.pending(&id);
+                    if !questions.is_empty() {
+                        pending.insert(id, json!(questions));
                     }
                 }
+                publish(2, Value::Object(pending));
             }
-            publish(2, Value::Object(pending));
             {
                 let mut snapshot = feed().snapshot.lock().unwrap();
                 snapshot.turns.retain(|_, t| t.completed.is_none_or(|at| at.elapsed() < Duration::from_secs(120)));
@@ -396,7 +418,20 @@ pub fn start(state: Arc<State>) {
             return;
         }
         loop {
-            publish(8, crate::aigw::state());
+            if watched(8) {
+                let (legacy, queued) = {
+                    let snapshot = feed().snapshot.lock().unwrap();
+                    let queues = snapshot.values[4].as_ref().and_then(|v| v["queues"].as_object());
+                    (snapshot.chat_views.contains_key(""), queues.is_some_and(|q| {
+                        q.keys().any(|id| snapshot.chat_views.contains_key(id))
+                    }))
+                };
+                if legacy || queued {
+                    publish(8, crate::aigw::state());
+                } else {
+                    publish(8, Value::Null);
+                }
+            }
             std::thread::sleep(Duration::from_secs(1));
         }
     });
@@ -404,45 +439,17 @@ pub fn start(state: Arc<State>) {
 }
 
 fn delta(previous: &Value, current: &Value, key: &str) -> Value {
-    let old = previous
-        .get(key)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let new = current
-        .get(key)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let lookup = |rows: &[Value]| -> std::collections::HashMap<String, Value> {
-        rows.iter()
-            .filter_map(|v| {
-                v.get("id")
-                    .and_then(Value::as_str)
-                    .map(|id| (id.to_string(), v.clone()))
-            })
-            .collect()
-    };
-    let old_map = lookup(&old);
-    let new_map = lookup(&new);
-    let changed: Vec<Value> = new
-        .iter()
-        .filter(|v| {
-            v.get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| old_map.get(id) != Some(*v))
-        })
-        .cloned()
-        .collect();
-    let removed: Vec<String> = old_map
-        .keys()
-        .filter(|id| !new_map.contains_key(*id))
-        .cloned()
-        .collect();
-    let order: Vec<&str> = new
-        .iter()
-        .filter_map(|v| v.get("id").and_then(Value::as_str))
-        .collect();
+    let old: HashMap<&str, &Value> = previous[key].as_array().into_iter().flatten()
+        .filter_map(|row| Some((row["id"].as_str()?, row))).collect();
+    let mut changed = Vec::new();
+    let mut order = Vec::new();
+    for row in current[key].as_array().into_iter().flatten() {
+        let Some(id) = row["id"].as_str() else { continue };
+        order.push(id);
+        if old.get(id).copied() != Some(row) { changed.push(row); }
+    }
+    let present: HashSet<_> = order.iter().copied().collect();
+    let removed: Vec<_> = old.keys().copied().filter(|id| !present.contains(id)).collect();
     json!({"changed":changed, "removed":removed, "order":order, "projectRoot":current.get("projectRoot")})
 }
 
@@ -466,7 +473,101 @@ fn approval_delta(previous: &Value, current: &Value) -> Value {
     json!({"changed":changed, "removed":removed})
 }
 
-pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
+const TOPICS: [&str; 13] = [
+    "sessions", "models", "approvals", "sandboxes", "queues", "jobs", "prs",
+    "inbox", "runtime", "shields", "stage-activity", "blueprint", "factory-runs",
+];
+static WATCHERS: [AtomicUsize; TOPICS.len()] = [const { AtomicUsize::new(0) }; TOPICS.len()];
+
+fn watched(i: usize) -> bool {
+    WATCHERS[i].load(Ordering::Relaxed) != 0
+}
+
+struct Subscription {
+    topics: [bool; TOPICS.len()],
+    view: String,
+    session: String,
+    client: String,
+    run: String,
+}
+
+impl Subscription {
+    fn new(query: &str) -> Self {
+        let param = |k| crate::vcs::query_value(query, k);
+        let view = param("view");
+        let topics = TOPICS.map(|name| match view.as_str() {
+            "" => true,
+            "global" => matches!(name, "sessions" | "models" | "shields"),
+            "chat" => matches!(name, "approvals" | "sandboxes" | "queues" | "runtime" | "stage-activity"),
+            "sandboxes" => name == "sandboxes",
+            "jobs" | "run" => name == "jobs",
+            "repos" | "worktrees" | "prs" | "pr" => name == "prs",
+            "runs" => name == "factory-runs",
+            "blueprint" => name == "blueprint",
+            _ => false,
+        });
+        let session = if view == "chat" { param("session") } else { String::new() };
+        if topics[2] {
+            let mut snapshot = feed().snapshot.lock().unwrap();
+            *snapshot.chat_views.entry(session.clone()).or_default() += 1;
+        }
+        for (i, enabled) in topics.iter().enumerate() {
+            if *enabled { WATCHERS[i].fetch_add(1, Ordering::Relaxed); }
+        }
+        Self { topics, view, session, client: param("client"), run: param("run") }
+    }
+
+    fn filter(&self, name: &str, viewer: Option<i64>, value: &Value) -> Value {
+        let session_rows = |rows: &Value| {
+            let mut map = serde_json::Map::new();
+            for (id, row) in rows.as_object().into_iter().flatten() {
+                if (self.view.is_empty() || id == &self.session) && turn_visible(viewer, id) {
+                    map.insert(id.clone(), row.clone());
+                }
+            }
+            Value::Object(map)
+        };
+        match name {
+            "sessions" => visible_to(viewer, value),
+            "sandboxes" => sandboxes_visible_to(viewer, value),
+            "queues" if self.view == "chat" => json!({"queues": session_rows(&value["queues"])}),
+            "queues" => queues_visible_to(viewer, value),
+            "approvals" | "stage-activity" => session_rows(value),
+            "factory-runs" => factory_runs_visible_to(viewer, value),
+            "blueprint" if !self.view.is_empty() => {
+                let mut runs = serde_json::Map::new();
+                for (sid, row) in value["runs"].as_object().into_iter().flatten() {
+                    if (sid == &self.run || row["runId"].as_i64().is_some_and(|id| id.to_string() == self.run))
+                        && turn_visible(viewer, sid) {
+                        runs.insert(sid.clone(), row.clone());
+                    }
+                }
+                json!({"runs": runs})
+            }
+            _ => value.clone(),
+        }
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let mut snapshot = feed().snapshot.lock().unwrap();
+        if self.topics[2] {
+            if let Some(count) = snapshot.chat_views.get_mut(&self.session) {
+                *count -= 1;
+                if *count == 0 { snapshot.chat_views.remove(&self.session); }
+            }
+        }
+        for (i, enabled) in self.topics.iter().enumerate() {
+            if *enabled && WATCHERS[i].fetch_sub(1, Ordering::Relaxed) == 1 && matches!(i, 2..=8 | 11 | 12) {
+                snapshot.values[i] = None;
+            }
+        }
+    }
+}
+
+pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>, query: &str) {
+    let sub = Subscription::new(query);
     if out
         .start(
             200,
@@ -481,108 +582,98 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
         return;
     }
     let f = feed();
-    let mut seen = [0; 13];
-    let mut previous: [Option<Value>; 13] = std::array::from_fn(|_| None);
+    let mut seen = [0; TOPICS.len()];
+    let mut previous: [Option<Value>; TOPICS.len()] = std::array::from_fn(|_| None);
     let mut turns_seen: HashMap<u64, usize> = HashMap::new();
     let mut turn_version = 0;
     let mut read_version = 0;
     let mut initial = true;
+    let mut last_write = Instant::now();
     loop {
         let mut guard = f.snapshot.lock().unwrap();
         if !initial && guard.versions == seen && guard.turn_version == turn_version && guard.read_version == read_version {
             let (g, _) = f
                 .changed
-                .wait_timeout(guard, Duration::from_secs(15))
+                .wait_timeout(guard, Duration::from_secs(15).saturating_sub(last_write.elapsed()))
                 .unwrap();
             guard = g;
         }
         let mut frames = Vec::new();
-        for (i, name) in [
-        "sessions",
-        "models",
-        "approvals",
-        "sandboxes",
-        "queues",
-        "jobs",
-        "prs",
-        "inbox",
-        "runtime",
-        "metrics",
-        "stage-activity",
-        "blueprint",
-        "factory-runs",
-    ]
-    .iter()
-    .enumerate()
-    {
-            if guard.versions[i] != seen[i] {
-                seen[i] = guard.versions[i];
-                if let Some(value) = &guard.values[i] {
-                    let (old_f, new_f) = match *name {
-                        "sessions" => (
-                            previous[i].as_ref().map(|p| visible_to(viewer, p)),
-                            visible_to(viewer, value),
-                        ),
-                        "sandboxes" => (
-                            previous[i]
-                                .as_ref()
-                                .map(|p| sandboxes_visible_to(viewer, p)),
-                            sandboxes_visible_to(viewer, value),
-                        ),
-                        "queues" => (
-                            previous[i].as_ref().map(|p| queues_visible_to(viewer, p)),
-                            queues_visible_to(viewer, value),
-                        ),
-                        "stage-activity" => {
-                            let filter = |value: &Value| Value::Object(value.as_object().into_iter().flat_map(|m| m.iter()).filter(|(id, _)| turn_visible(viewer, id)).map(|(id, row)| (id.clone(), row.clone())).collect());
-                            (previous[i].as_ref().map(filter), filter(value))
-                        },
-                        "factory-runs" => (
-                            previous[i].as_ref().map(|p| factory_runs_visible_to(viewer, p)),
-                            factory_runs_visible_to(viewer, value),
-                        ),
-                        _ => (previous[i].clone(), value.clone()),
-                    };
-                    let (event, data) = match (&old_f, *name) {
-                        (Some(old), "sessions") => {
-                            ("sessions-delta", delta(old, &new_f, "sessions"))
+        for (i, name) in TOPICS.into_iter().enumerate() {
+            if guard.versions[i] == seen[i] { continue; }
+            seen[i] = guard.versions[i];
+            if !sub.topics[i] || (name == "shields" && viewer.is_none()) { continue; }
+            let Some(value) = &guard.values[i] else { continue };
+            let current = if name == "runtime" && sub.view == "chat" {
+                let queued = previous[4].as_ref().is_some_and(|v| v["queues"].get(&sub.session).is_some());
+                if !queued || value.is_null() {
+                    if previous[i].is_none() { continue; }
+                    json!({"state":{"queue":{"waiting":0,"per_model_waiting":{}}}})
+                } else {
+                    let queue = &value["state"]["queue"];
+                    json!({"state":{"queue":{"waiting":queue["waiting"], "per_model_waiting":queue["per_model_waiting"]}}})
+                }
+            } else {
+                sub.filter(name, viewer, value)
+            };
+            if previous[i].as_ref() == Some(&current) { continue; }
+            let diff = match (&previous[i], name) {
+                (Some(old), "sessions") => Some(("sessions-delta", delta(old, &current, "sessions"))),
+                (Some(old), "approvals") => Some(("approvals-delta", approval_delta(old, &current))),
+                (Some(old), "sandboxes") => Some(("sandboxes-delta", sandbox_delta(old, &current))),
+                _ => None,
+            };
+            if let Some((event, data)) = diff {
+                frames.push(format!("event: {event}\ndata: {data}\n\n"));
+            } else {
+                frames.push(format!("event: {name}\ndata: {current}\n\n"));
+            }
+            previous[i] = Some(current);
+            if name == "queues" { seen[8] = 0; }
+        }
+        if guard.turn_version != turn_version && matches!(sub.view.as_str(), "" | "chat" | "global") {
+            turns_seen.retain(|id, _| guard.turns.contains_key(id));
+            for (id, turn) in &guard.turns {
+                if turns_seen.get(id) == Some(&turn.rows.len()) { continue; }
+                if sub.view == "global" {
+                    let Some(at) = turn.completed_at_ms else { continue };
+                    if !turn.rows.last().is_some_and(|r| r["dequeued"] == true)
+                        && turn_visible(viewer, &turn.session_id) {
+                        let data = json!({"turnId":id.to_string(),"sessionId":turn.session_id,"completedAt":at});
+                        frames.push(format!("event: turn-finished\ndata: {data}\n\n"));
+                    }
+                    turns_seen.insert(*id, turn.rows.len());
+                    continue;
+                }
+                if sub.view == "chat" && (turn.session_id != sub.session
+                    || (!sub.client.is_empty() && sub.client == turn.client)) {
+                    continue;
+                }
+                if !turn_visible(viewer, &turn.session_id) { continue; }
+                if let Some(offset) = turns_seen.get_mut(id) {
+                    for (index, row) in turn.rows.iter().enumerate().skip(*offset) {
+                        let data = json!({"turnId":id.to_string(), "sessionId":turn.session_id, "seq":index, "row":row});
+                        frames.push(format!("event: turn-event\ndata: {data}\n\n"));
+                    }
+                    *offset = turn.rows.len();
+                } else {
+                    if !initial || turn.completed.is_none() {
+                        let data = json!({"turnId":id.to_string(), "sessionId":turn.session_id,
+                            "baseline":turn.baseline, "prompt":turn.prompt, "rows":turn.rows});
+                        frames.push(format!("event: turn-snapshot\ndata: {data}\n\n"));
+                    }
+                    if initial && sub.view.is_empty() {
+                        if let Some(at) = turn.completed_at_ms {
+                            let data = json!({"turnId":id.to_string(), "sessionId":turn.session_id, "completedAt":at});
+                            frames.push(format!("event: turn-finished\ndata: {data}\n\n"));
                         }
-                        (Some(old), "approvals") => ("approvals-delta", approval_delta(old, &new_f)),
-                        (Some(old), "sandboxes") => ("sandboxes-delta", sandbox_delta(old, &new_f)),
-                        _ => (*name, new_f),
-                    };
-                    frames.push(format!("event: {event}\ndata: {data}\n\n"));
-                    previous[i] = Some(value.clone());
+                    }
+                    turns_seen.insert(*id, turn.rows.len());
                 }
             }
         }
         turn_version = guard.turn_version;
-        for (id, turn) in &guard.turns {
-            if !turn_visible(viewer, &turn.session_id) {
-                continue;
-            }
-            if let Some(offset) = turns_seen.get_mut(id) {
-                for (index, row) in turn.rows.iter().enumerate().skip(*offset) {
-                    let data = json!({"turnId":id.to_string(), "sessionId":turn.session_id, "seq":index, "row":row});
-                    frames.push(format!("event: turn-event\ndata: {data}\n\n"));
-                }
-                *offset = turn.rows.len();
-            } else {
-                if !initial || turn.completed.is_none() {
-                    let data = json!({"turnId":id.to_string(), "sessionId":turn.session_id,
-                        "baseline":turn.baseline, "prompt":turn.prompt, "rows":turn.rows});
-                    frames.push(format!("event: turn-snapshot\ndata: {data}\n\n"));
-                }
-                if initial {
-                    if let Some(at) = turn.completed_at_ms {
-                        let data = json!({"turnId":id.to_string(), "sessionId":turn.session_id, "completedAt":at});
-                        frames.push(format!("event: turn-finished\ndata: {data}\n\n"));
-                    }
-                }
-                turns_seen.insert(*id, turn.rows.len());
-            }
-        }
-        if !initial {
+        if !initial && guard.read_version != read_version && matches!(sub.view.as_str(), "" | "global") {
             if let Some(uid) = viewer {
                 for ((owner, session_id), (version, _, turns)) in &guard.reads {
                     if *owner == uid && *version > read_version {
@@ -596,8 +687,10 @@ pub fn stream(out: &mut Stream<'_>, viewer: Option<i64>) {
         initial = false;
         drop(guard);
         if frames.is_empty() {
+            if last_write.elapsed() < Duration::from_secs(15) { continue; }
             frames.push(": keepalive\n\n".to_string());
         }
+        last_write = Instant::now();
         for frame in frames {
             if out.chunk(frame.as_bytes()).is_err() {
                 return;

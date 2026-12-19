@@ -66,9 +66,16 @@ pub struct StreamFilter {
     pending: String,
     template: Option<Value>,
     decided: bool,
+    chunk: Option<Value>,
+    last_sent: Option<std::time::Instant>,
 }
 impl StreamFilter {
-    pub fn finish(&mut self) -> Option<Value> {
+    pub fn finish(&mut self) -> impl Iterator<Item = Value> {
+        self.last_sent = None;
+        self.chunk.take().into_iter().chain(self.finish_marker())
+    }
+
+    fn finish_marker(&mut self) -> Option<Value> {
         let mut delta = self.template.take()?;
         let text = clean(&self.pending, true).unwrap_or_default();
         self.pending.clear();
@@ -79,6 +86,39 @@ impl StreamFilter {
     }
 
     pub fn process(&mut self, row: &Value) -> Vec<Value> {
+        let mut out = Vec::new();
+        for next in self.normalize(row) {
+            if !matches!(next["type"].as_str(), Some("assistant_delta" | "reasoning_delta"))
+                || !next["text"].is_string()
+            {
+                out.extend(self.chunk.take());
+                self.last_sent = None;
+                out.push(next);
+                continue;
+            }
+            if let Some(chunk) = self.chunk.as_mut() {
+                let same = chunk.as_object().unwrap().len() == next.as_object().unwrap().len()
+                    && chunk.as_object().unwrap().iter().all(|(k, v)| k == "text" || next.get(k) == Some(v));
+                if same {
+                    if let Value::String(text) = &mut chunk["text"] {
+                        text.push_str(next["text"].as_str().unwrap());
+                    }
+                } else {
+                    out.extend(self.chunk.replace(next));
+                    self.last_sent = None;
+                }
+            } else {
+                self.chunk = Some(next);
+            }
+            if self.last_sent.is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(900)) {
+                out.extend(self.chunk.take());
+                self.last_sent = Some(std::time::Instant::now());
+            }
+        }
+        out
+    }
+
+    fn normalize(&mut self, row: &Value) -> Vec<Value> {
         let kind = row.get("type").and_then(Value::as_str).unwrap_or("");
         if kind == "assistant_delta" {
             if self.decided { return vec![row.clone()]; }
@@ -97,7 +137,7 @@ impl StreamFilter {
         let boundary = assistant_card || kind == "done" || (kind == "card" && row.pointer("/card/kind").and_then(Value::as_str).is_some_and(|k| k == "tool_call" || k == "tool_result"));
         let mut out = Vec::new();
         if boundary {
-            if let Some(delta) = self.finish() { out.push(delta); }
+            if let Some(delta) = self.finish_marker() { out.push(delta); }
             self.pending.clear();
             self.decided = false;
         }

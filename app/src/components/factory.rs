@@ -45,7 +45,6 @@ pub fn apply_runs_topic(value: &JsValue) {
     let list = js::get(&js::get(value, &js::get_str(&s, "team")), &js::get_str(&s, "slug"));
     if js_sys::Array::is_array(&list) {
         set_runs(js_sys::Array::from(&list));
-        mjs::redraw();
     }
 }
 
@@ -182,6 +181,7 @@ fn open_judge_at(slug: String, tab: String) -> JsValue {
 }
 
 fn load_judge(reset_draft: bool) {
+    if !reset_draft && js::get_str(&mjs::store_ref("home"), "primary") != "judge" { return; }
     let s = mjs::store_ref(STORE);
     let slug = js::get_str(&s, "judgeSlug");
     let enc = |v: String| js_sys::encode_uri_component(&v).as_string().unwrap_or_default();
@@ -197,7 +197,8 @@ fn load_judge(reset_draft: bool) {
         if js::get_str(&s, "judgeSlug") != slug || js::is_missing(&js::get(&v, "judge")) {
             return;
         }
-        js::set(&s, "judge", &v);
+        let changed = !crate::components::live::same_json(&js::get(&s, "judge"), &v);
+        if changed { js::set(&s, "judge", &v); }
         let batch_running = !js::get(&v, "batch").is_null() && !js::is_missing(&js::get(&v, "batch"));
         if !batch_running && js::get_str(&s, "judgeNote").starts_with("Queued ") {
             js::set_str(&s, "judgeNote", "");
@@ -213,11 +214,11 @@ fn load_judge(reset_draft: bool) {
                 js::call_global("setTimeout", &[cb, JsValue::from_f64(3000.0)]);
             }
         }
+        if !changed && !reset_draft { return; }
         if reset_draft || js::get_str(&js::get(&s, "judgeDraft"), "slug") != slug {
             js::set(&s, "judgeDraft", &crate::components::judge_detail::draft(&v));
         }
         show_judge(&s);
-        mjs::redraw();
     });
 }
 
@@ -657,17 +658,29 @@ pub fn reload_scope() {
     load_runs(&team, &slug);
     load_run_blueprint();
     crate::components::live::reload_run_detail();
-    load_judges(JsValue::UNDEFINED, js_sys::Array::new());
-    load_suggestions(JsValue::UNDEFINED, js_sys::Array::new());
-    load_si_settings(JsValue::UNDEFINED, js_sys::Array::new());
-    if js::get_bool(&s, "siFormOpen") {
-        load_si_workers(JsValue::UNDEFINED, js_sys::Array::new());
-    }
-    load_benchmarks(JsValue::UNDEFINED, js_sys::Array::new());
-    load_metrics(JsValue::UNDEFINED, js_sys::Array::new());
+    refresh_section(&js::get_str(&mjs::store_ref("home"), "primary"));
     crate::components::factory_defs::reload_defs();
     load_runners(JsValue::UNDEFINED, js_sys::Array::new());
     crate::components::factory_defs::try_pending();
+}
+
+pub fn refresh_section(section: &str) {
+    let s = mjs::store_ref(STORE);
+    let team = js::get_str(&mjs::store_ref("scope"), "team");
+    if !team.is_empty() && js::get_str(&s, "team") != team { return; }
+    let args = js_sys::Array::new();
+    match section {
+        "judges" | "judge" => load_judges(JsValue::UNDEFINED, args),
+        "benchmarks" | "benchmark" => load_benchmarks(JsValue::UNDEFINED, args),
+        "metrics" | "dashboard" => load_metrics(JsValue::UNDEFINED, args),
+        "self-improvement" => {
+            load_suggestions(JsValue::UNDEFINED, args.clone());
+            load_si_settings(JsValue::UNDEFINED, args.clone());
+            if js::get_bool(&s, "siFormOpen") { load_si_workers(JsValue::UNDEFINED, args); }
+            JsValue::UNDEFINED
+        }
+        _ => JsValue::UNDEFINED,
+    };
 }
 
 fn load_runners(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -1288,7 +1301,6 @@ pub fn apply_blueprint_topic(v: &JsValue) {
                 }
             }
             js::set(&bp, "run", &row);
-            mjs::redraw();
         }
     }
 }

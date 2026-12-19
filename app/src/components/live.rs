@@ -73,7 +73,6 @@ pub(crate) fn apply_sessions(v: JsValue) {
                 }
             }
         }
-        mjs::redraw();
     }
 
 fn session_dependent(spec: &crate::permalink::AsideSpec) -> bool {
@@ -167,12 +166,21 @@ pub fn open_session_by_id(id: &str) {
         crate::permalink::restore_deferred_aside();
         load_run_detail(&canonical, RUN_POLL.with(|n| { n.set(n.get() + 1); n.get() }));
         let turn_done = replay_active_turn(&canonical);
-        mjs::redraw();
         if turn_done {
             open_session_by_id(&canonical);
             return;
         }
-        load_view(JsValue::UNDEFINED, js_sys::Array::new());
+        if msgs.iter().any(|m| js::get_str(&m, "kind") == "ask") {
+            load_asks(JsValue::UNDEFINED, js_sys::Array::new());
+        }
+        if js::get(&v, "compacted").as_bool() == Some(false) {
+            js::set_bool(&s, "compacted", false);
+            if js_sys::Array::from(&js::get(&s, "threads")).length() != 0 {
+                js::set(&s, "threads", &js_sys::Array::new().into());
+            }
+        } else {
+            load_view(JsValue::UNDEFINED, js_sys::Array::new());
+        }
     });
 }
 
@@ -214,15 +222,8 @@ pub fn apply_queue(value: JsValue) {
     let active = js::get_str(&s, "activeId");
     let q = js::get(&js::get(&value, "queues"), &active);
     let empty = empty_queue();
-    js::set(
-        &s,
-        "queue",
-        if js::is_missing(&q) || q.is_null() {
-            &empty
-        } else {
-            &q
-        },
-    );
+    let next = if js::is_missing(&q) || q.is_null() { &empty } else { &q };
+    if !same_json(&js::get(&s, "queue"), next) { js::set(&s, "queue", next); }
 }
 
 fn dequeue(_this: JsValue, args: js_sys::Array) -> JsValue {
@@ -340,7 +341,6 @@ fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     virt_reset();
     clear_stream(&s);
     pin_to_bottom();
-    mjs::redraw();
     open_session_by_id(&id);
     JsValue::UNDEFINED
 }
@@ -562,7 +562,6 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set(&s, "approvals", &js_sys::Array::new().into());
     apply_cached_approvals();
     pin_to_bottom();
-    mjs::redraw();
     // Submitting should jump to the newest content (the queued prompt): re-arm
     // stickiness (pin_to_bottom) and let the virtualizer re-page + follow down.
     schedule_virtual();
@@ -598,15 +597,16 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
             let s = mjs::store_ref(STORE);
             let id = js::get_str(&turn, "sessionId");
             OWN_TURNS.with(|t| t.borrow_mut().retain(|other| !js_sys::Object::is(other, &turn)));
-            if js::get_str(&s, "activeId") != id {
+            if js::get_num(&js::get(&js::global(), "__chatEvents"), "readyState") != 1.0 {
                 load_sessions(JsValue::UNDEFINED, js_sys::Array::new());
+            }
+            if js::get_str(&s, "activeId") != id {
                 return;
             }
             let stopped = js::get_bool(&s, "stopping") || js::get_bool(&s, "stopUnconfirmed");
             if stopped && js::get_bool(&s, "waiting") {
                 js::set_bool(&s, "stopping", false);
                 js::set_bool(&s, "stopUnconfirmed", true);
-                mjs::redraw();
                 return;
             }
             js::set_bool(&s, "waiting", false);
@@ -621,8 +621,6 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
             if !id.is_empty() {
                 open_session_by_id(&id);
             }
-            load_sessions(JsValue::UNDEFINED, js_sys::Array::new());
-            mjs::redraw();
         },
     );
     JsValue::UNDEFINED
@@ -643,7 +641,6 @@ fn stop(_this: JsValue, _args: js_sys::Array) -> JsValue {
     } else {
         crate::api::abort(&id, |_| {});
     }
-    mjs::redraw();
 
     rustex1_kit::lifecycle::after(2500.0, move || {
         let s = mjs::store_ref(STORE);
@@ -653,7 +650,6 @@ fn stop(_this: JsValue, _args: js_sys::Array) -> JsValue {
         }
         js::set_bool(&s, "stopping", false);
         js::set_bool(&s, "stopUnconfirmed", true);
-        mjs::redraw();
     });
     JsValue::UNDEFINED
 }
@@ -696,6 +692,7 @@ fn refresh_stream(_this: JsValue, args: js_sys::Array) -> JsValue {
 }
 
 fn schedule_stream_paint() {
+    if !crate::events::visible() || !js::get_str(&mjs::store_ref("home"), "primary").is_empty() { return; }
     let scheduled = STREAM_TEXT.with(|v| {
         let mut text = v.borrow_mut();
         if text.paint_scheduled { true } else { text.paint_scheduled = true; false }
@@ -753,15 +750,23 @@ thread_local! {
     static TURNS: std::cell::RefCell<std::collections::HashMap<String, JsValue>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
+pub(crate) fn clear_observed_turns() {
+    TURNS.with(|t| t.borrow_mut().clear());
+}
+
+pub(crate) fn resume_chat() {
+    let id = js::get_str(&mjs::store_ref(STORE), "activeId");
+    if owns_turn(&id) {
+        schedule_stream_paint();
+    } else if !id.is_empty() && SESSION_LOADING.with(|v| *v.borrow() != id) {
+        js::set_bool(&mjs::store_ref(STORE), "waiting", false);
+        open_session_by_id(&id);
+    }
+}
+
 pub(crate) fn receive_turn_snapshot(snapshot: JsValue) {
     let id = js::get_str(&snapshot, "sessionId");
     if id.is_empty() { return; }
-    let turn_id = js::get_str(&snapshot, "turnId");
-    for row in js_sys::Array::from(&js::get(&snapshot, "rows")).iter() {
-        if js::get_str(&row, "type") == "done" && !js::get_bool(&row, "dequeued") {
-            crate::components::notification_toggle::completed(&id, &turn_id, None);
-        }
-    }
     TURNS.with(|t| { t.borrow_mut().insert(id.clone(), snapshot); });
     let s = mjs::store_ref(STORE);
     if js::get_str(&s, "activeId") == id && !owns_turn(&id)
@@ -774,16 +779,12 @@ pub(crate) fn receive_turn_event(event: JsValue) {
     let id = js::get_str(&event, "sessionId");
     let turn_id = js::get_str(&event, "turnId");
     let row = js::get(&event, "row");
-    if js::get_str(&row, "type") == "done" && !js::get_bool(&row, "dequeued") {
-        crate::components::notification_toggle::completed(&id, &turn_id, None);
-    }
     let cached = TURNS.with(|t| {
         let map = t.borrow();
         let Some(turn) = map.get(&id) else { return false; };
         if js::get_str(turn, "turnId") != turn_id { return false; }
-        let rows = js_sys::Array::from(&js::get(turn, "rows"));
+        let rows = js::get(turn, "rows").unchecked_into::<js_sys::Array>();
         rows.push(&row);
-        js::set(turn, "rows", &rows.into());
         true
     });
     if !cached { return; }
@@ -839,9 +840,7 @@ fn on_owned_row(turn: &JsValue, row: &JsValue) {
             let id = js::get_str(row, "sessionId");
             if !id.is_empty() { js::set_str(turn, "sessionId", &id); }
         }
-        let rows = js_sys::Array::from(&js::get(turn, "rows"));
-        rows.push(row);
-        js::set(turn, "rows", &rows.into());
+        js::get(turn, "rows").unchecked_into::<js_sys::Array>().push(row);
         (js::get_str(turn, "sessionId"), was_active)
     };
     if kind == "session" && !id.is_empty() && !was_active {
@@ -858,9 +857,16 @@ fn on_row(row: &JsValue) {
         "session" => {
             let id = js::get_str(row, "sessionId");
             if !id.is_empty() {
-                add_open_id(&id);
-                set_active(&s, &id);
-                load_roster(&id);
+                if js::get_str(&s, "activeId") != id {
+                    add_open_id(&id);
+                    set_active(&s, &id);
+                }
+                let people = js::get(row, "participants");
+                if js_sys::Array::is_array(&people) {
+                    store_roster(&s, &js_sys::Array::from(&people));
+                } else if !js::get_str(row, "agent").is_empty() {
+                    load_roster(&id);
+                }
                 if js::get_bool(&s, "stopPending") {
                     js::set_bool(&s, "stopPending", false);
                     crate::api::abort(&id, |_| {});
@@ -935,7 +941,6 @@ fn on_row(row: &JsValue) {
             js::set_bool(&s, "stopping", false);
             js::set_bool(&s, "stopUnconfirmed", false);
             js::set_bool(&s, "stopPending", false);
-            load_view(JsValue::UNDEFINED, js_sys::Array::new());
         }
         _ => {}
     }
@@ -1056,7 +1061,7 @@ pub fn load_models() {
     crate::api::models(apply_models);
 }
 
-fn same_json(a: &JsValue, b: &JsValue) -> bool {
+pub(crate) fn same_json(a: &JsValue, b: &JsValue) -> bool {
     js_sys::JSON::stringify(a).ok() == js_sys::JSON::stringify(b).ok()
 }
 
@@ -2233,6 +2238,7 @@ fn virt_now(_this: JsValue, _args: js_sys::Array) -> JsValue {
 }
 
 fn virt_tick() {
+    if !crate::events::visible() || (mjs::has_store("home") && !js::get_str(&mjs::store_ref("home"), "primary").is_empty()) { return; }
     let el = messages_el();
     if js::is_missing(&el) {
         let retry = VIRT.with(|v| {
@@ -3166,7 +3172,6 @@ fn load_view(_this: JsValue, _args: js_sys::Array) -> JsValue {
     if id.is_empty() {
         return JsValue::UNDEFINED;
     }
-    load_asks(JsValue::UNDEFINED, js_sys::Array::new());
     let want = id.clone();
     api::memory_view(&id, move |v| {
         let s = mjs::store_ref(STORE);
@@ -3180,7 +3185,6 @@ fn load_view(_this: JsValue, _args: js_sys::Array) -> JsValue {
         }
         js::set(&s, "threads", &rows.into());
         js::set_bool(&s, "compacted", js::get_bool(&v, "compacted"));
-        mjs::redraw();
     });
     JsValue::UNDEFINED
 }
@@ -3304,6 +3308,7 @@ fn collapse_at(s: &JsValue, rows: &js_sys::Array, at: i32) {
 
 
 fn store_roster(s: &JsValue, list: &js_sys::Array) {
+    if same_json(&js::get(s, "participants"), list) { return; }
     js::set(s, "participants", &list.clone().into());
     let by_id = js::obj();
     let mut agents = 0.0;
@@ -3474,7 +3479,6 @@ fn load_roster(id: &str) {
                 return;
             }
             store_roster(&s, &js_sys::Array::from(&js::get(&v, "participants")));
-            mjs::redraw();
         },
     );
 }
@@ -4006,21 +4010,27 @@ fn load_run_detail(id: &str, seq: u32) {
             load_stage_vars(&js::get_str(&owner, "team"), &js::get_str(&owner, "slug"));
         }
         let run = js::get(&v, "run");
-        let info = crate::components::run_details::view(&v);
-        if js::is_missing(&run) && !js::get_bool(&info, "hasArtifacts") {
-            js::set(&s, "runDetail", &js::obj().into());
-            js::set(&s, "runInfo", &js::obj().into());
-            return;
+        let previous = js::get(&s, "runDetail");
+        if !same_json(&previous, &v) {
+            let info = crate::components::run_details::view(&v);
+            if js::is_missing(&run) && !js::get_bool(&info, "hasArtifacts") {
+                if !js::is_missing(&js::get(&previous, "run")) || js::get_bool(&js::get(&s, "runInfo"), "hasArtifacts") {
+                    js::set(&s, "runDetail", &js::obj().into());
+                    js::set(&s, "runInfo", &js::obj().into());
+                }
+                return;
+            }
+            js::set(&s, "runInfo", &info);
+            js::set(&s, "runDetail", &v);
         }
-        js::set(&s, "runInfo", &info);
-        js::set(&s, "runDetail", &v);
         if js::is_missing(&run) {
             return;
         }
         if js::is_missing(&js::get(&run, "endedAt")) {
             let again = want.clone();
             let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
-                if RUN_POLL.with(|n| n.get()) == seq {
+                if RUN_POLL.with(|n| n.get()) == seq && crate::events::visible()
+                    && js::get_str(&mjs::store_ref("home"), "primary").is_empty() {
                     load_run_detail(&again, seq);
                 }
             });

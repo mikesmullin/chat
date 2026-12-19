@@ -1,5 +1,5 @@
 use js_sys::Array;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 
 use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::{js, mjs};
@@ -303,7 +303,7 @@ pub fn view(detail: &JsValue) -> JsValue {
     js::set(&out, "params", &params.into());
 
     let models = Array::new();
-    for mdl in Array::try_from(js::get(&meta, "models")).unwrap_or_default().iter() {
+    for mdl in js::get(&meta, "models").dyn_into::<Array>().unwrap_or_default().iter() {
         let o = js::obj();
         let name = js::get_str(&mdl, "model");
         js::set_str(&o, "key", &name);
@@ -325,7 +325,7 @@ pub fn view(detail: &JsValue) -> JsValue {
 
     let artifacts = js::get(detail, "artifacts");
     let prs = Array::new();
-    for pr in Array::try_from(js::get(&artifacts, "prs")).unwrap_or_default().iter() {
+    for pr in js::get(&artifacts, "prs").dyn_into::<Array>().unwrap_or_default().iter() {
         let o = js::obj();
         let repo = js::get_str(&pr, "repo");
         let number = text(&js::get(&pr, "number"));
@@ -341,7 +341,7 @@ pub fn view(detail: &JsValue) -> JsValue {
     }
     js::set(&out, "prs", &prs.clone().into());
     let sessions = Array::new();
-    for s in Array::try_from(js::get(&artifacts, "sessions")).unwrap_or_default().iter() {
+    for s in js::get(&artifacts, "sessions").dyn_into::<Array>().unwrap_or_default().iter() {
         let o = js::obj();
         if let Some(id) = s.as_string() {
             let short_id: String = id.chars().take(8).collect();
@@ -371,7 +371,7 @@ pub fn view(detail: &JsValue) -> JsValue {
     let mut images = Array::new();
     let mut videos = Array::new();
     let mut files = Array::new();
-    for f in Array::try_from(js::get(&artifacts, "files")).unwrap_or_default().iter() {
+    for f in js::get(&artifacts, "files").dyn_into::<Array>().unwrap_or_default().iter() {
         let size = js::get_num(&f, "size") as i64;
         let size_text = if size >= 1_048_576 {
             format!("{:.1} MB", size as f64 / 1_048_576.0)

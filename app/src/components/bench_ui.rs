@@ -86,7 +86,6 @@ pub fn load_benchmarks(_this: JsValue, _args: js_sys::Array) -> JsValue {
         let s = store();
         js::set(&s, "benchmarks", &js::get(&v, "benchmarks"));
         js::set(&s, "benchOptions", &js::get(&v, "options"));
-        mjs::redraw();
     });
     JsValue::UNDEFINED
 }
@@ -128,6 +127,7 @@ pub fn open_benchmark(_this: JsValue, args: js_sys::Array) -> JsValue {
                 js::set_bool(&s, "benchPolling", true);
                 let cb = js::cb_void(move |_t, _a| {
                     js::set_bool(&mjs::store_ref(STORE), "benchPolling", false);
+                    if !viewing_benchmark(&slug_now) { return; }
                     let args = js_sys::Array::new();
                     args.push(&JsValue::from_str(&slug_now));
                     open_benchmark(JsValue::UNDEFINED, args);
@@ -149,6 +149,11 @@ pub fn close_benchmark(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn viewing_benchmark(slug: &str) -> bool {
+    js::get_str(&mjs::store_ref("home"), "primary") == "benchmark"
+        && js::get_str(&store(), "benchSlug") == slug
+}
+
 pub fn run_benchmark(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = store();
     let team = js::get_str(&s, "team");
@@ -165,6 +170,7 @@ pub fn run_benchmark(_this: JsValue, _args: js_sys::Array) -> JsValue {
     for ms in [4000.0, 20000.0, 60000.0] {
         let bench = bench.clone();
         let cb = js::cb_void(move |_t, _a| {
+            if !viewing_benchmark(&bench) { return; }
             let args = js_sys::Array::new();
             args.push(&JsValue::from_str(&bench));
             open_benchmark(JsValue::UNDEFINED, args);
