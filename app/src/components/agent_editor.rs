@@ -95,10 +95,21 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .ae-mode.is-on { color: var(--accent); border-color: var(--accent); }
 :is(#sb, #home) .ae-mode i { line-height: 18px; }
 :is(#sb, #home) .ae-mode-note {
+  margin: 0;
   font-size: 11px; color: var(--gray-dim); line-height: 1.5; min-height: 16px;
 }
 
 :is(#sb, #home) .ae-icon { display: flex; gap: 8px; align-items: center; }
+:is(#sb, #home) .ae-ident-row { display: flex; align-items: center; gap: 8px; }
+:is(#sb, #home) .ae-ident-row > input {
+  flex: 1 1 auto; min-width: 0; width: auto;
+}
+:is(#sb, #home) .ae-field .ae-ident-row .cp-wrap { flex: 0 0 auto; }
+:is(#sb, #home) .ae-field .ae-ident-row .cp-bar {
+  height: 30px; padding: 0; font-size: 8px;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; white-space: nowrap;
+}
 :is(#sb, #home) .ae-icon .ae-icon-preview {
   width: 38px; height: 30px; flex: 0 0 auto;
   display: inline-flex; align-items: center; justify-content: center;
@@ -273,12 +284,24 @@ fn field_input(rows: usize, placeholder: &str, model: &str, on_input: Option<&st
 }
 
 fn field(label: &str, hint: &str, model: &str, placeholder: &str, rows: usize) -> Node {
+    let mut head = vec![m("span").child(lit(label))];
+    if !hint.is_empty() {
+        head.push(m("span").class("hint").child(lit(hint)));
+    }
     m("div").class("ae-field").kids(vec![
-        m("label").class("ae-label").kids(vec![
-            m("span").child(lit(label)),
-            m("span").class("hint").child(lit(hint)),
-        ]),
+        m("label").class("ae-label").kids(head),
         field_input(rows, placeholder, model, None),
+    ])
+}
+
+fn auto_field(label: &str, hint: &str, model: &str, placeholder: &str, max_rows: u32) -> Node {
+    let mut head = vec![m("span").child(lit(label))];
+    if !hint.is_empty() {
+        head.push(m("span").class("hint").child(lit(hint)));
+    }
+    m("div").class("ae-field").kids(vec![
+        m("label").class("ae-label").kids(head),
+        crate::components::auto_textarea::auto_textarea(model, placeholder, max_rows),
     ])
 }
 
@@ -318,6 +341,7 @@ pub fn agent_editor() -> Node {
         .show(&format!("{ST}.open"))
         .kids(vec![
             form_toolbar::bar(vec![
+                form_toolbar::tool("Previous agent", "caret-left", &format!("{ST}.prevAgent()")),
                 form_toolbar::tool_save(
                     &format!("({ST}.saving ? 'Saving…' : 'Save')"),
                     "agents",
@@ -338,6 +362,7 @@ pub fn agent_editor() -> Node {
                 .class("ae-tool danger")
                 .bind("class", &format!("({ST}.confirmDelete ? ' is-confirm' : '')"))
                 .show(&format!("!{ST}.creating")),
+                form_toolbar::tool("Next agent", "caret-right", &format!("{ST}.nextAgent()")),
             ]),
             page::title_expr(
                 &format!("({ST}.creating ? 'New ' + {ST}.kind.toLowerCase() : 'Edit ' + {ST}.kind.toLowerCase())"),
@@ -346,14 +371,9 @@ pub fn agent_editor() -> Node {
             validation_info::error(&format!("{ST}.error")),
             section(ST, "identity", "identification-badge", "Identity", vec![
             m("div").class("ae-field").kids(vec![
-                m("label").class("ae-label").kids(vec![
-                    m("span").child(lit("Icon")),
-                    m("span")
-                        .class("hint")
-                        .child(lit("a phosphor name; blank = robot")),
-                ]),
+                m("label").class("ae-label").child(m("span").child(lit("Name"))),
                 m("div")
-                    .class("ae-icon")
+                    .class("ae-ident-row")
                     .bind(
                         "style",
                         &format!(
@@ -361,38 +381,33 @@ pub fn agent_editor() -> Node {
                         ),
                     )
                     .kids(vec![
-                        m("span")
-                            .class("ae-icon-preview")
-                            .child(Node::icon_dyn(&format!(
-                                "({ST}.draft.icon || 'robot')"
-                            ))),
+                        color_field::bar(&format!("{ST}.draft.accentColor"), "38px"),
+                        crate::components::icon_picker::icon_picker(
+                            &crate::components::icon_picker::IconPicker {
+                                key: "agent-icon",
+                                model: &format!("{ST}.draft.icon"),
+                                on_pick: &format!("{ST}.pickIcon({{}})"),
+                            },
+                        ),
                         m("input")
                             .attr("type", "text")
-                            .attr("spellcheck", "false")
-                            .attr("placeholder", "robot")
-                            .attr("title", "phosphoricons.com — the name under the glyph")
-                            .model(&format!("{ST}.draft.icon")),
+                            .attr("placeholder", "scout")
+                            .model(&format!("{ST}.draft.name")),
                     ]),
             ]),
-
-            color_field::field("Accent colour", "how it is drawn", &format!("{ST}.draft.accentColor")),
-
-            field("Name", "the @handle", &format!("{ST}.draft.name"), "scout", 0),
-            field(
-                "Description",
-                "what it is for",
-                &format!("{ST}.draft.description"),
-                "an ops engineer who reads deploy logs",
-                2,
-            ),
+            m("div").class("ae-field").kids(vec![
+                m("label").class("ae-label").child(m("span").child(lit("Description"))),
+                crate::components::auto_textarea::auto_textarea(
+                    &format!("{ST}.draft.description"),
+                    "",
+                    4,
+                ),
+            ]),
             ]),
             section(ST, "behavior", "mask-happy", "Behavior", vec![
 
             m("div").class("ae-field").kids(vec![
-                m("label").class("ae-label").kids(vec![
-                    m("span").child(lit("Engagement")),
-                    m("span").class("hint").child(lit("when it speaks")),
-                ]),
+                m("label").class("ae-label").child(m("span").child(lit("Engagement"))),
                 m("div").class("ae-modes").kids(vec![
                     mode("invoked", "Invoked", "ph-at"),
                     mode("relevant", "Relevant", "ph-funnel"),
@@ -403,110 +418,32 @@ pub fn agent_editor() -> Node {
                     .text(&format!("{ST}.engagementLabel({ST}.draft.engagement)")),
             ]),
 
-            field(
+            auto_field(
                 "Soul",
-                "who it is",
+                "",
                 &format!("{ST}.draft.soul"),
                 "You are Scout, a terse ops engineer.",
-                5,
+                4,
             ),
-            field(
+            auto_field(
                 "Goals",
-                "what it is working toward",
+                "",
                 &format!("{ST}.draft.goals"),
                 "Keep deploys healthy.",
-                3,
+                4,
             ),
-            field(
-                "Memory",
-                "what it has learned — it may rewrite this",
+            auto_field(
+                "Blackboard",
+                "",
                 &format!("{ST}.draft.memory"),
                 "(empty)",
-                3,
+                4,
             ),
             ]),
             section(ST, "model", "cpu", "Model", vec![
 
-            m("div").class("ae-field").kids(vec![
-                m("label").class("ae-label").child(lit("Model")),
-                dropdown::agent_option("model", "cpu"),
-            ]),
-            m("div").class("ae-field").kids(vec![
-                m("label").class("ae-label").kids(vec![
-                    m("span").child(lit("Model deps")),
-                    m("span")
-                        .class("hint")
-                        .child(lit("local:<preset> / provider:model — the turn starts every dep; fallbacks are tried in order")),
-                ]),
-                m("div").class("ae-deps").kids(vec![
-                    m("div")
-                        .class("ae-dep")
-                        .for_each(&format!("(d, i) in {ST}.draft.models"))
-                        .key("i")
-                        .kids(vec![
-                            m("input")
-                                .class("ae-dep-ref")
-                                .attr("type", "text")
-                                .attr("list", "ae-dep-refs")
-                                .attr("spellcheck", "false")
-                                .attr("placeholder", "local:qwen4-35b-a3b-strata")
-                                .bind("value", "d.ref")
-                                .on(
-                                    "change",
-                                    &format!("{ST}.setDepRef($index, $event.target.value)"),
-                                ),
-                            m("input")
-                                .class("ae-dep-fb")
-                                .attr("type", "text")
-                                .attr("spellcheck", "false")
-                                .attr("placeholder", "fallbacks (comma-separated)")
-                                .bind("value", "d.fallback")
-                                .on(
-                                    "change",
-                                    &format!("{ST}.setDepFallback($index, $event.target.value)"),
-                                ),
-                            m("button")
-                                .class("ae-dep-opt")
-                                .attr("type", "button")
-                                .attr("title", "optional — the turn continues if it fails to start")
-                                .bind("class", "(d.optional ? 'ae-dep-opt is-on' : 'ae-dep-opt')")
-                                .on("click", &format!("{ST}.toggleDepOptional($index)"))
-                                .child(lit("opt")),
-                            m("button")
-                                .class("ae-dep-move")
-                                .attr("type", "button")
-                                .attr("title", "move up")
-                                .on("click", &format!("{ST}.moveDep($index, -1)"))
-                                .child(Node::icon("arrow-up")),
-                            m("button")
-                                .class("ae-dep-move")
-                                .attr("type", "button")
-                                .attr("title", "move down")
-                                .on("click", &format!("{ST}.moveDep($index, 1)"))
-                                .child(Node::icon("arrow-down")),
-                            m("button")
-                                .class("ae-dep-del")
-                                .attr("type", "button")
-                                .attr("title", "remove this dep")
-                                .on("click", &format!("{ST}.removeDep($index)"))
-                                .child(Node::icon("x")),
-                        ]),
-                    m("button")
-                        .class("ae-btn")
-                        .attr("type", "button")
-                        .on("click", &format!("{ST}.addDep()"))
-                        .kids(vec![Node::icon("plus"), m("span").child(lit("dep"))]),
-                ]),
-                m("datalist").attr("id", "ae-dep-refs").child(
-                    m("option")
-                        .for_each("ref in $store.live.models")
-                        .bind("value", "ref"),
-                ),
-            ]),
-            m("div").class("ae-field").kids(vec![
-                m("label").class("ae-label").child(lit("Reasoning")),
-                dropdown::agent_option("reasoning", "brain"),
-            ]),
+            crate::components::model_field::field(ST),
+
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").kids(vec![
                     m("span").child(lit("Max turns")),

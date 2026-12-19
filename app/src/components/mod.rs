@@ -1,6 +1,7 @@
 use crate::css;
 
 pub mod agent_editor;
+pub mod model_field;
 pub mod agents;
 pub mod workers_grid;
 pub mod worker_form;
@@ -20,6 +21,8 @@ pub mod blueprint_page;
 pub mod blueprint_inspector;
 pub mod benchmarks_table;
 pub mod agents_grid;
+pub mod auto_textarea;
+pub mod icon_picker;
 pub mod agents_menu;
 pub mod aside_panels;
 pub mod approval_card;
@@ -201,6 +204,7 @@ pub fn register() {
     run_row::register();
     factory::register();
     agent_editor::register();
+    model_field::register();
     agents::register();
     settings::register();
     approval_card::register();
@@ -236,6 +240,8 @@ pub fn register() {
     label::register();
     perf_badge::register();
     picker::register();
+    icon_picker::register();
+    auto_textarea::register();
     presence::register();
     target_form::register();
     pie_ring_graph::register();

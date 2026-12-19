@@ -26,6 +26,8 @@ pub const CSS: &str = r#"
   color: #191919; cursor: ew-resize;
   user-select: none; -webkit-user-select: none;
 }
+:is(#sb, #home) .ae-field .cp-bar.cp-view { color: transparent; }
+:is(#sb, #home) .ae-field .cp-wrap.is-drag .cp-bar.cp-view { color: var(--cp-ink); }
 :is(#sb, #home) .ae-field .cp-wrap { position: relative; }
 :is(#sb, #home) .ae-field .cp-wrap.is-drag::after {
   content: ""; position: absolute; top: -2px; bottom: -2px; width: 2px;
@@ -204,28 +206,37 @@ fn up(_this: JsValue, _args: js_sys::Array) -> JsValue {
 }
 
 pub fn field(label: &str, hint: &str, model: &str) -> Node {
+    field_w(label, hint, model, "")
+}
+
+pub fn field_w(label: &str, hint: &str, model: &str, width: &str) -> Node {
     m("div").class("ae-field").kids(vec![
         m("label").class("ae-label").kids(vec![
             m("span").child(lit(label)),
             m("span").class("hint").child(lit(hint)),
         ]),
-        bar(model),
+        bar(model, width),
     ])
 }
 
-pub fn bar(model: &str) -> Node {
+pub fn bar(model: &str, width: &str) -> Node {
     let st = &format!("$store.{STORE}");
     let ink = format!(
         "(parseInt(({model}).slice(1, 3), 16) * .2126 + parseInt(({model}).slice(3, 5), 16) * .7152 + parseInt(({model}).slice(5, 7), 16) * .0722 > 150 ? '#191919' : '#f4f4f5')"
     );
     let on_drag = format!("({st}.drag ? ' is-drag' : '')");
+    let width_css = if width.is_empty() {
+        String::new()
+    } else {
+        format!(" + '; width: {width}'")
+    };
     m("div")
         .class("cp-wrap")
         .bind("class", &format!("('cp-wrap' + {on_drag})"))
         .bind(
             "style",
             &format!(
-                "('--cp-color: ' + {model} + '; --cp-pos: ' + {st}.pos + '%; --cp-ink: ' + {ink})"
+                "('--cp-color: ' + {model} + '; --cp-pos: ' + {st}.pos + '%; --cp-ink: ' + {ink}{width_css})"
             ),
         )
         .kids(vec![

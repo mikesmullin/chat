@@ -906,6 +906,10 @@ fn normalize_request_sessions(req: &Request) -> Request {
 pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
     let req = &normalize_request_sessions(req);
     let mut pre_processed_body: Option<Vec<u8>> = None;
+    if req.path == "/api/icons" && req.method == "GET" {
+        let _ = out.json(200, &serde_json::json!({ "icons": crate::icons::names() }));
+        return;
+    }
     if req.path == "/api/pats" && req.method == "GET" {
         let Some(u) = crate::auth::current_user(req) else {
             let _ = out.json(401, &serde_json::json!({"ok": false, "error": "login required"}));

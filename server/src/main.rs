@@ -17,6 +17,7 @@ mod factory;
 mod firewall;
 mod harness;
 mod hostgit;
+mod icons;
 mod jobs;
 mod mcp;
 mod mcps_yaml;

@@ -29,6 +29,8 @@ use crate::components::{
     error_card,
     fold_card,
     identity_switcher,
+    icon_picker,
+    auto_textarea,
     picker,
     project_tree,
     prompt_card,
@@ -283,6 +285,12 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/storybook/agents-grid", "Agents Grid", |_| {
         route_def("route /storybook/agents-grid", "Agents Grid", agents_grid::demo())
+    });
+    rt.route("/storybook/icon-picker", "Icon Picker", |_| {
+        route_def("route /storybook/icon-picker", "Icon Picker", icon_picker::demo())
+    });
+    rt.route("/storybook/auto-textarea", "Auto Textarea", |_| {
+        route_def("route /storybook/auto-textarea", "Auto Textarea", auto_textarea::demo())
     });
     rt.route("/storybook/automation-form", "Automation Form", |_| {
         route_def("route /storybook/automation-form", "Automation Form", automation_form::demo())

@@ -150,7 +150,13 @@ fn blank_draft() -> JsValue {
     js::set_str(&d, "isolation", "host");
     js::set_str(&d, "accentColor", DEFAULT_ACCENT);
     js::set_str(&d, "icon", DEFAULT_ICON);
-    js::set(&d, "models", &js_sys::Array::new().into());
+    let row = js::obj();
+    js::set_str(&row, "ref", "");
+    js::set(&row, "fallbacks", &js_sys::Array::new().into());
+    js::set_bool(&row, "optional", false);
+    let models = js_sys::Array::new();
+    models.push(&row);
+    js::set(&d, "models", &models.into());
     d.into()
 }
 
@@ -244,12 +250,35 @@ fn dep_fallbacks(dep: &JsValue) -> String {
     list.join(", ")
 }
 
+fn dep_fallback_array(dep: &JsValue) -> js_sys::Array {
+    let out = js_sys::Array::new();
+    let fb = js::get(dep, "fallback");
+    if let Some(s) = fb.as_string() {
+        for part in s.split(|c| c == ',' || c == '\n') {
+            let p = part.trim();
+            if !p.is_empty() {
+                out.push(&JsValue::from_str(p));
+            }
+        }
+    } else {
+        for row in dep_list(&fb).iter() {
+            if let Some(s) = row.as_string() {
+                let p = s.trim();
+                if !p.is_empty() {
+                    out.push(&JsValue::from_str(p));
+                }
+            }
+        }
+    }
+    out
+}
+
 fn draft_deps(a: &JsValue) -> JsValue {
     let out = js_sys::Array::new();
     for dep in dep_list(&js::get(a, "models")).iter() {
         let row = js::obj();
         js::set_str(&row, "ref", &dep_text(&dep));
-        js::set_str(&row, "fallback", &dep_fallbacks(&dep));
+        js::set(&row, "fallbacks", &dep_fallback_array(&dep).into());
         js::set_bool(
             &row,
             "optional",
@@ -267,27 +296,40 @@ fn deps_payload(draft: &JsValue) -> JsValue {
         if reference.is_empty() {
             continue;
         }
-        let fallbacks: Vec<String> = js::get_str(&row, "fallback")
-            .split(|c| c == ',' || c == '\n')
-            .map(|f| f.trim().to_string())
-            .filter(|f| !f.is_empty())
-            .collect();
+        let fbs = js_sys::Array::new();
+        let raw_fb = js::get(&row, "fallbacks");
+        if js_sys::Array::is_array(&raw_fb) {
+            for f in js_sys::Array::from(&raw_fb).iter() {
+                let s = f.as_string().unwrap_or_default();
+                let p = s.trim();
+                if !p.is_empty() {
+                    fbs.push(&JsValue::from_str(p));
+                }
+            }
+        }
         let optional = js::get_bool(&row, "optional");
-        if fallbacks.is_empty() && !optional {
+        if fbs.length() == 0 && !optional {
             out.push(&JsValue::from_str(&reference));
             continue;
         }
         let dep = js::obj();
         js::set_str(&dep, "ref", &reference);
-        let list = js_sys::Array::new();
-        for f in fallbacks {
-            list.push(&JsValue::from_str(&f));
-        }
-        js::set(&dep, "fallback", &list.into());
+        js::set(&dep, "fallback", &fbs.into());
         js::set_bool(&dep, "optional", optional);
         out.push(&dep);
     }
     out.into()
+}
+
+fn sync_default_model(draft: &JsValue) {
+    let rows = js_sys::Array::from(&js::get(draft, "models"));
+    let first = rows.get(0);
+    let reference = if first.is_string() {
+        first.as_string().unwrap_or_default()
+    } else {
+        js::get_str(&first, "ref")
+    };
+    js::set_str(draft, "model", &reference);
 }
 
 fn deps_of(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -314,7 +356,7 @@ fn add_dep(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let rows = js_sys::Array::from(&js::get(&draft, "models"));
     let row = js::obj();
     js::set_str(&row, "ref", "");
-    js::set_str(&row, "fallback", "");
+    js::set(&row, "fallbacks", &js_sys::Array::new().into());
     js::set_bool(&row, "optional", false);
     rows.push(&row);
     set_deps(&s, rows);
@@ -395,6 +437,547 @@ fn toggle_dep_optional(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn touch_deps(s: &JsValue) {
+    let draft = js::get(s, "draft");
+    let rows = js_sys::Array::from(&js::get(&draft, "models"));
+    let out = js_sys::Array::new();
+    for r in rows.iter() {
+        out.push(&r);
+    }
+    js::set(&draft, "models", &out.into());
+    js::set_str(s, "saved", "");
+    mjs::redraw();
+}
+
+fn add_fallback(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let index = js::arg_num(&args, 0, -1.0) as i64;
+    let s = mjs::store_ref(STORE);
+    let Some(row) = dep_row(&s, index.max(0) as usize) else {
+        return JsValue::UNDEFINED;
+    };
+    let fb = js::get(&row, "fallbacks");
+    let arr = if js_sys::Array::is_array(&fb) {
+        js_sys::Array::from(&fb)
+    } else {
+        js_sys::Array::new()
+    };
+    arr.push(&JsValue::from_str(""));
+    js::set(&row, "fallbacks", &arr.into());
+    touch_deps(&s);
+    JsValue::UNDEFINED
+}
+
+fn write_model_ref(s: &JsValue, i: i64, fi: i64, value: &str) -> bool {
+    let Some(row) = dep_row(s, i.max(0) as usize) else {
+        return false;
+    };
+    if fi < 0 {
+        js::set_str(&row, "ref", value);
+        return true;
+    }
+    let fb = js::get(&row, "fallbacks");
+    if !js_sys::Array::is_array(&fb) {
+        return false;
+    }
+    let arr = js_sys::Array::from(&fb);
+    if (fi as u32) >= arr.length() {
+        return false;
+    }
+    arr.set(fi as u32, JsValue::from_str(value));
+    js::set(&row, "fallbacks", &arr.into());
+    true
+}
+
+fn set_fallback_ref(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let i = js::arg_num(&args, 0, -1.0) as i64;
+    let fi = js::arg_num(&args, 1, -1.0) as i64;
+    let value = js::arg_str(&args, 2);
+    let s = mjs::store_ref(STORE);
+    if write_model_ref(&s, i, fi, &value) {
+        touch_deps(&s);
+    }
+    JsValue::UNDEFINED
+}
+
+fn remove_fallback(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let i = js::arg_num(&args, 0, -1.0) as i64;
+    let fi = js::arg_num(&args, 1, -1.0) as i64;
+    let s = mjs::store_ref(STORE);
+    let Some(row) = dep_row(&s, i.max(0) as usize) else {
+        return JsValue::UNDEFINED;
+    };
+    let fb = js::get(&row, "fallbacks");
+    if !js_sys::Array::is_array(&fb) {
+        return JsValue::UNDEFINED;
+    }
+    let arr = js_sys::Array::from(&fb);
+    let kept = js_sys::Array::new();
+    for (idx, f) in arr.iter().enumerate() {
+        if idx as i64 != fi {
+            kept.push(&f);
+        }
+    }
+    js::set(&row, "fallbacks", &kept.into());
+    touch_deps(&s);
+    JsValue::UNDEFINED
+}
+
+fn move_dep_to(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let from = js::arg_num(&args, 0, -1.0) as i64;
+    let to = js::arg_num(&args, 1, -1.0) as i64;
+    let s = mjs::store_ref(STORE);
+    let draft = js::get(&s, "draft");
+    let rows = js_sys::Array::from(&js::get(&draft, "models"));
+    let n = rows.length() as i64;
+    if from < 0 || from >= n || to < 0 || to >= n || from == to {
+        return JsValue::UNDEFINED;
+    }
+    let mut order: Vec<JsValue> = rows.iter().collect();
+    let item = order.remove(from as usize);
+    order.insert(to as usize, item);
+    let out = js_sys::Array::new();
+    for row in order {
+        out.push(&row);
+    }
+    set_deps(&s, out);
+    JsValue::UNDEFINED
+}
+
+fn remove_drag_ghost() {
+    if let Some(g) = js::query(".ae-drag-ghost") {
+        let parent = js::get(&g, "parentNode");
+        if !parent.is_null() && !parent.is_undefined() {
+            let _ = js::call(&parent, "removeChild", &[g]);
+        }
+    }
+}
+
+fn drag_start(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let ev = js::arg(&args, 0);
+    let index = js::arg_num(&args, 1, -1.0);
+    let dt = js::get(&ev, "dataTransfer");
+    let target = js::get(&ev, "target");
+    let item = js::call(&target, "closest", &[JsValue::from_str(".ae-model-item")]);
+    let row = if item.is_null() || item.is_undefined() {
+        target.clone()
+    } else {
+        js::call(
+            &item,
+            "querySelector",
+            &[JsValue::from_str(".ae-model-row:not(.is-fallback)")],
+        )
+    };
+    remove_drag_ghost();
+    let ghost = if !row.is_null() && !row.is_undefined() {
+        let doc = js::document();
+        let ghost = js::call(&doc, "createElement", &[JsValue::from_str("div")]);
+        js::set_str(&ghost, "className", "ae-drag-ghost");
+        let row_input = js::call(&row, "querySelector", &[JsValue::from_str(".ae-combo-input")]);
+        let text = js::get_str(&row_input, "value");
+        js::set_str(&ghost, "textContent", &text);
+        let combo = js::call(&row, "querySelector", &[JsValue::from_str(".ae-combo")]);
+        if !combo.is_null() && !combo.is_undefined() {
+            let crect = js::call(&combo, "getBoundingClientRect", &[]);
+            let cw = js::get_num(&crect, "width");
+            if cw > 0.0 {
+                let style = js::get(&ghost, "style");
+                js::set_str(&style, "width", &format!("{:.0}px", cw));
+            }
+        }
+        let body = js::get(&doc, "body");
+        js::call(&body, "appendChild", &[ghost.clone()]);
+        let rect = js::call(&row, "getBoundingClientRect", &[]);
+        let cx = js::get_num(&ev, "clientX");
+        let cy = js::get_num(&ev, "clientY");
+        let offx = (cx - js::get_num(&rect, "left")).max(0.0);
+        let offy = (cy - js::get_num(&rect, "top")).max(0.0);
+        if !dt.is_undefined() && !dt.is_null() {
+            let _ = js::call(
+                &dt,
+                "setDragImage",
+                &[ghost.clone(), JsValue::from_f64(offx), JsValue::from_f64(offy)],
+            );
+        }
+        Some(ghost)
+    } else {
+        None
+    };
+    let _ = ghost;
+    if !dt.is_undefined() && !dt.is_null() {
+        let _ = js::call(
+            &dt,
+            "setData",
+            &[JsValue::from_str("text/plain"), JsValue::from_str(&format!("{index}"))],
+        );
+        js::set_str(&dt, "effectAllowed", "move");
+    }
+    let s = mjs::store_ref(STORE);
+    js::set_num(&s, "dragIndex", index);
+    js::set_num(&s, "dropTarget", -1.0);
+    js::set_bool(&s, "dropBefore", false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn drag_over(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let ev = js::arg(&args, 0);
+    let i = js::arg_num(&args, 1, -1.0) as i64;
+    let s = mjs::store_ref(STORE);
+    if js::get_num(&s, "dragIndex") < 0.0 {
+        return JsValue::UNDEFINED;
+    }
+    let _ = js::call(&ev, "preventDefault", &[]);
+    let cur = js::get(&ev, "currentTarget");
+    let row = if cur.is_null() || cur.is_undefined() {
+        js::get(&ev, "target")
+    } else {
+        js::call(
+            &cur,
+            "querySelector",
+            &[JsValue::from_str(".ae-model-row:not(.is-fallback)")],
+        )
+    };
+    if row.is_null() || row.is_undefined() {
+        return JsValue::UNDEFINED;
+    }
+    let rect = js::call(&row, "getBoundingClientRect", &[]);
+    let y = js::get_num(&ev, "clientY");
+    let mid = js::get_num(&rect, "top") + js::get_num(&rect, "height") / 2.0;
+    let before = y < mid;
+    let prev_t = js::get_num(&s, "dropTarget") as i64;
+    let prev_b = js::get_bool(&s, "dropBefore");
+    if prev_t != i || prev_b != before {
+        js::set_num(&s, "dropTarget", i as f64);
+        js::set_bool(&s, "dropBefore", before);
+        mjs::redraw();
+    }
+    JsValue::UNDEFINED
+}
+
+fn list_drop_target(ev: &JsValue) -> Option<(i64, bool)> {
+    let cur = js::get(ev, "currentTarget");
+    let items = js::call(
+        &cur,
+        "querySelectorAll",
+        &[JsValue::from_str(".ae-model-item")],
+    );
+    let len = js::get_num(&items, "length") as i64;
+    if len == 0 {
+        return None;
+    }
+    let y = js::get_num(ev, "clientY");
+    let mut target = len - 1;
+    let mut before = false;
+    for idx in 0..len {
+        let item = js::call(&items, "item", &[JsValue::from_f64(idx as f64)]);
+        let row = js::call(
+            &item,
+            "querySelector",
+            &[JsValue::from_str(".ae-model-row:not(.is-fallback)")],
+        );
+        if row.is_null() || row.is_undefined() {
+            continue;
+        }
+        let rect = js::call(&row, "getBoundingClientRect", &[]);
+        let mid = js::get_num(&rect, "top") + js::get_num(&rect, "height") / 2.0;
+        if y < mid {
+            target = idx;
+            before = true;
+            break;
+        }
+        target = idx;
+        before = false;
+    }
+    Some((target, before))
+}
+
+fn drag_over_list(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let ev = js::arg(&args, 0);
+    let s = mjs::store_ref(STORE);
+    if js::get_num(&s, "dragIndex") < 0.0 {
+        return JsValue::UNDEFINED;
+    }
+    let _ = js::call(&ev, "preventDefault", &[]);
+    let Some((target, before)) = list_drop_target(&ev) else {
+        return JsValue::UNDEFINED;
+    };
+    let prev_t = js::get_num(&s, "dropTarget") as i64;
+    let prev_b = js::get_bool(&s, "dropBefore");
+    if prev_t != target || prev_b != before {
+        js::set_num(&s, "dropTarget", target as f64);
+        js::set_bool(&s, "dropBefore", before);
+        mjs::redraw();
+    }
+    JsValue::UNDEFINED
+}
+
+fn apply_drop(s: &JsValue, target: i64, before: bool) {
+    let from = js::get_num(s, "dragIndex") as i64;
+    js::set_num(s, "dragIndex", -1.0);
+    js::set_num(s, "dropTarget", -1.0);
+    js::set_bool(s, "dropBefore", false);
+    remove_drag_ghost();
+    if from >= 0 && target >= 0 && from != target {
+        let draft = js::get(s, "draft");
+        let rows = js_sys::Array::from(&js::get(&draft, "models"));
+        let n = rows.length() as i64;
+        if from < n && target < n {
+            let mut order: Vec<JsValue> = rows.iter().collect();
+            let item = order.remove(from as usize);
+            let mut insert_at = if from < target { target - 1 } else { target };
+            if !before {
+                insert_at += 1;
+            }
+            let len = order.len() as i64;
+            let pos = insert_at.clamp(0, len) as usize;
+            order.insert(pos, item);
+            let out = js_sys::Array::new();
+            for row in order {
+                out.push(&row);
+            }
+            set_deps(s, out);
+            return;
+        }
+    }
+    mjs::redraw();
+}
+
+fn drop_list(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let ev = js::arg(&args, 0);
+    let _ = js::call(&ev, "preventDefault", &[]);
+    let s = mjs::store_ref(STORE);
+    if let Some((target, before)) = list_drop_target(&ev) {
+        apply_drop(&s, target, before);
+    } else {
+        js::set_num(&s, "dragIndex", -1.0);
+        js::set_num(&s, "dropTarget", -1.0);
+        js::set_bool(&s, "dropBefore", false);
+        remove_drag_ghost();
+        mjs::redraw();
+    }
+    JsValue::UNDEFINED
+}
+
+fn drag_end(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    remove_drag_ghost();
+    let s = mjs::store_ref(STORE);
+    js::set_num(&s, "dragIndex", -1.0);
+    js::set_num(&s, "dropTarget", -1.0);
+    js::set_bool(&s, "dropBefore", false);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn drop_dep(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let ev = js::arg(&args, 0);
+    let _ = js::call(&ev, "preventDefault", &[]);
+    let target = js::arg_num(&args, 1, -1.0) as i64;
+    let s = mjs::store_ref(STORE);
+    let from = js::get_num(&s, "dragIndex") as i64;
+    let before = js::get_bool(&s, "dropBefore");
+    js::set_num(&s, "dragIndex", -1.0);
+    js::set_num(&s, "dropTarget", -1.0);
+    js::set_bool(&s, "dropBefore", false);
+    remove_drag_ghost();
+    if from >= 0 && target >= 0 && from != target {
+        let draft = js::get(&s, "draft");
+        let rows = js_sys::Array::from(&js::get(&draft, "models"));
+        let n = rows.length() as i64;
+        if from < n && target < n {
+            let mut order: Vec<JsValue> = rows.iter().collect();
+            let item = order.remove(from as usize);
+            let mut insert_at = if from < target { target - 1 } else { target };
+            if !before {
+                insert_at += 1;
+            }
+            let len = order.len() as i64;
+            let pos = insert_at.clamp(0, len) as usize;
+            order.insert(pos, item);
+            let out = js_sys::Array::new();
+            for row in order {
+                out.push(&row);
+            }
+            set_deps(&s, out);
+            return JsValue::UNDEFINED;
+        }
+    }
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn combo_key_for(i: i64, fi: i64) -> String {
+    if fi < 0 { format!("m{i}") } else { format!("f{i}-{fi}") }
+}
+
+fn combo_open_at(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let i = js::arg_num(&args, 0, -1.0) as i64;
+    let fi = js::arg_num(&args, 1, -1.0) as i64;
+    let key = combo_key_for(i, fi);
+    let s = mjs::store_ref(STORE);
+    if js::get_str(&s, "comboOpen") != key {
+        js::set_str(&s, "comboOpen", &key);
+        js::set_str(&s, "comboQuery", "");
+        js::set_num(&s, "comboActive", 0.0);
+        mjs::redraw();
+    }
+    JsValue::UNDEFINED
+}
+
+fn combo_close(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "comboOpen", "");
+    js::set_str(&s, "comboQuery", "");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn combo_close_if(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let key = js::arg_str(&args, 0);
+    let s = mjs::store_ref(STORE);
+    if js::get_str(&s, "comboOpen") == key {
+        js::set_str(&s, "comboOpen", "");
+        js::set_str(&s, "comboQuery", "");
+        mjs::redraw();
+    }
+    JsValue::UNDEFINED
+}
+
+fn combo_matches(name: &str, q: &str) -> bool {
+    let query = q.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let hay = name.to_lowercase();
+    // `*type*` semantics: every typed fragment may appear anywhere in the
+    // option (fragments split on whitespace and literal `*` wildcards).
+    let tokens: Vec<&str> = query
+        .split(|c: char| c.is_whitespace() || c == '*')
+        .filter(|t| !t.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return true;
+    }
+    tokens.iter().all(|t| hay.contains(t))
+}
+
+fn combo_filtered_list(q: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let live = mjs::store_ref("live");
+    let models = js::get(&live, "models");
+    if js_sys::Array::is_array(&models) {
+        for m in js_sys::Array::from(&models).iter() {
+            if let Some(name) = m.as_string() {
+                if combo_matches(&name, q) {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn combo_chars(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let live = mjs::store_ref("live");
+    let models = js::get(&live, "models");
+    let mut max = 16usize;
+    if js_sys::Array::is_array(&models) {
+        for m in js_sys::Array::from(&models).iter() {
+            if let Some(s) = m.as_string() {
+                let len = s.chars().count();
+                if len > max {
+                    max = len;
+                }
+            }
+        }
+    }
+    JsValue::from_f64((max + 1) as f64)
+}
+
+fn combo_filtered(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let q = js::get_str(&s, "comboQuery").trim().to_lowercase();
+    let out = js_sys::Array::new();
+    for m in combo_filtered_list(&q) {
+        out.push(&JsValue::from_str(&m));
+    }
+    out.into()
+}
+
+fn combo_input(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let ev = js::arg(&args, 0);
+    let target = js::get(&ev, "target");
+    let value = js::get_str(&target, "value");
+    let i = js::arg_num(&args, 1, -1.0) as i64;
+    let fi = js::arg_num(&args, 2, -1.0) as i64;
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "comboQuery", &value);
+    js::set_num(&s, "comboActive", 0.0);
+    write_model_ref(&s, i, fi, &value);
+    js::set_str(&s, "saved", "");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn combo_pick(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let value = js::arg_str(&args, 0);
+    let i = js::arg_num(&args, 1, -1.0) as i64;
+    let fi = js::arg_num(&args, 2, -1.0) as i64;
+    let s = mjs::store_ref(STORE);
+    write_model_ref(&s, i, fi, &value);
+    js::set_str(&s, "comboOpen", "");
+    js::set_str(&s, "comboQuery", "");
+    js::set_str(&s, "saved", "");
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn combo_key(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let ev = js::arg(&args, 0);
+    let key = js::get_str(&ev, "key");
+    let i = js::arg_num(&args, 1, -1.0) as i64;
+    let fi = js::arg_num(&args, 2, -1.0) as i64;
+    let s = mjs::store_ref(STORE);
+    match key.as_str() {
+        "ArrowDown" | "ArrowUp" => {
+            let _ = js::call(&ev, "preventDefault", &[]);
+            let q = js::get_str(&s, "comboQuery").trim().to_lowercase();
+            let n = combo_filtered_list(&q).len() as i64;
+            if n > 0 {
+                let cur = js::get_num(&s, "comboActive") as i64;
+                let next = if key == "ArrowDown" {
+                    if cur + 1 >= n { 0 } else { cur + 1 }
+                } else if cur <= 0 {
+                    n - 1
+                } else {
+                    cur - 1
+                };
+                js::set_num(&s, "comboActive", next as f64);
+                mjs::redraw();
+            }
+        }
+        "Enter" => {
+            let _ = js::call(&ev, "preventDefault", &[]);
+            let q = js::get_str(&s, "comboQuery").trim().to_lowercase();
+            let list = combo_filtered_list(&q);
+            if !list.is_empty() {
+                let idx = (js::get_num(&s, "comboActive") as usize).min(list.len() - 1);
+                write_model_ref(&s, i, fi, &list[idx]);
+            }
+            js::set_str(&s, "comboOpen", "");
+            js::set_str(&s, "comboQuery", "");
+            js::set_str(&s, "saved", "");
+            mjs::redraw();
+        }
+        "Escape" => {
+            js::set_str(&s, "comboOpen", "");
+            js::set_str(&s, "comboQuery", "");
+            mjs::redraw();
+        }
+        _ => {}
+    }
+    JsValue::UNDEFINED
+}
+
 fn to_draft(a: &JsValue) -> JsValue {
     let d = js::obj();
     for f in TEXT_FIELDS {
@@ -414,7 +997,19 @@ fn to_draft(a: &JsValue) -> JsValue {
             .map(|v| (v as i64).to_string())
             .unwrap_or_default(),
     );
-    js::set(&d, "models", &draft_deps(a));
+    let mut deps = js_sys::Array::from(&draft_deps(a));
+    if deps.length() == 0 {
+        let primary = js::get_str(a, "model");
+        if !primary.trim().is_empty() {
+            let row = js::obj();
+            js::set_str(&row, "ref", &primary);
+            js::set(&row, "fallbacks", &js_sys::Array::new().into());
+            js::set_bool(&row, "optional", false);
+            deps.push(&row);
+        }
+    }
+    js::set(&d, "models", &deps.into());
+    sync_default_model(&d);
     d.into()
 }
 
@@ -515,6 +1110,18 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
         mjs::redraw();
         return JsValue::UNDEFINED;
     }
+    let models_payload = deps_payload(&draft);
+    let dep_rows = js_sys::Array::from(&js::get(&draft, "models"));
+    let first_ref = if dep_rows.length() > 0 {
+        js::get_str(&dep_rows.get(0), "ref").trim().to_string()
+    } else {
+        String::new()
+    };
+    if first_ref.is_empty() {
+        crate::components::validation_info::note("agents", "error", "Choose a model");
+        mjs::redraw();
+        return JsValue::UNDEFINED;
+    }
     let payload = js::obj();
     for f in TEXT_FIELDS {
         js::set_str(&payload, f, draft_text(&draft, f).trim_end());
@@ -523,8 +1130,9 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
         js::set_str(&payload, "sandbox", "");
     }
     js::set_str(&payload, "name", &name);
+    js::set_str(&payload, "model", &first_ref);
     js::set(&payload, "toolAcl", &js::get(&s, "toolAcl"));
-    js::set(&payload, "models", &deps_payload(&draft));
+    js::set(&payload, "models", &models_payload);
 
     let editing = js::get_str(&s, "editing");
     let q = crate::api::scope_query();
@@ -598,6 +1206,52 @@ fn remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn next_agent(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let names: Vec<String> = js_sys::Array::from(&js::get(&s, "agents"))
+        .iter()
+        .map(|a| js::get_str(&a, "name"))
+        .filter(|n| !n.is_empty())
+        .collect();
+    if names.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let cur = js::get_str(&s, "editing");
+    let mut idx = names.len();
+    for (i, n) in names.iter().enumerate() {
+        if n.as_str() == cur.as_str() {
+            idx = i;
+            break;
+        }
+    }
+    let next = names[(idx + 1) % names.len()].clone();
+    select(_this, js_sys::Array::of1(&JsValue::from_str(&next)));
+    JsValue::UNDEFINED
+}
+
+fn prev_agent(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let names: Vec<String> = js_sys::Array::from(&js::get(&s, "agents"))
+        .iter()
+        .map(|a| js::get_str(&a, "name"))
+        .filter(|n| !n.is_empty())
+        .collect();
+    if names.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let cur = js::get_str(&s, "editing");
+    let mut idx = names.len();
+    for (i, n) in names.iter().enumerate() {
+        if n.as_str() == cur.as_str() {
+            idx = i;
+            break;
+        }
+    }
+    let next = names[(idx + names.len() - 1) % names.len()].clone();
+    select(_this, js_sys::Array::of1(&JsValue::from_str(&next)));
+    JsValue::UNDEFINED
+}
+
 fn toggle_section(_this: JsValue, args: js_sys::Array) -> JsValue {
     let key = js::arg_str(&args, 0);
     if key.is_empty() {
@@ -608,6 +1262,15 @@ fn toggle_section(_this: JsValue, args: js_sys::Array) -> JsValue {
     let next = !js::get_bool(&s, &field);
     js::set_bool(&s, &field, next);
     crate::components::agent_editor::section_remember(&key, next);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn pick_icon(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let name = js::arg_str(&args, 0);
+    let s = mjs::store_ref(STORE);
+    js::set_str(&js::get(&s, "draft"), "icon", &name);
+    js::set_str(&mjs::store_ref("dropdown"), "open", "");
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -674,6 +1337,12 @@ pub fn register() {
         .bool("confirmDelete", false)
         .str("error", "")
         .str("saved", "")
+        .str("comboOpen", "")
+        .str("comboQuery", "")
+        .num("comboActive", 0.0)
+        .num("dragIndex", -1.0)
+        .num("dropTarget", -1.0)
+        .bool("dropBefore", false)
         .method("loadAgents", load_agents)
         .method("useKind", use_kind)
         .method("select", select)
@@ -694,6 +1363,9 @@ pub fn register() {
         .method("toggleToolDescriptions", crate::components::tool_access::toggle_descriptions(STORE))
         .method("toggleToolParams", crate::components::tool_access::toggle_params(STORE))
         .method("toggleSection", toggle_section)
+        .method("pickIcon", pick_icon)
+        .method("nextAgent", next_agent)
+        .method("prevAgent", prev_agent)
         .method("onToolSearch", crate::components::tool_access::set_search(STORE))
         .method("toolMatch", crate::components::tool_access::tool_match(STORE))
         .method("toolGroupMatch", crate::components::tool_access::group_match(STORE))
@@ -702,9 +1374,27 @@ pub fn register() {
         .method("addDep", add_dep)
         .method("removeDep", remove_dep)
         .method("moveDep", move_dep)
+        .method("moveDepTo", move_dep_to)
         .method("setDepRef", set_dep_ref)
         .method("setDepFallback", set_dep_fallback)
         .method("toggleDepOptional", toggle_dep_optional)
+        .method("addFallback", add_fallback)
+        .method("setFallbackRef", set_fallback_ref)
+        .method("removeFallback", remove_fallback)
+        .method("dragStart", drag_start)
+        .method("dragOver", drag_over)
+        .method("dragOverList", drag_over_list)
+        .method("dropList", drop_list)
+        .method("dragEnd", drag_end)
+        .method("dropDep", drop_dep)
+        .method("comboOpenAt", combo_open_at)
+        .method("comboClose", combo_close)
+        .method("comboCloseIf", combo_close_if)
+        .method("comboFiltered", combo_filtered)
+        .method("comboChars", combo_chars)
+        .method("comboInput", combo_input)
+        .method("comboPick", combo_pick)
+        .method("comboKey", combo_key)
         .method("engagementLabel", engagement_label)
         .method("isolationLabel", isolation_label);
     mjs::store(STORE, &d.finish());
