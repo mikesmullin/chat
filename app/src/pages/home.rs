@@ -402,8 +402,8 @@ fn main_col() -> Node {
                 }),
             page::page()
                 .show("$store.home.primary == 'benchmarks'")
-                .init("$store.factory.loadSuites()")
-                .kids(benchmarks_table::table(factory::EXPR, "suites")),
+                .init("$store.factory.loadBenchmarks()")
+                .kids(benchmarks_table::table(factory::EXPR, "benchmarks")),
             m("div")
                 .class("home-page page-pad")
                 .show("$store.home.primary == 'definition'")
@@ -411,7 +411,7 @@ fn main_col() -> Node {
             m("div")
                 .class("home-page page-pad")
                 .show("$store.home.primary == 'benchmark'")
-                .kids(suite_detail::parts(factory::EXPR, "suite")),
+                .kids(suite_detail::parts(factory::EXPR, "benchmark")),
             page::page()
                 .show("$store.home.primary == 'metrics'")
                 .init("$store.factory.loadMetrics()")

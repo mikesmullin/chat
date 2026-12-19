@@ -133,18 +133,8 @@ fn yaml_bundle(rel: &str, text: &str, out: &mut BTreeMap<String, String>) {
                 Some((format!("stages/{name}.md"), body))
             }
             "Runner" => Some((format!("runners/{name}.yaml"), yaml_text(&Value::Object(full.clone())))),
-            "BenchmarkSuite" => Some((format!("benchmarks/{name}.yaml"), yaml_text(&Value::Object(full.clone())))),
-            "BenchmarkTask" => {
-                let mut task = full.clone();
-                let suite = task.get("suite").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-                task.remove("suite");
-                if suite.is_empty() {
-                    eprintln!("factory: {}: BenchmarkTask needs 'suite'", rel);
-                    None
-                } else {
-                    Some((format!("benchmarks/{suite}/tasks/{name}.yaml"), yaml_text(&Value::Object(task))))
-                }
-            }
+            "Benchmark" => Some((format!("benchmarks/{stem}.yaml"), yaml_text(&Value::Object(full.clone())))),
+            "Exercise" => Some((format!("exercises/{stem}.yaml"), yaml_text(&Value::Object(full.clone())))),
             "Webhook" => Some((format!("webhooks/{name}.yaml"), yaml_text(&Value::Object(full.clone())))),
             "Project" | "Repo" => None,
             other => {

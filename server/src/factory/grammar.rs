@@ -154,33 +154,18 @@ const JUDGE_KEYS: &[&str] = &[
     "extends",
 ];
 
-const SUITE_KEYS: &[&str] = &[
+const BENCHMARK_KEYS: &[&str] = &[
     "apiVersion",
     "kind",
-    "scope_mode",
-    "scopeMode",
-    "name",
-    "description",
-    "correctnessJudge",
-    "worker",
-    "agent",
-    "configs",
-    "configurations",
-    "tasks",
-    "stage",
+    "metadata",
+    "spec",
 ];
 
-const TASK_KEYS: &[&str] = &[
+const EXERCISE_KEYS: &[&str] = &[
     "apiVersion",
     "kind",
-    "title",
-    "prompt",
-    "successCriteria",
-    "referencePr",
-    "tags",
-    "sourceRunId",
-    "linearSeed",
-    "startingRepoRefs",
+    "metadata",
+    "spec",
 ];
 
 const RUNNER_KEYS: &[&str] = &[
@@ -272,14 +257,10 @@ pub fn classify(path: &str) -> (&'static str, String) {
         return ("judge", segments[1].trim_end_matches(".md").to_string());
     }
     if segments.len() == 2 && segments[0] == "benchmarks" && segments[1].ends_with(".yaml") {
-        return ("benchmark_suite", segments[1].trim_end_matches(".yaml").to_string());
+        return ("benchmark", segments[1].trim_end_matches(".yaml").to_string());
     }
-    if segments.len() == 3 && segments[0] == "benchmarks" && segments[2] == "suite.yaml" {
-        return ("benchmark_suite", segments[1].to_string());
-    }
-    if segments.len() == 4 && segments[0] == "benchmarks" && segments[2] == "tasks" && segments[3].ends_with(".yaml") {
-        let task = segments[3].trim_end_matches(".yaml");
-        return ("benchmark_task", format!("{}/{}", segments[1], task));
+    if segments.len() == 2 && segments[0] == "exercises" && segments[1].ends_with(".yaml") {
+        return ("exercise", segments[1].trim_end_matches(".yaml").to_string());
     }
     if segments.len() == 2 && segments[0] == "webhooks" && segments[1].ends_with(".yaml") {
         let name = segments[1].trim_end_matches(".yaml");
@@ -1029,24 +1010,48 @@ pub fn scope_mode(map: &Map<String, Value>) -> Option<&str> {
     map.get("scopeMode").or_else(|| map.get("scope_mode")).and_then(Value::as_str)
 }
 
-fn check_suite(doc: &Value, path: &str, out: &mut Vec<Problem>) {
-    let Some(map) = doc.as_object() else { return };
-    if !map.get("name").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty()) {
-        out.push(Problem::new(path, "a suite must declare a non-empty 'name'"));
-    }
-    let scope_task = scope_mode(map) == Some("task");
-    let targets = (present(map, "worker") || present(map, "agent")) as u8 + present(map, "stage") as u8 + scope_task as u8;
-    if targets != 1 {
-        out.push(Problem::new(path, "a suite must target exactly one of 'worker', 'stage' or 'scopeMode: task'"));
-    }
-    if let Some(tasks) = map.get("tasks").filter(|t| !t.is_null()) {
-        if !tasks.as_array().is_some_and(|l| l.iter().all(Value::is_string)) {
-            out.push(Problem::new(path, "tasks must be a list of task slugs"));
+fn metadata_of<'a>(doc: &'a Value, path: &str, out: &mut Vec<Problem>) -> Option<&'a Map<String, Value>> {
+    match doc.get("metadata") {
+        Some(Value::Object(m)) => Some(m),
+        _ => {
+            out.push(Problem::new(path, "a resource needs a 'metadata' mapping with a 'name'"));
+            None
         }
     }
-    if let Some(configs) = map.get("configurations").filter(|c| !c.is_null()) {
-        let Some(list) = configs.as_array() else {
-            out.push(Problem::new(path, "configurations must be a list"));
+}
+
+fn spec_of<'a>(doc: &'a Value, path: &str, out: &mut Vec<Problem>) -> Option<&'a Map<String, Value>> {
+    match doc.get("spec") {
+        Some(Value::Object(m)) => Some(m),
+        _ => {
+            out.push(Problem::new(path, "a resource needs a 'spec' mapping"));
+            None
+        }
+    }
+}
+
+fn check_benchmark(doc: &Value, path: &str, out: &mut Vec<Problem>) {
+    if let Some(meta) = metadata_of(doc, path, out) {
+        if !meta.get("name").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty()) {
+            out.push(Problem::new(path, "a benchmark must declare a non-empty 'metadata.name'"));
+        }
+    }
+    let Some(spec) = spec_of(doc, path, out) else { return };
+    let Some(bp) = spec.get("blueprint").and_then(Value::as_object) else {
+        out.push(Problem::new(path, "a benchmark needs 'spec.blueprint'"));
+        return;
+    };
+    let scope = scope_mode(bp).is_some();
+    let targets = present(bp, "worker") as u8 + present(bp, "stage") as u8 + scope as u8;
+    if targets != 1 {
+        out.push(Problem::new(
+            path,
+            "spec.blueprint must target exactly one of 'worker', 'stage' or 'scope_mode'",
+        ));
+    }
+    if let Some(benchmarks) = spec.get("benchmarks").filter(|b| !b.is_null()) {
+        let Some(list) = benchmarks.as_array() else {
+            out.push(Problem::new(path, "spec.benchmarks must be a list"));
             return;
         };
         let mut names = BTreeSet::new();
@@ -1054,12 +1059,53 @@ fn check_suite(doc: &Value, path: &str, out: &mut Vec<Problem>) {
             match c.get("name").and_then(Value::as_str) {
                 Some(n) if !n.trim().is_empty() => {
                     if !names.insert(n.to_string()) {
-                        out.push(Problem::new(path, format!("configuration name '{n}' is used more than once")));
+                        out.push(Problem::new(path, format!("benchmark configuration name '{n}' is used more than once")));
                     }
                 }
-                _ => out.push(Problem::new(path, format!("configurations[{i}] needs a non-empty 'name'"))),
+                _ => out.push(Problem::new(path, format!("spec.benchmarks[{i}] needs a non-empty 'name'"))),
+            }
+            if let Some(workers) = c.get("workers").filter(|w| !w.is_null()) {
+                let Some(ws) = workers.as_array() else {
+                    out.push(Problem::new(path, format!("spec.benchmarks[{i}].workers must be a list")));
+                    continue;
+                };
+                for (j, w) in ws.iter().enumerate() {
+                    if !w.get("worker").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()) {
+                        out.push(Problem::new(path, format!("spec.benchmarks[{i}].workers[{j}] needs a 'worker'")));
+                    }
+                    if let Some(m) = w.get("model").filter(|m| !m.is_null()) {
+                        if !m.is_string() {
+                            out.push(Problem::new(path, format!("spec.benchmarks[{i}].workers[{j}].model must be a string")));
+                        }
+                    }
+                }
             }
         }
+    }
+    for key in ["exercises", "judges"] {
+        if let Some(v) = spec.get(key).filter(|v| !v.is_null()) {
+            if !v.as_array().is_some_and(|l| l.iter().all(Value::is_string)) {
+                out.push(Problem::new(path, format!("spec.{key} must be a list of names")));
+            }
+        }
+    }
+    if let Some(v) = spec.get("trials").filter(|v| !v.is_null()) {
+        let n = v.as_i64().or_else(|| v.as_f64().map(|f| f as i64));
+        if !matches!(n, Some(n) if n >= 1) {
+            out.push(Problem::new(path, "spec.trials must be an integer >= 1"));
+        }
+    }
+}
+
+fn check_exercise(doc: &Value, path: &str, out: &mut Vec<Problem>) {
+    if let Some(meta) = metadata_of(doc, path, out) {
+        if !meta.get("name").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty()) {
+            out.push(Problem::new(path, "an exercise must declare a non-empty 'metadata.name'"));
+        }
+    }
+    let Some(spec) = spec_of(doc, path, out) else { return };
+    if !spec.get("prompt").and_then(Value::as_str).is_some_and(|p| !p.trim().is_empty()) {
+        out.push(Problem::new(path, "an exercise must declare a non-empty 'spec.prompt'"));
     }
 }
 
@@ -1161,10 +1207,10 @@ pub fn validate_file(path: &str, text: &str) -> Vec<Problem> {
             };
             unknown_keys(&doc, SI_AGENT_KEYS, path, &mut out);
         }
-        "benchmark_suite" | "benchmark_task" | "runner" | "router" | "skill_reference" | "webhook" => {
+        "benchmark" | "exercise" | "runner" | "router" | "skill_reference" | "webhook" => {
             let allowed = match kind {
-                "benchmark_suite" => SUITE_KEYS,
-                "benchmark_task" => TASK_KEYS,
+                "benchmark" => BENCHMARK_KEYS,
+                "exercise" => EXERCISE_KEYS,
                 "runner" => RUNNER_KEYS,
                 "router" => ROUTER_KEYS,
                 "skill_reference" => SKILL_REF_KEYS,
@@ -1179,7 +1225,8 @@ pub fn validate_file(path: &str, text: &str) -> Vec<Problem> {
             };
             unknown_keys(&doc, allowed, path, &mut out);
             match kind {
-                "benchmark_suite" => check_suite(&doc, path, &mut out),
+                "benchmark" => check_benchmark(&doc, path, &mut out),
+                "exercise" => check_exercise(&doc, path, &mut out),
                 "webhook" => check_webhook(&doc, path, &mut out),
                 "runner" => check_runner(&doc, path, &mut out),
                 _ => {}

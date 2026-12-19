@@ -693,6 +693,127 @@ fn transcript(c: &Connection, session: &str, limit: usize) -> String {
     out
 }
 
+/// Serialize a completed session (chat session, or one session of a cycle)
+/// to markdown — the artifact a judge reads. User/assistant messages plus
+/// tool calls and their results, with a small metadata header.
+pub fn transcript_markdown(c: &Connection, session: &str, limit: usize) -> String {
+    let meta = c
+        .query_row(
+            "SELECT COALESCE(title,''), COALESCE(agent,''), COALESCE(model,''), COALESCE(created_at,''), COALESCE(status,'')
+             FROM conversation WHERE id = ?1",
+            [session],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .unwrap_or_else(|_| (session.to_string(), String::new(), String::new(), String::new(), String::new()));
+    let mut out = String::new();
+    out.push_str(&format!("# {}\n\n", meta.0));
+    out.push_str(&format!("- session: `{}`\n", session));
+    out.push_str(&format!("- agent: `{}`\n", meta.1));
+    out.push_str(&format!("- model: `{}`\n", meta.2));
+    out.push_str(&format!("- created: {}\n", meta.3));
+    out.push_str(&format!("- status: `{}`\n\n", meta.4));
+    out.push_str("## Transcript\n\n");
+    let Ok(mut stmt) = c.prepare(
+        "SELECT role, kind, COALESCE(content,''), COALESCE(payload,''), COALESCE(tool_name,'')
+         FROM nodes WHERE conversation_id = ?1
+           AND (kind IN ('tool_call','tool_result')
+                OR (kind = 'context_window' AND role IN ('user','assistant')))
+         ORDER BY seq",
+    ) else {
+        return out;
+    };
+    let Ok(iter) = stmt.query_map([session], |r| {
+        Ok((
+            r.get::<_, Option<String>>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+        ))
+    }) else {
+        return out;
+    };
+    let truncate = |s: &str, cap: usize| -> String {
+        if s.chars().count() <= cap {
+            s.to_string()
+        } else {
+            let head: String = s.chars().take(cap).collect();
+            format!("{head}\n… (truncated)")
+        }
+    };
+    for (role, kind, content, payload, tool_name) in iter.flatten() {
+        match kind.as_str() {
+            "tool_call" => {
+                let p = crate::db::parse_json(&payload);
+                let name = p
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(tool_name.as_str());
+                let args = p.get("args").cloned().unwrap_or(Value::Null);
+                out.push_str(&format!("### Tool call: `{name}`\n\n"));
+                if !args.is_null() {
+                    out.push_str("```json\n");
+                    out.push_str(&truncate(&serde_json::to_string_pretty(&args).unwrap_or_default(), 1500));
+                    out.push_str("\n```\n\n");
+                }
+            }
+            "tool_result" => {
+                let p = crate::db::parse_json(&payload);
+                let name = p
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(tool_name.as_str());
+                let text = p
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or(content);
+                out.push_str(&format!("**Tool result: `{name}`**\n\n"));
+                out.push_str(&truncate(&text, 1000));
+                out.push_str("\n\n");
+            }
+            _ => {
+                let who = role.unwrap_or_default();
+                let label = if who.eq_ignore_ascii_case("user") { "User" } else { "Assistant" };
+                out.push_str(&format!("### {label}\n\n"));
+                out.push_str(&truncate(content.trim(), 6000));
+                out.push_str("\n\n");
+            }
+        }
+    }
+    if out.chars().count() > limit {
+        let skip = out.chars().count() - limit;
+        out = format!("… (truncated)\n{}", out.chars().skip(skip).collect::<String>());
+    }
+    out
+}
+
+/// Score one session with one judge: serialize the session to markdown,
+/// prompt the judge model, return the score (0..1).
+pub fn score_session(root: &Path, factory_id: &str, judge_slug: &str, session: &str) -> Result<f64, String> {
+    let (judge, title, text) = crate::db::with(root, |c| -> Result<(Value, String, String), String> {
+        let judge = by_slug(c, factory_id, judge_slug)
+            .ok_or_else(|| format!("judge '{judge_slug}' is not defined"))?;
+        let title: String = c
+            .query_row("SELECT COALESCE(title, '') FROM conversation WHERE id = ?1", [session], |r| r.get(0))
+            .unwrap_or_else(|_| session.to_string());
+        let text = transcript_markdown(c, session, 12000);
+        Ok((judge, title, text))
+    })??;
+    let slug = judge["slug"].as_str().unwrap_or(judge_slug);
+    let flight = format!("benchjudge-{slug}-{session}");
+    let v = ask_judge(&judge, &title, &text, &flight)?;
+    Ok(v["score"].as_f64().unwrap_or(0.0))
+}
+
 const LEVELS: &[&str] = &["broken", "weak", "acceptable", "good", "excellent"];
 
 fn judgement_questions(judge: &Value) -> Value {
@@ -850,7 +971,14 @@ fn prepare(root: &Path, team: &str, slug: &str, judge: &str, source: &str) -> Re
         let is_run: bool = c
             .query_row(&format!("SELECT {}", run_session_sql("?1")), [source], |r| r.get(0))
             .unwrap_or(false);
-        if !is_run {
+        let is_trial: bool = c
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM benchmark_trials WHERE session_id = ?1)",
+                [source],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if !is_run && !is_trial {
             return Err(ApiError::validation("This session is not a factory run, so judges do not apply to it."));
         }
         let title: String = c

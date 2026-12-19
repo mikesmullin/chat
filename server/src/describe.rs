@@ -486,7 +486,7 @@ fn bench_detail(root: &Path, id: &str) -> Result<Option<String>, String> {
         let scope = query(&[
             ("team", factory.get("teamId").and_then(Value::as_str).unwrap_or_default()),
             ("slug", factory.get("slug").and_then(Value::as_str).unwrap_or_default()),
-            ("suite", id),
+            ("benchmark", id),
         ]);
         if let Ok(detail) = factory_get(root, "benchmark", &scope) {
             return Ok(Some(yaml(&detail)?));
@@ -494,13 +494,13 @@ fn bench_detail(root: &Path, id: &str) -> Result<Option<String>, String> {
     }
     let Some(run) = select_one(root, "benchmark_runs", "id", id) else { return Ok(None) };
     let factory_id = run.get("factory_id").and_then(Value::as_str).unwrap_or_default();
-    let suite = run.get("suite_slug").and_then(Value::as_str).unwrap_or_default();
+    let benchmark = run.get("suite_slug").and_then(Value::as_str).unwrap_or_default();
     let factory = crate::db::with(root, |c| crate::factory::store::factory_by_id(c, factory_id)).ok().flatten();
     if let Some(factory) = factory {
         let scope = query(&[
             ("team", factory.get("teamId").and_then(Value::as_str).unwrap_or_default()),
             ("slug", factory.get("slug").and_then(Value::as_str).unwrap_or_default()),
-            ("suite", suite),
+            ("benchmark", benchmark),
         ]);
         if let Ok(mut detail) = factory_get(root, "benchmark", &scope) {
             detail["selectedRun"] = run.clone();

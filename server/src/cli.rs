@@ -612,7 +612,7 @@ fn rows_si(root: &Path) -> Vec<Value> {
 
 fn rows_benches(root: &Path) -> Vec<Value> {
     query(root, "SELECT id, factory_id, suite_slug, state, tasks_count, COALESCE(summary,''), COALESCE(started_at,''), COALESCE(finished_at,'') FROM benchmark_runs ORDER BY started_at DESC", |r| {
-        Ok(json!({"id": r.get::<_, String>(0)?, "factory": r.get::<_, String>(1)?, "suite": r.get::<_, String>(2)?, "state": r.get::<_, String>(3)?, "tasks": r.get::<_, i64>(4)?, "summary": r.get::<_, String>(5)?, "started_at": r.get::<_, String>(6)?, "finished_at": r.get::<_, String>(7)?}))
+        Ok(json!({"id": r.get::<_, String>(0)?, "factory": r.get::<_, String>(1)?, "benchmark": r.get::<_, String>(2)?, "state": r.get::<_, String>(3)?, "trials": r.get::<_, i64>(4)?, "summary": r.get::<_, String>(5)?, "started_at": r.get::<_, String>(6)?, "finished_at": r.get::<_, String>(7)?}))
     })
 }
 

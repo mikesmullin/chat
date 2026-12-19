@@ -93,7 +93,8 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
             js::set(&s, "blueprint", &js::obj().into());
             js::set(&s, "judges", &js_sys::Array::new().into());
             js::set(&s, "suggestions", &js_sys::Array::new().into());
-            js::set(&s, "suites", &js_sys::Array::new().into());
+            js::set(&s, "benchmarks", &js_sys::Array::new().into());
+            js::set(&s, "benchmark", &js::obj().into());
             js::set(&s, "metrics", &js::obj().into());
             js::set(&s, "metricsView", &js::obj().into());
             js::set_str(&s, "metricUser", "");
@@ -570,7 +571,7 @@ pub fn reload_scope() {
     crate::components::live::reload_run_detail();
     load_judges(JsValue::UNDEFINED, js_sys::Array::new());
     load_suggestions(JsValue::UNDEFINED, js_sys::Array::new());
-    load_suites(JsValue::UNDEFINED, js_sys::Array::new());
+    load_benchmarks(JsValue::UNDEFINED, js_sys::Array::new());
     load_metrics(JsValue::UNDEFINED, js_sys::Array::new());
     crate::components::factory_defs::reload_defs();
     load_runners(JsValue::UNDEFINED, js_sys::Array::new());
@@ -592,103 +593,8 @@ fn load_runners(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-fn load_suites(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let team = js::get_str(&s, "team");
-    let slug = js::get_str(&s, "slug");
-    if team.is_empty() || slug.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    let q = format!("team={team}&slug={slug}");
-    api::factory_get("benchmarks", &q, |v| {
-        let s = mjs::store_ref(STORE);
-        js::set(&s, "suites", &js::get(&v, "suites"));
-    });
-    JsValue::UNDEFINED
-}
-
-fn open_suite(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let suite = js::arg_str(&args, 0);
-    let s = mjs::store_ref(STORE);
-    let team = js::get_str(&s, "team");
-    let factory = js::get_str(&s, "slug");
-    if team.is_empty() || factory.is_empty() || suite.is_empty() {
-        return JsValue::UNDEFINED;
-    }
-    js::set_str(&s, "suiteSlug", &suite);
-    crate::components::factory_defs::push_route("benchmarks", &suite);
-    let q = format!("team={team}&slug={factory}&suite={suite}");
-    api::factory_get("benchmark", &q, |v| {
-        let s = mjs::store_ref(STORE);
-        js::set(&s, "suite", &v);
-        js::set_str(&mjs::store_ref("home"), "primary", "benchmark");
-        mjs::redraw();
-    });
-    JsValue::UNDEFINED
-}
-
-fn close_suite(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    crate::components::factory_defs::push_route("benchmarks", "");
-    js::set_str(&mjs::store_ref("home"), "primary", "benchmarks");
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn run_suite(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let suite = js::arg_str(&args, 0);
-    let s = mjs::store_ref(STORE);
-    let team = js::get_str(&s, "team");
-    let slug = js::get_str(&s, "slug");
-    let payload = js::obj();
-    js::set_str(&payload, "team", &team);
-    js::set_str(&payload, "slug", &slug);
-    js::set_str(&payload, "suite", &suite);
-    api::factory_post("benchmark-run", &payload, |_| {});
-    for ms in [4000.0, 20000.0, 60000.0] {
-        let cb = js::cb_void(move |_t, _a| {
-            let s = mjs::store_ref(STORE);
-            let slug = js::get_str(&s, "suiteSlug");
-            let args = js_sys::Array::new();
-            args.push(&slug.into());
-            open_suite(JsValue::UNDEFINED, args);
-        });
-        js::call_global("setTimeout", &[cb, JsValue::from_f64(ms)]);
-    }
-    JsValue::UNDEFINED
-}
-
-fn result_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let suite = js::get(&s, "suite");
-    let runs = js_sys::Array::try_from(js::get(&suite, "runs")).unwrap_or_default();
-    let out = js_sys::Array::new();
-    for run in runs.iter() {
-        let run_id = js::get_str(&run, "id");
-        let short = run_id.chars().rev().take(6).collect::<String>().chars().rev().collect::<String>();
-        let results = js_sys::Array::try_from(js::get(&run, "results")).unwrap_or_default();
-        for r in results.iter() {
-            let row = js::obj();
-            let config = js::get_str(&r, "config");
-            js::set_str(&row, "run", &short);
-            js::set_str(&row, "config", config.rsplit(':').next().unwrap_or(&config));
-            js::set_num(&row, "passed", js::get_num(&r, "passed"));
-            js::set_num(&row, "trials", js::get_num(&r, "trials"));
-            js::set_num(&row, "correctness", js::get_num(&r, "correctness"));
-            js::set_num(&row, "durationMs", js::get_num(&r, "durationMs"));
-            js::set_num(&row, "cost", js::get_num(&r, "cost"));
-            js::set_str(&row, "key", &format!("{run_id}-{config}"));
-            out.push(&row);
-        }
-    }
-    out.into()
-}
-
-fn suite_chart(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let suite = js::get(&s, "suite");
-    let runs = js_sys::Array::try_from(js::get(&suite, "runs")).unwrap_or_default();
-    let latest = js::get(&runs.get(0), "results");
-    crate::components::dot_plot::layout(latest)
+fn load_benchmarks(this: JsValue, args: js_sys::Array) -> JsValue {
+    crate::components::bench_ui::load_benchmarks(this, args)
 }
 
 fn load_metrics(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -1602,7 +1508,26 @@ pub fn register() {
             &js::obj().into(),
         )
         .str("suggestionTab", "review")
-        .val("suites", &js_sys::Array::new().into())
+        .val("benchmarks", &js_sys::Array::new().into())
+        .val("benchmark", &js::obj().into())
+        .val("benchDraft", &crate::components::bench_ui::empty_draft())
+        .val("benchOptions", &crate::components::bench_ui::empty_options())
+        .val("benchPlot", &crate::components::bench_ui::empty_plot())
+        .val("benchRows", &js_sys::Array::new().into())
+        .val("benchIncomplete", &js_sys::Array::new().into())
+        .val("benchFactors", &js_sys::Array::new().into())
+        .bool("benchFormOpen", false)
+        .str("benchError", "")
+        .str("benchSlug", "")
+        .str("benchShown", "")
+        .bool("benchPolling", false)
+        .str("benchXAgg", "mean")
+        .str("benchXFactor", "time")
+        .str("benchYAgg", "mean")
+        .str("benchYFactor", "overall")
+        .val("benchOpen", &js_sys::Array::new().into())
+        .str("benchExcName", "")
+        .str("benchExcPrompt", "")
         .val("runners", &js_sys::Array::new().into())
         .val("suite", &js::obj().into())
         .str("suiteSlug", "")
@@ -1645,7 +1570,7 @@ pub fn register() {
         .method("workers", workers)
         .method("loadJudges", load_judges)
         .method("loadSuggestions", load_suggestions)
-        .method("loadSuites", load_suites)
+        .method("loadBenchmarks", load_benchmarks)
         .method("loadRunners", load_runners)
         .method("loadMetrics", load_metrics)
         .method("selectStage", select_stage)
@@ -1680,11 +1605,6 @@ pub fn register() {
         .method("setMetricRange", set_metric_range)
         .method("setMetricFilter", set_metric_filter)
         .method("toggleSeries", toggle_series)
-        .method("openSuite", open_suite)
-        .method("closeSuite", close_suite)
-        .method("runSuite", run_suite)
-        .method("resultRows", result_rows)
-        .method("suiteChart", suite_chart)
         .method("suggestionRows", suggestion_rows)
         .method("setSuggestionTab", suggestion_tab)
         .method("setSuggestion", set_suggestion)
@@ -1708,5 +1628,6 @@ pub fn register() {
         .method("runningRun", running_run)
         .method("attach", attach);
     crate::components::factory_defs::extend(d);
+    crate::components::bench_ui::extend(d);
     mjs::store(STORE, &d.finish());
 }

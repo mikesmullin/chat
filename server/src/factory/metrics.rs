@@ -515,7 +515,7 @@ fn load(c: &Connection, factory_id: &str, team: &str, slug: &str) -> Data {
     );
     let bench = rows(
         c,
-        "SELECT r.started_at, res.cost_usd FROM benchmark_results res JOIN benchmark_runs r ON r.id = res.run_id
+        "SELECT r.started_at, t.cost_usd FROM benchmark_trials t JOIN benchmark_runs r ON r.id = t.run_id
          WHERE r.factory_id = ?1",
         [factory_id],
         |r| Ok((millis(&r.get::<_, String>(0)?), r.get::<_, f64>(1)?)),

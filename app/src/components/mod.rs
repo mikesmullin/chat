@@ -14,6 +14,7 @@ pub mod run_panel;
 pub mod metrics_page;
 pub mod factory_defs;
 pub mod factory_definition;
+pub mod bench_ui;
 pub mod factory;
 pub mod blueprint_page;
 pub mod blueprint_inspector;

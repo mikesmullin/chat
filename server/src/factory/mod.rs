@@ -163,8 +163,11 @@ pub fn handle(
                 metrics::summary(root, &team, &slug, &range, &user, &trigger)?
             }
             "benchmark" => {
-                let suite = crate::factory::query::query_value(query, "suite");
-                bench::detail(root, &team, &slug, &suite)?
+                let mut name = crate::factory::query::query_value(query, "benchmark");
+                if name.is_empty() {
+                    name = crate::factory::query::query_value(query, "suite");
+                }
+                bench::detail(root, &team, &slug, &name)?
             }
             "suggestions" => {
                 let status = crate::factory::query::query_value(query, "status");
@@ -261,8 +264,11 @@ pub fn handle(
             suggestions::review(root, &team, &slug, id, status)?
         }
         "benchmark-run" => {
-            let suite = body.get("suite").and_then(Value::as_str).unwrap_or_default();
-            bench::start(root, &team, &slug, suite)?
+            let mut name = body.get("benchmark").and_then(Value::as_str).unwrap_or_default();
+            if name.is_empty() {
+                name = body.get("suite").and_then(Value::as_str).unwrap_or_default();
+            }
+            bench::start(root, &team, &slug, name)?
         }
         "si-run" => {
             let judge = body.get("judge").and_then(Value::as_str).unwrap_or_default();

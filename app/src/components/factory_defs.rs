@@ -132,7 +132,7 @@ pub fn try_pending() {
             }
             true
         }
-        ("benchmarks", _) => { js::call(&s, "openSuite", &[JsValue::from_str(&item)]); true }
+        ("benchmarks", _) => { js::call(&s, "openBenchmark", &[JsValue::from_str(&item)]); true }
         ("dashboard" | "metrics", _) => { js::call(&s, "setMetricTab", &[JsValue::from_str(&item)]); true }
         ("self-improvement", _) => { js::call(&s, "setSuggestionTab", &[JsValue::from_str(&item)]); true }
         ("definition", _) => { open_file(JsValue::UNDEFINED, Array::of1(&JsValue::from_str(&item))); true }
