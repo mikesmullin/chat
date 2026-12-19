@@ -21,7 +21,7 @@ one of it to change.
 ## What this repo is now
 
 This repo is the **merged successor** to the old split `harness/` (chat) +
-`factory/` apps; the reconciliation is largely applied.
+`factory/` apps.
 
 - **One repo, one process, one sqlite DB, one web app, one data root.**
 - The old `factory/` repo has been retired (upstream GitHub repo is the
