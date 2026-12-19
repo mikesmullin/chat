@@ -7,6 +7,8 @@ deployments table (roots, data roots, ports) and the `USE DEPLOYMENT:` contract
 live in [`USER.md`](USER.md) — user-specific and gitignored, because those paths
 differ per machine. Create your own `USER.md` if you run deployments.
 
+## General
+
 The one UI rule everything else follows:
 
 > **The UI is a composable hierarchy of reusable parts. Every component is
