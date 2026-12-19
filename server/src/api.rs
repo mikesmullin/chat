@@ -94,6 +94,7 @@ struct DevSink<'s, 'a> {
     prompt: String,
     baseline: Vec<Value>,
     turn_id: Option<u64>,
+    client: String,
     disconnected: bool,
     port: u16,
     assistant_filter: crate::assistant_text::StreamFilter,
@@ -169,7 +170,14 @@ impl<'s, 'a> ResponseSink for DevSink<'s, 'a> {
         }
         if body.get("messages").and_then(Value::as_array).is_some() {
             if let Some(id) = body.pointer("/session/id").and_then(Value::as_str).map(str::to_owned) {
-                body["messages"] = Value::Array(chat_messages(&angela(self.port).state.store, &id));
+                let store = &angela(self.port).state.store;
+                body["messages"] = Value::Array(chat_messages(store, &id));
+                let compacted = store.with(|conn| conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM memory_view, json_each(memory_view.parts) AS part
+                      WHERE conversation_id = ?1 AND json_extract(part.value, '$[0]') > 0)",
+                    [&id], |row| row.get::<_, bool>(0),
+                ));
+                if let Ok(compacted) = compacted { body["compacted"] = Value::Bool(compacted); }
             }
         }
         if let Some(uid) = self.viewer {
@@ -207,7 +215,7 @@ impl<'s, 'a> ResponseSink for DevSink<'s, 'a> {
         );
         self.streaming = true;
         if self.chat && !self.session_id.is_empty() {
-            self.turn_id = Some(crate::events::begin_turn(&self.session_id, std::mem::take(&mut self.baseline), self.prompt.clone()));
+            self.turn_id = Some(crate::events::begin_client_turn(&self.client, &self.session_id, std::mem::take(&mut self.baseline), self.prompt.clone()));
         }
     }
 
@@ -217,7 +225,7 @@ impl<'s, 'a> ResponseSink for DevSink<'s, 'a> {
                 if let Some(id) = value.get("sessionId").and_then(Value::as_str) {
                     self.session_id = id.to_string();
                     let baseline = chat_messages(&angela(self.port).state.store, id);
-                    self.turn_id = Some(crate::events::begin_turn(id, baseline, self.prompt.clone()));
+                    self.turn_id = Some(crate::events::begin_client_turn(&self.client, id, baseline, self.prompt.clone()));
                 }
             }
         }
@@ -231,9 +239,10 @@ impl<'s, 'a> ResponseSink for DevSink<'s, 'a> {
             return;
         }
         self.ended = true;
-        if let Some(row) = self.assistant_filter.finish() { self.publish_row(&row); }
+        for row in self.assistant_filter.finish() { self.publish_row(&row); }
         if let Some(id) = self.turn_id { crate::events::end_turn(id); }
         if !self.disconnected { let _ = self.out.finish(); }
+        if self.turn_id.is_some() { crate::events::bump_sessions(); }
     }
 }
 
@@ -1006,6 +1015,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
         let down = body.get("down").and_then(Value::as_bool).unwrap_or(false);
         crate::auth::instance().set_shields_down(down);
+        crate::events::publish_shields();
         let _ = out.json(200, &serde_json::json!({
             "ok": true,
             "shields": if down { "down" } else { "up" },
@@ -1924,7 +1934,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         return;
     }
     if req.path == "/api/events" && req.method == "GET" {
-        crate::events::stream(out, crate::auth::current_user(req).map(|u| u.id));
+        crate::events::stream(out, crate::auth::current_user(req).map(|u| u.id), &req.query);
         return;
     }
     if req.path == "/api/models" {
@@ -2821,6 +2831,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
     } else { Vec::new() };
     let mut sink = DevSink {
         out, streaming: false, ended: false, chat, session_id, prompt, baseline,
+        client: crate::vcs::query_value(&req.query, "client"),
         turn_id: None, disconnected: false, port: state.config.port,
         assistant_filter: crate::assistant_text::StreamFilter::default(),
         claim_owner: if req.path == "/api/session/new"

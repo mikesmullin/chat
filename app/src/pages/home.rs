@@ -451,6 +451,7 @@ pub fn shell() -> Node {
         .attr("id", "home")
         .class("home")
         .init(init)
+        .effect("$store.home.syncEvents()")
         .bind(
             "class",
             &format!(
@@ -653,6 +654,7 @@ pub fn register() {
         .method("toggleRail", toggle_rail)
         .method("toggleSection", toggle_section)
         .method("setPrimary", set_primary)
+        .method("syncEvents", crate::events::sync_view)
         .method("gutterDown", gutter_down)
         .method("gutterMove", gutter_move)
         .method("gutterUp", gutter_up);

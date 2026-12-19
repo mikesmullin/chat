@@ -235,7 +235,7 @@ impl ResponseSink for Collected {
 
     fn end(&mut self) {
         if let Some(id) = self.turn_id.take() {
-            if let Some(row) = self.assistant_filter.finish() { crate::events::turn_row(id, &row); }
+            for row in self.assistant_filter.finish() { crate::events::turn_row(id, &row); }
             crate::events::end_turn(id);
         }
     }
