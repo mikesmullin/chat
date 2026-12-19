@@ -1746,12 +1746,12 @@ const STICK_SLACK_PX: f64 = 48.0;
 // window, scroll deltas are assumed DOM/programmatic and never clear stickiness.
 const USER_SCROLL_WINDOW_MS: f64 = 250.0;
 
-const VIRT_PAGE_MULTIPLE: f64 = 3.0;
-const VIRT_OVERSCAN_PX: f64 = 900.0;
+const VIRT_OVERSCAN_PX: f64 = 1200.0;
+const VIRT_MARGIN_PX: f64 = 600.0;
+const VIRT_ROW_GAP_PX: f64 = 4.0;
 const VIRT_MAX_ROWS: usize = 200;
 const VIRT_MAX_PASSES: u32 = 3;
 const VIRT_AVG_SAMPLES: u32 = 40;
-const VIRT_RESTORE_FRAMES: u32 = 3;
 const VIRT_FALLBACK_ROW_PX: f64 = 140.0;
 const VIRT_MIN_ROW_PX: f64 = 24.0;
 
@@ -1815,12 +1815,12 @@ fn virt_window(rows: &[Row], scroll: f64, client: f64) -> VirtWindow {
     if n == 0 {
         return VirtWindow { start: 0, end: 0, pad_top: 0.0, pad_bottom: 0.0 };
     }
-    let heights: Vec<f64> = rows.iter().map(|r| height_of(&r.id, &r.kind)).collect();
+    let heights: Vec<f64> = rows.iter().map(|r| height_of(&r.id, &r.kind) + VIRT_ROW_GAP_PX).collect();
     let total: f64 = heights.iter().sum();
     let viewport = client.max(1.0);
     let scroll = scroll.clamp(0.0, (total - viewport).max(0.0));
-    let budget = viewport * VIRT_PAGE_MULTIPLE + VIRT_OVERSCAN_PX * 2.0;
     let view_top = (scroll - VIRT_OVERSCAN_PX).max(0.0);
+    let view_bottom = scroll + viewport + VIRT_OVERSCAN_PX;
 
     let mut start = 0usize;
     let mut offset = 0.0f64;
@@ -1831,7 +1831,7 @@ fn virt_window(rows: &[Row], scroll: f64, client: f64) -> VirtWindow {
 
     let mut end = start;
     let mut stack = 0.0f64;
-    while end < n && end - start < VIRT_MAX_ROWS && (end < start + 4 || stack < budget) {
+    while end < n && end - start < VIRT_MAX_ROWS && (end < start + 4 || offset + stack < view_bottom) {
         stack += heights[end];
         end += 1;
     }
@@ -1890,6 +1890,35 @@ fn message_rows(list: &js_sys::Array, advanced: bool) -> Vec<Row> {
     rows
 }
 
+struct RowCache {
+    messages: JsValue,
+    count: u32,
+    advanced: bool,
+    rows: std::rc::Rc<Vec<Row>>,
+}
+
+thread_local! {
+    static ROWS: std::cell::RefCell<Option<RowCache>> = const { std::cell::RefCell::new(None) };
+}
+
+fn current_rows(s: &JsValue, dirty: bool) -> std::rc::Rc<Vec<Row>> {
+    let messages = js::get(s, "messages");
+    let count = js::get_num(&messages, "length") as u32;
+    let advanced = js::get_bool(&mjs::store_ref("mode"), "advanced");
+    let hit = ROWS.with(|c| {
+        c.borrow()
+            .as_ref()
+            .filter(|c| !dirty && c.messages == messages && c.count == count && c.advanced == advanced)
+            .map(|c| c.rows.clone())
+    });
+    if let Some(rows) = hit {
+        return rows;
+    }
+    let rows = std::rc::Rc::new(message_rows(&js_sys::Array::from(&messages), advanced));
+    ROWS.with(|c| *c.borrow_mut() = Some(RowCache { messages, count, advanced, rows: rows.clone() }));
+    rows
+}
+
 #[derive(Default)]
 struct VirtState {
     start: usize,
@@ -1897,13 +1926,14 @@ struct VirtState {
     pad_top: f64,
     pad_bottom: f64,
     scheduled: bool,
+    dirty: bool,
+    client_width: f64,
     passes: u32,
     waits: u32,
 }
 
 thread_local! {
     static VIRT: std::cell::RefCell<VirtState> = std::cell::RefCell::new(VirtState::default());
-    static VIRT_GEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static SCROLL_OWN: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
     static USER_SCROLL_AT: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NEG_INFINITY) };
     static SCROLL_WATCH_LISTENERS: std::cell::RefCell<Vec<JsValue>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -1991,12 +2021,7 @@ pub(crate) fn start_scroll_watch() {
     }
 }
 
-fn virt_generation() -> u32 {
-    VIRT_GEN.with(|g| g.get())
-}
-
 fn virt_invalidate() {
-    VIRT_GEN.with(|g| g.set(g.get().wrapping_add(1)));
     VIRT.with(|v| v.borrow_mut().passes = 0);
 }
 
@@ -2040,8 +2065,8 @@ fn set_window(s: &JsValue, rows: &[Row], el: &JsValue, win: &VirtWindow) {
         v.pad_bottom = win.pad_bottom;
         changed
     });
-    paint_spacers(el);
     if !changed {
+        paint_spacers(el);
         return;
     }
     let slice = js_sys::Array::new();
@@ -2049,6 +2074,45 @@ fn set_window(s: &JsValue, rows: &[Row], el: &JsValue, win: &VirtWindow) {
         slice.push(&rows[i].item);
     }
     js::set(s, "window", &slice.into());
+    settle_window(el);
+}
+
+fn settle_window(el: &JsValue) {
+    let el = el.clone();
+    let held = if native_anchoring() { None } else { top_visible_row(&el).and_then(|(id, _)| content_offset(&el, &id).map(|at| (id, at))) };
+    let boot = rustex1_kit::lifecycle::token();
+    let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
+        if !rustex1_kit::lifecycle::am_current_token(&boot) {
+            return;
+        }
+        paint_spacers(&el);
+        if js::get_bool(&mjs::store_ref(STORE), "stickBottom") {
+            follow_bottom(&el);
+            return;
+        }
+        let Some((id, before)) = held else { return };
+        let Some(after) = content_offset(&el, &id) else { return };
+        if (after - before).abs() > 0.5 {
+            set_scroll_top(&el, js::get_num(&el, "scrollTop") + after - before);
+        }
+    });
+    js::call(&js_sys::global(), "requestAnimationFrame", &[cb]);
+}
+
+fn native_anchoring() -> bool {
+    thread_local! {
+        static NATIVE: bool = js::call(
+            &js::get(&js::global(), "CSS"),
+            "supports",
+            &[JsValue::from_str("overflow-anchor"), JsValue::from_str("auto")],
+        )
+        .is_truthy();
+    }
+    NATIVE.with(|n| *n)
+}
+
+fn sync_anchoring(el: &JsValue, stick: bool) {
+    js::set_str(&js::get(el, "style"), "overflowAnchor", if stick { "none" } else { "auto" });
 }
 
 fn clear_window(s: &JsValue, el: &JsValue) {
@@ -2113,7 +2177,7 @@ fn top_visible_row(el: &JsValue) -> Option<(String, f64)> {
     best
 }
 
-fn row_offset(el: &JsValue, id: &str) -> Option<f64> {
+fn content_offset(el: &JsValue, id: &str) -> Option<f64> {
     let row = js::call(
         el,
         "querySelector",
@@ -2123,7 +2187,8 @@ fn row_offset(el: &JsValue, id: &str) -> Option<f64> {
         return None;
     }
     let base = js::get_num(&js::call(el, "getBoundingClientRect", &[]), "top");
-    Some(js::get_num(&js::call(&row, "getBoundingClientRect", &[]), "top") - base)
+    let y = js::get_num(&js::call(&row, "getBoundingClientRect", &[]), "top") - base;
+    Some(y + js::get_num(el, "scrollTop"))
 }
 
 fn measure_rows(el: &JsValue) {
@@ -2157,9 +2222,13 @@ fn virt_update(el: &JsValue) {
     }
 
     let s = mjs::store_ref(STORE);
-    let list = js_sys::Array::from(&js::get(&s, "messages"));
-    let advanced = js::get_bool(&mjs::store_ref("mode"), "advanced");
-    let rows = message_rows(&list, advanced);
+    let stick = js::get_bool(&s, "stickBottom");
+    sync_anchoring(el, stick);
+    let dirty = VIRT.with(|v| std::mem::take(&mut v.borrow_mut().dirty));
+    if !dirty && !stick && covered(el) {
+        return;
+    }
+    let rows = current_rows(&s, dirty);
     let n = rows.len();
     if n == 0 {
         clear_window(&s, el);
@@ -2173,9 +2242,18 @@ fn virt_update(el: &JsValue) {
         virt_schedule();
         return;
     }
+    let width = js::get_num(el, "clientWidth");
+    let resized = VIRT.with(|v| {
+        let mut v = v.borrow_mut();
+        let resized = v.client_width > 0.0 && (v.client_width - width).abs() > 0.5;
+        v.client_width = width;
+        resized
+    });
+    if resized {
+        forget_heights();
+    }
     paint_spacers(el);
 
-    let stick = js::get_bool(&s, "stickBottom");
     let (start, end, pad_top, pad_bottom) = VIRT.with(|v| {
         let v = v.borrow();
         (v.start, v.end, v.pad_top, v.pad_bottom)
@@ -2183,14 +2261,9 @@ fn virt_update(el: &JsValue) {
     let anchored = window_anchored(&s, &rows);
 
     if anchored && end > start {
-        let win_top = pad_top;
-        let win_bottom = (height - pad_bottom).max(win_top);
-        let margin = (client * 0.5).min(400.0);
-        let covered = win_bottom - win_top >= client
-            && top >= win_top + margin
-            && top + client <= win_bottom - margin;
+        let win_bottom = (height - pad_bottom).max(pad_top);
         let tail_ok = !stick || end == n;
-        if covered && tail_ok {
+        if covered(el) && tail_ok {
             if stick {
                 follow_bottom(el);
             }
@@ -2205,22 +2278,40 @@ fn virt_update(el: &JsValue) {
     }
 
     measure_rows(el);
-    let probe = virt_window(&rows, if stick { f64::MAX / 4.0 } else { top }, client);
+    let target = if stick { f64::MAX / 4.0 } else { model_scroll(el, &rows).unwrap_or(top) };
+    let probe = virt_window(&rows, target, client);
     let repaged = probe.start != start || probe.end != end;
-    let anchor = if repaged && !stick { top_visible_row(el) } else { None };
     set_window(&s, &rows, el, &probe);
 
-    if !stick {
-        restore_scroll(el, anchor, top, client, VIRT_RESTORE_FRAMES);
-    }
     let passes = VIRT.with(|v| {
         let mut v = v.borrow_mut();
         v.passes += 1;
         v.passes
     });
     if repaged && passes < VIRT_MAX_PASSES {
-        virt_schedule();
+        virt_request();
     }
+}
+
+fn covered(el: &JsValue) -> bool {
+    let (start, end, pad_top, pad_bottom) = VIRT.with(|v| {
+        let v = v.borrow();
+        (v.start, v.end, v.pad_top, v.pad_bottom)
+    });
+    if end <= start {
+        return false;
+    }
+    let top = js::get_num(el, "scrollTop");
+    let client = js::get_num(el, "clientHeight");
+    let bottom = js::get_num(el, "scrollHeight") - pad_bottom;
+    (pad_top <= 0.0 || top >= pad_top + VIRT_MARGIN_PX) && (pad_bottom <= 0.0 || top + client <= bottom - VIRT_MARGIN_PX)
+}
+
+fn model_scroll(el: &JsValue, rows: &[Row]) -> Option<f64> {
+    let (id, y) = top_visible_row(el)?;
+    let index = rows.iter().position(|r| r.id == id)?;
+    let above: f64 = rows[..index].iter().map(|r| height_of(&r.id, &r.kind) + VIRT_ROW_GAP_PX).sum();
+    Some(above - y)
 }
 
 fn follow_bottom(el: &JsValue) {
@@ -2277,6 +2368,11 @@ pub(crate) fn schedule_virtual() {
 }
 
 fn virt_schedule() {
+    VIRT.with(|v| v.borrow_mut().dirty = true);
+    virt_request();
+}
+
+fn virt_request() {
     let already = VIRT.with(|v| {
         let mut v = v.borrow_mut();
         let already = v.scheduled;
@@ -2295,44 +2391,6 @@ fn virt_schedule() {
         virt_tick();
     });
     js::call(&js_sys::global(), "requestAnimationFrame", &[cb]);
-}
-
-fn restore_scroll(el: &JsValue, anchor: Option<(String, f64)>, want: f64, client: f64, frames: u32) {
-    if frames == 0 || js::is_missing(el) {
-        return;
-    }
-    let gen = virt_generation();
-    let el_next = el.clone();
-    let target = el.clone();
-    let g = js_sys::global();
-    let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
-        if js::is_missing(&target) || virt_generation() != gen {
-            return;
-        }
-        let limit = client.max(1.0) * 6.0;
-        let now = js::get(&target, "scrollTop").as_f64().unwrap_or(0.0);
-        let mut settled = true;
-        match anchor.as_ref().and_then(|(id, y)| row_offset(&target, id).map(|cur| (id, *y, cur))) {
-            Some((_, before, cur)) => {
-                let delta = cur - before;
-                if delta.abs() > 0.5 && delta.abs() < limit {
-                    set_scroll_top(&target, now + delta);
-                    settled = false;
-                }
-            }
-            None => {
-                let drift = now - want;
-                if drift.abs() > 1.0 && drift.abs() < limit {
-                    js::set_num(&target, "scrollTop", want);
-                    settled = false;
-                }
-            }
-        }
-        if !settled {
-            restore_scroll(&el_next, anchor, want, client, frames - 1);
-        }
-    });
-    js::call(&g, "requestAnimationFrame", &[cb]);
 }
 
 fn on_scroll(_this: JsValue, args: js_sys::Array) -> JsValue {
@@ -2378,7 +2436,7 @@ fn on_scroll(_this: JsValue, args: js_sys::Array) -> JsValue {
         }
     }
     if !own {
-        virt_schedule();
+        virt_request();
     }
     JsValue::UNDEFINED
 }
