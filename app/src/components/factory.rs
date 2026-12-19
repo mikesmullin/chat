@@ -8,6 +8,10 @@ use crate::api;
 pub const STORE: &str = "factory";
 pub const EXPR: &str = "$store.factory";
 
+/// Inspector collapse state, persisted per browser (blueprint view scope,
+/// not per blueprint instance).
+const INSPECTOR_COLLAPSED_KEY: &str = "chat.blueprint.inspectorCollapsed";
+
 thread_local! {
     static RUNS_TOPIC: std::cell::RefCell<JsValue> = const { std::cell::RefCell::new(JsValue::UNDEFINED) };
     static RUNS_REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -861,7 +865,9 @@ fn set_stage_tab(_this: JsValue, args: js_sys::Array) -> JsValue {
 
 fn toggle_inspector(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
-    js::set_bool(&s, "inspectorCollapsed", !js::get_bool(&s, "inspectorCollapsed"));
+    let collapsed = !js::get_bool(&s, "inspectorCollapsed");
+    js::set_bool(&s, "inspectorCollapsed", collapsed);
+    crate::helpers::ls_set_bool(INSPECTOR_COLLAPSED_KEY, collapsed);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -1425,7 +1431,7 @@ pub fn register() {
         .str("bpHoverWorker", "")
         .str("inspectorTab", "overview")
         .str("stageTab", "overview")
-        .bool("inspectorCollapsed", false)
+        .bool("inspectorCollapsed", crate::helpers::ls_bool(INSPECTOR_COLLAPSED_KEY, false))
         .str("metricTab", "spend")
         .str("metricRange", "90d")
         .val("selRuns", &js_sys::Array::new().into())
