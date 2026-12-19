@@ -12,7 +12,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .tool-access { display: flex; flex-direction: column; gap: 10px; }
 :is(#sb, #home) .ta-flags { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
 :is(#sb, #home) .ta-search {
-  margin-left: auto; display: inline-flex; align-items: center; gap: 5px;
+  display: inline-flex; align-items: center; gap: 5px;
   border: 1px solid var(--border); border-radius: 7px; background: var(--panel-2);
   padding: 2px 7px; min-width: 190px;
 }
@@ -166,6 +166,15 @@ fn acl_button(st: &str) -> Node {
 pub fn table(st: &str) -> Node {
     m("div").class("tool-access").kids(vec![
         m("div").class("ta-flags").kids(vec![
+            m("label").class("ta-search").kids(vec![
+                Node::icon("magnifying-glass"),
+                m("input")
+                    .attr("type", "text")
+                    .attr("placeholder", "Search fns…")
+                    .attr("aria-label", "Search functions")
+                    .bind("value", &format!("{st}.toolFilterInput"))
+                    .on("input", &format!("{st}.onToolSearch($event.target.value)")),
+            ]),
             flag(
                 st,
                 "toolEnabledOnly",
@@ -187,15 +196,6 @@ pub fn table(st: &str) -> Node {
                 "params",
                 "show the tool's parameter schema",
             ),
-            m("label").class("ta-search").kids(vec![
-                Node::icon("magnifying-glass"),
-                m("input")
-                    .attr("type", "text")
-                    .attr("placeholder", "Search fns…")
-                    .attr("aria-label", "Search functions")
-                    .bind("value", &format!("{st}.toolFilterInput"))
-                    .on("input", &format!("{st}.onToolSearch($event.target.value)")),
-            ]),
         ]),
         m("div")
             .class("ta-warn")
@@ -227,10 +227,6 @@ pub fn table(st: &str) -> Node {
                                 .child(lit("all")),
                         ]),
                     m("div").class("ta-table").kids(vec![
-                        m("div").class("ta-row ta-head").kids(vec![
-                            m("span").class("ta-fn").child(lit("fn")),
-                            m("span").class("ta-access").child(lit("access")),
-                        ]),
                         m("div").class("ta-rows").kids(vec![
                         m("div")
                             .class("ta-row")
@@ -239,7 +235,7 @@ pub fn table(st: &str) -> Node {
                             .show(&format!("(!{st}.toolEnabledOnly || (({st}.toolAcl[t.name] || 'none') !== 'none')) && {st}.toolMatch(t)"))
                             .kids(vec![
                                 m("div").class("ta-fn").kids(vec![
-                                    m("code").class("ta-name").bind("title", "t.name").text("t.name.split('__').pop()"),
+                                    m("code").class("ta-name").bind("title", "t.description").text("t.name.split('__').pop()"),
                                     m("div")
                                         .class("ta-desc")
                                         .show(&format!("{st}.toolDescriptions"))

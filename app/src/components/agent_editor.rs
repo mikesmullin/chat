@@ -92,7 +92,7 @@ pub const CSS: &str = r#"
   padding: 6px 4px; cursor: pointer; font: inherit; font-size: 11px; line-height: 18px;
 }
 :is(#sb, #home) .ae-mode:hover { color: var(--fg); }
-:is(#sb, #home) .ae-mode.is-on { color: var(--accent); border-color: var(--accent); }
+:is(#sb, #home) .ae-mode.is-on { color: var(--mode-accent, var(--accent)); border-color: currentColor; }
 :is(#sb, #home) .ae-mode i { line-height: 18px; }
 :is(#sb, #home) .ae-mode-note {
   margin: 0;
@@ -305,8 +305,8 @@ fn auto_field(label: &str, hint: &str, model: &str, placeholder: &str, max_rows:
     ])
 }
 
-fn mode(value: &str, label: &str, icon: &str) -> Node {
-    m("button")
+fn mode(value: &str, label: &str, icon: &str, accent: &str) -> Node {
+    let btn = m("button")
         .class("ae-mode")
         .attr("type", "button")
         .bind(
@@ -317,11 +317,16 @@ fn mode(value: &str, label: &str, icon: &str) -> Node {
         .kids(vec![
             m("i").class(&format!("ph {icon}")),
             m("span").child(lit(label)),
-        ])
+        ]);
+    if accent.is_empty() {
+        btn
+    } else {
+        btn.attr("style", &format!("--mode-accent: {accent}"))
+    }
 }
 
-fn isolation_mode(value: &str, label: &str, icon: &str) -> Node {
-    m("button")
+fn isolation_mode(value: &str, label: &str, icon: &str, accent: &str) -> Node {
+    let btn = m("button")
         .class("ae-mode")
         .attr("type", "button")
         .bind(
@@ -332,7 +337,12 @@ fn isolation_mode(value: &str, label: &str, icon: &str) -> Node {
         .kids(vec![
             m("i").class(&format!("ph {icon}")),
             m("span").child(lit(label)),
-        ])
+        ]);
+    if accent.is_empty() {
+        btn
+    } else {
+        btn.attr("style", &format!("--mode-accent: {accent}"))
+    }
 }
 
 pub fn agent_editor() -> Node {
@@ -409,9 +419,9 @@ pub fn agent_editor() -> Node {
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").child(m("span").child(lit("Engagement"))),
                 m("div").class("ae-modes").kids(vec![
-                    mode("invoked", "Invoked", "ph-at"),
-                    mode("relevant", "Relevant", "ph-funnel"),
-                    mode("engaged", "Engaged", "ph-chats-circle"),
+                    mode("invoked", "Invoked", "ph-at", ""),
+                    mode("relevant", "Relevant", "ph-funnel", ""),
+                    mode("engaged", "Engaged", "ph-chats-circle", ""),
                 ]),
                 m("p")
                     .class("ae-mode-note")
@@ -466,8 +476,8 @@ pub fn agent_editor() -> Node {
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").child(lit("Isolation")),
                 m("div").class("ae-modes").kids(vec![
-                    isolation_mode("host", "Host", "ph-desktop"),
-                    isolation_mode("sandbox", "Sandbox", "ph-shipping-container"),
+                    isolation_mode("host", "Host", "ph-desktop", "var(--danger, #d9534f)"),
+                    isolation_mode("sandbox", "Sandbox", "ph-shipping-container", ""),
                 ]),
                 m("p")
                     .class("ae-mode-note")

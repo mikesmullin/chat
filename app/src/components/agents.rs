@@ -1306,8 +1306,8 @@ fn set_isolation(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn isolation_label(_this: JsValue, args: js_sys::Array) -> JsValue {
     let v = js::arg_str(&args, 0);
     JsValue::from_str(match v.as_str() {
-        "host" => "runs on this machine, with host tools",
-        "sandbox" => "runs in its container, with sandbox tools",
+        "host" => "runs insecurely with full access to your machine",
+        "sandbox" => "runs safely inside a container",
         _ => "",
     })
 }
