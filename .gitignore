@@ -3,6 +3,7 @@ tools/
 web/pkg/
 .git/
 /tmp/
+/USER.md
 
 .angela/
 .harness/

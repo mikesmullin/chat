@@ -2,30 +2,10 @@
 
 ## Deployments
 
-To be clear, our application is `/workspace/psicom/harness/` (`harness` general
-term, a.k.a. `chat` CLI). It is one source tree with many
-deployments/installations:
-
-| name | root | data root | port | purpose |
-|---|---|---|---|---|
-| `harness` | `/workspace/psicom/harness` | `harness/.factory/` | 3022 | this deployment — editing the harness itself, in HMR mode |
-| `personal` | `/workspace/psicom/personal` | `personal/.factory/` | 3020 | a collection of random chat sessions (mine) |
-| `darkmarch` | `/workspace/vibe-arcade/darkmarch` | `darkmarch/.factory/` | 3040 | `vibe-arcade` is a collection of games; `darkmarch` is just one game |
-
-**Vocabulary:** "deployments" = the three above (`harness`, `personal`,
-`darkmarch`); "list deployments" = list those three.
-
-`harness` names both this repository and the deployment rooted in it.
-`USE DEPLOYMENT: harness` means the deployment (port 3022); "the harness" in code
-discussion means the repository.
-
-**`USE DEPLOYMENT: <name>`** at the start of a message declares which deployment is
-under test for the session. It is sticky; a later `USE DEPLOYMENT:` overrides it.
-Every "the app", "start the server", "reload the browser", "check health"
-then refers to that instance. If no deployment has been declared and one is
-needed, ask — do not guess. Look for the target in the VS Code integrated
-browser at its port; reuse one tab. The running app there is authoritative for
-how it looks.
+This repo is one source tree with many deployments/installations. The
+deployments table (roots, data roots, ports) and the `USE DEPLOYMENT:` contract
+live in [`USER.md`](USER.md) — user-specific and gitignored, because those paths
+differ per machine. Create your own `USER.md` if you run deployments.
 
 The one UI rule everything else follows:
 
