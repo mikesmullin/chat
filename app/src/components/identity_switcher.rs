@@ -139,6 +139,7 @@ pub fn register() {
         .method("switchUser", switch_user)
         .method("logout", logout)
         .method("loadDevices", load_devices)
+        .method("loadPerimeter", load_perimeter)
         .method("revoke", revoke)
         .method("setShields", set_shields)
         .method("unban", unban)
@@ -183,10 +184,11 @@ thread_local! {
 }
 
 fn poll_shields() {
-    rustex1_kit::api::get("/api/me", None, |v| {
-        apply_shields(&js::get_str(&v, "shields"));
-    });
     let later = wasm_bindgen::closure::Closure::once_into_js(move |_v: JsValue| {
+        if !rustex1_kit::lifecycle::am_current() { return; }
+        rustex1_kit::api::get("/api/me", None, |v| {
+            apply_shields(&js::get_str(&v, "shields"));
+        });
         poll_shields();
     });
     js::call(
@@ -267,7 +269,6 @@ fn open_profile(_this: JsValue, _args: js_sys::Array) -> JsValue {
             }
         }
     }
-    load_devices(JsValue::UNDEFINED, js_sys::Array::new());
     redraw()
 }
 
@@ -408,6 +409,10 @@ fn load_devices(_this: JsValue, _args: js_sys::Array) -> JsValue {
         let s = mjs::store_ref(STORE);
         js::set(&s, "devices", &js::get(&v, "devices"));
     });
+    JsValue::UNDEFINED
+}
+
+fn load_perimeter(_this: JsValue, _args: js_sys::Array) -> JsValue {
     rustex1_kit::api::get("/api/admin/perimeter", None, |v| {
         if js::get_bool(&v, "ok") {
             let s = mjs::store_ref(STORE);
@@ -437,7 +442,7 @@ fn set_shields(_this: JsValue, args: js_sys::Array) -> JsValue {
     let body = js::obj();
     js::set_bool(&body, "down", down);
     rustex1_kit::api::post_json("/api/admin/shields", &body.into(), |_| {
-        load_devices(JsValue::UNDEFINED, js_sys::Array::new());
+        load_perimeter(JsValue::UNDEFINED, js_sys::Array::new());
     });
     mjs::redraw();
     JsValue::UNDEFINED
@@ -447,7 +452,7 @@ fn unban(_this: JsValue, args: js_sys::Array) -> JsValue {
     let body = js::obj();
     js::set_str(&body, "ip", &js::arg_str(&args, 0));
     rustex1_kit::api::post_json("/api/admin/bans", &body.into(), |_| {
-        load_devices(JsValue::UNDEFINED, js_sys::Array::new());
+        load_perimeter(JsValue::UNDEFINED, js_sys::Array::new());
     });
     JsValue::UNDEFINED
 }
