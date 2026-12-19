@@ -328,8 +328,11 @@ pub fn doc_from_agent_json(
                 active.insert(k.clone(), v.clone());
             }
         }
+        // Persist the explicit acl even when every tool is "none": an empty
+        // map means "no tools", while a missing key would reload as the
+        // catalog defaults (everything ask).
+        spec.insert("tools".into(), Value::Object(active.clone()));
         if !active.is_empty() {
-            spec.insert("tools".into(), Value::Object(active.clone()));
             let mut servers = servers_for_tools(&active);
             if let Some(existing) = existing_spec
                 .and_then(|s| s.get("mcp"))
@@ -347,6 +350,8 @@ pub fn doc_from_agent_json(
             } else {
                 spec.remove("mcp");
             }
+        } else {
+            spec.remove("mcp");
         }
     }
 
