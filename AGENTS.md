@@ -406,3 +406,14 @@ app/src/
   when editing). Leave via page nav / browser back / toggling the item.
 - Say so when a request seems off, and propose the correction instead of
   building it.
+
+## Dependencies
+
+The path dependencies and sibling services referenced above are companion
+repositories maintained by the author. A complete development environment
+requires them cloned alongside this repo:
+
+- [angela-rs](https://github.com/mikesmullin/angela) — embedded conversation engine.
+- [agl-rs](https://github.com/mikesmullin/agl) — agent/model config and runtime layer.
+- [sbox-b](https://github.com/mikesmullin/sandbox) — sandbox backend.
+- [vibe-arcade](https://github.com/mikesmullin/vibe-arcade) — optional; an example factory to play with.
