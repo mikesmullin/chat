@@ -32,14 +32,16 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .sg-tab.is-on {
   color: var(--fg); background: var(--panel-2); border-color: var(--border);
 }
-:is(#sb, #home) .sg-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  gap: 10px; padding: 9px 8px; border-radius: 8px; align-items: start;
+:is(#sb, #home) .sg-rows {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; gap: 2px 10px;
 }
+:is(#sb, #home) :is(.sg-cols, .sg-row) {
+  display: grid; grid-column: 1 / -1; grid-template-columns: subgrid;
+}
+:is(#sb, #home) .sg-row { padding: 9px 8px; border-radius: 8px; align-items: start; }
 :is(#sb, #home) .sg-row:hover { background: var(--panel-2); }
 :is(#sb, #home) .sg-cols {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  gap: 10px; padding: 0 8px 2px;
+  padding: 0 8px 2px;
   font-size: 10.5px; color: var(--gray-dim); text-transform: uppercase; letter-spacing: .04em;
 }
 :is(#sb, #home) .sg-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -63,8 +65,7 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .sg-act:hover { color: var(--fg); border-color: var(--accent); }
 :is(#sb, #home) .sg-act.cycle { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-:is(#sb, #home) .sg-empty { font-size: 12px; color: var(--gray-dim); padding: 0; }
-:is(#sb, #home) .sg-rows { display: flex; flex-direction: column; gap: 2px; }
+:is(#sb, #home) .sg-empty { grid-column: 1 / -1; font-size: 12px; color: var(--gray-dim); padding: 0; }
 "#;
 
 pub fn table(st: &str, field: &str, tab: &str) -> Vec<Node> {
@@ -150,9 +151,10 @@ pub fn table(st: &str, field: &str, tab: &str) -> Vec<Node> {
                         m("span").child(lit("actions")),
                     ]),
                 m("div")
+                .class("sg-row")
                 .for_each(&format!("s in {st}.{field}"))
                 .key("s.id")
-                .kids(vec![m("div").class("sg-row").kids(vec![
+                .kids(vec![
                     m("div").class("sg-main").kids(vec![
                         m("span").class("sg-name").text("s.problem"),
                         m("div").class("sg-meta").kids(vec![
@@ -186,7 +188,7 @@ pub fn table(st: &str, field: &str, tab: &str) -> Vec<Node> {
                             .on("click", &format!("{st}.setSuggestion(s.id, 'rejected')"))
                             .child(lit("reject")),
                     ]),
-                ])]),
+                ]),
                 m("p")
                     .class("sg-empty")
                     .show(&format!("{rows}.length === 0"))
