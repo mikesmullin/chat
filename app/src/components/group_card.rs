@@ -80,6 +80,7 @@ pub fn shell(st: &str, v: &str, kind: &str, class: &str, icon: &str, label: Node
                 .kids(vec![m("i").bind("class", &format!("('ph ph-' + ({v}.icon || '{icon}'))")), label]),
             m("div")
                 .class("group-body")
+                .iff(&format!("{} !== 'collapsed'", fold_card::lvl(v)))
                 .on("click", &format!("$event.target === $el && {st}.toggleCard({v}.id)"))
                 .kids(vec![
                 m("div").class("group-item").for_each(&format!("{var} in {v}.rows")).key(&format!("{var}.id")).kids(item),
