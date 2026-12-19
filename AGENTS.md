@@ -417,3 +417,14 @@ requires them cloned alongside this repo:
 - [agl-rs](https://github.com/mikesmullin/agl) — agent/model config and runtime layer.
 - [sbox-b](https://github.com/mikesmullin/sandbox) — sandbox backend.
 - [vibe-arcade](https://github.com/mikesmullin/vibe-arcade) — optional; an example factory to play with.
+
+Clone them as siblings of this repo — the intended layout is:
+
+```text
+<parent>/
+├── harness/        # this repo
+├── angela-rs/
+├── agl-rs/
+├── sbox-b/
+└── vibe-arcade/    # optional
+```
