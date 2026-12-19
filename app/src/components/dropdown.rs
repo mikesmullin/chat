@@ -67,6 +67,7 @@ pub const CSS: &str = r#"
   border-radius: 10px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, .55);
 }
+.dropdown-menu.down { bottom: auto; top: calc(100% + 6px); }
 .dropdown-item {
   display: flex;
   align-items: center;
@@ -150,16 +151,74 @@ fn model_rows(current: &str, pick: &dyn Fn(&str) -> String) -> Node {
 }
 
 fn shell(key: &str, current: &str, icon: &str, fallback: &str, rows: Vec<Node>) -> Node {
-    let open = format!("$store.dropdown.open === '{key}'");
-    m("div").class("dropdown")
+    let key_expr = format!("'{key}'");
+    shell_expr(&key_expr, current, icon, fallback, rows, false)
+}
+
+/// A generic dropdown in the same style as the agent form's model picker:
+/// a button showing the current value + a menu of options with a check on the
+/// selected one.
+///
+/// `key_expr` is a JS expression for a unique dropdown key (e.g. `"'bench-x-agg'"`,
+/// or `"'bench-cfg-' + $index + '-worker'"` inside an x-for row).
+#[allow(clippy::too_many_arguments)]
+pub fn picker(
+    key_expr: &str,
+    current: &str,
+    icon: &str,
+    fallback: &str,
+    list: &str,
+    item: &str,
+    value: &str,
+    label: &str,
+    item_key: &str,
+    pick: &dyn Fn(&str) -> String,
+) -> Node {
+    let selected = format!("{current} === {value}");
+    let rows = vec![m("button")
+        .class("dropdown-item")
+        .attr("type", "button")
+        .for_each(&format!("{item} in ({list} || [])"))
+        .key(item_key)
+        .bind("class", &format!("({selected} ? 'on' : '')"))
+        .on("click", &pick(value))
+        .kids(vec![
+            m("span").class("dropdown-item-label").text(label),
+            m("i").class("ph ph-check dropdown-item-check").show(&selected),
+        ])];
+    shell_expr(key_expr, current, icon, fallback, rows, true)
+}
+
+fn shell_expr(
+    key_expr: &str,
+    current: &str,
+    icon: &str,
+    fallback: &str,
+    rows: Vec<Node>,
+    down: bool,
+) -> Node {
+    let open = format!("$store.dropdown.open === ({key_expr})");
+    m("div")
+        .class("dropdown")
         .bind("class", &format!("({open} ? 'open' : '')"))
-        .on("click.outside", &format!("$store.dropdown.closeIf('{key}')"))
-        .kids(vec![m("button").class("dropdown-btn").attr("type", "button")
-            .on("click", &format!("$store.dropdown.toggle('{key}')"))
-            .kids(vec![m("i").class(&format!("ph ph-{icon} dropdown-icon")),
-                m("span").class("dropdown-value").text(&format!("{current} || {fallback}")),
-                m("i").class("ph ph-caret-down dropdown-caret")]),
-            m("div").class("dropdown-menu").show(&open).kids(rows)])
+        .on("click.outside", &format!("$store.dropdown.closeIf({key_expr})"))
+        .kids(vec![
+            m("button")
+                .class("dropdown-btn")
+                .attr("type", "button")
+                .on("click", &format!("$store.dropdown.toggle({key_expr})"))
+                .kids(vec![
+                    m("i").class(&format!("ph ph-{icon} dropdown-icon")),
+                    m("span")
+                        .class("dropdown-value")
+                        .text(&format!("({current}) || {fallback}")),
+                    m("i").class("ph ph-caret-down dropdown-caret"),
+                ]),
+            m("div")
+                .class(if down { "dropdown-menu down" } else { "dropdown-menu" })
+                .show(&open)
+                .kids(rows),
+        ])
 }
 
 pub fn demo() -> Node {

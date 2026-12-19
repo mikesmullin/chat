@@ -1183,11 +1183,7 @@ fn suite_sample() -> JsValue {
 }
 
 fn suite_sample_chart(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let suite = js::get(&s, "suiteSample");
-    let runs = js_sys::Array::from(&js::get(&suite, "runs"));
-    let latest = js::get(&runs.get(0), "results");
-    crate::components::dot_plot::layout(latest)
+    crate::components::dot_plot::sample_layout()
 }
 
 fn suite_result_rows(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -2714,6 +2710,8 @@ pub fn register() {
         .val("suggestionCounts", &suggestion_counts())
         .val("suitesSample", &suites_sample())
         .val("suiteSample", &suite_sample())
+        .val("dotPlotSample", &crate::components::dot_plot::sample_layout())
+        .val("benchmarksSample", &js_sys::Array::new().into())
         .val("metrics", &metrics_sample())
         .val("metricHidden", &js::obj().into())
         .val("metricsView", &crate::components::metrics_page::view(&metrics_sample(), "spend", &js::obj().into()))

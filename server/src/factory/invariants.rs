@@ -163,8 +163,8 @@ pub fn check_with_workers(files: &[(String, String)], extra_workers: &[(String, 
     let mut webhooks = BTreeSet::new();
     let mut automations = Vec::new();
     let mut judges = Vec::new();
-    let mut suites: BTreeMap<String, Doc> = BTreeMap::new();
-    let mut tasks: Vec<(String, String, String)> = Vec::new();
+    let mut benchmarks: BTreeMap<String, Doc> = BTreeMap::new();
+    let mut exercises: BTreeMap<String, Doc> = BTreeMap::new();
     for (path, text) in files {
         let (kind, name) = grammar::classify(path);
         match kind {
@@ -185,13 +185,11 @@ pub fn check_with_workers(files: &[(String, String)], extra_workers: &[(String, 
             }
             "automation" => automations.push(Doc { path: path.clone(), name, doc: load(path, text, true) }),
             "judge" => judges.push(Doc { path: path.clone(), name, doc: load(path, text, true) }),
-            "benchmark_suite" => {
-                suites.insert(name.clone(), Doc { path: path.clone(), name, doc: load(path, text, false) });
+            "benchmark" => {
+                benchmarks.insert(name.clone(), Doc { path: path.clone(), name, doc: load(path, text, false) });
             }
-            "benchmark_task" => {
-                if let Some((suite, task)) = name.split_once('/') {
-                    tasks.push((suite.to_string(), task.to_string(), path.clone()));
-                }
+            "exercise" => {
+                exercises.insert(name.clone(), Doc { path: path.clone(), name, doc: load(path, text, false) });
             }
             _ => {}
         }
@@ -348,62 +346,52 @@ pub fn check_with_workers(files: &[(String, String)], extra_workers: &[(String, 
         }
     }
 
-    let mut suite_names: BTreeMap<String, String> = BTreeMap::new();
-    for (slug, s) in &suites {
-        let Some(map) = s.doc.as_object() else { continue };
-        if let Some(name) = map.get("name").and_then(Value::as_str) {
-            if let Some(prev) = suite_names.insert(name.to_string(), s.path.clone()) {
-                out.push(Problem::new(&s.path, format!("suite name '{name}' is already used by {prev}")));
+    let mut benchmark_names: BTreeMap<String, String> = BTreeMap::new();
+    let judge_slugs: BTreeSet<String> = judges.iter().map(|j| j.name.clone()).collect();
+    for (slug, b) in &benchmarks {
+        let meta = b.doc.get("metadata").and_then(Value::as_object);
+        let Some(spec) = b.doc.get("spec").and_then(Value::as_object) else { continue };
+        if let Some(name) = meta.and_then(|m| m.get("name")).and_then(Value::as_str) {
+            if let Some(prev) = benchmark_names.insert(name.to_string(), b.path.clone()) {
+                out.push(Problem::new(&b.path, format!("benchmark name '{name}' is already used by {prev}")));
             }
         }
-        for key in ["worker", "agent"] {
-            if let Some(w) = map.get(key).and_then(Value::as_str) {
-                if !worker_names.contains(w) {
-                    out.push(Problem::new(&s.path, format!("{key} '{w}' is not a worker of this factory")));
+        if let Some(bp) = spec.get("blueprint").and_then(Value::as_object) {
+            for key in ["worker", "agent"] {
+                if let Some(w) = bp.get(key).and_then(Value::as_str) {
+                    if !worker_names.contains(w) {
+                        out.push(Problem::new(&b.path, format!("blueprint.{key} '{w}' is not a worker of this factory")));
+                    }
+                }
+            }
+            if let Some(stage) = bp.get("stage").and_then(Value::as_str) {
+                if blueprint.is_none() {
+                    out.push(Problem::new(&b.path, format!("stage '{stage}' is targeted but factory.yaml declares no blueprint")));
+                } else if !stage_names.contains(stage) {
+                    out.push(Problem::new(&b.path, format!("stage '{stage}' is not a stage of the blueprint")));
                 }
             }
         }
-        if let Some(stage) = map.get("stage").and_then(Value::as_str) {
-            if blueprint.is_none() {
-                out.push(Problem::new(&s.path, format!("stage '{stage}' is targeted but factory.yaml declares no blueprint")));
-            } else if !stage_names.contains(stage) {
-                out.push(Problem::new(&s.path, format!("stage '{stage}' is not a stage of the blueprint")));
-            }
-        }
-        for c in map.get("configurations").and_then(Value::as_array).into_iter().flatten() {
+        for c in spec.get("benchmarks").and_then(Value::as_array).into_iter().flatten() {
             for o in c.get("workers").and_then(Value::as_array).into_iter().flatten() {
                 if let Some(w) = o.get("worker").and_then(Value::as_str) {
                     if !worker_names.contains(w) {
-                        out.push(Problem::new(&s.path, format!("configuration overrides '{w}', which is not a worker of this factory")));
+                        out.push(Problem::new(&b.path, format!("configuration overrides '{w}', which is not a worker of this factory")));
                     }
                 }
             }
         }
-        if let Some(listed) = map.get("tasks").and_then(Value::as_array) {
-            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-            for t in listed.iter().filter_map(Value::as_str) {
-                *counts.entry(t.to_string()).or_default() += 1;
-            }
-            let on_disk: BTreeSet<&str> = tasks.iter().filter(|(su, _, _)| su == slug).map(|(_, t, _)| t.as_str()).collect();
-            for (t, n) in &counts {
-                if *n > 1 {
-                    out.push(Problem::new(&s.path, format!("task '{t}' is listed {n} times")));
-                }
-                if !on_disk.contains(t.as_str()) {
-                    out.push(Problem::new(&s.path, format!("task '{t}' has no benchmarks/{slug}/tasks/{t}.yaml")));
-                }
-            }
-            for (_, t, path) in tasks.iter().filter(|(su, _, _)| su == slug) {
-                if !counts.contains_key(t) {
-                    out.push(Problem::new(path, format!("task file is not listed in benchmarks/{slug}/suite.yaml tasks")));
-                }
+        for e in str_list(spec.get("exercises")) {
+            if !exercises.contains_key(&e) {
+                out.push(Problem::new(&b.path, format!("exercise '{e}' has no exercises/{e}.yaml")));
             }
         }
-    }
-    for (suite, _, path) in &tasks {
-        if !suites.contains_key(suite) {
-            out.push(Problem::new(path, format!("task belongs to no suite: benchmarks/{suite}/suite.yaml is missing")));
+        for j in str_list(spec.get("judges")) {
+            if !judge_slugs.contains(&j) {
+                out.push(Problem::new(&b.path, format!("judge '{j}' has no judges/{j}.md")));
+            }
         }
+        let _ = slug;
     }
     out
 }

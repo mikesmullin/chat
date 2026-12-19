@@ -729,6 +729,33 @@ CREATE INDEX IF NOT EXISTS idx_artifacts_owner ON artifacts (owner_kind, owner_i
 CREATE INDEX IF NOT EXISTS idx_artifacts_session ON artifacts (session_id);
 "#,
     ),
+    (
+        "0020_benchmark_trials",
+        r#"
+CREATE TABLE IF NOT EXISTS benchmark_trials (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  config_name TEXT NOT NULL DEFAULT '',
+  worker TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  exercise TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','running','success','failure','cancelled')),
+  scores TEXT NOT NULL DEFAULT '{}',
+  cost_usd REAL NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  cached_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  tool_calls INTEGER NOT NULL DEFAULT 0,
+  error TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_benchmark_trials_run ON benchmark_trials (run_id);
+DROP TABLE IF EXISTS benchmark_results;
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {
