@@ -99,7 +99,7 @@ fn main() {
     };
 
     if args.iter().any(|a| a == "init") {
-        init(&data);
+        init(&data, args.iter().any(|a| a == "--bin"));
     }
 
     if let Err(e) = std::fs::create_dir_all(&data) {
@@ -390,27 +390,32 @@ pub(crate) fn config_bind(data: &Path) -> Option<std::net::Ipv4Addr> {
     bind.parse().ok()
 }
 
-fn init(data: &Path) -> ! {
+fn init(data: &Path, with_bin: bool) -> ! {
     if let Err(e) = std::fs::create_dir_all(data) {
         eprintln!("chat init: cannot create {}: {e}", data.display());
         std::process::exit(1);
     }
-    for sub in ["bin", "artifacts"] {
-        if let Err(e) = std::fs::create_dir_all(data.join(sub)) {
-            eprintln!("chat init: cannot create {}: {e}", data.join(sub).display());
-        }
+    if let Err(e) = std::fs::create_dir_all(data.join("artifacts")) {
+        eprintln!("chat init: cannot create {}: {e}", data.join("artifacts").display());
     }
-    if let Ok(exe) = std::env::current_exe() {
-        let dest = data.join("bin").join("chat");
-        // bin/chat is refreshed to the current executable on every init (it
-        // is not user data); everything else in the data dir is left alone,
-        // so re-init is safe. The `same` check avoids copying the binary
-        // onto itself when running init from .factory/bin/chat.
-        let same = std::fs::canonicalize(&exe).ok()
-            == std::fs::canonicalize(&dest).ok();
-        if !same {
-            if let Err(e) = std::fs::copy(&exe, &dest) {
-                eprintln!("chat init: cannot copy {} to {}: {e}", exe.display(), dest.display());
+    // The pinned binary is only laid down when --bin is passed; a plain
+    // `chat init` leaves .factory/bin alone.
+    if with_bin {
+        if let Err(e) = std::fs::create_dir_all(data.join("bin")) {
+            eprintln!("chat init: cannot create {}: {e}", data.join("bin").display());
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            let dest = data.join("bin").join("chat");
+            // bin/chat is refreshed to the current executable on every init
+            // (it is not user data); everything else in the data dir is left
+            // alone, so re-init is safe. The `same` check avoids copying the
+            // binary onto itself when running init from .factory/bin/chat.
+            let same = std::fs::canonicalize(&exe).ok()
+                == std::fs::canonicalize(&dest).ok();
+            if !same {
+                if let Err(e) = std::fs::copy(&exe, &dest) {
+                    eprintln!("chat init: cannot copy {} to {}: {e}", exe.display(), dest.display());
+                }
             }
         }
     }

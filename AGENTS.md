@@ -1,4 +1,31 @@
-# AGENTS.md — how to work in this repo
+# AGENTS.md — harness (a.k.a. chat)
+
+## Deployments
+
+To be clear, our application is `/workspace/psicom/harness/` (`harness` general
+term, a.k.a. `chat` CLI). It is one source tree with many
+deployments/installations:
+
+| name | root | data root | port | purpose |
+|---|---|---|---|---|
+| `harness` | `/workspace/psicom/harness` | `harness/.factory/` | 3022 | this deployment — editing the harness itself, in HMR mode |
+| `personal` | `/workspace/psicom/personal` | `personal/.factory/` | 3020 | a collection of random chat sessions (mine) |
+| `darkmarch` | `/workspace/vibe-arcade/darkmarch` | `darkmarch/.factory/` | 3040 | `vibe-arcade` is a collection of games; `darkmarch` is just one game |
+
+**Vocabulary:** "deployments" = the three above (`harness`, `personal`,
+`darkmarch`); "list deployments" = list those three.
+
+`harness` names both this repository and the deployment rooted in it.
+`USE DEPLOYMENT: harness` means the deployment (port 3022); "the harness" in code
+discussion means the repository.
+
+**`USE DEPLOYMENT: <name>`** at the start of a message declares which deployment is
+under test for the session. It is sticky; a later `USE DEPLOYMENT:` overrides it.
+Every "the app", "start the server", "reload the browser", "check health"
+then refers to that instance. If no deployment has been declared and one is
+needed, ask — do not guess. Look for the target in the VS Code integrated
+browser at its port; reuse one tab. The running app there is authoritative for
+how it looks.
 
 The one UI rule everything else follows:
 
@@ -13,7 +40,7 @@ one of it to change.
 
 `/workspace/psicom/harness/` is the **merged successor** to the old split
 `harness/` (chat) + `factory/` apps. The reconciliation plan is in
-`/workspace/psicom/personal/tmp/concept-reconciliation.html` and is largely
+`/workspace/psicom/harness/tmp/concept-reconciliation.html` and is largely
 applied.
 
 - **One repo, one process, one sqlite DB, one web app, one data root.**
@@ -22,7 +49,9 @@ applied.
   on it; work in `harness/`.
 - The merged binary is **`chat`** (Cargo package `chat-server`; app package
   `chat-app`).
-- The single data root is **`.factory/`** (deployment: `/workspace/psicom/personal/.factory`).
+- Each deployment has a single data root at its `<root>/.factory/` (see
+  Deployments above). The deployment rooted in this repo is the harness
+  editing instance.
 - There is no cross-service `FACTORY`/`CHAT` MCP hop and no two-PAT handshake
   anymore; factory server modules and tools run in-process under
   `server/src/factory/`.
@@ -200,14 +229,38 @@ means a second definition was left behind.
 
 ## The build
 
-### Fast local iteration
+### HMR mode (the `harness` deployment)
 
-For ordinary edits, run `time ./build-fast.sh ../personal` from the harness
-directory. Append another deployment root when testing that instance. The
-script always updates the global `chat` and updates the pinned copy in each
-listed root. It checks the stripped binary and its embedded Wasm before
-installing. Restart only the instance under test, preserving its working
-directory and environment, then confirm health and reload the browser tab.
+The `harness` deployment runs from this source tree via `./dev.sh` (from the
+harness directory) instead of a pinned `.factory/bin/chat`. Startup builds
+`chat-server` into `target/debug/` and execs it with cwd
+`/workspace/psicom/harness`, so `ANGELA_ROOT` and the data dir resolve to
+`harness/.factory/`.
+
+Hot reload (rustex1 devserver):
+
+- Rust, CSS, or JS edits in `app/` or `vendor/rustex1` rebuild the Wasm app
+  and remount or swap the UI. Stores on `window` survive remounting.
+- Rust or `Cargo.toml` edits in `server/` rebuild and restart the process; the
+  browser reconnects and reloads.
+- A server restart marks in-flight turns as interrupted by restart. Do not
+  expect a turn to survive a server rebuild; finish the turn first, or issue
+  the restart detached as the final step.
+- A failed frontend build leaves the last working app running. Check the
+  terminal, browser console, or `window.__HMR__.error` for Cargo diagnostics.
+- The template linter runs at boot and reports directive errors separately.
+
+### Fast local iteration (leaf deployments)
+
+To install an edited build into a deployed instance, run
+`time ./build-fast.sh <deployment-root>` from the harness directory — e.g.
+`../personal` or `/workspace/vibe-arcade/darkmarch`. Append another deployment
+root to update several. The script always updates the global `chat` and updates
+the pinned copy in each listed root. It checks the stripped binary and its
+embedded Wasm before installing. Restart only the instance under test,
+preserving its working directory and environment, then confirm health and
+reload the browser tab. Do not use this to run the `harness` deployment; it
+runs in HMR mode from the source tree.
 
 The script uses incremental Cargo for the optimized Wasm app and the dev
 server. It disables optimization and debug symbols for the server crate
@@ -223,15 +276,19 @@ BLAZE_PROC_MACRO_WASM=0 blaze build --release -p chat-server
 strip target/release/chat-server -o <dest>/chat
 ```
 
-Incremental server rebuilds are ~10s (often much less when warm). Install the
-stripped binary at `/workspace/psicom/personal/.factory/bin/chat` for the
-personal deployment.
+Incremental server rebuilds are ~10s (often much less when warm). Every
+installed build must also be at `/home/user/.local/bin/chat` (the global `chat`
+on `$PATH`, always latest) and, for a leaf deployment, at
+`<root>/.factory/bin/chat` (see Deployments). Prefer `build-fast.sh` for leaf
+installs. Never `strip -o` over a running executable; strip to a temp file and
+`mv` it into place.
 
 ### Wasm frontend
 
-`cargo` + `wasm-bindgen` is currently required because **blaze's wasm frontend
-fails on `chat-app`** with unsupported MIR for closures in `factory_defs`
-(`later` / `spawn_local` chains). Do:
+In HMR mode the devserver rebuilds the Wasm app on edits; the manual flow below
+is for release and pinned-leaf installs. `cargo` + `wasm-bindgen` is currently
+required because **blaze's wasm frontend fails on `chat-app`** with unsupported
+MIR for closures in `factory_defs` (`later` / `spawn_local` chains). Do:
 
 ```bash
 cd /workspace/psicom/harness
@@ -269,10 +326,10 @@ wasm change is not live until the server is rebuilt and restarted.
 ### Dev server / dependencies
 
 `./dev.sh` runs the devserver (watches `server/` and `vendor/rustex1`; not path
-dependencies below). For path dependency changes, restart. The personal
-deployment uses `chat server start -fg` / `start.sh` and logs to
-`.factory/chat.log`; CLI supports `chat server start|stop|status` and
-`chat get <resource> [-o md|json|yaml]`.
+dependencies below). For path dependency changes, restart. Leaf deployments run
+their pinned `.factory/bin/chat` with `server start -fg` (each leaf's
+`AGENTS.md` records its exact command and log); CLI supports
+`chat server start|stop|status` and `chat get <resource> [-o md|json|yaml]`.
 
 Path dependencies (not in the devserver watch set — restart after changes):
 

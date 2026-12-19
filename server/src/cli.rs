@@ -69,7 +69,7 @@ pub fn print_help() {
     println!();
     line(s.green, "usage:");
     line(s.sky, "  chat                                  print this help");
-    line(s.sky, "  chat init                             create the data dir (.factory) and config");
+    line(s.sky, "  chat init [--bin]                     create the data dir (.factory) and config");
     line(s.sky, "  chat server start [-fg]               start the server (background by default)");
     line(s.sky, "  chat server stop                      stop the running server");
     line(s.sky, "  chat server status                    show server status");
@@ -78,6 +78,7 @@ pub fn print_help() {
     println!();
     line(s.green, "options:");
     line(s.amber, "  --root <dir>    data root (default: .factory under cwd or $ANGELA_ROOT)");
+    line(s.amber, "  --bin           with `chat init`, also lay down .factory/bin/chat");
     line(s.amber, "  -fg, --fg       run the server in the foreground");
     line(s.amber, "  -h, --help      print this help");
     println!();
