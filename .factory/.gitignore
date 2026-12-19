@@ -1,0 +1,10 @@
+**
+!**/
+!**/*.yaml
+!**/*.md
+!**/state.json
+!bin/**
+!.gitignore
+artifacts/
+vcs/
+worktrees/
