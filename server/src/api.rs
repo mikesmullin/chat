@@ -2790,10 +2790,11 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let pool = &angela(state.config.port).state.mcp;
         let result = if req.path == "/api/mcp/reconnect" {
             if info.disabled {
-                Err(format!("MCP `{name}` is disabled in mcp.json"))
+                Err(format!("MCP `{name}` is disabled in mcp.json — enable it there, then reconnect"))
             } else {
                 pool.disconnect(&name);
                 pool.connect_preset(&name, &project_root())
+                    .map_err(|e| format!("{e}. Check the command in mcp.json and make sure no other program is already running it, then reconnect"))
             }
         } else {
             pool.disconnect(&name);

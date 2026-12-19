@@ -1,4 +1,6 @@
 use rustex1_kit::h::{lit, m, Node};
+use rustex1_kit::js;
+use wasm_bindgen::JsValue;
 
 use crate::css;
 use crate::components::{color_field, dropdown, form_toolbar, page, tool_access, validation_info};
@@ -106,6 +108,20 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .ae-icon input { flex: 1; font-family: var(--mono, monospace); }
 
+:is(#sb, #home) .ae-section {
+  background: var(--panel);
+}
+:is(#sb, #home) .ae-section-head {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  margin-bottom: 8px; padding: 0;
+  border: 0; background: transparent;
+  color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+:is(#sb, #home) .ae-section-head .ae-section-caret { margin-left: auto; color: var(--gray-dim); }
+:is(#sb, #home) .ae-section-body {
+  display: flex; flex-direction: column; gap: 14px;
+}
+
 :is(#sb, #home) .ae-btn {
   display: inline-flex; align-items: center; gap: 5px;
   border: 0; border-radius: 7px; background: var(--panel-2); color: var(--gray);
@@ -185,6 +201,58 @@ pub const CSS: &str = r#"
 "#;
 
 const ST: &str = "$store.agents";
+
+fn sec_field(key: &str) -> String {
+    format!("sec{}", key[..1].to_uppercase() + &key[1..])
+}
+
+fn sec_key(key: &str) -> String {
+    format!("chat.agentEditor.{}", sec_field(key))
+}
+
+/// Section open/closed state, persisted globally in localStorage.
+pub fn section_stored(key: &str) -> bool {
+    let storage = js::get(&js::global(), "localStorage");
+    if js::is_missing(&storage) {
+        return true;
+    }
+    let v = js::call(&storage, "getItem", &[JsValue::from_str(&sec_key(key))]);
+    match v.as_string().as_deref() {
+        Some("0") | Some("false") => false,
+        _ => true,
+    }
+}
+
+pub fn section_remember(key: &str, open: bool) {
+    let storage = js::get(&js::global(), "localStorage");
+    if js::is_missing(&storage) {
+        return;
+    }
+    let _ = js::call(
+        &storage,
+        "setItem",
+        &[JsValue::from_str(&sec_key(key)), JsValue::from_str(if open { "1" } else { "0" })],
+    );
+}
+
+fn section(st: &str, key: &str, icon: &str, label: &str, body: Vec<Node>) -> Node {
+    let field = sec_field(key);
+    m("div").class("ae-section").kids(vec![
+        m("button")
+            .class("ae-section-head")
+            .attr("type", "button")
+            .on("click", &format!("{st}.toggleSection('{key}')"))
+            .kids(vec![
+                m("i").class(&format!("ph ph-{icon}")),
+                m("span").child(lit(label)),
+                m("i").bind(
+                    "class",
+                    &format!("('ph ae-section-caret ' + ({st}.{field} ? 'ph-caret-down' : 'ph-caret-right'))"),
+                ),
+            ]),
+        m("div").class("ae-section-body").show(&format!("{st}.{field}")).kids(body),
+    ])
+}
 
 fn field_input(rows: usize, placeholder: &str, model: &str, on_input: Option<&str>) -> Node {
     let input = if rows == 0 {
@@ -276,6 +344,7 @@ pub fn agent_editor() -> Node {
                 &format!("({ST}.kind === 'Worker' ? 'hard-hat' : 'robot')"),
             ),
             validation_info::error(&format!("{ST}.error")),
+            section(ST, "identity", "identification-badge", "Identity", vec![
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").kids(vec![
                     m("span").child(lit("Icon")),
@@ -316,6 +385,8 @@ pub fn agent_editor() -> Node {
                 "an ops engineer who reads deploy logs",
                 2,
             ),
+            ]),
+            section(ST, "behavior", "mask-happy", "Behavior", vec![
 
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").kids(vec![
@@ -353,6 +424,8 @@ pub fn agent_editor() -> Node {
                 "(empty)",
                 3,
             ),
+            ]),
+            section(ST, "model", "cpu", "Model", vec![
 
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").child(lit("Model")),
@@ -450,6 +523,8 @@ pub fn agent_editor() -> Node {
                     .attr("placeholder", "5")
                     .model(&format!("{ST}.draft.maxTurns")),
             ]),
+            ]),
+            section(ST, "tools", "wrench", "Tools", vec![
 
             m("div").class("ae-field").kids(vec![
                 m("label").class("ae-label").child(lit("Isolation")),
@@ -476,6 +551,7 @@ pub fn agent_editor() -> Node {
                         .child(lit("what it may call, and whether a call must be approved")),
                 ]),
                 tool_access::table(ST),
+            ]),
             ]),
         ])
 }

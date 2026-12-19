@@ -77,6 +77,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .mcp-spin { animation: mcp-spin 1s linear infinite; }
 @keyframes mcp-spin { to { transform: rotate(360deg); } }
 :is(#sb, #home) .mcp-error {
+  display: flex; align-items: flex-start; gap: 6px;
   margin: 6px 8px 2px; padding: 6px 8px;
   border-radius: 7px;
   background: color-mix(in srgb, var(--err) 14%, transparent);
@@ -84,6 +85,7 @@ pub const CSS: &str = r#"
   font-size: 11px; line-height: 1.45;
   overflow-wrap: anywhere;
 }
+:is(#sb, #home) .mcp-error > .ph { flex: 0 0 auto; margin-top: 1px; }
 :is(#sb, #home) .mcp-empty { margin: 0; padding: 10px 0; color: var(--gray-dim); font-size: 11px; }
 "#;
 
@@ -95,6 +97,13 @@ pub fn page(st: &str) -> Node {
             m("div")
                 .class("mcp-list")
                 .kids(vec![
+                    m("p")
+                        .class("mcp-error")
+                        .show(&format!("{st}.mcpError"))
+                        .kids(vec![
+                            Node::icon("x-circle"),
+                            m("span").text(&format!("{st}.mcpError")),
+                        ]),
                     m("div")
                         .for_each(&format!("s in {st}.mcps"))
                         .key("s.name")
@@ -147,10 +156,6 @@ pub fn page(st: &str) -> Node {
                                     ),
                                 )),
                         ]),
-                    m("p")
-                        .class("mcp-error")
-                        .show(&format!("{st}.mcpError"))
-                        .text(&format!("{st}.mcpError")),
                     m("p")
                         .class("mcp-empty")
                         .show(&format!("{st}.mcps.length === 0"))

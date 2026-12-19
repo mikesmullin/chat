@@ -598,6 +598,20 @@ fn remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn toggle_section(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let key = js::arg_str(&args, 0);
+    if key.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let s = mjs::store_ref(STORE);
+    let field = format!("sec{}", key[..1].to_uppercase() + &key[1..]);
+    let next = !js::get_bool(&s, &field);
+    js::set_bool(&s, &field, next);
+    crate::components::agent_editor::section_remember(&key, next);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn set_engagement(_this: JsValue, args: js_sys::Array) -> JsValue {
     let v = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
@@ -646,6 +660,10 @@ pub fn register() {
         .bool("toolEnabledOnly", crate::components::tool_access::stored_flag("toolEnabledOnly", false))
         .bool("toolDescriptions", crate::components::tool_access::stored_flag("toolDescriptions", false))
         .bool("toolParams", crate::components::tool_access::stored_flag("toolParams", false))
+        .bool("secIdentity", crate::components::agent_editor::section_stored("identity"))
+        .bool("secBehavior", crate::components::agent_editor::section_stored("behavior"))
+        .bool("secModel", crate::components::agent_editor::section_stored("model"))
+        .bool("secTools", crate::components::agent_editor::section_stored("tools"))
         .str("toolFilterInput", "")
         .str("toolSearch", "")
         .val("draft", &blank_draft())
@@ -675,6 +693,7 @@ pub fn register() {
         .method("hasEnabled", crate::components::tool_access::has_enabled(STORE))
         .method("toggleToolDescriptions", crate::components::tool_access::toggle_descriptions(STORE))
         .method("toggleToolParams", crate::components::tool_access::toggle_params(STORE))
+        .method("toggleSection", toggle_section)
         .method("onToolSearch", crate::components::tool_access::set_search(STORE))
         .method("toolMatch", crate::components::tool_access::tool_match(STORE))
         .method("toolGroupMatch", crate::components::tool_access::group_match(STORE))

@@ -32,6 +32,9 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .agent-card-desc { font-size: 11.5px; color: var(--gray-dim); }
 :is(#sb, #home) .agent-card-meta { display: flex; flex-wrap: wrap; gap: 4px; }
+:is(#sb, #home) .agent-card-tools {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--gray);
+}
 :is(#sb, #home) .agent-card-chip {
   display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--gray); overflow-wrap: anywhere; min-width: 0;
 }
@@ -80,6 +83,10 @@ pub fn grid_with(kind: &str, st: &str) -> Vec<Node> {
                         m("div").class("agent-card-meta").kids(vec![
                             m("span").class("agent-card-chip").kids(vec![Node::icon("brain"), m("span").text("(a.model || 'default')")]),
                             m("span").class("agent-card-chip").show("a.sandbox").kids(vec![Node::icon("shipping-container").show("a.sandboxImage"), Node::icon("cube").show("!a.sandboxImage"), m("span").text("(a.sandboxImage || a.sandbox)")]),
+                        ]),
+                        m("div").class("agent-card-tools").kids(vec![
+                            Node::icon("wrench"),
+                            m("span").text("Object.keys(a.toolAcl || {}).length + (Object.keys(a.toolAcl || {}).length === 1 ? ' tool' : ' tools')"),
                         ]),
                     ]),
                 m("p")

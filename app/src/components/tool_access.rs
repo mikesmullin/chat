@@ -22,6 +22,10 @@ pub const CSS: &str = r#"
   flex: 1 1 auto; min-width: 0; border: 0; background: transparent; color: var(--fg);
   font: inherit; font-size: 11px; outline: none; padding: 2px 0;
 }
+:is(#sb, #home) .ta-warn {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; color: var(--pastel-amber, #f0b072);
+}
 :is(#sb, #home) .ta-flag {
   display: inline-flex; align-items: center; gap: 6px;
   color: var(--gray-dim); font-size: 11px; line-height: 18px; cursor: pointer;
@@ -185,6 +189,17 @@ pub fn table(st: &str) -> Node {
                     .on("input", &format!("{st}.onToolSearch($event.target.value)")),
             ]),
         ]),
+        m("div")
+            .class("ta-warn")
+            .show(&format!(
+                "({st}.toolGroups.length > 0 && Object.keys({st}.toolAcl || {{}}).some(n => !{st}.toolGroups.some(g => g.tools.some(t => t.name === n))))"
+            ))
+            .kids(vec![
+                Node::icon("warning"),
+                m("span").text(&format!(
+                    "((ns => ns.length ? ns.length + ' tools missing MCP: ' + [...new Set(ns.map(n => n.split('__')[0]))].join(', ') : '')(Object.keys({st}.toolAcl || {{}}).filter(n => !{st}.toolGroups.some(g => g.tools.some(t => t.name === n)))))"
+                )),
+            ]),
         m("div").class("ta-groups").kids(vec![
             m("div")
                 .class("ta-group")
