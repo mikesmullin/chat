@@ -460,8 +460,8 @@ pub fn settings_panel() -> Node {
     let st = "$store.settings";
     m("div")
         .class("agent-editor settings-panel")
-        .show(&format!("{st}.open"))
-        .init(&format!("{st}.load()"))
+        .iff(&format!("{st}.open"))
+        .init("$store.ident.loadPerimeter()")
         .kids(vec![
             m("div").class("agent-editor-head").kids(vec![
                 Node::icon("gear").class("ph ph-gear"),

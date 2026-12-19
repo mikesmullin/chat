@@ -86,13 +86,15 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
         if activity.is_empty() {
             activity = js::get_str(&activities.get(0), "slug");
         }
-        let changed = js::get_str(&s, "team") != team_slug || js::get_str(&s, "slug") != activity;
-        pick_impl(&s, &team_slug, &activity);
+        let changed = want_team != team_slug || want_activity != activity;
         // Boot resolves the scope AFTER the page loaders ran (they fire from the
         // store init). If the scope changed from its pre-resolution value (empty
         // or a stale one), re-fetch every listing so they are filtered to it.
         if changed {
+            pick_impl(&s, &team_slug, &activity);
             reload_all();
+        } else {
+            remember_scope(&team_slug, &activity);
         }
     });
     JsValue::UNDEFINED
@@ -116,11 +118,15 @@ fn reload_all() {
     js::call(&mjs::store_ref("live"), "loadWebhooks", &[]);
 }
 
+fn remember_scope(team: &str, activity: &str) {
+    remember("chat.scope.team", team);
+    remember("chat.scope.activity", activity);
+}
+
 fn pick_impl(s: &JsValue, team: &str, activity: &str) {
     js::set_str(s, "team", team);
     js::set_str(s, "slug", activity);
-    remember("chat.scope.team", team);
-    remember("chat.scope.activity", activity);
+    remember_scope(team, activity);
     js::call(&mjs::store_ref("factory"), "load", &[]);
 }
 
@@ -827,7 +833,7 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             call("home", "setPrimary", &[primary_of(s)]);
             js::set_str(&mjs::store_ref(STORE), "section", s);
             crate::components::factory_defs::reset_section(s);
-            if matches!(*s, "blueprint" | "workers" | "judges" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "cycles") {
+            if navigated && matches!(*s, "blueprint" | "workers" | "judges" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "cycles") {
                 js::call(&mjs::store_ref("factory"), "load", &[]);
             }
             if *s == "blueprint" {
@@ -845,7 +851,7 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             js::set_str(&mjs::store_ref(STORE), "section", section);
             if section == "blueprint" {
                 let f = mjs::store_ref("factory");
-                js::call(&f, "load", &[]);
+                if navigated { js::call(&f, "load", &[]); }
                 js::call(&f, "setBlueprintRun", &[JsValue::from_str(item)]);
             } else {
                 crate::components::factory_defs::open_from_route(section, item);

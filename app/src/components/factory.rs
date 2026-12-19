@@ -107,8 +107,6 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
             mjs::redraw();
             return;
         }
-        load_runs(&team_slug, &factory);
-        load_run_blueprint();
         reload_scope();
     });
     JsValue::UNDEFINED
@@ -662,7 +660,9 @@ pub fn reload_scope() {
     load_judges(JsValue::UNDEFINED, js_sys::Array::new());
     load_suggestions(JsValue::UNDEFINED, js_sys::Array::new());
     load_si_settings(JsValue::UNDEFINED, js_sys::Array::new());
-    load_si_workers(JsValue::UNDEFINED, js_sys::Array::new());
+    if js::get_bool(&s, "siFormOpen") {
+        load_si_workers(JsValue::UNDEFINED, js_sys::Array::new());
+    }
     load_benchmarks(JsValue::UNDEFINED, js_sys::Array::new());
     load_metrics(JsValue::UNDEFINED, js_sys::Array::new());
     crate::components::factory_defs::reload_defs();

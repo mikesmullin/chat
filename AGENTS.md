@@ -200,7 +200,21 @@ means a second definition was left behind.
 
 ## The build
 
-### Server with Blaze (default)
+### Fast local iteration
+
+For ordinary edits, run `time ./build-fast.sh ../personal` from the harness
+directory. Append another deployment root when testing that instance. The
+script always updates the global `chat` and updates the pinned copy in each
+listed root. It checks the stripped binary and its embedded Wasm before
+installing. Restart only the instance under test, preserving its working
+directory and environment, then confirm health and reload the browser tab.
+
+The script uses incremental Cargo for the optimized Wasm app and the dev
+server. It disables optimization and debug symbols for the server crate
+only. The first build after clearing caches or changing dependencies may
+take longer. For release builds use the steps below.
+
+### Server release with Blaze
 
 ```bash
 cd /workspace/psicom/harness

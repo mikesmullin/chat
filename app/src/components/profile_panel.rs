@@ -21,7 +21,6 @@ pub fn panel() -> Node {
                 ]),
                 m("div")
                     .class("ae-devices")
-                    .init("$store.ident.loadDevices()")
                     .kids(vec![m("div")
                         .class("ae-device")
                         .for_each("d in $store.ident.devices")
@@ -47,7 +46,7 @@ pub fn panel() -> Node {
     kids.extend(pat_section::parts("$store.ident"));
     m("div")
         .class("agent-editor profile-panel")
-        .show("$store.ident.panelOpen")
+        .iff("$store.ident.panelOpen")
         .init("$store.ident.loadDevices()")
         .kids(kids)
 }
