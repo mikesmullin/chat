@@ -70,6 +70,14 @@ pub const CSS: &str = r#"
   background: var(--panel-2);
 }
 :is(#sb, #home) .ta-row:first-child { border-top: 0; }
+:is(#sb, #home) .ta-rows { column-width: 300px; column-gap: 8px; padding: 6px; }
+:is(#sb, #home) .ta-rows .ta-row {
+  break-inside: avoid;
+  border: 1px solid var(--line-soft, var(--line, var(--border)));
+  border-radius: 7px;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+}
 :is(#sb, #home) .ta-row.ta-head {
   background: transparent; color: var(--gray-dim);
   font: 10px/1.5 var(--mono, monospace); letter-spacing: .06em; text-transform: uppercase;
@@ -223,6 +231,7 @@ pub fn table(st: &str) -> Node {
                             m("span").class("ta-fn").child(lit("fn")),
                             m("span").class("ta-access").child(lit("access")),
                         ]),
+                        m("div").class("ta-rows").kids(vec![
                         m("div")
                             .class("ta-row")
                             .for_each("(t, ti) in g.tools")
@@ -230,7 +239,7 @@ pub fn table(st: &str) -> Node {
                             .show(&format!("(!{st}.toolEnabledOnly || (({st}.toolAcl[t.name] || 'none') !== 'none')) && {st}.toolMatch(t)"))
                             .kids(vec![
                                 m("div").class("ta-fn").kids(vec![
-                                    m("code").class("ta-name").text("t.name"),
+                                    m("code").class("ta-name").bind("title", "t.name").text("t.name.split('__').pop()"),
                                     m("div")
                                         .class("ta-desc")
                                         .show(&format!("{st}.toolDescriptions"))
@@ -242,6 +251,7 @@ pub fn table(st: &str) -> Node {
                                 ]),
                                 m("div").class("ta-access").child(acl_button(st)),
                             ]),
+                        ]),
                     ]),
                 ]),
             m("p")

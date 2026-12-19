@@ -481,12 +481,7 @@ pub fn agent_editor() -> Node {
                 dropdown::agent_sandbox(),
             ]),
             m("div").class("ae-field").kids(vec![
-                m("label").class("ae-label").kids(vec![
-                    m("span").child(lit("Tools")),
-                    m("span")
-                        .class("hint")
-                        .child(lit("what it may call, and whether a call must be approved")),
-                ]),
+                m("label").class("ae-label").child(m("span").child(lit("Tools"))),
                 tool_access::table(ST),
             ]),
             ]),
