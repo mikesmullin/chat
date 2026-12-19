@@ -39,8 +39,9 @@ Chat mounts the [factory](https://github.com/mikesmullin/factory) app's tools as
 Two services, both backgrounded — the web app on **:3020** and the sandbox backend [`sbox-b`](../sbox-b) on **:3000**. Check what is already listening first; don't restart a healthy server.
 
 ```bash
-cd /workspace/psicom/harness && nohup ./dev.sh > /tmp/chat-server.log 2>&1 &
-cd /workspace/psicom/sbox-b && cargo build && nohup ./target/debug/sbox-b > /tmp/sbox-b.log 2>&1 &
+# from the directory containing the repos (they are siblings)
+cd harness && nohup ./dev.sh > /tmp/chat-server.log 2>&1 &
+cd ../sbox-b && cargo build && nohup ./target/debug/sbox-b > /tmp/sbox-b.log 2>&1 &
 
 curl -s 127.0.0.1:3020/api/health   # {"ok":true,...}
 curl -s 127.0.0.1:3000/healthz      # {"ok":true}

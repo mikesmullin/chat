@@ -20,15 +20,12 @@ one of it to change.
 
 ## What this repo is now
 
-`/workspace/psicom/harness/` is the **merged successor** to the old split
-`harness/` (chat) + `factory/` apps. The reconciliation plan is in
-`/workspace/psicom/harness/tmp/concept-reconciliation.html` and is largely
-applied.
+This repo is the **merged successor** to the old split `harness/` (chat) +
+`factory/` apps; the reconciliation is largely applied.
 
 - **One repo, one process, one sqlite DB, one web app, one data root.**
-- The old `/workspace/psicom/factory/` repo has been retired (moved to
-  `/tmp/factory-bak`; upstream GitHub repo is the backup). Do not edit or rely
-  on it; work in `harness/`.
+- The old `factory/` repo has been retired (upstream GitHub repo is the
+  backup). Do not edit or rely on it; work in this repo.
 - The merged binary is **`chat`** (Cargo package `chat-server`; app package
   `chat-app`).
 - Each deployment has a single data root at its `<root>/.factory/` (see
@@ -215,9 +212,8 @@ means a second definition was left behind.
 
 The `harness` deployment runs from this source tree via `./dev.sh` (from the
 harness directory) instead of a pinned `.factory/bin/chat`. Startup builds
-`chat-server` into `target/debug/` and execs it with cwd
-`/workspace/psicom/harness`, so `ANGELA_ROOT` and the data dir resolve to
-`harness/.factory/`.
+`chat-server` into `target/debug/` and execs it with cwd the repo root, so
+`ANGELA_ROOT` and the data dir resolve to `.factory/`.
 
 Hot reload (rustex1 devserver):
 
@@ -235,10 +231,10 @@ Hot reload (rustex1 devserver):
 ### Fast local iteration (leaf deployments)
 
 To install an edited build into a deployed instance, run
-`time ./build-fast.sh <deployment-root>` from the harness directory — e.g.
-`../personal` or `/workspace/vibe-arcade/darkmarch`. Append another deployment
-root to update several. The script always updates the global `chat` and updates
-the pinned copy in each listed root. It checks the stripped binary and its
+`time ./build-fast.sh <deployment-root>` from the repo root — deployment roots
+are listed in USER.md. Append another deployment root to update several. The
+script always updates the global `chat` and updates the pinned copy in each
+listed root. It checks the stripped binary and its
 embedded Wasm before installing. Restart only the instance under test,
 preserving its working directory and environment, then confirm health and
 reload the browser tab. Do not use this to run the `harness` deployment; it
@@ -252,16 +248,15 @@ take longer. For release builds use the steps below.
 ### Server release with Blaze
 
 ```bash
-cd /workspace/psicom/harness
+# run from the repo root
 BLAZE_PROC_MACRO_WASM=0 blaze stop        # also do this after any failed build
 BLAZE_PROC_MACRO_WASM=0 blaze build --release -p chat-server
 strip target/release/chat-server -o <dest>/chat
 ```
 
 Incremental server rebuilds are ~10s (often much less when warm). Every
-installed build must also be at `/home/user/.local/bin/chat` (the global `chat`
-on `$PATH`, always latest) and, for a leaf deployment, at
-`<root>/.factory/bin/chat` (see Deployments). Prefer `build-fast.sh` for leaf
+installed build must also be at the global `chat` on `$PATH` (always latest)
+and, for a leaf deployment, at `<root>/.factory/bin/chat` (see Deployments). Prefer `build-fast.sh` for leaf
 installs. Never `strip -o` over a running executable; strip to a temp file and
 `mv` it into place.
 
@@ -273,7 +268,7 @@ required because **blaze's wasm frontend fails on `chat-app`** with unsupported
 MIR for closures in `factory_defs` (`later` / `spawn_local` chains). Do:
 
 ```bash
-cd /workspace/psicom/harness
+# run from the repo root
 cargo build -p chat-app --target wasm32-unknown-unknown --profile wasm
 ./tools/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl/wasm-bindgen \
   --target web --out-dir web/pkg target/wasm32-unknown-unknown/wasm/chat_app.wasm
@@ -317,16 +312,14 @@ Path dependencies (not in the devserver watch set — restart after changes):
 
 | Path | Crate | What it is |
 |---|---|---|
-| `/workspace/angela-rs` | `angela` | Embedded conversation engine + agent loader/store cache; sessions, turns, queues, approvals, sandbox backend traits. |
-| `/workspace/agl-rs` | `agl` | Agent/model config and runtime layer. |
+| `../angela-rs` | `angela` | Embedded conversation engine + agent loader/store cache; sessions, turns, queues, approvals, sandbox backend traits. |
+| `../agl-rs` | `agl` | Agent/model config and runtime layer. |
 | `vendor/rustex1/kit` | `rustex1-kit` | In-repo wasm frontend kit (`app/Cargo.toml`). Watched. |
 | `vendor/rustex1/devserver` | `rustex1-devserver` | In-repo static+HMR server embedded in this process. Watched. |
 
 Sibling services (separate repos):
 
-- `/workspace/psicom/sbox-b` — sandbox backend on `127.0.0.1:3000`. Not built here.
-- `/workspace/psicom/sbox-a` — wall UI. Not part of this repo.
-- `/tmp/factory-bak` — retired old `factory/` repo (reference only).
+- `../sbox-b` — sandbox backend on `127.0.0.1:3000`. Not built here.
 
 ## Template gotchas (m-js)
 
