@@ -3494,12 +3494,6 @@ fn store_roster(s: &JsValue, list: &js_sys::Array) {
     js::set(s, "handles", &by_id);
     js::set_num(s, "agentCount", agents);
     js::set_bool(s, "isGroup", agents > 1.0);
-    if mjs::has_store("sessionDraft") {
-        let draft = mjs::store_ref("sessionDraft");
-        if js::get_bool(&draft, "open") {
-            js::call(&draft, "syncParticipants", &[]);
-        }
-    }
 }
 
 pub fn chat_rows_of(sessions: &JsValue) -> JsValue {
@@ -3560,30 +3554,7 @@ fn open_session_editor(_this: JsValue, _args: js_sys::Array) -> JsValue {
     crate::components::aside_panels::close();
     let meta = js::get(&live, "session");
     js::call(&draft, "seed", &[meta, JsValue::from_str(STORE)]);
-    js::set(&draft, "inherited", &js::obj().into());
-    let id = js::get_str(&live, "activeId");
-    let expected = id.clone();
-    rustex1_kit::api::get(&format!("/api/sessions/{id}/effective"), None, move |v| {
-        if js::get_str(&mjs::store_ref(STORE), "activeId") == expected {
-            js::set(&mjs::store_ref("sessionDraft"), "inherited", &js::get(&v, "inherited"));
-            mjs::redraw();
-        }
-    });
-    let seats = js_sys::Array::new();
-    for p in js_sys::Array::from(&js::get(&live, "others")).iter() {
-        let copy = js::obj();
-        js::set(&copy, "id", &js::get(&p, "id"));
-        for key in ["handle", "icon", "accentColor"] {
-            js::set_str(&copy, key, &js::get_str(&p, key));
-        }
-        js::set_bool(&copy, "active", js::get_bool(&p, "active"));
-        seats.push(&copy);
-    }
-    js::set(&draft, "seats", &seats.into());
-    js::set(&draft, "participants", &js_sys::Array::new().into());
-    js::set_str(&draft, "inviteHandle", "");
     js::set_bool(&draft, "open", true);
-    js::call(&draft, "syncParticipants", &[]);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -3595,12 +3566,21 @@ fn remove_agent(_this: JsValue, args: js_sys::Array) -> JsValue {
     }
     let s = mjs::store_ref(STORE);
     let id = js::get_str(&s, "activeId");
-    api::remove_participant(pid, move |_| {
-        if !id.is_empty() {
-            load_roster(&id);
-        }
-        mjs::redraw();
-    });
+    if id.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let payload = js::obj();
+    js::set_str(&payload, "op", "kick");
+    js::set_num(&payload, "id", pid);
+    let sid = id.clone();
+    rustex1_kit::api::post_json(
+        &format!("/api/sessions/{sid}/participants/ops"),
+        &payload.into(),
+        move |_| {
+            load_roster(&sid);
+            mjs::redraw();
+        },
+    );
     JsValue::UNDEFINED
 }
 
@@ -3865,12 +3845,13 @@ fn invite_command(s: &JsValue, names: &[String]) {
     let results = std::rc::Rc::new(std::cell::RefCell::new((Vec::<String>::new(), Vec::<String>::new())));
     for name in invited.clone() {
         let payload = js::obj();
+        js::set_str(&payload, "op", "invite");
         js::set_str(&payload, "name", &name);
         let session = session.clone();
         let results = std::rc::Rc::clone(&results);
         let said = said.clone();
         rustex1_kit::api::post_json(
-            &format!("/api/sessions/{session}/participants"),
+            &format!("/api/sessions/{session}/participants/ops"),
             &payload.into(),
             move |v| {
                 let mut results = results.borrow_mut();
@@ -3935,20 +3916,27 @@ fn uninvite_command(s: &JsValue, names: &[String]) {
         let session = session.clone();
         let results = std::rc::Rc::clone(&results);
         let missing = missing.clone();
-        api::remove_participant(pid, move |v| {
-            let mut results = results.borrow_mut();
-            if js::get_bool(&v, "ok") { results.0.push(name.clone()); }
-            else { results.1.push(name.clone()); }
-            if results.0.len() + results.1.len() != total { return; }
-            load_roster(&session);
-            let s = mjs::store_ref(STORE);
-            let mut messages = Vec::new();
-            if !results.0.is_empty() { messages.push(format!("Removed @{}", results.0.join(", @"))); }
-            if !results.1.is_empty() { messages.push(format!("Could not remove @{}", results.1.join(", @"))); }
-            if !missing.is_empty() { messages.push(format!("not in this conversation: @{}", missing.join(", @"))); }
-            if !results.0.is_empty() { record_notice(&session, &messages.join("; ")); }
-            else if js::get_str(&s, "activeId") == session { notice(&s, &messages.join("; ")); }
-        });
+        let payload = js::obj();
+        js::set_str(&payload, "op", "kick");
+        js::set_num(&payload, "id", pid);
+        rustex1_kit::api::post_json(
+            &format!("/api/sessions/{session}/participants/ops"),
+            &payload.into(),
+            move |v| {
+                let mut results = results.borrow_mut();
+                if js::get_bool(&v, "ok") { results.0.push(name.clone()); }
+                else { results.1.push(name.clone()); }
+                if results.0.len() + results.1.len() != total { return; }
+                load_roster(&session);
+                let s = mjs::store_ref(STORE);
+                let mut messages = Vec::new();
+                if !results.0.is_empty() { messages.push(format!("Removed @{}", results.0.join(", @"))); }
+                if !results.1.is_empty() { messages.push(format!("Could not remove @{}", results.1.join(", @"))); }
+                if !missing.is_empty() { messages.push(format!("not in this conversation: @{}", missing.join(", @"))); }
+                if !results.0.is_empty() { record_notice(&session, &messages.join("; ")); }
+                else if js::get_str(&s, "activeId") == session { notice(&s, &messages.join("; ")); }
+            },
+        );
     }
 }
 

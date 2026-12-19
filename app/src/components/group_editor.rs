@@ -66,7 +66,7 @@ pub fn panel(st: &str) -> Node {
         ]),
         crate::components::routing_fields::participants_field(
             ST,
-            &format!("{ST}.agentsList"),
+            &format!("{ST}.participants"),
             "gp",
         ),
         crate::components::routing_fields::lead_field(
@@ -120,22 +120,39 @@ fn seed(_this: JsValue, args: js_sys::Array) -> JsValue {
         }
     }
     js::set_bool(&draft, "hydrated", found);
-    for key in ["purpose", "notes", "routing", "workspaceRoot", "soul"] { js::set_str(&draft, key, &js::get_str(&props, key)); }
+    for key in ["purpose", "notes", "workspaceRoot", "soul"] { js::set_str(&draft, key, &js::get_str(&props, key)); }
+    let routing = js::get_str(&props, "routing");
+    let routing = if routing.is_empty() { "everyone".to_string() } else { routing };
+    js::set_str(&draft, "routing", &routing);
     js::set_str(&draft, "leadAgent", &js::get_str(&props, "lead"));
-    js::set_str(&draft, "leadReasoning", &js::get_str(&props, "leadReasoning"));
-    let value = js::get(&props, "agents");
-    let names: Vec<String> = if js_sys::Array::is_array(&value) {
-        js_sys::Array::from(&value).iter().filter_map(|v| v.as_string()).collect()
-    } else { Vec::new() };
+    js::set_str(&draft, "leadReasoning", "");
     let list = js_sys::Array::new();
-    for n in &names {
-        let row = js::obj();
-        js::set_str(&row, "ref", n);
-        js::set_str(&row, "reasoning", "");
-        list.push(&row);
+    let parts = js::get(&props, "participants");
+    if js_sys::Array::is_array(&parts) {
+        for item in js_sys::Array::from(&parts).iter() {
+            let kind = js::get_str(&item, "kind");
+            let handle = js::get_str(&item, "handle");
+            if handle.is_empty() { continue; }
+            let row = js::obj();
+            js::set_str(&row, "kind", if kind.is_empty() { "agent" } else { &kind });
+            js::set_str(&row, "handle", &handle);
+            list.push(&row);
+        }
+    } else {
+        let legacy = js::get(&props, "agents");
+        if js_sys::Array::is_array(&legacy) {
+            for item in js_sys::Array::from(&legacy).iter() {
+                let name = item.as_string().unwrap_or_default();
+                let name = name.trim().trim_start_matches('@').to_string();
+                if name.is_empty() { continue; }
+                let row = js::obj();
+                js::set_str(&row, "kind", "agent");
+                js::set_str(&row, "handle", &name);
+                list.push(&row);
+            }
+        }
     }
-    js::set(&draft, "agentsList", &list.into());
-    js::set_str(&draft, "agents", &names.join("\n"));
+    js::set(&draft, "participants", &list.into());
     let n = js::get(&props, "memoryHigh");
     js::set_str(&draft, "memoryHigh", &n.as_f64().map(|n| n.to_string()).unwrap_or_default());
     let wt = js::get(&props, "worktree");
@@ -248,18 +265,27 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let payload = js::obj();
     js::set_str(&payload, "name", &js::get_str(&s, "name"));
     let patch = js::obj();
-    for key in ["purpose", "notes", "routing", "workspaceRoot", "soul"] { js::set_str(&patch, key, &js::get_str(&s, key)); }
-    let names = js_sys::Array::new();
-    for row in js_sys::Array::from(&js::get(&s, "agentsList")).iter() {
-        let name = js::get_str(&row, "ref").trim().trim_start_matches('@').to_string();
-        if !name.is_empty() {
-            names.push(&JsValue::from_str(&name));
-        }
+    for key in ["purpose", "notes", "workspaceRoot", "soul"] { js::set_str(&patch, key, &js::get_str(&s, key)); }
+    let routing = js::get_str(&s, "routing");
+    let routing = if routing == "lead" { routing } else { "everyone".to_string() };
+    js::set_str(&patch, "routing", &routing);
+    let parts = js_sys::Array::new();
+    for row in js_sys::Array::from(&js::get(&s, "participants")).iter() {
+        let handle = js::get_str(&row, "handle").trim().trim_start_matches('@').to_string();
+        if handle.is_empty() { continue; }
+        let kind = js::get_str(&row, "kind");
+        let o = js::obj();
+        js::set_str(&o, "kind", if kind.is_empty() { "agent" } else { &kind });
+        js::set_str(&o, "handle", &handle);
+        parts.push(&o);
     }
-    if names.length() == 0 { js::set(&patch, "agents", &JsValue::NULL); }
-    else { js::set(&patch, "agents", &names.into()); }
-    js::set_str(&patch, "lead", &js::get_str(&s, "leadAgent").trim().to_string());
-    js::set_str(&patch, "leadReasoning", &js::get_str(&s, "leadReasoning").trim().to_string());
+    if parts.length() == 0 { js::set(&patch, "participants", &JsValue::NULL); }
+    else { js::set(&patch, "participants", &parts.into()); }
+    if routing == "lead" {
+        js::set_str(&patch, "lead", &js::get_str(&s, "leadAgent").trim().to_string());
+    } else {
+        js::set_str(&patch, "lead", "");
+    }
     let memory = js::get_str(&s, "memoryHigh");
     if memory.trim().is_empty() { js::set(&patch, "memoryHigh", &JsValue::NULL); }
     else if let Ok(n) = memory.trim().parse::<u64>() { js::set(&patch, "memoryHigh", &JsValue::from_f64(n as f64)); }
@@ -318,6 +344,6 @@ fn remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
 pub fn register() {
     let mut d = Def::new().named("store groupDraft");
-    d.bool("open", false).bool("confirmDelete", false).str("from", "samples").str("name", "").str("purpose", "").str("notes", "").str("soul", "").str("agents", "").val("agentsList", &js_sys::Array::new().into()).str("leadAgent", "").str("leadReasoning", "").bool("hydrated", false).str("routing", "").str("memoryHigh", "").str("workspaceRoot", "").str("worktreeRepoId", "").str("worktreeBranchPattern", "").str("worktreePathPattern", "").str("message", "").str("messageTone", "").method("seed", seed).method("save", save).method("remove", remove).method("pickRepo", pick_repo).method("setRouting", set_routing).method("routingNote", routing_note);
+    d.bool("open", false).bool("confirmDelete", false).str("from", "samples").str("name", "").str("purpose", "").str("notes", "").str("soul", "").str("agents", "").val("participants", &js_sys::Array::new().into()).str("leadAgent", "").str("leadReasoning", "").bool("hydrated", false).str("routing", "").str("memoryHigh", "").str("workspaceRoot", "").str("worktreeRepoId", "").str("worktreeBranchPattern", "").str("worktreePathPattern", "").str("message", "").str("messageTone", "").method("seed", seed).method("save", save).method("remove", remove).method("pickRepo", pick_repo).method("setRouting", set_routing).method("routingNote", routing_note);
     mjs::store("groupDraft", &d.finish());
 }

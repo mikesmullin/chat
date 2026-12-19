@@ -11,9 +11,8 @@ const SETTING_KEYS: &[&str] = &[
     "workspaceRoot",
     "worktree",
     "soul",
-    "agents",
+    "participants",
     "lead",
-    "leadReasoning",
 ];
 
 #[derive(Clone)]
@@ -44,7 +43,7 @@ fn settings_of(obj: &Map<String, Value>) -> Map<String, Value> {
         }
     }
     for key in SETTING_KEYS {
-        let v = obj.get(*key);
+        let v = obj.get(*key).or_else(|| settings.get(*key));
         if let Some(v) = v.filter(|v| !v.is_null()) {
             if v.as_str().is_some_and(|s| s.trim().is_empty()) {
                 continue;
@@ -58,6 +57,27 @@ fn settings_of(obj: &Map<String, Value>) -> Map<String, Value> {
             settings.insert((*key).to_string(), v.clone());
         }
     }
+    settings.remove("leadReasoning");
+    let legacy_agents = obj
+        .get("agents")
+        .or_else(|| settings.get("agents"))
+        .and_then(Value::as_array)
+        .cloned();
+    if let Some(agents) = legacy_agents {
+        if !settings.contains_key("participants") {
+            let mut list = Vec::new();
+            for a in agents {
+                let name = a.as_str().map(str::trim).unwrap_or("").trim_start_matches('@');
+                if !name.is_empty() {
+                    list.push(json!({"kind": "agent", "handle": name}));
+                }
+            }
+            if !list.is_empty() {
+                settings.insert("participants".to_string(), Value::Array(list));
+            }
+        }
+    }
+    settings.remove("agents");
     settings
 }
 

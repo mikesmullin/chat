@@ -90,16 +90,6 @@ pub(crate) fn field(label: &str, hint: &str, model: &str, placeholder: &str, row
             .attr("placeholder", placeholder)
             .model(model)
     };
-    let input = if let Some(key) = model.strip_prefix("$store.sessionDraft.") {
-        if ["purpose", "notes", "workspaceRoot", "soulAppendage"].contains(&key) {
-            let inherited = if key == "soulAppendage" {
-                "($store.sessionDraft.inherited.soul || $store.sessionDraft.inherited.soulAppendage)".to_string()
-            } else {
-                format!("$store.sessionDraft.inherited.{key}")
-            };
-            input.bind("placeholder", &format!("({model} ? '{}' : ({inherited} ? '-' : '{}'))", placeholder, placeholder))
-        } else { input }
-    } else { input };
     let mut head = vec![m("span").child(lit(label))];
     if !hint.is_empty() {
         head.push(m("span").class("hint").child(lit(hint)));
@@ -124,26 +114,12 @@ fn mode(draft: &str, value: &str, label: &str, icon: &str, on_expr: &str, disabl
 }
 
 pub(crate) fn routing_modes(draft: &str) -> Node {
-    let session = draft == ST;
-    if !session {
-        let on = |v: &str| format!("({draft}.routing === '{v}' ? 'is-on' : '')");
-        return m("div").class("ae-modes").kids(vec![
-            mode(draft, "", "Inherit", "ph-arrow-up", &on(""), ""),
-            mode(draft, "everyone", "Everyone", "ph-chats-circle", &on("everyone"), ""),
-            mode(draft, "lead", "Lead", "ph-megaphone", &on("lead"), ""),
-        ]);
-    }
-    let group_inherit = format!("(!{draft}.inherited || !{draft}.inherited.routing)");
-    let on_inherit = format!("({draft}.routing === '' && !{group_inherit} ? 'is-on' : '')");
-    let on_everyone = format!("(({draft}.routing === 'everyone' || ({group_inherit} && {draft}.routing === '')) ? 'is-on' : '')");
-    let on_lead = format!("({draft}.routing === 'lead' ? 'is-on' : '')");
+    let on = |v: &str| format!("({draft}.routing === '{v}' ? 'is-on' : '')");
     m("div").class("ae-modes").kids(vec![
-        mode(draft, "", "Inherit", "ph-arrow-up", &on_inherit, &group_inherit),
-        mode(draft, "everyone", "Everyone", "ph-chats-circle", &on_everyone, ""),
-        mode(draft, "lead", "Lead", "ph-megaphone", &on_lead, ""),
+        mode(draft, "everyone", "Everyone", "ph-chats-circle", &on("everyone"), ""),
+        mode(draft, "lead", "Lead", "ph-megaphone", &on("lead"), ""),
     ])
 }
-
 fn participants() -> Node {
     let seat = presence::seat(
         "s.handle",
@@ -197,7 +173,7 @@ pub(crate) fn worktree_config(st: &str, draft: &str) -> Vec<Node> {
 }
 
 fn worktree_section(st: &str) -> Node {
-    let readout = format!("({ST}.worktreeRepoId ? ({st}.session.worktree && {st}.session.worktree.provisioned ? {st}.session.worktree.path : 'will be provisioned on save') : ({ST}.inherited.worktree ? 'Inherited worktree' : 'no worktree — this session does not manage git'))");
+    let readout = format!("({ST}.worktreeRepoId ? ({st}.session.worktree && {st}.session.worktree.provisioned ? {st}.session.worktree.path : 'will be provisioned on save') : 'no worktree — this session does not manage git')");
     let mut children = worktree_config(st, ST);
     children.push(m("p").class("se-worktree-path").text(&readout));
     children.push(m("div").class("se-worktree-actions").kids(vec![
@@ -260,11 +236,11 @@ pub fn panel(st: &str) -> Node {
         m("div").class("ae-field").kids(vec![
             m("label").class("ae-label").child(m("span").child(lit("Routing"))),
             routing_modes(ST),
-            m("p").class("ae-mode-note").inner_html(&format!("{ST}.routingNoteHtml()")),
+            m("p").class("ae-mode-note").text(&format!("{ST}.routingNote()")),
         ]),
         crate::components::routing_fields::participants_field(
             ST,
-            &format!("{ST}.participants"),
+            "$store.live.activeOthers",
             "sp",
         ),
         crate::components::routing_fields::lead_field(
@@ -280,7 +256,7 @@ pub fn panel(st: &str) -> Node {
             m("input")
                 .class("ae-num")
                 .attr("type", "number")
-                .bind("placeholder", &format!("({ST}.memoryHigh ? '512' : ({ST}.inherited.memoryHigh ? '-' : '512'))"))
+                .attr("placeholder", "512")
                 .model(&format!("{ST}.memoryHigh")),
         ]),
         project_block(st),
@@ -298,7 +274,7 @@ pub fn panel(st: &str) -> Node {
 pub fn demo() -> Node {
     m("div")
         .class("se-editor-demo")
-        .init("$store.sessionDraft.open = true; $store.sessionDraft.seed($store.samples.session, 'samples'); $store.sessionDraft.workspaceRoot = ''; $store.sessionDraft.inherited = { workspaceRoot: '/workspace/example' }")
+        .init("$store.sessionDraft.open = true; $store.sessionDraft.seed($store.samples.session, 'samples'); $store.sessionDraft.workspaceRoot = ''")
         .child(panel(crate::components::samples::EXPR))
 }
 
@@ -364,47 +340,8 @@ pub(crate) fn routing_note_text(routing: &str) -> &'static str {
     match routing {
         "lead" => "one agent decides who speaks each round",
         "everyone" => "every seated agent takes a turn",
-        "" | "inherit" => "inherited from project group",
         _ => "",
     }
-}
-
-fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-fn routing_note_html(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let routing = js::get_str(&s, "routing");
-    let html = match routing.as_str() {
-        "" | "inherit" => {
-            let mut project = js::get_str(&s, "project");
-            if project.is_empty() {
-                let live = mjs::store_ref("live");
-                project = js::get_str(&js::get(&live, "session"), "project");
-            }
-            let group_routing = js::get_str(&js::get(&s, "inherited"), "routing");
-            if project.is_empty() {
-                if group_routing.is_empty() {
-                    "project group inherits — falls back to everyone".to_string()
-                } else {
-                    "inherited from project group".to_string()
-                }
-            } else {
-                let enc = js_sys::encode_uri_component(&project).as_string().unwrap_or_default();
-                let suffix = if group_routing.is_empty() { " — falls back to everyone" } else { "" };
-                format!(
-                    "inherited from project group <a href=\"/sessions/group/{enc}\">{}</a>{suffix}",
-                    escape_html(&project)
-                )
-            }
-        }
-        other => routing_note_text(other).to_string(),
-    };
-    JsValue::from_str(&html)
 }
 
 fn routing_note(_this: JsValue, _args: js_sys::Array) -> JsValue {
@@ -432,9 +369,11 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set_str(&payload, "purpose", &js::get_str(&s, "purpose").trim().to_string());
     js::set_str(&payload, "notes", &js::get_str(&s, "notes").trim().to_string());
     js::set_str(&payload, "soulAppendage", &js::get_str(&s, "soulAppendage"));
-    js::set_str(&payload, "routing", &js::get_str(&s, "routing"));
-    js::set_str(&payload, "lead", &js::get_str(&s, "leadAgent"));
-    js::set_str(&payload, "leadReasoning", &js::get_str(&s, "leadReasoning"));
+    let routing_now = js::get_str(&s, "routing");
+    let routing_now = if routing_now == "lead" { routing_now } else { "everyone".to_string() };
+    js::set_str(&payload, "routing", &routing_now);
+    let lead_value = if routing_now == "lead" { js::get_str(&s, "leadAgent") } else { String::new() };
+    js::set_str(&payload, "lead", &lead_value);
     let mh = js::get(&s, "memoryHigh");
     if mh.is_null() || mh.is_undefined() || mh.as_f64().is_none() {
         js::set(&payload, "memoryHigh", &JsValue::NULL);
@@ -466,7 +405,7 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
             if js::get_str(&live, "activeId") == id {
                 js::set(&live, "session", &js::get(&v, "session"));
             }
-            js::call(&mjs::store_ref("live"), "loadSessions", &[]);
+            js::call(&live, "loadSessions", &[]);
             say(&s, "ok", "Saved");
             crate::components::form_toolbar::saved_flash("sessionDraft");
             mjs::redraw();
@@ -508,43 +447,6 @@ fn delete(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-fn sync_participants(_this: JsValue, _args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    if !js::get_bool(&s, "open") {
-        return JsValue::UNDEFINED;
-    }
-    let live = mjs::store_ref("live");
-    let sid = js::get_str(&s, "id");
-    let active = js::get_str(&live, "activeId");
-    if !sid.is_empty() && !active.is_empty() && sid != active {
-        return JsValue::UNDEFINED;
-    }
-    let existing = js_sys::Array::from(&js::get(&s, "participants"));
-    let temps: Vec<JsValue> = existing
-        .iter()
-        .filter(|r| js::get_num(r, "id") <= 0.0)
-        .collect();
-    let out = js_sys::Array::new();
-    let people = js::get(&live, "participants");
-    if js_sys::Array::is_array(&people) {
-        for p in js_sys::Array::from(&people).iter() {
-            if js::get_str(&p, "kind") != "agent" || !js::get_bool(&p, "active") {
-                continue;
-            }
-            let row = js::obj();
-            js::set(&row, "id", &js::get(&p, "id"));
-            js::set_str(&row, "ref", &js::get_str(&p, "handle"));
-            js::set_str(&row, "reasoning", &js::get_str(&p, "reasoningEffort"));
-            out.push(&row);
-        }
-    }
-    for t in temps {
-        out.push(&t);
-    }
-    js::set(&s, "participants", &out.into());
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
 
 fn seed(_this: JsValue, args: js_sys::Array) -> JsValue {
     let meta = args.get(0);
@@ -570,6 +472,7 @@ fn seed(_this: JsValue, args: js_sys::Array) -> JsValue {
     js::set_str(&s, "notes", &js::get_str(&meta, "notes"));
     js::set_str(&s, "soulAppendage", &js::get_str(&meta, "soulAppendage"));
     let routing = js::get_str(&meta, "routing");
+    let routing = if routing.is_empty() { "everyone".to_string() } else { routing };
     js::set_str(&s, "routing", &routing);
     js::set_str(&s, "leadAgent", &js::get_str(&meta, "lead"));
     js::set_str(&s, "leadReasoning", &js::get_str(&meta, "leadReasoning"));
@@ -643,7 +546,6 @@ fn store_register() {
     d.bool("open", false)
         .bool("hydrated", false)
         .bool("confirmDelete", false)
-        .val("inherited", &js::obj().into())
         .str("id", "")
         .str("title", "iran war status")
         .str("project", "").str("purpose", "")
@@ -652,7 +554,6 @@ fn store_register() {
         .str("routing", "everyone")
         .str("leadAgent", "")
         .str("leadReasoning", "")
-        .val("participants", &js_sys::Array::new().into())
         .str("memoryHigh", "")
         .str("workspaceRoot", "")
         .str("worktreeRepoId", "")
@@ -664,11 +565,10 @@ fn store_register() {
         .val("seats", &seats.into())
         .method("invite", invite)
         .method("seed", seed)
-        .method("syncParticipants", sync_participants)
         .method("pickRepo", pick_repo)
         .method("removeWorktree", remove_worktree)
         .method("setRouting", set_routing)
-        .method("routingNote", routing_note).method("routingNoteHtml", routing_note_html)
+        .method("routingNote", routing_note)
         .method("save", save)
         .method("delete", delete)
         .method("close", close);

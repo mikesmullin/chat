@@ -5,7 +5,6 @@ use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
-use crate::components::dropdown::LEVELS;
 use crate::css;
 
 const UI: &str = "$store.routeUi";
@@ -18,50 +17,6 @@ pub const CSS: &str = r#"
 .ae-combo-badge .name-tag-who { min-width: 0; }
 .ae-combo-badge .name-tag-who > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 "#;
-
-fn levels_dd(key_expr: &str, cur_expr: &str, pick_expr: &str) -> Node {
-    m("div")
-        .class("dropdown ae-reasoning")
-        .bind(
-            "class",
-            &format!("($store.dropdown.open === ({key_expr}) ? 'open' : '')"),
-        )
-        .on(
-            "click.outside",
-            &format!("$store.dropdown.closeIf({key_expr})"),
-        )
-        .kids(vec![
-            m("button")
-                .class("dropdown-btn ae-mini-dd")
-                .attr("type", "button")
-                .on("click", &format!("$store.dropdown.toggle({key_expr})"))
-                .kids(vec![
-                    m("span")
-                        .class("dropdown-value")
-                        .text(&format!("(({cur_expr}) || 'default')")),
-                    m("i").class("ph ph-caret-down dropdown-caret"),
-                ]),
-            m("div")
-                .class("dropdown-menu down")
-                .show(&format!("$store.dropdown.open === ({key_expr})"))
-                .kids(
-                    LEVELS
-                        .iter()
-                        .map(|v| {
-                            m("button")
-                                .class("dropdown-item")
-                                .attr("type", "button")
-                                .bind(
-                                    "class",
-                                    &format!("(({cur_expr}) === '{v}' ? 'on' : '')"),
-                                )
-                                .on("click", &pick_expr.replace("{}", v))
-                                .child(m("span").class("dropdown-item-label").child(lit(*v)))
-                        })
-                        .collect::<Vec<_>>(),
-                ),
-        ])
-}
 
 fn combo(ctx: &str, value_expr: &str, idx_expr: &str) -> Node {
     let key = format!("'{ctx}:' + {idx_expr}");
@@ -99,7 +54,10 @@ fn combo(ctx: &str, value_expr: &str, idx_expr: &str) -> Node {
                 .attr("autocomplete", "off")
                 .attr("placeholder", "Choose agent…")
                 .show(&format!("{UI}.comboOpen === ({key}) || !({value_expr} || '').trim()"))
-                .bind("value", value_expr)
+                .bind(
+                    "value",
+                    &format!("({UI}.comboOpen === ({key}) && {UI}.comboQuery ? {UI}.comboQuery : ({value_expr}))"),
+                )
                 .on(
                     "focus",
                     &format!("{UI}.comboOpenAt('{ctx}', {idx_expr})"),
@@ -148,13 +106,7 @@ fn combo(ctx: &str, value_expr: &str, idx_expr: &str) -> Node {
 /// Ordered participants field shown under Routing = Everyone.
 pub fn participants_field(draft: &str, list_expr: &str, ctx: &str) -> Node {
     let key_ctx = ctx;
-    let show = if ctx == "sp" {
-        format!(
-            "({draft}.routing === 'everyone' || ((!{draft}.routing) && (!{draft}.inherited || {draft}.inherited.routing !== 'lead')))"
-        )
-    } else {
-        format!("({draft}.routing === 'everyone')")
-    };
+    let show = format!("({draft}.routing === 'everyone')");
     m("div")
         .class("ae-field")
         .show(&show)
@@ -200,12 +152,7 @@ pub fn participants_field(draft: &str, list_expr: &str, ctx: &str) -> Node {
                                 )
                                 .on("dragend", &format!("{UI}.dragEnd()"))
                                 .child(Node::icon("dots-six-vertical")),
-                            combo(ctx, "p.ref", "i"),
-                            levels_dd(
-                                &format!("'rl-{ctx}-' + i"),
-                                "p.reasoning",
-                                &format!("{UI}.setReasoning('{ctx}', i, '{{}}')"),
-                            ),
+                            combo(ctx, "(p.handle || p.ref || '')", "i"),
                             m("div").class("ae-row-actions").kids(vec![m("button")
                                 .class("ae-mini-btn ae-del")
                                 .attr("type", "button")
@@ -215,13 +162,26 @@ pub fn participants_field(draft: &str, list_expr: &str, ctx: &str) -> Node {
                         ])]),
                     m("div")
                         .class("ae-model-row ae-empty-row")
-                        .show(&format!("{list_expr}.length === 0"))
+                        .show(&format!("{list_expr}.length === 0 && !({UI}.adding && '{ctx}' === 'sp')"))
                         .kids(vec![m("button")
                             .class("ae-mini-btn ae-add")
                             .attr("type", "button")
                             .attr("title", "Add participant")
                             .on("click", &format!("{UI}.addRow('{ctx}')"))
                             .child(Node::icon("plus"))]),
+                    m("div")
+                        .class("ae-model-row ae-add-row")
+                        .show(&format!("'{ctx}' === 'sp' && {UI}.adding"))
+                        .kids(vec![
+                            m("span").class("ae-grab").attr("style", "visibility:hidden").child(Node::icon("dots-six-vertical")),
+                            combo("sp", &format!("{UI}.newRef"), "-1"),
+                            m("div").class("ae-row-actions").kids(vec![m("button")
+                                .class("ae-mini-btn ae-del")
+                                .attr("type", "button")
+                                .attr("title", "Cancel")
+                                .on("click", &format!("{UI}.cancelAdd()"))
+                                .child(Node::icon("x"))]),
+                        ]),
                 ]),
             m("p")
                 .class("ae-mode-note")
@@ -231,11 +191,7 @@ pub fn participants_field(draft: &str, list_expr: &str, ctx: &str) -> Node {
 
 /// Single lead-agent picker shown under Routing = Lead.
 pub fn lead_field(draft: &str, lead_expr: &str, ctx: &str) -> Node {
-    let show = if ctx == "sl" {
-        format!("({draft}.routing === 'lead' || ((!{draft}.routing) && {draft}.inherited && {draft}.inherited.routing === 'lead'))")
-    } else {
-        format!("({draft}.routing === 'lead')")
-    };
+    let show = format!("({draft}.routing === 'lead')");
     m("div")
         .class("ae-field")
         .show(&show)
@@ -255,12 +211,12 @@ fn load_options(_this: JsValue, _args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     let q = crate::api::scope_query();
-    let url = if q.is_empty() {
+    let agents_url = if q.is_empty() {
         "/api/agents?kind=all".to_string()
     } else {
         format!("/api/agents?kind=all&{q}")
     };
-    rustex1_kit::api::get(&url, None, move |v| {
+    rustex1_kit::api::get(&agents_url, None, move |v| {
         let s = mjs::store_ref(STORE);
         let out = js_sys::Array::new();
         let meta = js::obj();
@@ -269,15 +225,46 @@ fn load_options(_this: JsValue, _args: js_sys::Array) -> JsValue {
             if !name.is_empty() {
                 out.push(&JsValue::from_str(&name));
                 let m = js::obj();
+                js::set_str(&m, "kind", "agent");
                 js::set_str(&m, "icon", &js::get_str(&a, "icon"));
                 js::set_str(&m, "accentColor", &js::get_str(&a, "accentColor"));
                 js::set(&meta, &name, &m);
             }
         }
-        out.sort();
-        js::set(&s, "options", &out.into());
-        js::set(&s, "meta", &meta);
-        mjs::redraw();
+        rustex1_kit::api::get("/api/users", None, move |uv| {
+            let s = mjs::store_ref(STORE);
+            let out = out.clone();
+            let meta = meta.clone();
+            for u in js_sys::Array::from(&js::get(&uv, "users")).iter() {
+                if js::get_bool(&u, "disabled") {
+                    continue;
+                }
+                let mut handle = js::get_str(&u, "handle");
+                if handle.is_empty() {
+                    handle = js::get_str(&u, "name").to_lowercase();
+                }
+                if handle.is_empty() {
+                    continue;
+                }
+                if !js_sys::Array::from(&out).iter().any(|x| x.as_string().as_deref() == Some(handle.as_str())) {
+                    out.push(&JsValue::from_str(&handle));
+                }
+                let m = js::obj();
+                js::set_str(&m, "kind", "user");
+                js::set_str(&m, "icon", crate::components::presence::USER_ICON);
+                js::set_str(&m, "accentColor", crate::components::presence::USER_ACCENT);
+                js::set(&meta, &handle, &m);
+            }
+            let mut names: Vec<String> = out.iter().filter_map(|x| x.as_string()).collect();
+            names.sort();
+            let sorted = js_sys::Array::new();
+            for n in names {
+                sorted.push(&JsValue::from_str(&n));
+            }
+            js::set(&s, "options", &sorted.into());
+            js::set(&s, "meta", &meta);
+            mjs::redraw();
+        });
     });
     JsValue::UNDEFINED
 }
@@ -286,8 +273,17 @@ fn filtered_list(q: &str) -> Vec<String> {
     let s = mjs::store_ref(STORE);
     let mut out = Vec::new();
     let query = q.trim().to_lowercase();
+    let ctx = js::get_str(&s, "comboCtx");
+    let agents_only = ctx == "sl" || ctx == "gl";
+    let meta = js::get(&s, "meta");
     for o in js_sys::Array::from(&js::get(&s, "options")).iter() {
         if let Some(name) = o.as_string() {
+            if agents_only {
+                let entry = js::get(&meta, &name);
+                if js::get_str(&entry, "kind") == "user" {
+                    continue;
+                }
+            }
             if query.is_empty() || name.to_lowercase().contains(&query) {
                 out.push(name);
             }
@@ -354,6 +350,7 @@ fn combo_open_at(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     if js::get_str(&s, "comboOpen") != key {
         js::set_str(&s, "comboOpen", &key);
+        js::set_str(&s, "comboCtx", &ctx);
         js::set_str(&s, "comboQuery", "");
         js::set_num(&s, "comboActive", 0.0);
         load_options(JsValue::UNDEFINED, js_sys::Array::new());
@@ -400,57 +397,86 @@ fn ctx_store(ctx: &str) -> (JsValue, &'static str) {
     }
 }
 
-fn write_pick(ctx: &str, i: usize, value: &str, persist: bool) {
+fn ops_url(sid: &str) -> String {
+    format!("/api/sessions/{sid}/participants/ops")
+}
+
+fn ops_invite(sid: &str, name: &str, seat: Option<f64>) {
+    let payload = js::obj();
+    js::set_str(&payload, "op", "invite");
+    js::set_str(&payload, "name", name);
+    if let Some(seat) = seat {
+        js::set_num(&payload, "seat", seat);
+    }
+    rustex1_kit::api::post_json(&ops_url(sid), &payload.into(), |_| {
+        reload_live_roster();
+        mjs::redraw();
+    });
+}
+
+fn ops_kick(sid: &str, id: f64) {
+    let payload = js::obj();
+    js::set_str(&payload, "op", "kick");
+    js::set_num(&payload, "id", id);
+    rustex1_kit::api::post_json(&ops_url(sid), &payload.into(), |_| {
+        reload_live_roster();
+        mjs::redraw();
+    });
+}
+
+fn write_pick(ctx: &str, i: i64, value: &str) {
     match ctx {
         "sp" => {
-            let s = mjs::store_ref("sessionDraft");
-            let rows = js_sys::Array::from(&js::get(&s, "participants"));
-            if i >= rows.length() as usize {
-                return;
-            }
-            let row = rows.get(i as u32);
-            js::set_str(&row, "ref", value);
-            if !persist { return; }
-            let id = js::get_num(&row, "id") as i64;
             let live = mjs::store_ref("live");
             let sid = js::get_str(&live, "activeId");
-            if id > 0 {
-                let payload = js::obj();
-                js::set_str(&payload, "agentName", value);
-                let _ = rustex1_kit::api::post_json(
-                    &format!("/api/participants/{id}"),
-                    &payload.into(),
-                    |_| reload_live_roster(),
-                );
-            } else if !sid.is_empty() && !value.is_empty() {
-                let payload = js::obj();
-                js::set_str(&payload, "name", value);
-                let v = value.to_string();
-                rustex1_kit::api::post_json(
-                    &format!("/api/sessions/{sid}/participants"),
-                    &payload.into(),
-                    move |resp| {
-                        let s = mjs::store_ref("sessionDraft");
-                        let rows = js_sys::Array::from(&js::get(&s, "participants"));
-                        for r in rows.iter() {
-                            if js::get_str(&r, "ref") == v && js::get_num(&r, "id") <= 0.0 {
-                                let p = js::get(&resp, "participant");
-                                js::set(&r, "id", &js::get(&p, "id"));
-                                break;
-                            }
-                        }
-                        reload_live_roster();
-                        mjs::redraw();
-                    },
-                );
+            if sid.is_empty() || value.is_empty() {
+                return;
             }
+            let ui = mjs::store_ref(STORE);
+            if i < 0 {
+                js::set_bool(&ui, "adding", false);
+                js::set_str(&ui, "newRef", "");
+                ops_invite(&sid, value, None);
+                return;
+            }
+            let rows = js_sys::Array::from(&js::get(&live, "activeOthers"));
+            if i as u32 >= rows.length() {
+                return;
+            }
+            let p = rows.get(i as u32);
+            let old_handle = js::get_str(&p, "handle");
+            if old_handle == value {
+                return;
+            }
+            let old_id = js::get_num(&p, "id");
+            let seat = js::get_num(&p, "seat");
+            let payload = js::obj();
+            js::set_str(&payload, "op", "invite");
+            js::set_str(&payload, "name", value);
+            js::set_num(&payload, "seat", seat);
+            let sid2 = sid.clone();
+            rustex1_kit::api::post_json(&ops_url(&sid), &payload.into(), move |v| {
+                if js::get_bool(&v, "ok") && old_id > 0.0 {
+                    ops_kick(&sid2, old_id);
+                } else {
+                    reload_live_roster();
+                    mjs::redraw();
+                }
+            });
         }
         "gp" => {
             let s = mjs::store_ref("groupDraft");
-            let rows = js_sys::Array::from(&js::get(&s, "agentsList"));
-            if i < rows.length() as usize {
-                js::set_str(&rows.get(i as u32), "ref", value);
+            let rows = js_sys::Array::from(&js::get(&s, "participants"));
+            if i < 0 || i as u32 >= rows.length() {
+                return;
             }
+            let row = rows.get(i as u32);
+            js::set_str(&row, "handle", value);
+            let ui = mjs::store_ref(STORE);
+            let meta = js::get(&ui, "meta");
+            let entry = js::get(&meta, value);
+            let kind = js::get_str(&entry, "kind");
+            js::set_str(&row, "kind", if kind.is_empty() { "agent" } else { &kind });
         }
         "sl" => {
             js::set_str(&mjs::store_ref("sessionDraft"), "leadAgent", value);
@@ -466,12 +492,9 @@ fn combo_input(_this: JsValue, args: js_sys::Array) -> JsValue {
     let ev = js::arg(&args, 0);
     let target = js::get(&ev, "target");
     let value = js::get_str(&target, "value");
-    let ctx = js::arg_str(&args, 1);
-    let i = js::arg_num(&args, 2, 0.0) as usize;
     let s = mjs::store_ref(STORE);
     js::set_str(&s, "comboQuery", &value);
     js::set_num(&s, "comboActive", 0.0);
-    write_pick(&ctx, i, &value, false);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -479,11 +502,11 @@ fn combo_input(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn combo_pick(_this: JsValue, args: js_sys::Array) -> JsValue {
     let value = js::arg_str(&args, 0);
     let ctx = js::arg_str(&args, 1);
-    let i = js::arg_num(&args, 2, 0.0) as usize;
+    let i = js::arg_num(&args, 2, 0.0) as i64;
     let s = mjs::store_ref(STORE);
-    write_pick(&ctx, i, &value, true);
     js::set_str(&s, "comboOpen", "");
     js::set_str(&s, "comboQuery", "");
+    write_pick(&ctx, i, &value);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -492,7 +515,7 @@ fn combo_key(_this: JsValue, args: js_sys::Array) -> JsValue {
     let ev = js::arg(&args, 0);
     let key = js::get_str(&ev, "key");
     let ctx = js::arg_str(&args, 1);
-    let i = js::arg_num(&args, 2, 0.0) as usize;
+    let i = js::arg_num(&args, 2, 0.0) as i64;
     let s = mjs::store_ref(STORE);
     match key.as_str() {
         "ArrowDown" | "ArrowUp" => {
@@ -516,12 +539,17 @@ fn combo_key(_this: JsValue, args: js_sys::Array) -> JsValue {
             let _ = js::call(&ev, "preventDefault", &[]);
             let q = js::get_str(&s, "comboQuery");
             let list = filtered_list(&q);
-            if !list.is_empty() {
+            let value = if !list.is_empty() {
                 let idx = (js::get_num(&s, "comboActive") as usize).min(list.len() - 1);
-                write_pick(&ctx, i, &list[idx], true);
-            }
+                list[idx].clone()
+            } else {
+                js::get_str(&s, "comboQuery")
+            };
             js::set_str(&s, "comboOpen", "");
             js::set_str(&s, "comboQuery", "");
+            if !value.is_empty() {
+                write_pick(&ctx, i, &value);
+            }
             mjs::redraw();
         }
         "Escape" => {
@@ -534,37 +562,53 @@ fn combo_key(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-fn list_array(ctx: &str) -> js_sys::Array {
-    match ctx {
-        "gp" => js_sys::Array::from(&js::get(&mjs::store_ref("groupDraft"), "agentsList")),
-        "sp" => js_sys::Array::from(&js::get(&mjs::store_ref("sessionDraft"), "participants")),
-        _ => js_sys::Array::new(),
-    }
+fn group_rows() -> js_sys::Array {
+    js_sys::Array::from(&js::get(&mjs::store_ref("groupDraft"), "participants"))
 }
 
-fn write_list(ctx: &str, rows: js_sys::Array) {
-    match ctx {
-        "gp" => {
-            js::set(&mjs::store_ref("groupDraft"), "agentsList", &rows.into());
+fn group_write(rows: js_sys::Array) {
+    js::set(&mjs::store_ref("groupDraft"), "participants", &rows.into());
+}
+
+fn focus_add_row() {
+    let later = Closure::once_into_js(move |_: JsValue| {
+        if let Some(el) = js::query(".ae-add-row .ae-combo-input") {
+            js::call(&el, "focus", &[]);
         }
-        "sp" => {
-            js::set(&mjs::store_ref("sessionDraft"), "participants", &rows.into());
-        }
-        _ => {}
-    }
+    });
+    js::call_global("setTimeout", &[later, JsValue::from_f64(40.0)]);
 }
 
 fn add_row(_this: JsValue, args: js_sys::Array) -> JsValue {
     let ctx = js::arg_str(&args, 0);
-    let row = js::obj();
-    js::set_str(&row, "ref", "");
-    js::set_str(&row, "reasoning", "");
     if ctx == "sp" {
-        js::set_num(&row, "id", 0.0);
+        let ui = mjs::store_ref(STORE);
+        js::set_bool(&ui, "adding", true);
+        js::set_str(&ui, "newRef", "");
+        js::set_str(&ui, "comboOpen", "");
+        js::set_str(&ui, "comboQuery", "");
+        mjs::redraw();
+        focus_add_row();
+        return JsValue::UNDEFINED;
     }
-    let rows = list_array(&ctx);
-    rows.push(&row);
-    write_list(&ctx, rows);
+    if ctx == "gp" {
+        let rows = group_rows();
+        let row = js::obj();
+        js::set_str(&row, "kind", "agent");
+        js::set_str(&row, "handle", "");
+        rows.push(&row);
+        group_write(rows);
+        mjs::redraw();
+    }
+    JsValue::UNDEFINED
+}
+
+fn cancel_add(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let ui = mjs::store_ref(STORE);
+    js::set_bool(&ui, "adding", false);
+    js::set_str(&ui, "newRef", "");
+    js::set_str(&ui, "comboOpen", "");
+    js::set_str(&ui, "comboQuery", "");
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -572,72 +616,38 @@ fn add_row(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn remove_row(_this: JsValue, args: js_sys::Array) -> JsValue {
     let ctx = js::arg_str(&args, 0);
     let index = js::arg_num(&args, 1, -1.0) as i64;
-    let rows = list_array(&ctx);
-    if index < 0 || index >= rows.length() as i64 {
+    if index < 0 {
         return JsValue::UNDEFINED;
     }
-    let removed = rows.get(index as u32);
-    let kept = js_sys::Array::new();
-    for (i, r) in rows.iter().enumerate() {
-        if i as i64 != index {
-            kept.push(&r);
-        }
-    }
-    write_list(&ctx, kept);
     if ctx == "sp" {
-        let id = js::get_num(&removed, "id") as i64;
-        if id > 0 {
-            rustex1_kit::api::get(
-                &format!("/api/participants/{id}"),
-                Some("DELETE"),
-                move |_| reload_live_roster(),
-            );
+        let live = mjs::store_ref("live");
+        let sid = js::get_str(&live, "activeId");
+        let rows = js_sys::Array::from(&js::get(&live, "activeOthers"));
+        if !sid.is_empty() && (index as u32) < rows.length() {
+            let id = js::get_num(&rows.get(index as u32), "id");
+            if id > 0.0 {
+                ops_kick(&sid, id);
+            }
         }
+        return JsValue::UNDEFINED;
     }
-    mjs::redraw();
+    if ctx == "gp" {
+        let rows = group_rows();
+        if (index as u32) >= rows.length() {
+            return JsValue::UNDEFINED;
+        }
+        let kept = js_sys::Array::new();
+        for (i, r) in rows.iter().enumerate() {
+            if i as i64 != index {
+                kept.push(&r);
+            }
+        }
+        group_write(kept);
+        mjs::redraw();
+    }
     JsValue::UNDEFINED
 }
 
-fn set_reasoning(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let ctx = js::arg_str(&args, 0);
-    let i = js::arg_num(&args, 1, 0.0) as usize;
-    let value = js::arg_str(&args, 2);
-    match ctx.as_str() {
-        "sl" => {
-            js::set_str(&mjs::store_ref("sessionDraft"), "leadReasoning", &value);
-        }
-        "gl" => {
-            js::set_str(&mjs::store_ref("groupDraft"), "leadReasoning", &value);
-        }
-        "sp" => {
-            let rows = list_array("sp");
-            if i < rows.length() as usize {
-                let row = rows.get(i as u32);
-                js::set_str(&row, "reasoning", &value);
-                let id = js::get_num(&row, "id") as i64;
-                if id > 0 {
-                    let payload = js::obj();
-                    js::set_str(&payload, "reasoningEffort", &value);
-                    let _ = rustex1_kit::api::post_json(
-                        &format!("/api/participants/{id}"),
-                        &payload.into(),
-                        |_| reload_live_roster(),
-                    );
-                }
-            }
-        }
-        "gp" => {
-            let rows = list_array("gp");
-            if i < rows.length() as usize {
-                js::set_str(&rows.get(i as u32), "reasoning", &value);
-            }
-        }
-        _ => {}
-    }
-    js::set_str(&mjs::store_ref("dropdown"), "open", "");
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
 
 fn drag_start(_this: JsValue, args: js_sys::Array) -> JsValue {
     let ev = js::arg(&args, 0);
@@ -736,7 +746,11 @@ fn drop(_this: JsValue, args: js_sys::Array) -> JsValue {
     js::set_bool(&s, "dropBefore", false);
     js::set_str(&s, "dragCtx", "");
     if drag_ctx == ctx && from >= 0 && target >= 0 && from != target {
-        let rows = list_array(&ctx);
+        let rows: js_sys::Array = if ctx == "sp" {
+            js_sys::Array::from(&js::get(&mjs::store_ref("live"), "activeOthers"))
+        } else {
+            group_rows()
+        };
         let n = rows.length() as i64;
         if from < n && target < n {
             let mut order: Vec<JsValue> = rows.iter().collect();
@@ -747,29 +761,32 @@ fn drop(_this: JsValue, args: js_sys::Array) -> JsValue {
             }
             let pos = insert_at.clamp(0, order.len() as i64) as usize;
             order.insert(pos, item);
-            let out = js_sys::Array::new();
-            for r in order {
-                out.push(&r);
-            }
-            write_list(&ctx, out);
-            if ctx == "sp" {
-                let rows = list_array("sp");
-                for (idx, r) in rows.iter().enumerate() {
-                    let id = js::get_num(&r, "id") as i64;
-                    if id > 0 {
-                        let payload = js::obj();
-                        js::set_num(&payload, "seat", idx as f64);
-                        let _ = rustex1_kit::api::post_json(
-                            &format!("/api/participants/{id}"),
-                            &payload.into(),
-                            |_| reload_live_roster(),
-                        );
-                    }
+            if ctx == "gp" {
+                let out = js_sys::Array::new();
+                for r in order {
+                    out.push(&r);
+                }
+                group_write(out);
+                mjs::redraw();
+            } else if ctx == "sp" {
+                let live = mjs::store_ref("live");
+                let sid = js::get_str(&live, "activeId");
+                let payload = js::obj();
+                js::set_str(&payload, "op", "reorder");
+                let ids = js_sys::Array::new();
+                for r in order {
+                    ids.push(&JsValue::from_f64(js::get_num(&r, "id")));
+                }
+                js::set(&payload, "ids", &ids.into());
+                if !sid.is_empty() {
+                    rustex1_kit::api::post_json(&ops_url(&sid), &payload.into(), |_| {
+                        reload_live_roster();
+                        mjs::redraw();
+                    });
                 }
             }
         }
     }
-    mjs::redraw();
     JsValue::UNDEFINED
 }
 
@@ -789,7 +806,10 @@ pub fn register() {
     d.val("options", &js_sys::Array::new().into())
         .val("meta", &js::obj().into())
         .str("comboOpen", "")
+        .str("comboCtx", "")
         .str("comboQuery", "")
+        .bool("adding", false)
+        .str("newRef", "")
         .num("comboActive", 0.0)
         .num("dragIndex", -1.0)
         .num("dropTarget", -1.0)
@@ -808,7 +828,7 @@ pub fn register() {
         .method("comboKey", combo_key)
         .method("addRow", add_row)
         .method("removeRow", remove_row)
-        .method("setReasoning", set_reasoning)
+        .method("cancelAdd", cancel_add)
         .method("dragStart", drag_start)
         .method("dragOver", drag_over)
         .method("drop", drop)

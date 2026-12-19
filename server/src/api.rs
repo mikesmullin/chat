@@ -655,7 +655,7 @@ fn required_capability(req: &Request) -> Option<&'static str> {
     if p.starts_with("/api/crons/") || p.starts_with("/api/webhooks/") {
         return Some("automation.create");
     }
-    if p.starts_with("/api/sessions/") && p.ends_with("/participants") {
+    if p.starts_with("/api/sessions/") && p.ends_with("/participants/ops") {
         return Some("session.invite");
     }
     if p.starts_with("/api/vcs/") {
@@ -1068,6 +1068,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             .map(|u| {
                 let mut row = serde_json::json!({
                     "id": u.id, "name": u.name, "displayName": u.display_name,
+                    "handle": angela::conv_store::handle_from(&u.name).to_ascii_lowercase(),
                     "admin": u.is_admin(), "disabled": u.disabled,
                 });
                 if admin_view || u.id == me {
@@ -1785,7 +1786,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
     }
     if req.method == "POST"
         && req.path.starts_with("/api/sessions/")
-        && req.path.ends_with("/participants")
+        && req.path.ends_with("/participants/ops")
     {
         if let Some(u) = crate::auth::current_user(req) {
             let id = req
@@ -2555,20 +2556,44 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                 let patch = body.get("patch").cloned().unwrap_or(Value::Null);
                 let validate = (|| -> Result<(), String> {
                     let obj = patch.as_object().ok_or("settings must be an object")?;
-                    for key in ["purpose", "notes", "routing", "workspaceRoot", "soul", "lead", "leadReasoning"] {
+                    for key in ["purpose", "notes", "routing", "workspaceRoot", "soul", "lead"] {
                         if obj.get(key).is_some_and(|v| !v.is_null() && !v.is_string()) { return Err(format!("{key} must be text")); }
                     }
-                    if let Some(agents) = obj.get("agents").filter(|v| !v.is_null()) {
-                        let names = agents.as_array().ok_or("default agents must be a list")?;
+                    if let Some(parts) = obj.get("participants").filter(|v| !v.is_null()) {
+                        let list = parts.as_array().ok_or("participants must be a list")?;
+                        let ident = store.identity();
+                        let users = ident.list_users();
                         let mut seen = std::collections::HashSet::new();
-                        for name in names {
-                            let name = name.as_str().filter(|n| !n.trim().is_empty()).ok_or("agent names must be text")?;
-                            if !seen.insert(name) { return Err(format!("duplicate default agent: {name}")); }
-                            if store.agents().get(name).is_none() { return Err(format!("unknown agent: {name}")); }
+                        for row in list {
+                            let kind = row.get("kind").and_then(Value::as_str).unwrap_or("agent");
+                            let handle = row
+                                .get("handle")
+                                .or_else(|| row.get("name"))
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .map(|s| s.trim_start_matches('@'))
+                                .filter(|s| !s.is_empty())
+                                .ok_or("participant handle must be text")?;
+                            if !["agent", "user"].contains(&kind) {
+                                return Err(format!("unknown participant kind: {kind}"));
+                            }
+                            if !seen.insert((kind.to_string(), handle.to_ascii_lowercase())) {
+                                return Err(format!("duplicate participant: {handle}"));
+                            }
+                            if kind == "agent" {
+                                if !store.agents().list().iter().any(|d| d.name.eq_ignore_ascii_case(handle)) {
+                                    return Err(format!("unknown agent: {handle}"));
+                                }
+                            } else {
+                                let h = angela::conv_store::handle_from(handle);
+                                if !users.iter().any(|u| !u.disabled && (u.name.eq_ignore_ascii_case(handle) || angela::conv_store::handle_from(&u.name).eq_ignore_ascii_case(&h))) {
+                                    return Err(format!("unknown user: {handle}"));
+                                }
+                            }
                         }
                     }
                     if let Some(value) = obj.get("routing").and_then(Value::as_str) {
-                        if !["", "everyone", "lead"].contains(&value) { return Err("routing must be everyone or lead".into()); }
+                        if !["everyone", "lead"].contains(&value) { return Err("routing must be everyone or lead".into()); }
                     }
                     if obj.get("memoryHigh").is_some_and(|v| !v.is_null() && v.as_u64().is_none()) { return Err("memory budget must be a non-negative integer".into()); }
                     if let Some(ws) = obj.get("workspaceRoot").and_then(Value::as_str).filter(|v| !v.trim().is_empty()) {

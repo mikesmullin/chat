@@ -165,7 +165,7 @@ fn seat(session: &str, agent: &str) {
     }
     let req = angela::http::Request {
         method: "POST".to_string(),
-        path: format!("/api/sessions/{session}/participants"),
+        path: format!("/api/sessions/{session}/participants/ops"),
         query: String::new(),
         headers: Default::default(),
         body: serde_json::to_vec(&json!({

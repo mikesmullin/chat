@@ -341,7 +341,7 @@ pub fn agent_session_for(
     if let Some(agent_name) = agent.clone() {
         let req = ARequest {
             method: "POST".to_string(),
-            path: format!("/api/sessions/{session_id}/participants"),
+            path: format!("/api/sessions/{session_id}/participants/ops"),
             query: String::new(),
             headers: Default::default(),
             body: serde_json::to_vec(&json!({
@@ -381,7 +381,7 @@ pub fn seated_session(agent: &str, handle: &str, title: &str) -> Result<String, 
     }
     let req = ARequest {
         method: "POST".to_string(),
-        path: format!("/api/sessions/{session_id}/participants"),
+        path: format!("/api/sessions/{session_id}/participants/ops"),
         query: String::new(),
         headers: Default::default(),
         body: serde_json::to_vec(&json!({ "kind": "agent", "agentName": agent, "handle": handle })).unwrap_or_default(),

@@ -20,6 +20,7 @@ mod hostgit;
 mod icons;
 mod jobs;
 mod mcp;
+mod pivot_migrate;
 mod mcps_yaml;
 mod paths;
 mod pats;
@@ -224,6 +225,7 @@ fn main() {
         std::process::exit(1);
     }
     projects_disk::sync(&api::project_root()).ok();
+    pivot_migrate::run(&api::project_root());
     hostgit::import_legacy_registry(&api::project_root());
     crate::factory::registry::sync_from_disk(&api::project_root());
     db::sync_team_members(&api::project_root());

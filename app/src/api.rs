@@ -174,9 +174,6 @@ pub fn zoom<F: FnMut(JsValue) + 'static>(session: &str, from: f64, n: f64, then:
     );
 }
 
-pub fn remove_participant<F: FnMut(JsValue) + 'static>(pid: f64, then: F) {
-    rustex1_kit::api::get(&format!("/api/participants/{pid}"), Some("DELETE"), then);
-}
 
 pub fn set_cursor<F: FnMut(JsValue) + 'static>(id: &str, payload: &JsValue, then: F) {
     rustex1_kit::api::post_json(&format!("/api/sessions/{id}/cursor"), payload, then);
