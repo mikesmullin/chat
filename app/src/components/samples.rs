@@ -2984,22 +2984,12 @@ pub fn register() {
         .str("inspectorTab", "overview")
         .str("stageTab", "overview")
         .bool("inspectorCollapsed", false)
-        .num("bpZoom", 1.0)
-        .num("bpPanX", 10.0)
-        .num("bpPanY", 10.0)
         .method("selectStage", bp_select_sample)
         .method("clearStage", bp_clear_sample)
         .method("setInspectorTab", bp_inspector_tab_sample)
         .method("setStageTab", bp_stage_tab_sample)
         .method("toggleInspector", bp_toggle_inspector_sample)
-        .method("zoomIn", zoom_sample)
-        .method("zoomOut", zoom_sample)
-        .method("fitGraph", inert)
-        .method("wheel", inert)
-        .method("panStart", inert)
-        .method("panMove", inert)
-        .method("panEnd", bp_background_sample)
-        .method("bpKey", inert)
+        .method("mountGraph", crate::components::blueprint_graph::mount)
         .method("stageNode", bp_stage_node_sample)
         .method("stageRuns", bp_stage_runs_sample)
         .method("stageIncoming", bp_incoming_sample)
@@ -3539,13 +3529,6 @@ fn ask_submit_sample(this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
-fn bp_background_sample(this: JsValue, args: js_sys::Array) -> JsValue {
-    if crate::components::blueprint_graph::is_background(&js::get(&js::arg(&args, 0), "target")) {
-        return bp_clear_sample(this, args);
-    }
-    JsValue::UNDEFINED
-}
-
 fn bp_clear_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_str(&s, "selectedStage", "");
@@ -3591,15 +3574,6 @@ fn bp_select_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     } else {
         js::set_str(&s, "selectedStage", &path);
     }
-    mjs::redraw();
-    JsValue::UNDEFINED
-}
-
-fn zoom_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
-    let s = mjs::store_ref(STORE);
-    let z = js::get_num(&s, "bpZoom");
-    let factor = if js::arg_str(&args, 0) == "in" { 1.2 } else { 1.0 / 1.2 };
-    js::set_num(&s, "bpZoom", (if z <= 0.0 { 1.0 } else { z * factor }).clamp(0.3, 2.5));
     mjs::redraw();
     JsValue::UNDEFINED
 }

@@ -14,7 +14,7 @@ use crate::components::{
     resource_editor, sandboxes_menu, session_editor, session_panel, share_dialog, target_form, worktrees_menu,
     blueprint_page, factory, factory_definition, metrics_page, run_panel, runs_panel,
     judges_table, judge_detail, suggestions_table,
-    benchmarks_table, suite_detail, meter_bar,
+    benchmarks_table, suite_detail,
 };
 use crate::css;
 
@@ -392,11 +392,7 @@ fn main_col() -> Node {
                 .kids(judges_table::table(factory::EXPR, "judges")),
             page::page()
                 .iff("$store.home.primary == 'self-improvement'")
-                .kids({
-                    let mut nodes = meter_bar::parts(factory::EXPR, "suggestionCounts");
-                    nodes.extend(suggestions_table::table(factory::EXPR, "suggestionRows", "suggestionTab"));
-                    nodes
-                }),
+                .kids(suggestions_table::table(factory::EXPR, "suggestionRows", "suggestionTab")),
             page::page()
                 .iff("$store.home.primary == 'benchmarks'")
                 .kids(benchmarks_table::table(factory::EXPR, "benchmarks")),
