@@ -356,14 +356,51 @@ fn add_token_counts(data: &mut Value, db: &rusqlite::Connection) {
 }
 
 
-pub fn attach_sandbox_scopes(root: &std::path::Path, rows: &mut Value) {
+pub fn apply_sandbox_scopes(
+    root: &std::path::Path,
+    rows: &mut Value,
+    q_team: &str,
+    q_activity: &str,
+) {
     let Some(list) = rows.as_array_mut() else { return; };
+    // Sandboxes belong to the scope of the session that owns them.
     let scopes: std::collections::HashMap<String, (String, String)> = crate::db::with(root, |c| {
         let mut map = std::collections::HashMap::new();
-        if let Ok(mut st) = c.prepare("SELECT id, COALESCE(team, ''), COALESCE(activity, '') FROM conversation WHERE team IS NOT NULL AND activity IS NOT NULL") {
-            if let Ok(it) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))) {
+        if let Ok(mut st) = c.prepare("SELECT id, team, activity FROM conversation WHERE team IS NOT NULL AND activity IS NOT NULL") {
+            if let Ok(it) = st.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            }) {
                 for (id, t, a) in it.flatten() {
-                    map.insert(id, (t, a));
+                    if let (Some(t), Some(a)) = (t, a) {
+                        map.insert(id, (t, a));
+                    }
+                }
+            }
+        }
+        map
+    }).unwrap_or_default();
+    // Job/cycle stage sandboxes are created outside a chat session, so
+    // they have no session scope; derive their scope from the run's job.
+    let run_scopes: std::collections::HashMap<String, (String, String)> = crate::db::with(root, |c| {
+        let mut map = std::collections::HashMap::new();
+        if let Ok(mut st) = c.prepare(
+            "SELECT rs.sandbox_id, j.team, j.activity FROM run_stages rs \
+             JOIN runs r ON r.id = rs.run_id JOIN jobs j ON j.id = r.job_id \
+             WHERE rs.sandbox_id IS NOT NULL AND rs.sandbox_id != ''",
+        ) {
+            if let Ok(it) = st.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            }) {
+                for (cid, t, a) in it.flatten() {
+                    map.insert(cid, (t, a));
                 }
             }
         }
@@ -371,12 +408,23 @@ pub fn attach_sandbox_scopes(root: &std::path::Path, rows: &mut Value) {
     }).unwrap_or_default();
     for row in list.iter_mut() {
         let sid = row.get("session").and_then(Value::as_str).unwrap_or("").to_string();
-        let sc = scopes.get(&sid);
+        let cid = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let sc = scopes_get(&scopes, &sid).or_else(|| run_scopes.get(&cid).cloned());
         if let Some(obj) = row.as_object_mut() {
-            obj.insert("team".into(), serde_json::json!(sc.map(|s| s.0.clone())));
-            obj.insert("activity".into(), serde_json::json!(sc.map(|s| s.1.clone())));
+            obj.insert("team".into(), serde_json::json!(sc.as_ref().map(|s| s.0.clone())));
+            obj.insert("activity".into(), serde_json::json!(sc.as_ref().map(|s| s.1.clone())));
         }
     }
+    if crate::scope::is_set(q_team, q_activity) {
+        list.retain(|r| {
+            r.get("team").and_then(Value::as_str) == Some(q_team)
+                && r.get("activity").and_then(Value::as_str) == Some(q_activity)
+        });
+    }
+}
+
+pub fn attach_sandbox_scopes(root: &std::path::Path, rows: &mut Value) {
+    apply_sandbox_scopes(root, rows, "", "");
 }
 
 pub fn jobs_topic(_port: u16) -> Value {
@@ -2018,73 +2066,8 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         if let Value::Object(m) = &mut body {
             let viewer = crate::auth::current_user(req).map(|u| u.id);
             let mut sandboxes = visible_sandboxes(viewer, sandboxes);
-            // Sandboxes belong to the scope of the session that owns them.
-            let scopes: std::collections::HashMap<String, (String, String)> =
-                crate::db::with(&root, |c| {
-                    let mut map = std::collections::HashMap::new();
-                    if let Ok(mut st) = c.prepare(
-                        "SELECT id, team, activity FROM conversation WHERE team IS NOT NULL AND activity IS NOT NULL",
-                    ) {
-                        if let Ok(it) = st.query_map([], |r| {
-                            Ok((
-                                r.get::<_, String>(0)?,
-                                r.get::<_, Option<String>>(1)?,
-                                r.get::<_, Option<String>>(2)?,
-                            ))
-                        }) {
-                            for (id, t, a) in it.flatten() {
-                                if let (Some(t), Some(a)) = (t, a) {
-                                    map.insert(id, (t, a));
-                                }
-                            }
-                        }
-                    }
-                    map
-                })
-                .unwrap_or_default();
-            // Job/cycle stage sandboxes are created outside a chat session, so
-            // they have no session scope; derive their scope from the run's job.
-            let run_scopes: std::collections::HashMap<String, (String, String)> =
-                crate::db::with(&root, |c| {
-                    let mut map = std::collections::HashMap::new();
-                    if let Ok(mut st) = c.prepare(
-                        "SELECT rs.sandbox_id, j.team, j.activity FROM run_stages rs \
-                         JOIN runs r ON r.id = rs.run_id JOIN jobs j ON j.id = r.job_id \
-                         WHERE rs.sandbox_id IS NOT NULL AND rs.sandbox_id != ''",
-                    ) {
-                        if let Ok(it) = st.query_map([], |r| {
-                            Ok((
-                                r.get::<_, String>(0)?,
-                                r.get::<_, String>(1)?,
-                                r.get::<_, String>(2)?,
-                            ))
-                        }) {
-                            for (cid, t, a) in it.flatten() {
-                                map.insert(cid, (t, a));
-                            }
-                        }
-                    }
-                    map
-                })
-                .unwrap_or_default();
-            if let Some(rows) = sandboxes.as_array_mut() {
-                for row in rows.iter_mut() {
-                    let sid = row.get("session").and_then(Value::as_str).unwrap_or("").to_string();
-                    let cid = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-                    let sc = scopes_get(&scopes, &sid).or_else(|| run_scopes.get(&cid).cloned());
-                    if let Some(obj) = row.as_object_mut() {
-                        obj.insert("team".into(), serde_json::json!(sc.as_ref().map(|s| s.0.clone())));
-                        obj.insert("activity".into(), serde_json::json!(sc.as_ref().map(|s| s.1.clone())));
-                    }
-                }
-                let (q_team, q_activity) = crate::scope::from_query(&req.query);
-                if crate::scope::is_set(&q_team, &q_activity) {
-                    rows.retain(|r| {
-                        r.get("team").and_then(Value::as_str) == Some(q_team.as_str())
-                            && r.get("activity").and_then(Value::as_str) == Some(q_activity.as_str())
-                    });
-                }
-            }
+            let (q_team, q_activity) = crate::scope::from_query(&req.query);
+            apply_sandbox_scopes(&root, &mut sandboxes, &q_team, &q_activity);
             m.insert("sandboxes".into(), sandboxes);
             m.insert("sboxUp".into(), serde_json::json!(up));
             let (q_team, q_activity) = crate::scope::from_query(&req.query);
@@ -2204,7 +2187,10 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                     let store = &angela(state.config.port).state.store;
                     if let Ok(rows) = angela::sandbox::list_for_menu(store) {
                         let viewer = crate::auth::current_user(req).map(|u| u.id);
-                        map.insert("sandboxes".into(), visible_sandboxes(viewer, rows));
+                        let mut rows = visible_sandboxes(viewer, rows);
+                        apply_sandbox_scopes(&root, &mut rows, &scope_team, &scope_activity);
+                        map.insert("sandboxes".into(), rows);
+                        map.insert("sboxUp".into(), serde_json::json!(true));
                     }
                 }
                 let _ = out.json(200, &v);
