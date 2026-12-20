@@ -3070,6 +3070,8 @@ pub fn register() {
         .method("row", row_of)
         .method("decideApproval", decide_approval)
         .method("openSession", open_session)
+        .method("prevSession", inert)
+        .method("nextSession", inert)
         .method("toggleNotifications", toggle_notifications)
         .method("markSessionRead", mark_session_read)
         .method("previewSession", preview_session)

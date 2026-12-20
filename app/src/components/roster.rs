@@ -1,6 +1,6 @@
 use rustex1_kit::h::{m, Node};
 
-use crate::components::{action_menu, notification_toggle, presence, session_state};
+use crate::components::{action_menu, form_toolbar, notification_toggle, presence, session_state};
 use crate::css;
 
 pub const CSS: &str = r#"
@@ -17,6 +17,7 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .roster .roster-btn:hover { color: var(--text); background: var(--panel-2); }
 :is(#sb, #home) .roster .roster-btn.is-on { color: var(--accent); background: var(--panel-2); }
+:is(#sb, #home) .roster > :first-child { margin-right: auto; }
 "#;
 
 fn run_toggle(_st: &str, label: &str, icon: &str, on: &str, click: &str, show: &str) -> Node {
@@ -35,6 +36,7 @@ pub fn roster(st: &str) -> Node {
     m("div")
         .class("roster")
         .show(&format!("{st}.activeId"))
+        .child(form_toolbar::tool("'Previous session'", "caret-left", &format!("{st}.prevSession()")))
         .child(run_toggle(
             st,
             "Toggle timeline",
@@ -114,7 +116,9 @@ pub fn roster(st: &str) -> Node {
                 ),
             ],
         ))
+        .child(form_toolbar::tool("'Next session'", "caret-right", &format!("{st}.nextSession()")))
 }
+
 
 pub fn register() {
     css::inject("roster", CSS);

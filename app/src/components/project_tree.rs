@@ -348,7 +348,7 @@ fn rows(_this: JsValue, args: js_sys::Array) -> JsValue {
     out.into()
 }
 
-fn session_event_time(s: &JsValue) -> String {
+pub(crate) fn session_event_time(s: &JsValue) -> String {
     let last = js::get_str(s, "lastEventAt");
     if last.is_empty() { js::get_str(s, "createdAt") } else { last }
 }

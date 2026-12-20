@@ -372,6 +372,70 @@ fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn adjacent_session(delta: isize) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let active = js::get_str(&s, "activeId");
+    if active.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let current = js::get(&s, "session");
+    let project = if !js::get_str(&current, "id").is_empty() {
+        js::get_str(&current, "project")
+    } else {
+        let mut found = None;
+        for row in js_sys::Array::from(&js::get(&s, "sessions")).iter() {
+            if js::get_str(&row, "id") == active {
+                found = Some(js::get_str(&row, "project"));
+                break;
+            }
+        }
+        let Some(project) = found else {
+            return JsValue::UNDEFINED;
+        };
+        project
+    };
+    let mut rows: Vec<(String, f64)> = Vec::new();
+    for row in js_sys::Array::from(&js::get(&s, "sessions")).iter() {
+        if js::get_str(&row, "project") != project {
+            continue;
+        }
+        let id = js::get_str(&row, "id");
+        if id.is_empty() {
+            continue;
+        }
+        let iso = crate::components::project_tree::session_event_time(&row);
+        let parsed = if iso.is_empty() {
+            f64::NEG_INFINITY
+        } else {
+            let n = js_sys::Date::parse(&iso);
+            if n.is_finite() { n } else { f64::NEG_INFINITY }
+        };
+        rows.push((id, parsed));
+    }
+    rows.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let ids: Vec<String> = rows.into_iter().map(|(id, _)| id).collect();
+    if ids.len() <= 1 {
+        return JsValue::UNDEFINED;
+    }
+    let Some(idx) = ids.iter().position(|id| id == &active) else {
+        return JsValue::UNDEFINED;
+    };
+    let target = ids[((idx as isize + delta).rem_euclid(ids.len() as isize)) as usize].clone();
+    if target == active {
+        return JsValue::UNDEFINED;
+    }
+    open_session(JsValue::UNDEFINED, js_sys::Array::of1(&JsValue::from_str(&target)));
+    JsValue::UNDEFINED
+}
+
+fn prev_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    adjacent_session(-1)
+}
+
+fn next_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    adjacent_session(1)
+}
+
 fn preview_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     if id.is_empty() { return JsValue::UNDEFINED; }
@@ -1442,6 +1506,8 @@ pub fn register() {
         .method("loadSessions", load_sessions)
         .method("rootName", root_name)
         .method("openSession", open_session)
+        .method("prevSession", prev_session)
+        .method("nextSession", next_session)
         .method("toggleRunTimeline", toggle_run_timeline)
         .method("toggleRunDetails", toggle_run_details)
         .method("reloadRunDetail", |_t, _a| { reload_run_detail(); JsValue::UNDEFINED })
