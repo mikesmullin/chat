@@ -117,6 +117,16 @@ pub fn open_session_by_id(id: &str) {
         js::set(&s, "messages", &msgs.clone().into());
         virt_schedule();
         js::set(&s, "session", &js::get(&v, "session"));
+        let phrases = js::get(&js::get(&v, "session"), "phrases");
+        js::set(
+            &s,
+            "phrases",
+            &if js_sys::Array::is_array(&phrases) {
+                phrases
+            } else {
+                js_sys::Array::new().into()
+            },
+        );
         if mjs::has_store("sessionDraft") {
             let d = mjs::store_ref("sessionDraft");
             if js::get_bool(&d, "open") && !js::get_bool(&d, "hydrated") {
@@ -352,6 +362,7 @@ fn open_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     rebuild_tabs(&s);
     set_active(&s, &id);
     js::set(&s, "messages", &js_sys::Array::new().into());
+    js::set(&s, "phrases", &js_sys::Array::new().into());
     clear_window(&s, &JsValue::UNDEFINED);
     forget_heights();
     virt_reset();
@@ -449,6 +460,7 @@ fn new_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
             js::set_bool(&s, "compacted", false);
             js::set(&s, "threads", &js_sys::Array::new().into());
             js::set(&s, "messages", &js_sys::Array::new().into());
+            js::set(&s, "phrases", &js_sys::Array::new().into());
             clear_stream(&s);
             clear_roster(&s);
             js::set_bool(&mjs::store_ref("sessionDraft"), "open", false);
@@ -562,24 +574,29 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
 
-    let baseline = js_sys::Array::from(&js::get(&s, "messages"));
-    let original_id = js::get_str(&s, "activeId");
+    crate::components::composer::set_draft(&s, "");
+    js::set_str(&s, "image", "");
+    dispatch_prompt(&s, &content);
+    JsValue::UNDEFINED
+}
+
+fn dispatch_prompt(s: &JsValue, content: &str) {
+    let baseline = js_sys::Array::from(&js::get(s, "messages"));
+    let original_id = js::get_str(s, "activeId");
     let turn = js::obj();
     js::set_str(&turn, "sessionId", &original_id);
     js::set(&turn, "baseline", &baseline.into());
-    js::set_str(&turn, "prompt", &content);
+    js::set_str(&turn, "prompt", content);
     js::set(&turn, "rows", &js_sys::Array::new().into());
     let turn: JsValue = turn.into();
     OWN_TURNS.with(|t| t.borrow_mut().push(turn.clone()));
 
-    crate::components::composer::reset_history(&s);
-    queue_locally(&s, &content);
-    crate::components::composer::set_draft(&s, "");
-    js::set_str(&s, "image", "");
-    js::set_bool(&s, "stopping", false);
-    js::set_bool(&s, "stopUnconfirmed", false);
-    js::set_bool(&s, "stopPending", false);
-    js::set(&s, "approvals", &js_sys::Array::new().into());
+    crate::components::composer::reset_history(s);
+    queue_locally(s, content);
+    js::set_bool(s, "stopping", false);
+    js::set_bool(s, "stopUnconfirmed", false);
+    js::set_bool(s, "stopPending", false);
+    js::set(s, "approvals", &js_sys::Array::new().into());
     apply_cached_approvals();
     pin_to_bottom();
     // Submitting should jump to the newest content (the queued prompt): re-arm
@@ -588,18 +605,18 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
     let payload = js::obj();
     js::set_str(&payload, "tabId", "1");
-    js::set_str(&payload, "content", &content);
-    let reply_to = js::get_str(&s, "replyTo");
+    js::set_str(&payload, "content", content);
+    let reply_to = js::get_str(s, "replyTo");
     if !reply_to.is_empty() {
         js::set_str(&payload, "replyTo", &reply_to);
     }
-    let reply_event = js::get_str(&s, "replyToEvent");
+    let reply_event = js::get_str(s, "replyToEvent");
     if !reply_event.is_empty() {
         js::set_bool(&payload, "directReply", true);
         js::set_str(&payload, "directReplyTo", &reply_event);
     }
-    let active = js::get_str(&s, "activeId");
-    if !active.is_empty() { set_active(&s, &active); }
+    let active = js::get_str(s, "activeId");
+    if !active.is_empty() { set_active(s, &active); }
     if !active.is_empty() {
         js::set_str(&payload, "sessionId", &active);
     }
@@ -643,6 +660,81 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
             }
         },
     );
+}
+
+fn use_phrase(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let phrases = js_sys::Array::from(&js::get(&s, "phrases"));
+    let idx = js::arg_num(&args, 0, -1.0);
+    if idx < 0.0 || idx as u32 >= phrases.length() {
+        return JsValue::UNDEFINED;
+    }
+    let phrase = phrases.get(idx as u32).as_string().unwrap_or_default();
+    let phrase = phrase.trim();
+    if phrase.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    keep_tab(&js::get_str(&s, "activeId"));
+    dispatch_prompt(&s, phrase);
+    JsValue::UNDEFINED
+}
+
+fn save_phrases(s: &JsValue, next: &JsValue, prev: &JsValue) {
+    let id = js::get_str(s, "activeId");
+    if id.is_empty() {
+        return;
+    }
+    let payload = js::obj();
+    js::set(&payload, "phrases", next);
+    let prev = prev.clone();
+    let next = next.clone();
+    rustex1_kit::api::post_json(
+        &format!("/api/sessions/{id}/settings"),
+        &payload.into(),
+        move |v| {
+            let s = mjs::store_ref(STORE);
+            if js::get_str(&s, "activeId") != id {
+                return;
+            }
+            if js::get(&v, "ok").as_bool() == Some(false) {
+                js::set(&s, "phrases", &prev);
+                let err = js::get_str(&v, "error");
+                notice(
+                    &s,
+                    &if err.is_empty() {
+                        "Could not save phrases.".to_string()
+                    } else {
+                        format!("Could not save phrases: {err}")
+                    },
+                );
+                return;
+            }
+            js::set(&s, "phrases", &next);
+            if !js::is_missing(&js::get(&v, "session")) {
+                js::set(&s, "session", &js::get(&v, "session"));
+            }
+            mjs::redraw();
+        },
+    );
+}
+
+fn remove_phrase(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let phrases = js_sys::Array::from(&js::get(&s, "phrases"));
+    let idx = js::arg_num(&args, 0, -1.0);
+    if idx < 0.0 || idx as u32 >= phrases.length() {
+        return JsValue::UNDEFINED;
+    }
+    let remove = idx as u32;
+    let next = js_sys::Array::new();
+    for (i, p) in phrases.iter().enumerate() {
+        if i as u32 != remove { next.push(&p); }
+    }
+    let next: JsValue = next.into();
+    let prev = js::get(&s, "phrases");
+    js::set(&s, "phrases", &next);
+    mjs::redraw();
+    save_phrases(&s, &next, &prev);
     JsValue::UNDEFINED
 }
 
@@ -1297,6 +1389,7 @@ pub fn register() {
         .str("mcpError", "")
         .bool("sboxUp", false)
         .str("projectId", "")
+        .val("phrases", &js_sys::Array::new().into())
         .str("draft", "")
         .str("image", "")
         .str("replyTo", "")
@@ -1375,6 +1468,8 @@ pub fn register() {
         .method("imageChosen", image_chosen)
         .method("dropImage", drop_image)
         .method("historyMove", history_move)
+        .method("usePhrase", use_phrase)
+        .method("removePhrase", remove_phrase)
         .method("statusParts", crate::components::system_card::status_parts)
         .method("turnEdges", crate::components::session::turn_edges)
         .method("streamEdges", crate::components::session::stream_edges)
@@ -3795,18 +3890,27 @@ fn record_notice(session: &str, text: &str) {
 }
 
 fn run_command(s: &JsValue, line: &str) {
-    let mut parts = line.split_whitespace();
-    let cmd = parts.next().unwrap_or("").to_ascii_lowercase();
-    let args: Vec<String> = parts.map(|a| a.trim_start_matches('@').to_string()).collect();
+    let line = line.trim();
+    let (cmd_raw, rest) = match line.find(char::is_whitespace) {
+        Some(pos) => (&line[..pos], line[pos..].trim()),
+        None => (line, ""),
+    };
+    let cmd = cmd_raw.to_ascii_lowercase();
+    let args: Vec<String> = rest
+        .split_whitespace()
+        .map(|a| a.trim_start_matches('@').to_string())
+        .collect();
     match cmd.as_str() {
         "/invite" => invite_command(s, &args),
         "/uninvite" | "/kick" => uninvite_command(s, &args),
+        "/phrase" => phrase_command(s, rest),
         "/help" => {
             crate::components::composer::set_draft(s, "");
             notice(
                 s,
                 "/invite @name — add an agent or person to this conversation\n\
                  /kick @name — remove an agent or person (/uninvite also works)\n\
+                 /phrase <text> — save a reusable prompt above the composer\n\
                  /help — this list",
             );
         }
@@ -3814,6 +3918,33 @@ fn run_command(s: &JsValue, line: &str) {
             notice(s, &format!("Unknown command {other}. Try /help."));
         }
     }
+}
+
+fn phrase_command(s: &JsValue, phrase: &str) {
+    let phrase = phrase.trim();
+    if phrase.is_empty() {
+        notice(s, "Usage: /phrase <text> — save a reusable prompt above the composer.");
+        return;
+    }
+    if js::get_str(s, "activeId").is_empty() {
+        notice(s, "Open a conversation first, then /phrase a reusable prompt.");
+        return;
+    }
+    let prev = js::get(s, "phrases");
+    let phrases = js_sys::Array::from(&prev);
+    let exists = phrases.iter().any(|p| p.as_string().as_deref() == Some(phrase));
+    if !exists {
+        let next = js_sys::Array::new();
+        for p in phrases.iter() {
+            next.push(&p);
+        }
+        next.push(&JsValue::from_str(phrase));
+        let next: JsValue = next.into();
+        js::set(s, "phrases", &next);
+        save_phrases(s, &next, &prev);
+    }
+    crate::components::composer::set_draft(s, "");
+    mjs::redraw();
 }
 
 fn invite_command(s: &JsValue, names: &[String]) {

@@ -42,6 +42,63 @@ pub const CSS: &str = r#"
   flex-direction: column;
   gap: 8px;
 }
+.mjs-chat .composer-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.mjs-chat .composer-preset {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--mjs-line);
+  border-radius: 999px;
+  background: var(--mjs-panel-2);
+  padding: 0 2px 0 0;
+}
+.mjs-chat .composer-preset-text {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: block;
+  max-width: 75px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 4px 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--mjs-ink);
+  transition: max-width .18s ease;
+}
+.mjs-chat .composer-preset:hover .composer-preset-text,
+.mjs-chat .composer-preset:focus-within .composer-preset-text {
+  max-width: 200px;
+}
+.mjs-chat .composer-preset-text:hover { color: var(--mjs-accent); }
+.mjs-chat .composer-preset-x {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gray-dim, var(--mjs-dim, #8b9bb4));
+  font-size: 11px;
+  visibility: hidden;
+}
+.mjs-chat .composer-preset:hover .composer-preset-x,
+.mjs-chat .composer-preset:focus-within .composer-preset-x {
+  visibility: visible;
+}
+.mjs-chat .composer-preset-x:hover { background: var(--panel-2); }
 .mjs-chat.mode-sidebar .composer-inner { max-width: none; }
 .mjs-chat .draft-ta {
   width: 100%;
@@ -351,6 +408,29 @@ pub fn metrics(st: &str) -> Node {
 pub fn panel(st: &str) -> Node {
     m("footer").class("composer composer-flat").child(
         m("div").class("composer-inner").kids(vec![
+            m("div")
+                .class("composer-presets")
+                .show(&format!("{st}.phrases.length > 0"))
+                .kids(vec![m("div")
+                    .class("composer-preset")
+                    .for_each(&format!("(p, i) in {st}.phrases"))
+                    .key("p")
+                    .kids(vec![
+                        m("button")
+                            .class("composer-preset-text")
+                            .attr("type", "button")
+                            .bind("title", "p")
+                            .on("click", &format!("{st}.usePhrase(i)"))
+                            .text("p"),
+                        m("button")
+                            .class("composer-preset-x")
+                            .attr("type", "button")
+                            .attr("title", "Remove phrase")
+                            .attr("aria-label", "Remove phrase")
+                            .on("click", &format!("{st}.removePhrase(i)"))
+                            .child(Node::icon("x")),
+                    ]),
+                ]),
             m("div")
                 .class("composer-reply")
                 .show(&format!("{st}.replyToEvent"))

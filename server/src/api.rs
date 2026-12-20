@@ -2674,6 +2674,17 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         if !id.is_empty() && sub == "settings" {
             let root = project_root();
             let mut body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            if let Some(v) = body.get("phrases") {
+                if !v.is_null() {
+                    let ok = v
+                        .as_array()
+                        .is_some_and(|rows| rows.iter().all(|row| row.is_string()));
+                    if !ok {
+                        let _ = out.json(400, &serde_json::json!({"ok": false, "error": "phrases must be a list of strings"}));
+                        return;
+                    }
+                }
+            }
             if body.get("workspaceRoot").is_some() {
                 let ws = body
                     .get("workspaceRoot")

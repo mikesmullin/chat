@@ -2411,6 +2411,45 @@ fn draft_input(_this: JsValue, args: js_sys::Array) -> JsValue {
     crate::components::composer::draft_input(&mjs::store_ref(STORE), args)
 }
 
+fn use_phrase_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let phrases = js_sys::Array::from(&js::get(&s, "phrases"));
+    let idx = js::arg_num(&args, 0, -1.0);
+    if idx < 0.0 || idx as u32 >= phrases.length() {
+        return JsValue::UNDEFINED;
+    }
+    let text = phrases.get(idx as u32).as_string().unwrap_or_default();
+    if text.trim().is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let rows = js_sys::Array::from(&js::get(&s, "messages"));
+    let row = js::obj();
+    js::set_str(&row, "kind", "user");
+    js::set_str(&row, "text", &text);
+    js::set_str(&row, "id", &format!("sample-user-{}", rows.length()));
+    rows.push(&row);
+    js::set(&s, "messages", &rows.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn remove_phrase_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let phrases = js_sys::Array::from(&js::get(&s, "phrases"));
+    let idx = js::arg_num(&args, 0, -1.0);
+    if idx < 0.0 || idx as u32 >= phrases.length() {
+        return JsValue::UNDEFINED;
+    }
+    let remove = idx as u32;
+    let next = js_sys::Array::new();
+    for (i, p) in phrases.iter().enumerate() {
+        if i as u32 != remove { next.push(&p); }
+    }
+    js::set(&s, "phrases", &next.into());
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn send_sample(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let text = js::get_str(&s, "draft");
@@ -2668,6 +2707,11 @@ pub fn register() {
     initial_tabs.push(&all.get(1));
 
     let sample_messages = messages();
+    let sample_phrases = js_sys::Array::new();
+    for p in ["Summarize this session", "List the next steps", "Draft a reply"] {
+        sample_phrases.push(&JsValue::from_str(p));
+    }
+    let sample_phrases: JsValue = sample_phrases.into();
     let mut d = Def::new().named("store samples");
     d
         .val("messages", &sample_messages)
@@ -2949,6 +2993,7 @@ pub fn register() {
         .num("agentCount", 2.0)
         .bool("isGroup", true)
         .bool("compacting", false)
+        .val("phrases", &sample_phrases)
         .str("draft", "")
         .str("replyTo", "fish")
         .str("replyToEvent", "a1")
@@ -3054,6 +3099,8 @@ pub fn register() {
         .method("onScroll", inert)
         .method("forkPrompt", inert)
         .method("send", send_sample)
+        .method("usePhrase", use_phrase_sample)
+        .method("removePhrase", remove_phrase_sample)
         .method("startReply", crate::components::live::start_reply)
         .method("cancelReply", crate::components::live::cancel_reply)
         .method("cancelDirectReply", crate::components::live::cancel_direct_reply)
