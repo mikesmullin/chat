@@ -54,7 +54,7 @@ kbd { display:inline-block; font:500 .84em/1.5 var(--mono); border:1px solid var
 .square { display:grid; place-items:center; width:35px; height:35px; flex:none; border-radius:8px }
 .square:hover,.sidebar a:hover { background:var(--soft); color:var(--ink) }
 #menu,#dismiss,.shade { display:none }
-.sidebar { width:var(--side); flex:none; background:var(--rail); position:sticky; top:var(--bar); height:calc(100dvh - var(--bar)); overflow:auto; padding:29px 17px 50px; border-right:1px solid var(--line); align-self:flex-start }
+.sidebar { width:var(--side); flex:none; background:var(--rail); position:sticky; top:var(--bar); height:calc(100dvh - var(--bar)); overflow:auto; padding:29px 17px 50px; border-right:1px solid var(--line); align-self:flex-start; box-shadow:-100vw 0 0 100vw var(--rail) }
 .group { margin:25px 11px 8px; color:var(--muted); font-size:11px; letter-spacing:1.25px; font-weight:680; text-transform:uppercase }
 .group:first-child { margin-top:0 }
 .sidebar a { font-size:14px; line-height:1.4; font-weight:475; display:flex; gap:11px; align-items:center; text-decoration:none; color:var(--text); padding:9px 11px; border-radius:7px; margin:1px 0 }
@@ -165,20 +165,12 @@ body:has(dialog[open]) { overflow:hidden }
 #viewer button { position:absolute; top:8px; right:8px; color:white; background:#202634; border:1px solid #64748b }
 #factory-of-factories { container-type:inline-size }
 .factory-intro { position:relative; isolation:isolate; padding:5cqi 0 6cqi; min-height:45cqi }
+#factory-of-factories > :not(.factory-intro) { position:relative }
 .factory-art {
   position:absolute; z-index:-1; pointer-events:none; overflow:hidden;
-  width:65%; aspect-ratio:1; top:-9cqi; right:-4cqi;
-  mask-image:
-    linear-gradient(to right,transparent 8%,#0003 15%,#000 28% 79%,transparent),
-    linear-gradient(transparent 1%,#000b 14%,#000 34% 77%,transparent 96%),
-    radial-gradient(ellipse 49% 50% at 56% 53%,#000 68%,#0009 88%,transparent 112%);
-  mask-composite:intersect;
+  width:63.7%; aspect-ratio:1; top:-8.35cqi; right:-4cqi;
 }
-.factory-art video { position:absolute; left:8%; top:1%; width:98%; height:auto }
-.factory-art::after {
-  content:""; position:absolute; inset:0;
-  background:linear-gradient(220deg,transparent 53%,#0001 68%,#000a 96%);
-}
+.factory-art video { display:block; width:100%; height:100% }
 #factory-motion { position:absolute; right:0; top:41cqi; width:30px; height:30px; color:white; background:#10131ba8; border:1px solid #ffffff38; border-radius:50%; font-size:13px }
 #factory-motion:hover { background:#10131b }
 .factory-intro h1 { font-size:clamp(46px,8.3cqi,66px); line-height:1.01; letter-spacing:-.055em }
@@ -187,7 +179,7 @@ body:has(dialog[open]) { overflow:hidden }
 #independent-factories { margin-top:.6em }
 @container (width < 555px) {
   .factory-intro { padding-top:8cqi; padding-bottom:8cqi }
-  .factory-art { width:67%; top:-6cqi; right:-5cqi }
+  .factory-art { width:65.7%; top:-5.33cqi; right:-5cqi }
   #factory-motion { top:46cqi }
   .factory-intro h1 { font-size:10.3cqi; margin-bottom:0 }
   .factory-intro p { width:100%; margin-top:calc(28cqi - 23px) }
@@ -211,7 +203,7 @@ body:has(dialog[open]) { overflow:hidden }
   :root { --bar:60px }
   .bar { padding-inline:18px; gap:13px }
   #menu { display:grid }
-  .sidebar { display:none; position:fixed; z-index:6; inset:0 auto 0 0; height:100dvh; width:min(310px,86vw); padding:15px 17px 35px }
+  .sidebar { display:none; position:fixed; z-index:6; inset:0 auto 0 0; height:100dvh; width:min(310px,86vw); padding:15px 17px 35px; box-shadow:none }
   body.open { overflow:hidden }
   .open .sidebar { display:block }
   .open .shade { display:block; position:fixed; inset:0; z-index:5; background:#0d163d66 }
@@ -1155,9 +1147,7 @@ spec:
       <article id="factory-of-factories" data-group="Factory" data-title="Factory of Factories" data-symbol="factory" data-keywords="deployment,pinning,offline,Kubernetes,Warp,F2F,swarm,Slurm,aigw,GPU,VRAM">
         <div class="factory-intro">
           <div class="factory-art" aria-hidden="true">
-            <video muted loop playsinline preload="none" poster="factory-preview.png" width="768" height="768">
-              <source src="h3-video.mp4" type="video/mp4">
-            </video>
+            <video muted loop playsinline preload="none" data-look="dark" poster="factory-preview-dark.png" src="h3-video-dark.mp4" width="768" height="768"></video>
           </div>
           <div class="eyebrow">Design notes</div>
           <h1>Factory of <span>Factories</span></h1>
@@ -1748,7 +1738,7 @@ cargo check -p chat-app --target wasm32-unknown-unknown</pre>
   })
   viewer.onclick = () => viewer.close()
 
-  const recordings = all('video')
+  const recordings = all('video[controls]')
   if (location.protocol === 'file:') {
     for (const video of recordings) {
       const source = video.querySelector('source')
@@ -1763,6 +1753,27 @@ cargo check -p chat-app --target wasm32-unknown-unknown</pre>
   }
 
   const assembly = $('.factory-art video')
+  const looks = {
+    dark:['h3-video-dark.mp4','factory-preview-dark.png'],
+    light:['h3-video-light.mp4','factory-preview-light.png']
+  }
+  if (location.protocol === 'file:') {
+    assembly.addEventListener('error', async () => {
+      if (assembly.src.startsWith('blob:')) return
+      const file = await fetch(assembly.src).then(response => response.blob()).catch(() => null)
+      if (file) assembly.src = URL.createObjectURL(file)
+    })
+  }
+  function loadLook() {
+    const look = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
+    if (assembly.dataset.look === look) return
+    const time = assembly.currentTime
+    assembly.dataset.look = look
+    assembly.poster = looks[look][1]
+    assembly.src = looks[look][0]
+    if (time) assembly.addEventListener('loadedmetadata', () => { assembly.currentTime = time }, {once:true})
+    updateMotion()
+  }
   const motion = $('#factory-motion')
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   let animate = !reducedMotion.matches
@@ -1789,6 +1800,8 @@ cargo check -p chat-app --target wasm32-unknown-unknown</pre>
     updateMotion()
   }
   document.addEventListener('visibilitychange',updateMotion)
+  new MutationObserver(loadLook).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']})
+  loadLook()
   new IntersectionObserver(([entry]) => {
     inView = entry.isIntersecting
     updateMotion()
