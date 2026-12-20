@@ -2431,13 +2431,7 @@ fn use_phrase_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
     if text.trim().is_empty() {
         return JsValue::UNDEFINED;
     }
-    let rows = js_sys::Array::from(&js::get(&s, "messages"));
-    let row = js::obj();
-    js::set_str(&row, "kind", "user");
-    js::set_str(&row, "text", &text);
-    js::set_str(&row, "id", &format!("sample-user-{}", rows.length()));
-    rows.push(&row);
-    js::set(&s, "messages", &rows.into());
+    crate::components::composer::set_draft(&s, text.trim());
     mjs::redraw();
     JsValue::UNDEFINED
 }

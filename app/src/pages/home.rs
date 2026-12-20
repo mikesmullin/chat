@@ -168,13 +168,19 @@ pub const CSS: &str = r#"
 }
 .home-main { flex: 1 1 auto; margin-bottom: 10px; }
 .home-page {
+  --page-pad-y: 4px;
+  --page-pad-x: 6px;
   height: 100%; min-height: 0; display: flex; flex-direction: column;
-  gap: 12px; overflow: auto; padding: 4px 6px;
+  gap: 12px; overflow: auto; padding: var(--page-pad-y) var(--page-pad-x);
 }
 /* Non-chat pages get the same content inset as the chats list (which adds
    .runs-page padding 12px on top of .home-page). Keeps spacing balanced
    across every section. */
-.home-page.page-pad { padding: 16px 18px; }
+.home-page.page-pad {
+  --page-pad-y: 16px;
+  --page-pad-x: 18px;
+  padding: var(--page-pad-y) var(--page-pad-x);
+}
 .home-page .agents-page-list,
 .home-page .agents-page-edit,
 .home-page .sandboxes-page-list,

@@ -17,11 +17,18 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .page-head {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   min-width: 0;
+  position: sticky;
+  top: calc(-1 * var(--page-pad-y, 0px));
+  z-index: 2;
+  margin: calc(-1 * var(--page-pad-y, 0px)) calc(-1 * var(--page-pad-x, 0px)) 0;
+  padding: var(--page-pad-y, 0px) var(--page-pad-x, 0px) 0;
+  background-color: var(--panel);
 }
 :is(#sb, #home) .page-head-title {
   flex: 1 1 auto; min-width: 0;
   display: inline-flex; align-items: center; gap: 8px;
   font-size: 15px; font-weight: 700; color: var(--text); line-height: 1.4;
+  background-color: var(--panel);
 }
 :is(#sb, #home) .page-head-title .ph {
   font-size: 16px; line-height: 1; color: inherit;
@@ -43,6 +50,17 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .page-toolbar {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   min-width: 0;
+  position: sticky;
+  top: calc(-1 * var(--page-pad-y, 0px));
+  z-index: 3;
+  margin: calc(-1 * var(--page-pad-y, 0px)) calc(-1 * var(--page-pad-x, 0px)) 0;
+  padding: var(--page-pad-y, 0px) var(--page-pad-x, 0px) 0;
+  background-color: var(--panel);
+}
+:is(#sb, #home) .page-toolbar + .page-head {
+  top: 28px;
+  margin-top: 0;
+  padding-top: 0;
 }
 /* Page content wrappers align their heading row with a 12px gap. */
 :is(#sb, #home) .repos-menu,

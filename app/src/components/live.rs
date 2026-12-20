@@ -674,8 +674,8 @@ fn use_phrase(_this: JsValue, args: js_sys::Array) -> JsValue {
     if phrase.is_empty() {
         return JsValue::UNDEFINED;
     }
-    keep_tab(&js::get_str(&s, "activeId"));
-    dispatch_prompt(&s, phrase);
+    crate::components::composer::set_draft(&s, phrase);
+    mjs::redraw();
     JsValue::UNDEFINED
 }
 
