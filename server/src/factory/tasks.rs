@@ -495,16 +495,22 @@ pub fn register(agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate) 
         Role::Task => {
             let s = session.clone();
             let stop = gate.stop.clone();
-            let (properties, required) = angela::mcp::schema_parts(&notify_schema());
-            let _ = agent.tool(TOOL_NOTIFY, NOTIFY_DESC, properties, required, move |args: &Value| {
-                if stop.stopped() {
-                    return Err("stopped".into());
-                }
-                crate::mcp::as_result(&notify_supervisor(args, &s))
-            });
+            let _ = angela::chat_tools::gate_tool(
+                agent,
+                TOOL_NOTIFY,
+                NOTIFY_DESC,
+                &notify_schema(),
+                gate,
+                Box::new(move |args: &Value| {
+                    if stop.stopped() {
+                        return Err("stopped".into());
+                    }
+                    crate::mcp::as_result(&notify_supervisor(args, &s))
+                }),
+            );
             register_outcome(agent, gate, &session);
         }
-        Role::None => crate::ask::register(agent, gate),
+        Role::None => {}
     }
 }
 

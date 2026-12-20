@@ -72,23 +72,24 @@ pub fn tools() -> Vec<crate::mcp::Tool> {
     }]
 }
 
-/// This tool is the factory's own loop, not arbitrary computer use: it is
-/// scoped to the caller's factory (never a factory argument) and a filed
-/// suggestion is inert until a person approves it. It therefore skips the
-/// per-call approval prompt — a pass that had to be clicked through would
-/// never run unattended — while still honouring a stop.
 pub fn register(agent: &mut agl::agent::Agent, gate: &angela::chat_tools::Gate) {
     let session = gate.session.clone();
     for spec in tools() {
         let stop = std::sync::Arc::clone(&gate.stop);
         let s = session.clone();
         let run = spec.run;
-        let (properties, required) = angela::mcp::schema_parts(&(spec.schema)());
-        let _ = agent.tool(spec.name, spec.description, properties, required, move |args: &Value| {
-            if stop.stopped() {
-                return Err("stopped".into());
-            }
-            crate::mcp::as_result(&run(args, &s))
-        });
+        let _ = angela::chat_tools::gate_tool(
+            agent,
+            spec.name,
+            spec.description,
+            &(spec.schema)(),
+            gate,
+            Box::new(move |args: &Value| {
+                if stop.stopped() {
+                    return Err("stopped".into());
+                }
+                crate::mcp::as_result(&run(args, &s))
+            }),
+        );
     }
 }
