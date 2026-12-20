@@ -6,7 +6,8 @@ use crate::components::{
     approval_card, ask_card, assistant_card, decision_card, error_card, prompt_card, queued_card,
     reasoning_card, stage_event_card, system_card, task_card, thread, tool_bash_card,
     tool_browser_evaluate_card, tool_browser_open_card, tool_call_card, tool_codemode_card,
-    thought_group_card, tool_group_card, tool_vcs_pr_card, user_card, work_group_card,
+    thought_group_card, tool_group_card, tool_label_card, tool_vcs_pr_card, user_card,
+    work_group_card,
 };
 use crate::css;
 
@@ -118,6 +119,7 @@ fn card_kids(st: &str, v: &str) -> Vec<Node> {
     out.extend(tool_group_card::parts(st, v));
     out.extend(approval_card::parts(st, v));
     out.extend(ask_card::parts(st, v));
+    out.extend(tool_label_card::parts(st, v));
     out.extend(task_card::parts(st, v));
     out.extend(stage_event_card::parts(st, v));
     out
@@ -136,6 +138,7 @@ pub const TOOL_KINDS: &[&str] = &[
     "tool_browser_evaluate",
     "tool_browser_open",
     "tool_vcs_open_pr",
+    "tool_label",
 ];
 
 pub const GROUP_KINDS: &[&str] = &["work_group", "thought_group", "tool_group"];
@@ -149,16 +152,20 @@ pub fn tool_kind(name: &str) -> &'static str {
         "sandbox__browser_evaluate" => tool_browser_evaluate_card::KIND,
         "sandbox__browser_open" => tool_browser_open_card::KIND,
         "chat__vcs_open_pr" => tool_vcs_pr_card::KIND,
+        "chat__label" => tool_label_card::KIND,
         _ => tool_call_card::KIND,
     }
 }
 
 pub fn is_leveled(kind: &str) -> bool {
-    kind == "reasoning" || kind == "user" || TOOL_KINDS.contains(&kind) || GROUP_KINDS.contains(&kind)
+    kind == "reasoning"
+        || kind == "user"
+        || (TOOL_KINDS.contains(&kind) && kind != tool_label_card::KIND)
+        || GROUP_KINDS.contains(&kind)
 }
 
 fn is_work(kind: &str) -> bool {
-    kind == "reasoning" || TOOL_KINDS.contains(&kind)
+    kind == "reasoning" || (TOOL_KINDS.contains(&kind) && kind != tool_label_card::KIND)
 }
 
 fn prepare_tool(kind: &str, row: &JsValue) {
@@ -168,6 +175,7 @@ fn prepare_tool(kind: &str, row: &JsValue) {
         tool_browser_evaluate_card::KIND => tool_browser_evaluate_card::prepare(row),
         tool_browser_open_card::KIND => tool_browser_open_card::prepare(row),
         tool_vcs_pr_card::KIND => tool_vcs_pr_card::prepare(row),
+        tool_label_card::KIND => tool_label_card::prepare(row),
         _ => tool_call_card::prepare(row),
     }
     tool_call_card::finish_row(row);
@@ -180,6 +188,7 @@ fn tool_icon(kind: &str) -> &'static str {
         tool_browser_evaluate_card::KIND => tool_browser_evaluate_card::ICON,
         tool_browser_open_card::KIND => tool_browser_open_card::ICON,
         tool_vcs_pr_card::KIND => tool_vcs_pr_card::ICON,
+        tool_label_card::KIND => tool_label_card::ICON,
         _ => tool_call_card::ICON,
     }
 }
@@ -191,6 +200,7 @@ fn tool_phrase(kind: &str, name: &str, n: usize, running: bool) -> String {
         tool_browser_evaluate_card::KIND => tool_browser_evaluate_card::phrase(n, running),
         tool_browser_open_card::KIND => tool_browser_open_card::phrase(n, running),
         tool_vcs_pr_card::KIND => tool_vcs_pr_card::phrase(n, running),
+        tool_label_card::KIND => tool_label_card::phrase(n, running),
         _ => tool_call_card::phrase(name, n, running),
     }
 }
@@ -308,6 +318,7 @@ fn tool_brief(kind: &str, name: &str, n: usize) -> String {
         tool_browser_evaluate_card::KIND => tool_browser_evaluate_card::brief(n),
         tool_browser_open_card::KIND => tool_browser_open_card::brief(n),
         tool_vcs_pr_card::KIND => tool_vcs_pr_card::brief(n),
+        tool_label_card::KIND => tool_label_card::brief(n),
         _ => tool_call_card::brief(name, n),
     }
 }

@@ -175,6 +175,7 @@ pub mod tool_codemode_card;
 pub mod tool_browser_evaluate_card;
 pub mod tool_browser_open_card;
 pub mod tool_vcs_pr_card;
+pub mod tool_label_card;
 pub mod tool_group_card;
 pub mod group_card;
 pub mod thought_group_card;
@@ -275,6 +276,7 @@ pub fn register() {
     tool_browser_evaluate_card::register();
     tool_browser_open_card::register();
     tool_vcs_pr_card::register();
+    tool_label_card::register();
     tool_group_card::register();
     group_card::register();
     thought_group_card::register();

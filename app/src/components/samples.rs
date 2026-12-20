@@ -236,6 +236,15 @@ fn rows() -> Vec<Row> {
             ..BLANK
         },
         Row {
+            id: "lbl1",
+            kind: "tool_label",
+            handle: "fish",
+            turn: true,
+            name: "chat__label",
+            args: r#"{"label": "start"}"#,
+            ..BLANK
+        },
+        Row {
             id: "gb9",
             open: true,
             kind: "tool_call",

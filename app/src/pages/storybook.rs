@@ -127,6 +127,7 @@ use crate::components::{
     tool_call_card,
     tool_codemode_card,
     tool_group_card,
+    tool_label_card,
     tool_vcs_pr_card,
     work_group_card,
     ui_duration,
@@ -757,6 +758,13 @@ pub fn register(rt: &mut Runtime) {
             "route /storybook/tool-vcs-pr-card",
             "Tool VCS PR Card",
             tool_vcs_pr_card::demo(),
+        )
+    });
+    rt.route("/storybook/tool-label-card", "Tool Label Card", |_| {
+        route_def(
+            "route /storybook/tool-label-card",
+            "Tool Label Card",
+            tool_label_card::demo(),
         )
     });
     rt.route("/storybook/tool-group-card", "Tool Group Card", |_| {

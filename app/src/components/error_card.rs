@@ -8,17 +8,20 @@ pub const CSS: &str = r#"
 .error-demo .mjs-chat.mode-sidebar { border-left: 0; }
 "#;
 
-pub fn parts(st: &str, v: &str) -> Vec<Node> {
-    vec![fold_card::fold(
+pub fn card(st: &str, v: &str, text_expr: &str) -> Node {
+    fold_card::fold(
         st,
         v,
         "fold-error is-err",
         "warning-octagon",
         "Error",
         None,
-        fold_card::pre(&format!("{v}.text")),
+        fold_card::pre(text_expr),
     )
-    .iff(&format!("{v}.kind === 'error'"))]
+}
+
+pub fn parts(st: &str, v: &str) -> Vec<Node> {
+    vec![card(st, v, &format!("{v}.text")).iff(&format!("{v}.kind === 'error'"))]
 }
 
 pub fn demo() -> Node {
