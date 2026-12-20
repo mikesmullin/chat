@@ -1447,9 +1447,8 @@ spec:
         <div class="note warn"><strong>Preserve both old databases.</strong> An earlier <code>.harness/</code> and <code>.factory/</code> can contain overlapping run IDs. Back up both roots and reconcile their records and references before retiring either installation. Copying one database over the other loses history.</div>
       </article>
 
-      <article id="architecture" data-group="Reference" data-title="CLI, architecture &amp; API" data-symbol="layers">
-        <h1>CLI, architecture and API</h1>
-        <p>The Rust server serves one WebAssembly app and embeds the conversation engine. Jobs and factories share the execution store. Model providers and the optional sandbox backend run separately.</p>
+      <article id="reference-cli" data-group="Reference" data-title="CLI reference" data-symbol="terminal">
+        <h1>CLI reference</h1>
         <h2 id="cli">Inspect a deployment from the shell</h2>
         <p>Run these commands from the deployment directory. The CLI reads local files and SQLite. Replace the example cycle ID with one returned by <code>chat get cycles</code>.</p>
         <pre data-label="Shell · inspect the Darkmarch example">chat server status
@@ -1458,16 +1457,10 @@ chat get workers -o yaml
 chat get cycles -o json
 chat describe cycle 106</pre>
         <p><code>chat get</code> defaults to Markdown tables. Other resource names include <code>chats</code>, <code>users</code>, <code>agents</code>, <code>sandboxes</code>, <code>repos</code>, <code>worktrees</code>, <code>pullreqs</code>, <code>crons</code>, <code>webhooks</code>, <code>queues</code>, <code>jobs</code>, <code>blueprints</code>, <code>judges</code>, <code>si</code>, <code>benches</code> and <code>mcps</code>. Use <code>chat describe blueprint</code> for blueprint YAML.</p>
-        <h2 id="turn-path">Follow a prompt through the code</h2>
-        <ol>
-          <li><code>app/src/components/composer.rs</code> handles input. <code>live.rs</code> owns the draft and current session. <code>app/src/api.rs</code> sends requests.</li>
-          <li><code>server/src/main.rs</code> mounts the routes, initializes background services and registers extra agent tools. <code>auth.rs</code> and <code>api.rs</code> handle identity, capabilities and request dispatch.</li>
-          <li>The embedded engine in <code>../angela-rs/src/</code> queues and assigns work. Read <code>queue.rs</code> for waiting prompts, <code>group.rs</code> for invitation rules and <code>harness.rs</code> for the turn loop. The server connects workspace checks through <code>hostgit.rs</code>.</li>
-          <li><code>server/src/events.rs</code> publishes updates. The browser combines the selected session history and live turn state, and <code>components/session.rs</code> composes the rows.</li>
-        </ol>
-        <h2 id="execution">Follow a job or cycle</h2>
-        <p>The server records dispatch in <code>run_queue_items</code>. In <code>runs</code>, a job execution has <code>kind = 'job'</code> and a job ID. A cycle has <code>kind = 'cycle'</code> and a factory ID. The same run ID links stages, task attempts and log entries in <code>run_stages</code>, <code>run_tasks</code> and <code>run_log_entries</code>.</p>
-        <p>For an event-driven request, trace the delivery in <code>webhook_log_entries</code>, the firing in <code>automation_runs</code> and the resulting run or session. <code>automation_state</code> holds the schedule cursor independently of the definition on disk.</p>
+      </article>
+
+      <article id="reference-api" data-group="Reference" data-title="API reference" data-symbol="book">
+        <h1>API reference</h1>
         <h2 id="endpoints">Useful read endpoints</h2>
         <p>Paths are relative to the running Chat origin. Use your normal signed-in session for account and team data. Replace braces with the indicated identifier. These are application routes and may evolve alongside the UI.</p>
         <table>
@@ -1488,17 +1481,19 @@ chat describe cycle 106</pre>
         </table>
         <h2 id="validate-api">Check a proposed graph</h2>
         <p><code>POST /api/factory/validate</code> accepts a JSON object with a <code>files</code> array of <code>path</code> and <code>content</code> strings. It checks the supplied files in isolation. Read <code>valid</code> and <code>problems</code> even after HTTP 200. Missing worker references here can mean the validator lacks the team’s profiles. Also verify discovery with <a href="#register-factory">the installed definitions</a>.</p>
-        <h2 id="code-map">Find the implementation</h2>
-        <table>
-          <thead><tr><th>Question</th><th>Start in <code>server/src/</code></th></tr></thead>
-          <tbody>
-            <tr><td>Why did this check block a merge?</td><td><code>vcs/engine.rs</code> and <code>vcs/merge.rs</code></td></tr>
-            <tr><td>How did this job choose its next stage?</td><td><code>jobs/jobfile.rs</code> validates, <code>jobs/graph.rs</code> builds the graph, <code>jobs/orchestrator.rs</code> executes it.</td></tr>
-            <tr><td>Where did this request originate?</td><td><code>automations.rs</code> for activity dispatch or <code>factory/intake.rs</code> for factory schedules and webhooks.</td></tr>
-            <tr><td>Why did a cycle stop?</td><td>Start with <code>factory/run.rs</code>, <code>factory/coordinate.rs</code>, <code>factory/tasks.rs</code> and <code>ask.rs</code>.</td></tr>
-            <tr><td>How was this score calculated?</td><td>Compare <code>factory/judges.rs</code>, <code>factory/bench.rs</code>, <code>factory/improve.rs</code> and <code>factory/metrics.rs</code>.</td></tr>
-          </tbody>
-        </table>
+      </article>
+
+      <article id="architecture" data-group="Reference" data-title="Architecture" data-symbol="layers">
+        <h1>Architecture</h1>
+        <p>The Rust server serves one WebAssembly app and embeds the conversation engine. Jobs and factories share the execution store. Model providers and the optional sandbox backend run separately. The layers below keep those responsibilities apart so each one can change without disturbing the others.</p>
+        <figure>
+          <img class="diagram" src="agl-stack.svg" width="2160" height="1320" loading="lazy" alt="The AnGel stack: four layers, with Chat as the factory layer, SBox as the isolation layer, AIGW as the hardware layer and AGL as the SDK layer.">
+          <figcaption>The AnGel stack: Chat on top as the factory layer, SBox for isolation, AIGW for hardware and model routing, and AGL as the SDK layer below.</figcaption>
+        </figure>
+        <p>The most consequential boundary in this stack is the one between AGL and AIGW. An agent SDK should know how to ask for structured output, run a tool and record a decision, not which GPU currently holds a model, what happens when it goes to sleep, which provider to fall back to or how many sessions may run at once.</p>
+        <p>Those are resource-layer problems: model routing, VRAM balancing, provider credentials, durable queues, concurrency limits, hibernation and observability. Putting them in AIGW lets the agent-facing contract stay a small OpenAI-shaped API, while the gateway can grow into a queue-aware scheduler shared by many sessions and blueprint instances.</p>
+        <p>AGL definitions remain portable across local or hosted models, and a new concurrency policy, fallback chain or work queue is an AIGW change rather than an agent change. That is also what makes higher-level primitives such as judges, self-improvement and benchmarks practical: they can queue repeatable model calls without each feature inventing its own scheduler.</p>
+
       </article>
 
       <article id="storybook" data-group="Reference" data-title="Storybook &amp; UI" data-symbol="blocks">
@@ -1730,10 +1725,12 @@ cargo check -p chat-app --target wasm32-unknown-unknown</pre>
       home.prepend(icon('book'))
       crumb.append(home,' / ',category)
       article.prepend(crumb)
-      const contents = el('details',null,'contents')
-      contents.append(el('summary','On this page'))
-      for (const h of headings) contents.append(link(h.id,h.textContent))
-      headings[0].before(contents)
+      if (headings.length) {
+        const contents = el('details',null,'contents')
+        contents.append(el('summary','On this page'))
+        for (const h of headings) contents.append(link(h.id,h.textContent))
+        headings[0].before(contents)
+      }
     }
     for (const heading of headings) {
       const anchor = link(heading.id,'#','permalink')
