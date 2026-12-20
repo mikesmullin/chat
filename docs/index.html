@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat documentation</title>
-<meta name="description" content="Learn Chat with hands-on guides to branching sessions, multi-agent routing, tool approvals, Git worktrees, pull requests, jobs, inbox queues and harness automations.">
+<meta name="description" content="Learn Chat with hands-on guides to branching sessions, multi-agent routing, tool approvals, Git worktrees, pull requests, jobs, factory blueprints, cycles, automations and evaluation.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%233754ed' d='M16 2a14 13 0 1 1-6 25L2 30l2-8A14 13 0 0 1 16 2'/%3E%3Cpath stroke='white' stroke-linecap='round' stroke-width='3' d='M10 15h.1M16 15h.1M22 15h.1'/%3E%3C/svg%3E">
 <script>
 try {
@@ -110,7 +110,7 @@ table { width:100%; border-collapse:collapse; font-size:15px; line-height:1.56; 
 th,td { padding:12px 13px; border-bottom:1px solid var(--line); vertical-align:top }
 th { color:var(--muted); background:var(--soft); font-size:13px; font-weight:600 }
 td:first-child { width:30%; font-weight:550; color:var(--ink) }
-.shot,video { display:block; border-radius:12px; width:100%; height:auto; border:1px solid var(--line) }
+.shot,.diagram,video[controls] { display:block; border-radius:12px; width:100%; height:auto; border:1px solid var(--line) }
 .zoom { width:100%; cursor:zoom-in; display:block }
 figcaption { margin-top:10px; color:var(--muted); line-height:1.6; font-size:14px }
 #pager { margin-top:50px; padding-top:24px; border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:16px; grid-column:1 }
@@ -163,6 +163,36 @@ body:has(dialog[open]) { overflow:hidden }
 #viewer { width:fit-content; max-width:97vw; max-height:96dvh; border:none; background:#080808 }
 #viewer img { display:block; width:auto; max-width:97vw; max-height:96dvh; cursor:zoom-out }
 #viewer button { position:absolute; top:8px; right:8px; color:white; background:#202634; border:1px solid #64748b }
+#factory-of-factories { container-type:inline-size }
+.factory-intro { position:relative; isolation:isolate; padding:5cqi 0 6cqi; min-height:45cqi }
+.factory-art {
+  position:absolute; z-index:-1; pointer-events:none; overflow:hidden;
+  width:65%; aspect-ratio:1; top:-9cqi; right:-4cqi;
+  mask-image:
+    linear-gradient(to right,transparent 8%,#0003 15%,#000 28% 79%,transparent),
+    linear-gradient(transparent 1%,#000b 14%,#000 34% 77%,transparent 96%),
+    radial-gradient(ellipse 49% 50% at 56% 53%,#000 68%,#0009 88%,transparent 112%);
+  mask-composite:intersect;
+}
+.factory-art video { position:absolute; left:8%; top:1%; width:98%; height:auto }
+.factory-art::after {
+  content:""; position:absolute; inset:0;
+  background:linear-gradient(220deg,transparent 53%,#0001 68%,#000a 96%);
+}
+#factory-motion { position:absolute; right:0; top:41cqi; width:30px; height:30px; color:white; background:#10131ba8; border:1px solid #ffffff38; border-radius:50%; font-size:13px }
+#factory-motion:hover { background:#10131b }
+.factory-intro h1 { font-size:clamp(46px,8.3cqi,66px); line-height:1.01; letter-spacing:-.055em }
+.factory-intro h1 span { display:block; color:var(--green) }
+.factory-intro p { width:45%; text-wrap:pretty; color:var(--text); line-height:1.55; margin:0 }
+#independent-factories { margin-top:.6em }
+@container (width < 555px) {
+  .factory-intro { padding-top:8cqi; padding-bottom:8cqi }
+  .factory-art { width:67%; top:-6cqi; right:-5cqi }
+  #factory-motion { top:46cqi }
+  .factory-intro h1 { font-size:10.3cqi; margin-bottom:0 }
+  .factory-intro p { width:100%; margin-top:calc(28cqi - 23px) }
+  .factory-intro .eyebrow { font-size:10px; letter-spacing:1px }
+}
 @media(max-width:1210px) {
   :root { --side:233px }
   .sidebar { padding-inline:11px }
@@ -220,6 +250,9 @@ body:has(dialog[open]) { overflow:hidden }
   pre { padding:14px; font-size:13px }
 }
 @media print {
+  .factory-art,#factory-motion { display:none }
+  .factory-intro { min-height:0; padding:0 }
+  .factory-intro p { width:auto; margin:0 }
   :root { color-scheme:light }
   body,body * { color:#111!important; background:white!important; box-shadow:none!important }
   header,.sidebar,#outline,#pager,.permalink,.copy,.actions,.switch,.art,.skip,.crumbs,.contents { display:none!important }
@@ -268,7 +301,7 @@ body:has(dialog[open]) { overflow:hidden }
           <div>
             <div class="eyebrow">User guide</div>
             <h1>Chat documentation</h1>
-            <p>Work with a team of AI agents. Branch conversations, review code changes, and turn repeatable work into automated workflows.</p>
+            <p>Guide agents in a conversation, run a job, or give a factory a request. Follow the work through to a reviewed change and measure the result.</p>
             <div class="actions">
               <a class="primary" href="#quickstart">Quickstart <span data-icon="arrow"></span></a>
               <a href="#interface"><span data-icon="layout"></span>Tour the app</a>
@@ -343,75 +376,74 @@ body:has(dialog[open]) { overflow:hidden }
             <strong>Start a conversation</strong>
             Invite agents, compare two approaches, and return to either branch.
           </a>
-          <a class="path" href="#workspaces" data-icon="arrow">
-            <span class="badge" data-icon="branch"></span>
-            <strong>Review a code change</strong>
-            Give a session its own checkout and take a change through review.
+          <a class="path" href="#jobs" data-icon="arrow">
+            <span class="badge" data-icon="terminal"></span>
+            <strong>Run a job</strong>
+            Turn a checklist into stages, pause for input and inspect the journal.
           </a>
-          <a class="path" href="#automation" data-icon="arrow">
-            <span class="badge" data-icon="bolt"></span>
-            <strong>Automate a request</strong>
-            Put a schedule or a webhook behind a chat session.
+          <a class="path" href="#factories" data-icon="arrow">
+            <span class="badge" data-icon="workflow"></span>
+            <strong>Build a factory</strong>
+            Give workers distinct roles and define how they hand off a request.
           </a>
         </div>
         <div class="tour">
           <h2 id="tour">Inside Chat</h2>
-          <div class="switch" role="group" aria-label="Example screen" hidden>
+          <div class="switch" role="group" aria-label="Follow one change" hidden>
             <button aria-pressed="true" aria-controls="chat-shot">Conversation</button>
-            <button aria-pressed="false" aria-controls="sandbox-shot">Sandbox</button>
+            <button aria-pressed="false" aria-controls="cycle-shot">Cycle</button>
+            <button aria-pressed="false" aria-controls="pr-shot">Pull request</button>
           </div>
         </div>
         <figure id="chat-shot">
-          <img class="shot" src="screenshot1.png" width="1600" height="896" alt="The conversation shows the agent’s work in order. The pull request beside it shows the source branch, target, attachment and merge status.">
-          <figcaption>The session on the left produced PR #14 on the right. Compare <strong>Files changed</strong> with the <a href="#pr-demo">narrated demo attached to the PR</a>.</figcaption>
+          <img class="shot" src="screenshot1.png" loading="lazy" width="1358" height="978" alt="Coordinator session with the left toolbar, a stage timeline, proof images, video and worker sessions.">
+          <figcaption>The foreman coordinated two attempts to add Evil Snail Gary to Darkmarch. Inspect the worker sessions or <a href="#lightbox">open the recording</a> in Artifacts.</figcaption>
         </figure>
-        <figure id="sandbox-shot">
-          <img class="shot" src="screenshot3.png" width="1587" height="900" alt="A Chat session reports its gameplay test beside a Sandbox desktop running Darkmarch in a browser.">
-          <figcaption>The agent tested the change in a browser inside the sandbox. <a href="#sandbox-desktop">Open the live desktop</a> during a session or <a href="#pr-demo">watch the recording</a> from PR #14.</figcaption>
+        <figure id="cycle-shot">
+          <img class="shot" src="screenshot3.png" loading="lazy" width="1358" height="978" alt="Cycle 106 shows the path from Start through implement, proof and pr to End.">
+          <figcaption>The <a href="#blueprints">cycle</a> shows the same work as a graph. Select a stage to inspect its worker and attempts.</figcaption>
+        </figure>
+        <figure id="pr-shot">
+          <img class="shot" src="shots/pr-detail.png" loading="lazy" width="1358" height="978" alt="Merged pull request 22 with a recording, screenshots and the Files changed control.">
+          <figcaption>The shipper opened <a href="#review">PR #22</a>. Compare the committed diff with the demonstration before deciding whether to merge.</figcaption>
         </figure>
         <h2 id="which">Which kind of work do you have?</h2>
         <table>
           <thead><tr><th>Start with</th><th>Use it when…</th></tr></thead>
           <tbody>
             <tr><td><a href="#chatting">A session</a></td><td>You want to guide the next step yourself. Ask an agent for a release note, then try a different audience on a second branch.</td></tr>
-            <tr><td><a href="#jobs">A job</a></td><td>You know the steps in advance. Check a release file every time someone opens a pull request.</td></tr>
-            <tr><td><a href="#automation">An automation</a></td><td>You want an event or schedule to open a chat session for you.</td></tr>
-            <tr><td><a href="#inbox">An inbox</a></td><td>You have a backlog of independent requests. Give each one a session and limit how many run at once.</td></tr>
+            <tr><td><a href="#jobs">A job</a></td><td>You know the steps. Print a release preview, ask for a reviewer and run a check. Each execution is a <strong>run</strong>.</td></tr>
+            <tr><td><a href="#blueprints">A blueprint</a></td><td>You know the roles and the possible handoffs. A reviewer may send a draft back to its author. Each execution is a <strong>cycle</strong>.</td></tr>
+            <tr><td><a href="#automation">An automation</a></td><td>A schedule or webhook should start a session, enqueue a job or launch a cycle.</td></tr>
+            <tr><td><a href="#evaluation">A judge or benchmark</a></td><td>You want to check a finished session against a rubric or compare configurations on the same exercises.</td></tr>
           </tbody>
         </table>
+        <div class="note"><strong>Coming from Chat or Factory 0.3.0?</strong> Both now run inside <code>chat</code>. One login, one web app and one database connect a request to its sessions, artifacts and reviews. See <a href="#migration">what moved</a>.</div>
       </article>
 
       <article id="quickstart" data-group="Get started" data-title="Quickstart" data-symbol="rocket">
         <h1>Quickstart</h1>
-        <p>Get both local services running, check the model connection, then send a prompt that needs no files or tools. If somebody already runs Chat for you, skip to <a href="#first-message">your first message</a>.</p>
-        <h2 id="prerequisites">Check the workspace</h2>
-        <p>The commands below use the development workspace layout. The Rust server links two sibling crates by path. A checkout of Chat alone lacks those crates.</p>
-        <pre data-label="Expected layout">/workspace/
-├── agl-rs/                  model and provider configuration
-├── angela-rs/               conversation engine
-└── psicom/
-    ├── chat/                this project
-    │   └── vendor/rustex1/  frontend kit and dev server
-    └── sbox-b/              sandbox backend</pre>
-        <p>Use a shell with Git, rustup, stable Rust, Cargo, curl and tar. The first build may need network access. <code>dev.sh</code> adds the <code>wasm32-unknown-unknown</code> target and installs the matching wasm-bindgen CLI when missing.</p>
-        <div class="note warn"><strong>Use a trusted development network.</strong> The checked-in server configuration binds to <code>0.0.0.0</code>. Sign-in uses a name and the first account becomes administrator. Review <a href="#access">access and devices</a> before making the service reachable by others.</div>
-        <h2 id="start-services">Start the missing services</h2>
-        <p>Run these probes first. Look for <code>"ok":true</code> in each response. Leave healthy processes running. If a port responds with some other application, resolve the port conflict first.</p>
-        <pre data-label="Shell · health checks">curl -fsS http://127.0.0.1:3020/api/health
-curl -fsS http://127.0.0.1:3000/healthz</pre>
-        <p>Start each missing service in the background. The web process serves the browser app, API and conversation engine. The sandbox backend creates and manages containers.</p>
-        <pre data-label="Shell · Chat on port 3020">cd /workspace/psicom/chat &amp;&amp; nohup ./dev.sh &gt; /tmp/chat-server.log 2&gt;&amp;1 &amp;</pre>
-        <pre data-label="Shell · sandbox backend on port 3000">cd /workspace/psicom/sbox-b &amp;&amp; cargo build &amp;&amp; nohup ./target/debug/sbox-b &gt; /tmp/sbox-b.log 2&gt;&amp;1 &amp;</pre>
-        <p>Repeat the health checks after the builds finish. The sandbox build writes to the launching terminal. See <a href="#startup-errors">startup troubleshooting</a> if either check fails.</p>
+        <p>Start with one text reply. You can do this without a repository, a sandbox or a factory. If your team already runs Chat, open its URL and skip to <a href="#first-message">your first message</a>.</p>
+        <h2 id="prerequisites">Choose a deployment</h2>
+        <p>If you need the executable, <a href="#build">build and install Chat</a> first. Run <code>chat init</code> from the directory that will contain <code>.factory/</code>. For an existing installation, open that directory and follow the <a href="#deploy">restart instructions</a>.</p>
+        <pre data-label="Shell · new installation">mkdir chat-demo &amp;&amp;
+  cd chat-demo &amp;&amp;
+  chat init</pre>
+        <p>Inspect <code>.factory/config.yaml</code>. A new installation defaults to port <code>3040</code>, used throughout this guide. Change it before starting if the port is taken. To keep a separate executable in this deployment, follow the <a href="#deploy">pinned release instructions</a>.</p>
+        <h2 id="start-services">Start Chat</h2>
+        <pre data-label="Shell · from the deployment directory">chat server start
+chat server status
+curl -fsS http://localhost:3040/api/health</pre>
+        <p>Check <code>ok</code>, <code>port</code> and <code>projectRoot</code>. A running server writes to <code>.factory/chat.log</code>. Use <code>chat server start -fg</code> for foreground logs or <code>chat server stop</code> to stop this installation. The <a href="#runtime">source checkout</a> has a separate development launcher.</p>
+        <p>Only sandboxed work needs the <code>sbox-b</code> backend. Check it with <code>curl -fsS http://127.0.0.1:3000/healthz</code> before choosing sandbox isolation.</p>
         <h2 id="models-ready">Check the model connection</h2>
-        <p>Chat also needs a working model provider to generate replies. By default <code>dev.sh</code> points <code>AIGW_URL</code> at <code>https://127.0.0.1:1234</code>. The script starts no model gateway. If you use an existing agl provider configuration, export <code>AIGW_URL=""</code> before launching Chat. See <a href="#configuration">environment variables</a>.</p>
-        <pre data-label="Shell · model catalog">curl -fsS http://127.0.0.1:3020/api/models</pre>
-        <p>Look for the model you intend to use. A cached catalog can survive a gateway outage. Sending a message is the end-to-end check.</p>
+        <pre data-label="Shell · model catalog">curl -fsS http://localhost:3040/api/models</pre>
+        <p>Choose an available text model. For an empty list, check your <a href="#providers">gateway or local model configuration</a>. A cached catalog can survive a gateway outage, so send a message to verify inference.</p>
         <h2 id="first-message">Send your first message</h2>
         <ol>
-          <li>Open <a href="http://127.0.0.1:3020/">Chat on this machine</a> or your team’s instance. Enter your name to sign in.</li>
-          <li>Open <strong>Harness → Agents</strong>. Pick an existing text agent or choose <strong>New agent</strong>. For this example, name it <code>writer</code>, choose an available model, select <strong>Engaged</strong> and save. You can use Host isolation with no MCP servers for this text exercise.</li>
-          <li>Choose <strong>Chat → New chat</strong>. Look for the agent in the roster above the conversation. If absent, send <code>/invite @writer</code> as its own message. Substitute your agent’s handle.</li>
+          <li>Open <a href="http://localhost:3040/">Chat on this machine</a> or your team’s instance. Enter your name to sign in. The first account becomes the administrator. Choose a team and activity in the rail. If the list is empty, <a href="#teams-file">define the scope</a> first.</li>
+          <li>Open <strong>Inference → Agents</strong>. Pick an existing text agent or choose <strong>New agent</strong>. For this example, name it <code>writer</code>, choose an available model, select <strong>Engaged</strong> and save. You can use Host isolation with no MCP servers for this text exercise.</li>
+          <li>Choose <strong>Chats → New chat</strong>. Look for the agent in the roster above the conversation. If absent, send <code>/invite @writer</code> as its own message. Substitute your agent’s handle.</li>
           <li>Paste this prompt and press <kbd>Enter</kbd>.</li>
         </ol>
         <pre data-label="Prompt">Write one release note for someone using our app.
@@ -424,42 +456,47 @@ Use at most 20 words. Work from this message alone.</pre>
       <article id="interface" data-group="Get started" data-title="Interface tour" data-symbol="layout">
         <h1>Interface tour</h1>
         <p>Open the navigation rail to choose an area of work. The center shows the active page or conversation. The inspector beside it keeps supporting details in view.</p>
-        <h2 id="scope">Choose the right team</h2>
-        <p>The switcher at the top of the rail selects a <strong>team</strong>. A team controls membership and the sessions its members can share. When a list looks empty, check the selected team first.</p>
-        <p>The browser remembers your last selection. Copy the address of an open session when a teammate needs to inspect it. They still need access.</p>
+        <h2 id="scope">Choose a team and activity</h2>
+        <p>The switcher in the upper left sets the team and activity. A <strong>team</strong> defines membership. An <strong>activity</strong> groups sessions, projects, jobs and other resources. A project groups sessions within that scope. The screenshots use team <code>home</code> and activity <code>games</code>.</p>
+        <figure>
+          <img class="shot" src="shots/chats.png" loading="lazy" width="1358" height="978" alt="Chats under home and games with the darkmarch project expanded.">
+          <figcaption>The project tree includes the coordinator’s chat and the task sessions it launched.</figcaption>
+        </figure>
+        <p>Copy the address bar to share a view. A link such as <code>/team/home/activity/games/cycles/106</code> carries the scope and cycle ID. A session link ends in <code>/sessions/712467</code> using a short session ID. Opening a link still requires access.</p>
         <h2 id="rail">Find the right page</h2>
         <table>
-          <thead><tr><th>In the rail</th><th>What you can do there</th></tr></thead>
+          <thead><tr><th>Rail group</th><th>Where to go</th></tr></thead>
           <tbody>
-            <tr><td>Chat · Agents</td><td>Find <a href="#chatting">sessions</a> by project, create an <a href="#agents">agent</a> or change how it responds.</td></tr>
-            <tr><td>Sandboxes · MCPs</td><td>Inspect containers and the <a href="#mcp">tool servers</a> available to your agents.</td></tr>
-            <tr><td>Repos · Worktrees · Pull Requests</td><td>Register a checkout, <a href="#workspaces">isolate edits</a> and <a href="#review">review the diff</a>.</td></tr>
-            <tr><td>Jobs · Pipelines · Inbox</td><td>Track a <a href="#jobs">Jobfile</a>, watch a particular execution or dispatch <a href="#inbox">individual items</a>.</td></tr>
-            <tr><td>Automations · Webhooks</td><td>Set up <a href="#automation">triggers and webhooks</a> that open a chat session.</td></tr>
+            <tr><td>Inference</td><td><a href="#chatting">Chats</a> holds sessions and projects. Configure <a href="#agents">Agents</a> and check <a href="#isolation">Sandboxes</a> here.</td></tr>
+            <tr><td>Version Control</td><td>Register Repos, inspect <a href="#workspaces">Worktrees</a> and review <a href="#review">Pull Requests</a>.</td></tr>
+            <tr><td>Automation</td><td>See <a href="#inbox">Queues</a>, edit <a href="#automation">Crons and Webhooks</a> or start a run under <a href="#jobs">Jobs</a>.</td></tr>
+            <tr><td>Factory</td><td>Read the <a href="#factories">Blueprint</a>, follow <a href="#blueprints">Cycles</a> and edit <a href="#worker-files">Workers</a>. Evaluate work in <a href="#rubric">Judges</a>, <a href="#improvement">Self-Improvement</a>, <a href="#benchmarks">Benchmarks</a> and <a href="#metrics">Metrics</a>.</td></tr>
+            <tr><td>Global</td><td>Check external tool servers in <a href="#mcp">MCPs</a>.</td></tr>
           </tbody>
         </table>
         <h2 id="panels">Read the conversation and inspector</h2>
-        <p>In the <a href="#chat-shot">example conversation</a>, the colored dots connect messages in a turn. The roster above the transcript shows participants and session controls. Use the pencil to edit the session, the bell for notifications and the monitor for the <a href="#sandbox-desktop">sandbox desktop</a> when available.</p>
-        <p>Drag a gutter to resize a column. Use the panel toggles to reclaim space. On narrow screens a panel may cover the conversation. To leave an editor, save your changes, then select the page in the rail again or collapse the inspector.</p>
+        <p>Drag the left divider to narrow the sidebar. Below 90 pixels it becomes an <a href="#chat-shot">icon toolbar</a>. Hover over an icon for its page name. Widen the sidebar to restore the labels. The middle column holds the selected page or editor. Save changes before navigating away or using Back.</p>
+        <p>In a session, use the controls above the transcript to inspect participants and session actions. For a factory session, toggle the timeline and pinned details independently. <strong>Artifacts</strong> links to files, worker sessions and pull requests. <strong>Metadata</strong> and <strong>Judgements</strong> give context for the result.</p>
+        <h2 id="lightbox">Review images and video</h2>
+        <p>In the <a href="#chat-shot">coordinator session</a>, choose <strong>Toggle pinned details → Artifacts</strong>. Select a thumbnail under Images or Videos to open the lightbox. Use the side arrows or <kbd>←</kbd> and <kbd>→</kbd> to move between attachments. Scroll to zoom. Press <kbd>Esc</kbd> to return to the conversation.</p>
+        <figure>
+          <img class="shot" src="shots/lightbox.png" loading="lazy" width="1358" height="978" alt="The Chat lightbox showing front, side and top views of Evil Snail Gary in the paused video, with navigation arrows on both sides.">
+          <figcaption>Cycle 106 produced 17 images and a recording. At 2:40 in <code>demo.mp4</code>, the three views show Gary’s shell and pose. The same recording is attached to <a href="#pr-shot">PR #22</a>.</figcaption>
+        </figure>
         <h2 id="evidence">Inspect what an agent did</h2>
-        <p>Switch from Simple to <strong>Advanced Mode</strong> in the rail to see more evidence, including prompts, reasoning when available, tool calls and responses. Expand a row to see its contents. Compare a command’s arguments with its returned output before relying on the agent’s summary.</p>
-        <p>For a regular chat, start in <strong>Chat</strong>. For an individual job’s stage log, use <strong>Pipelines</strong>.</p>
+        <p>Switch from Simple to <strong>Advanced Mode</strong> to inspect prompts, reasoning when available, tool arguments and responses. Compare each command with its result. For a job, open the <a href="#job-input">run journal</a>. For a cycle, <a href="#run-lifecycle">follow the handoffs</a>.</p>
       </article>
 
       <article id="chatting" data-group="Conversations" data-title="Sessions &amp; branching" data-symbol="messages">
         <h1>Sessions and branching</h1>
         <p>A session stores a tree of messages. Its cursor selects the history you see and the point where your next message will land. You can revisit an earlier answer without losing a later one.</p>
         <h2 id="rounds">Start a conversation</h2>
-        <p>In <strong>Chat</strong>, select a project group and choose <strong>New chat</strong>. Check who is seated in the roster. Invite an available agent with <code>/invite @writer</code>. For a first prompt, try the <a href="#first-message">release note exercise</a>.</p>
-        <figure id="fig-chats">
-          <img class="shot" src="shots/chats.png" width="1641" height="1066" alt="The Chat page: a project tree with groups and session rows, each with an age.">
-          <figcaption>Chat lists sessions by project group; the tree keeps every conversation one click away.</figcaption>
-        </figure>
-        <figure id="fig-session-view">
-          <img class="shot" src="shots/session-view.png" width="1641" height="1066" alt="A session transcript: message bubbles with bylines and the composer at the bottom.">
-          <figcaption>A session transcript: turns, bylines and the composer that continues the selected path.</figcaption>
-        </figure>
+        <p>In <strong>Chats</strong>, select a project group and choose <strong>New chat</strong>. Check who is seated in the roster. Invite an available agent with <code>/invite @writer</code>. For a first prompt, try the <a href="#first-message">release note exercise</a>.</p>
         <p>Each send can start a group round. An agent’s turn may include several calls to the model and tools. A second agent can see earlier contributions and respond. Use <a href="#routing">Reply</a> on a byline to direct follow-ups to one participant.</p>
+        <figure>
+          <img class="shot" src="shots/conversation.png" loading="lazy" width="1358" height="978" alt="A coordinator and a person discussing when to open the PR.">
+          <figcaption>A worker’s report appears in the conversation. The person can respond before the next handoff.</figcaption>
+        </figure>
         <h2 id="reply">Replying to one participant</h2>
         <p><strong>Reply</strong> on a byline directs the next message to a single agent: the engine seats that agent as the only responder and tells it the user sent a direct reply. Other agents get no turn on that message, whatever their engagement. Clear the reply target to return to group routing, where mentions and engagement decide the responders.</p>
         <h2 id="branch-history">Compare two drafts</h2>
@@ -480,28 +517,24 @@ Use at most 20 words. Work from this message alone.</pre>
         <h2 id="queue">Compose, queue and stop</h2>
         <p><kbd>Shift</kbd> + <kbd>Enter</kbd> adds a line. Use the image button to attach a PNG, JPEG, GIF or WebP to a text prompt. Remove an unwanted preview before sending. The chosen model must support image input to interpret it.</p>
         <p>If another turn is active, a follow-up can appear as a queued message. Dequeue it to bring the text back for editing. <strong>Stop</strong> requests cancellation of the active turn. Check for a stopped row and review any queued follow-ups separately. Partial output and completed actions may remain.</p>
+        <p>Send <code>/phrase Check the diff</code> to save a reusable prompt in this session. Select a phrase above the composer to fill the draft, edit it and press <kbd>Enter</kbd> to send. The × removes it from the saved list.</p>
         <h2 id="memory">What the next turn remembers</h2>
         <p>The selected path supplies conversation context. The memory budget in <strong>Edit session</strong> is measured in bytes. As threads grow, compaction summarizes older material. Open a folded thread to read its original messages. Expanding a thread changes the display and does not guarantee that every original message reaches the next model call.</p>
-        <figure id="fig-session-edit">
-          <img class="shot" src="shots/session-edit.png" width="1641" height="1066" alt="The Edit session form: session id, title, purpose, notes, soul appendage, routing and memory budget.">
-          <figcaption>Edit session: purpose, notes, soul appendage, routing and the memory budget.</figcaption>
+        <p>For a long investigation, keep the exact acceptance criteria in the session’s Purpose or Notes and repeat critical details in the current prompt. A summary can omit a number or filename. The agent’s own <a href="#agent-profile">Blackboard</a> is a separate setting.</p>
+        <figure>
+          <img class="shot" src="shots/session-edit.png" loading="lazy" width="1358" height="978" alt="Edit session with the short ID, purpose, notes, routing and participants.">
+          <figcaption>Use Edit session to check the active roster and memory budget before changing inherited defaults.</figcaption>
         </figure>
-        <figure id="fig-session-edit-2">
-          <img class="shot" src="shots/session-edit-2.png" width="1641" height="1066" alt="The lower half of the Edit session form: routing, memory budget, project, workspace root, worktree and participants.">
-          <figcaption>The rest of the form: routing, memory budget, project, workspace root, worktree and participants.</figcaption>
-        </figure>
-        <p>For a long investigation, keep the exact acceptance criteria in the session’s Purpose or Notes and repeat critical details in the current prompt. A summary can omit a number or filename. The agent’s own <a href="#agent-profile">Memory</a> is a separate setting.</p>
         <h2 id="compaction">How compaction works</h2>
         <p>The memory view is a tree over the session’s messages. Each leaf is one message; each parent node is a summary of the span beneath it, written by the compactor model and held to a small fixed size. When the view grows past the session’s memory budget, the engine merges the oldest sibling spans into their parent summaries first and keeps merging until the view fits, aiming for half the budget so the next messages do not overflow it again.</p>
         <p>Compacted spans stay in the tree: the thread view shows them folded and zooming a thread restores the original messages for reading. Expanding a thread changes the display only — the next model call still receives the folded view, summaries included. That is why critical facts belong in the current prompt or the session’s purpose, not only in an old message.</p>
-        <h2 id="unread">Juggle sessions with the bell</h2>
-        <p>A turn can run for several minutes, and your attention is worth more elsewhere while it does. Without a signal, a session that finishes — or stops with a question for you — waits idly until you happen to look, and the wait costs real time. The bell closes that gap: it tells you the moment a session needs you again, so you can leave one running and work on another.</p>
-        <p>That is what makes parallel work safe: start several sessions, move on, and return exactly when attention is required. Watch for the chime, the unread count in the browser title and bold session names; the chime repeats while sessions remain unread. Scroll to the latest message or focus the composer to mark a session read. Read state is synchronized across clients. Closing a tab leaves a populated session in the project tree.</p>
+        <h2 id="unread">Follow several sessions</h2>
+        <p>Use the bell to toggle notifications. Watch for the unread count and bold session names. Scroll to the latest message or focus the composer to mark a session read. Closing a tab leaves a populated session in the project tree.</p>
       </article>
 
       <article id="agents" data-group="Conversations" data-title="Agents &amp; routing" data-symbol="bot">
         <h1>Agents and routing</h1>
-        <p>An agent defines who responds and what they can do. The roster lists who is present. Routing and engagement decide who gets a turn.</p>
+        <p>An agent defines who responds and what they can do. The roster lists who is present. Routing and engagement decide who gets a turn. Chats can seat both Agents and <a href="#worker-files">Workers</a>. Only Workers fill blueprint roles.</p>
         <h2 id="agent-profile">Set up a writer and a reviewer</h2>
         <p>In <strong>Agents → New agent</strong>, create these two profiles. Select an available model for each and save. Use the bare name in the editor and the <code>@</code> form in a conversation.</p>
         <table>
@@ -511,32 +544,29 @@ Use at most 20 words. Work from this message alone.</pre>
             <tr><td>reviewer</td><td><strong>Invoked.</strong> Soul — “You check product claims against source facts.” Goals — “Quote the unsupported phrase and suggest a replacement. Say when the wording is accurate.”</td></tr>
           </tbody>
         </table>
-        <p><strong>Description</strong> makes a role recognizable in the picker. <strong>Soul</strong> defines identity and conventions. <strong>Goals</strong> spell out the result. <strong>Memory</strong> holds durable agent notes that the agent may update. Keep task-specific facts in the session. An optional accent and Phosphor icon make bylines easier to distinguish.</p>
-        <figure id="fig-agents">
-          <img class="shot" src="shots/agents.png" width="1641" height="1066" alt="A grid of agent cards, each with a name, description, model chip and engagement chip.">
-          <figcaption>Agents are the harness roster: model, engagement and description per profile.</figcaption>
+        <p><strong>Description</strong> makes a role recognizable in the picker. <strong>Soul</strong> defines identity and conventions. <strong>Goals</strong> spell out the result. <strong>Blackboard</strong> holds durable agent notes that the agent may update. Keep task-specific facts in the session. An optional accent and Phosphor icon make bylines easier to distinguish.</p>
+        <figure>
+          <img class="shot" src="shots/agents.png" loading="lazy" width="1358" height="978" alt="New agent form with engagement, Soul, Goals, Blackboard and model settings.">
+          <figcaption>Choose the model and behavior on the profile. A new session gets its initial participants from the project.</figcaption>
         </figure>
-        <figure id="fig-agent-edit">
-          <img class="shot" src="shots/agent-edit.png" width="1641" height="1066" alt="The agent editor panel: name, description, engagement options, soul, goals and memory fields.">
-          <figcaption>The agent editor: soul, goals, memory, engagement and model dependencies.</figcaption>
-        </figure>
-        <figure id="fig-agent-edit-2">
-          <img class="shot" src="shots/agent-edit-2.png" width="1641" height="1066" alt="The middle of the agent editor: icon, accent colour, model, model deps, reasoning, max turns and isolation.">
-          <figcaption>The middle of the editor: icon, accent colour, model, model deps, reasoning, max turns and isolation.</figcaption>
-        </figure>
-        <figure id="fig-agent-edit-3">
-          <img class="shot" src="shots/agent-edit-3.png" width="1641" height="1066" alt="The bottom of the agent editor: sandbox image, MCP servers, allowlist and aliases.">
-          <figcaption>The bottom of the editor: sandbox image, MCP servers, allowlist and aliases.</figcaption>
-        </figure>
+        <p>You can also define the writer on disk. This text-only example uses the default model and gives the agent no tools. Save it under <code>.factory/</code> and check <code>chat get agents</code>.</p>
+        <pre data-label="teams/studio/exports/agents/writer.yaml" data-file>apiVersion: chat/v1
+kind: Agent
+metadata: {team: studio, activity: exports, name: writer}
+spec:
+  engagement: engaged
+  isolation: host
+  system: Write short release notes for end users.
+  goals: Explain the visible change in one sentence using only the supplied facts.
+  tools: {}</pre>
         <h2 id="roster">Seat both profiles</h2>
         <p>In <strong>Edit session → Participants</strong>, invite the two handles, or send each command below separately. Skip anyone already seated. Unseating an agent leaves their earlier messages in the tree.</p>
         <pre data-label="Composer · one command at a time">/invite @writer
 /invite @reviewer</pre>
         <p>Set Routing to <strong>Everyone</strong>. Ask for a draft without mentioning either agent. The writer should take the first turn. Now send <code>@reviewer Is “exports are faster” supported by the facts?</code> The reviewer should flag that only filter behavior changed. The writer can participate too.</p>
         <h2 id="agent-model">Choose a model and limits</h2>
-        <p>The model belongs to the agent. <strong>Model deps</strong> lists additional models the turn needs to start. Put fallbacks in preference order within a dependency. Mark a dependency optional only when the agent can work without it.</p>
-        <p><strong>Reasoning</strong> sets the requested effort. <strong>Max turns</strong> limits model round trips per reply, including follow-ups after tool results. It is separate from the number of people who may speak. A low cap can leave too little room to inspect a result and explain it.</p>
-        <p>Use <a href="#tools">MCP servers and the allowlist</a> to configure tools. Set <a href="#isolation">Isolation</a> to choose where they operate.</p>
+        <p>Choose the profile’s model or leave it at <strong>default</strong>. Reasoning sets the requested effort when supported. Max turns limits model round trips per reply, including follow-ups after tool calls. A low cap can leave too little room to inspect a result.</p>
+        <p>Set isolation and <a href="#allowlist">tool permissions</a> on the same profile. Open a participant’s profile from the roster to check what it can do.</p>
         <h2 id="routing">Predict who answers</h2>
         <table>
           <thead><tr><th>Control</th><th>Effect on the next message</th></tr></thead>
@@ -549,8 +579,7 @@ Use at most 20 words. Work from this message alone.</pre>
         </table>
         <p>Under Everyone, <strong>Engaged</strong> joins by default. <strong>Invoked</strong> waits for a mention in a group and can respond without one as the only active agent. <strong>Relevant</strong> asks a decision model whether to participate. That decision uses its own <a href="#providers">endpoint</a>.</p>
         <h2 id="group-rounds">How a group round works</h2>
-        <p>The roster seats agents and people. Each message you send is queued and opens a round, and the engine decides which seated agents answer it. A mention wins: <code>@writer</code> in the text invites exactly that agent. Without a mention, routing decides. <strong>Lead</strong> lets the lead pick the responders; <strong>Everyone</strong> classifies each active agent by engagement — Engaged agents always answer, Invoked agents answer only when mentioned or when they are the only active agent, and Relevant agents ask a decision model whether the message concerns them.</p>
-        <p>Each invited agent takes one turn. A turn is not a single model call: the agent may call the model and its tools several times before publishing its reply. Published replies join the tree, so the next responder sees earlier contributions and can build on them. After the first round the engine keeps the round going while an agent mentions another in its reply; when nobody mentions anybody, the round settles.</p>
+        <p>The engine queues each message and chooses responders. A direct reply narrows the audience to one agent. In a group round each responder can call tools several times, then publish a reply. Later responders see those replies. Agent mentions can continue the exchange.</p>
         <h2 id="context-window">The context window</h2>
         <p>Every model call in a turn receives the selected path’s history — the branch the cursor sits on — folded through the memory view: compacted spans arrive as their summary line and recent messages arrive whole. On top of that the call carries the agent’s own system prompt (soul and goals) plus the session’s soul appendage. The folded history is capped by the session’s memory budget, so a long branch costs less context than its message count suggests.</p>
       </article>
@@ -569,24 +598,25 @@ Use at most 20 words. Work from this message alone.</pre>
           </tbody>
         </table>
         <p>The approval wait times out after five minutes and defaults to denial. A resolved card shows the verdict. Use Advanced Mode to check the result of a permitted call. Permission alone does not establish success.</p>
-        <h2 id="allowlist">Write a narrow allowlist</h2>
-        <p>In <strong>Agents</strong>, edit the profile’s Allowlist. Use one rule per line. The first colon separates a tool pattern from a terminal command pattern. A bare tool name allows that tool. Blank lines and lines starting with <code>#</code> are skipped.</p>
-        <pre data-label="Allowlist · examples">file_io__read_file
-term_local__exec:pwd
-term_local__bash:git status --short</pre>
-        <p>The matcher compares the full text, ignoring case. <code>*</code> matches any sequence, including spaces. A dot is literal. For example, the last rule matches <code>git status --short</code> and asks again for <code>git status --branch</code> in the absence of another grant. For exec tools, the command and its arguments are joined with spaces for matching.</p>
-        <div class="note warn"><strong>Check the scope of a rule.</strong> Only terminal tools use the command pattern. A suffix on a file tool cannot restrict its paths. A trailing wildcard on a shell command can match additional commands too. Prefer exact rules for repeated operations and Allow once for exceptions.</div>
+        <h2 id="allowlist">Grant access by function</h2>
+        <p>In the Agent or Worker editor, expand <strong>Tools</strong>. Search by function name or description. Choose <strong>none</strong> to omit a function, <strong>ask</strong> to request approval or <strong>always</strong> to allow it. The enabled, descriptions and params checkboxes change the view. The browser remembers them across profiles.</p>
+        <figure>
+          <img class="shot" src="shots/tools.png" loading="lazy" width="1358" height="978" alt="Foreman tool settings show host isolation and individual Chat functions marked always or none.">
+          <figcaption>The foreman can ask a question. Opening a pull request belongs to a different worker.</figcaption>
+        </figure>
+        <p>On disk, <code>spec.tools</code> maps complete function names to permissions. Missing functions default to none. For terminal functions, use <code>bash_allowlist</code> for command patterns. Start with exact commands and inspect the next call before broadening access.</p>
+        <pre data-label="Profile fragment · under spec" data-fragment>tools:
+  chat__ask: always
+  sandbox__bash: ask
+bash_allowlist:
+  - "git status --short"</pre>
+        <p>Choose isolation separately. A permitted tool can still fail if the selected environment has no checkout or the required server is unavailable. The same access controls apply to <a href="#worker-files">factory handoffs</a> and <a href="#improvement">self-improvement</a>.</p>
         <h2 id="mcp">Connect a tool server</h2>
         <ol>
-          <li>Confirm the preset exists and is enabled in <code>mcpServers</code> in <a href="#storage">the MCP configuration</a>. Model Context Protocol (MCP) servers supply tools to the agent.</li>
-          <li>Open <strong>MCPs</strong> and check connection state. Reconnect a disconnected preset. A preset disabled in configuration must be enabled there first.</li>
-          <li>Add its preset name in the agent’s <strong>MCP servers</strong> field. Use the actual tool names shown in the editor for allowlist rules. Aliases use one <code>tool: alias</code> pair per line.</li>
-          <li>Save and try a read-only request. Inspect the call and response. A matching rule cannot make a missing tool available.</li>
+          <li>Check the preset under <code>mcpServers</code> in <code>.factory/mcp.json</code> and scope settings in <code>mcps.yaml</code>.</li>
+          <li>Open <strong>Global → MCPs</strong> to check connection state. Reconnect the preset if needed.</li>
+          <li>Enable the required functions on the profile and save. Try a read-only request and inspect the response.</li>
         </ol>
-        <figure id="fig-mcps">
-          <img class="shot" src="shots/mcps.png" width="1641" height="1066" alt="The MCPs page: one row per preset with a connection dot and a reconnect button.">
-          <figcaption>MCP presets and their connection state.</figcaption>
-        </figure>
         <h2 id="questions">Answer a question</h2>
         <p>When an agent calls <code>chat__ask</code>, it ends the current turn. Select an answer for every question, or use Other if offered. Submit the set together. A recommended option is a suggestion. Your submitted answers become the next input.</p>
         <p>For example, “Who is the release note for?” changes the wording the agent should produce. It grants no tool permissions. A pipeline’s <a href="#job-input">input step</a> appears on its run panel instead.</p>
@@ -594,26 +624,41 @@ term_local__bash:git status --short</pre>
 
       <article id="projects" data-group="Conversations" data-title="Projects &amp; inheritance" data-symbol="folder">
         <h1>Projects and inheritance</h1>
-        <p>A project group is a named set of defaults for sessions. The slash in <code>studio/exports</code> makes it a child of <code>studio</code>. Group names and filesystem paths are independent.</p>
+        <p>A project group is a named set of defaults for sessions. The slash in <code>editorial/mobile</code> makes it a child of <code>editorial</code>. Group names and filesystem paths are independent.</p>
         <h2 id="group-setup">Set up a group</h2>
         <ol>
-          <li>Choose <strong>Chat → New Group</strong>. Create <code>studio</code>, then create <code>exports</code> under it. Check the parent field before saving.</li>
-          <li>Edit the parent and set Purpose to “Write accurate release notes” and Routing to Everyone. Put an existing agent name on each line of <strong>Default agents</strong>.</li>
-          <li>Set Routing to Lead on <code>studio/exports</code>. Create a chat in that group. Check the roster and open <strong>Edit session</strong> to inspect the inherited values.</li>
+          <li>Choose <strong>Chats → New Group</strong>. Create <code>editorial</code>, then create <code>mobile</code> under it. Check the parent field before saving.</li>
+          <li>Edit the parent and set Purpose to “Write accurate release notes” and Routing to Everyone. Add an existing agent under <strong>Participants</strong>.</li>
+          <li>Set Routing to Lead on <code>editorial/mobile</code>. Create a chat in that group. Check the roster and open <strong>Edit session</strong> to inspect the inherited values.</li>
         </ol>
-        <p>Default agents seed a new session. Edit Participants to change an existing roster. Rename a session in the tree or drag it to another group. Recheck the inherited settings before sending the next message.</p>
+        <p>Project participants seed a new session. Edit Participants to change an existing roster. Rename a session in the tree or drag it to another group. Recheck the inherited settings before sending the next message.</p>
+        <figure>
+          <img class="shot" src="shots/session-group.png" loading="lazy" width="1358" height="978" alt="The darkmarch project with a shared soul, routing, participant and workspace root.">
+          <figcaption>The group supplies defaults to new chats. A participant can be a Worker such as coder.</figcaption>
+        </figure>
+        <p>The group editor writes one <code>kind: Project</code> document per scope. The example below defines a separate project named <code>release</code> for the <a href="#add-trigger">scheduled session</a> in team <code>studio</code>, activity <code>exports</code>. The loader also converts older <code>agents</code> lists to <code>participants</code>.</p>
+        <pre data-label="teams/studio/exports/projects.yaml" data-file>apiVersion: chat/v1
+kind: Project
+metadata: {team: studio, activity: exports}
+spec:
+  projects:
+    - name: release
+      soul: Write accurate release notes.
+      routing: everyone
+      participants:
+        - {kind: agent, handle: writer}</pre>
         <h2 id="inheritance">Resolve one property at a time</h2>
         <p>Chat reads each prefix from the top down, then applies the session’s nonempty values. A child may change routing while inheriting the parent’s purpose. Clearing a text override or choosing Inherit lets the next value up take effect.</p>
         <table>
           <thead><tr><th>Layer</th><th>Routing</th><th>Purpose</th></tr></thead>
           <tbody>
-            <tr><td>studio</td><td>Everyone</td><td>Write accurate release notes</td></tr>
-            <tr><td>studio/exports</td><td>Lead</td><td>Blank</td></tr>
+            <tr><td>editorial</td><td>Everyone</td><td>Write accurate release notes</td></tr>
+            <tr><td>editorial/mobile</td><td>Lead</td><td>Blank</td></tr>
             <tr><td>Session</td><td>Inherit</td><td>Explain CSV filters</td></tr>
             <tr><td>Effective</td><td><strong>Lead</strong></td><td><strong>Explain CSV filters</strong></td></tr>
           </tbody>
         </table>
-        <p>Purpose, Notes, Soul appendage, Routing, Memory budget, Workspace root and Worktree settings can flow down. The soul appendage supplements each agent’s instructions in this conversation. Session title, membership, participants and live state belong to the session. Model, reasoning and allowlist belong to the agent.</p>
+        <p>Purpose, Notes, Soul appendage, Routing, Memory budget, Workspace root and Worktree settings can flow down. The soul appendage supplements each agent’s instructions in this conversation. Session title, membership, participants and live state belong to the session. Model, reasoning and tool permissions belong to the agent.</p>
         <h2 id="inspect-effective">Explain an unexpected value</h2>
         <p>Copy the stable session ID from Edit session. Inspect <code>GET /api/sessions/{id}/effective</code> on the app server. Compare <code>session</code> (authored), <code>chain</code> (contributing groups), <code>inherited</code> (combined group settings) and <code>effective</code> (result). A stored Everyone value can mask a new parent choice until you switch it to Inherit.</p>
         <div class="note"><strong>A checkout has its own lifetime.</strong> Group worktree settings describe how to create one. The provisioned checkout remains owned by its session. Changing group settings can leave an earlier checkout on disk. <a href="#isolate">Inspect the actual path</a> before cleaning up.</div>
@@ -623,6 +668,10 @@ term_local__bash:git status --short</pre>
       <article id="workspaces" data-group="Development" data-title="Worktrees &amp; sandboxes" data-symbol="box">
         <h1>Worktrees and sandboxes</h1>
         <p>A Git worktree chooses which files change. Agent isolation chooses where commands run. Set both deliberately when two sessions work on the same repository.</p>
+        <figure id="fig-repo-detail">
+          <img class="shot" src="shots/repo-detail.png" loading="lazy" width="1358" height="978" alt="Edit repository shows the name, server path and default branch for vibe-arcade.">
+          <figcaption>Check the registered path and default branch before creating a worktree. The repository here lives at <code>/workspace/vibe-arcade</code>.</figcaption>
+        </figure>
         <h2 id="isolate">Give a session its own checkout</h2>
         <ol>
           <li>Open <strong>Repos</strong> and register the absolute server path of an existing Git repository. Check the repository name and default branch. Use a disposable project for your first change.</li>
@@ -630,13 +679,9 @@ term_local__bash:git status --short</pre>
           <li>Save and check the provisioned path in the editor and the branch in <strong>Worktrees</strong>. For an inherited configuration, provisioning happens when the session is checked for work. Wait for that check before assuming a directory exists.</li>
           <li>Ask the agent to run the read-only checks below in its workspace. Verify the output against the expected branch. Stop and resolve any mismatch before asking for edits.</li>
         </ol>
-        <figure id="fig-repo-new">
-          <img class="shot" src="shots/repo-new.png" width="1641" height="1066" alt="The new-repo form: a single path input with a hint that it must be absolute.">
-          <figcaption>Registering a repo is one absolute path.</figcaption>
-        </figure>
-        <figure id="fig-repo-detail">
-          <img class="shot" src="shots/repo-detail.png" width="1641" height="1066" alt="The Repos page with an edit-repo panel on the right showing name, path, default branch and created date.">
-          <figcaption>A registered repo: path, default branch and the untracking note.</figcaption>
+        <figure id="fig-session-edit-2">
+          <img class="shot" src="shots/session-worktree.png" loading="lazy" width="1358" height="978" alt="Edit session with the vibe-arcade repository, branch pattern and path pattern selected.">
+          <figcaption>The branch and path patterns tell Chat where to create the checkout. “Will be provisioned on save” means it still needs to be created.</figcaption>
         </figure>
         <pre data-label="Shell · verify the checkout">pwd
 git branch --show-current
@@ -651,33 +696,20 @@ git status --short</pre>
             <tr><td>Sandbox + workspace root</td><td>With no worktree, the explicit root is mounted at <code>/work</code>. It must be an absolute existing directory. Two sessions with that root can edit the same files.</td></tr>
           </tbody>
         </table>
-        <p>For sandbox isolation, set <strong>Sandbox</strong> and a named definition from <code>.factory/teams/&lt;team&gt;/&lt;activity&gt;/sandboxes/</code> in <strong>Sandbox</strong> on the agent. Check <a href="#start-services">sbox-b</a>, then start a turn.</p>
-        <figure id="fig-sandboxes">
-          <img class="shot" src="shots/sandboxes.png" width="1641" height="1066" alt="The Sandboxes page: runner classes with image chips at the top and a tree of running sandboxes below.">
-          <figcaption>Sandboxes and runner classes: which image each class uses and what is running now.</figcaption>
+        <p>In the profile’s Tools section, choose <strong>Sandbox</strong> and a named image definition from <code>sandboxes/&lt;name&gt;.yaml</code> in the activity directory. Check <a href="#start-services">sbox-b</a> before starting a turn.</p>
+        <figure>
+          <img class="shot" src="shots/sandboxes.png" loading="lazy" width="1358" height="978" alt="Sandboxes lists the desktop and videobox images above the available containers.">
+          <figcaption>The top list shows available images. The lower list groups containers by image. If only the images load, check the sandbox backend.</figcaption>
         </figure>
-        <figure id="fig-sandbox-detail">
-          <img class="shot" src="shots/sandbox-detail.png" width="1641" height="1066" alt="The sandbox list with an edit-sandbox panel on the right showing container, image, status and owning agent.">
-          <figcaption>A sandbox's detail: container, image, status and the agent that owns it.</figcaption>
+        <figure>
+          <img class="shot" src="shots/sandbox-profile.png" loading="lazy" width="1358" height="978" alt="The coder worker with Sandbox isolation and the desktop image selected.">
+          <figcaption>Choose the image that provides the tools your worker needs. Here coder uses the desktop image.</figcaption>
         </figure>
         <h2 id="sandbox-desktop">Watch a session in the sandbox</h2>
-        <p>Click the monitor above the transcript to <strong>Show sandbox desktop</strong>. The panel displays the sandbox ID. If the session has several sandboxes, use the picker beside the ID to choose the one running your app.</p>
-        <figure id="fig-session-sandbox">
-          <img class="shot" src="shots/run-detail.png" width="1668" height="1676" alt="A session transcript with the sandbox desktop panel open on the right showing a live browser view.">
-          <figcaption>A session with the sandbox desktop open beside the transcript.</figcaption>
-        </figure>
-        <p>In the <a href="#sandbox-shot">sandbox screenshot</a>, the agent’s test report sits beside the game running in the sandbox browser. The desktop shows what’s happening now. To let a reviewer see the same behavior later, ask the agent to record a short demo and <a href="#pr-demo">attach it to the pull request</a>.</p>
+        <p>When the session has a sandbox, expand <strong>Sandbox desktop</strong> above the composer. If the session has several sandboxes, pick the one running your app. For later review, ask for a short recording and check the <a href="#pr-demo">PR attachments</a>.</p>
         <h2 id="patterns">Understand the patterns</h2>
-        <p>The branch pattern accepts <code>{{hex}}</code>, eight random hexadecimal characters. The path pattern additionally accepts <code>{{parent}}</code> (the project’s <code>.angela/worktrees</code> directory), <code>{{repo}}</code>, <code>{{branch}}</code>, <code>{{prefix}}</code> (short branch text with slashes converted to hyphens) and <code>{{hash}}</code> (a stable digest of the common Git directory and branch).</p>
-        <p>A path like <code>.angela/worktrees/exports/chat-83b31f20-…</code> names a particular checkout. Avoid colons and commas in mount paths. Use the <strong>Worktrees</strong> page if you want to manage a branch separately from a session.</p>
-        <figure id="fig-worktrees">
-          <img class="shot" src="shots/worktrees.png" width="1641" height="1066" alt="The Worktrees page: a repo group with one row per session branch.">
-          <figcaption>Worktrees: one checkout per session branch, named by pattern.</figcaption>
-        </figure>
-        <figure id="fig-worktree-detail">
-          <img class="shot" src="shots/worktree-detail.png" width="1641" height="1066" alt="The worktree list with an edit-worktree panel on the right showing branch, repo and path on disk.">
-          <figcaption>A worktree's detail: branch, repo and the path on disk.</figcaption>
-        </figure>
+        <p>The branch pattern accepts <code>{{hex}}</code>, eight random hexadecimal characters. The path pattern additionally accepts <code>{{parent}}</code> (the project’s <code>.factory/worktrees</code> directory), <code>{{repo}}</code>, <code>{{branch}}</code>, <code>{{prefix}}</code> (short branch text with slashes converted to hyphens) and <code>{{hash}}</code> (a stable digest of the common Git directory and branch).</p>
+        <p>A path like <code>.factory/worktrees/exports/chat-83b31f20-…</code> names a particular checkout. Avoid colons and commas in mount paths. Use the <strong>Worktrees</strong> page if you want to manage a branch separately from a session.</p>
         <h2 id="preserve-work">Remove a sandbox or checkout</h2>
         <div class="note warn"><strong>Inspect uncommitted work first.</strong> Copy out files stored only in a container before destroying it. Save untracked files and commit or otherwise preserve edits in a checkout before removing a worktree or deleting its owning session. Cleanup can force-remove the directory.</div>
         <p>A sandbox with mismatched or unknown mounts cannot be reused for a configured checkout. Confirm the intended branch and path, preserve any needed files, then remove that container in <strong>Sandboxes</strong> and retry the turn. Verify <code>/work</code> again in the new container.</p>
@@ -694,16 +726,12 @@ git status --short</pre>
           <li>Give the PR a title, describe the behavior and list the verification performed. Attach a report or recording separately if it helps the reviewer. Open the PR and note its number.</li>
           <li>Open <strong>Files changed</strong>. For Markdown, compare the rendered preview with the source. Verify that only the intended file appears and that no demo or report was accidentally committed.</li>
         </ol>
-        <figure id="fig-pr-new">
-          <img class="shot" src="shots/pr-new.png" width="1641" height="1066" alt="The open-pull-request form: repo, source branch, target branch, title, description and attachment paths.">
-          <figcaption>Opening a PR: source, target, title, description and attachments.</figcaption>
-        </figure>
-        <figure id="fig-prs">
-          <img class="shot" src="shots/prs.png" width="1641" height="1066" alt="The Pull Requests page: a repo group with one PR row showing number, title and state.">
-          <figcaption>Pull requests per repo, with state filters.</figcaption>
+        <figure>
+          <img class="shot" src="shots/prs.png" loading="lazy" width="1358" height="978" alt="Open pull requests grouped under the vibe-arcade repository.">
+          <figcaption>Select a proposal to inspect its source and target. See the <a href="#pr-shot">merged example</a> for the attachments and recorded decision.</figcaption>
         </figure>
         <h2 id="pr-demo">Watch a narrated PR attachment</h2>
-        <p>In <a href="#chat-shot">PR #14</a>, a Chat session added a new ability to Darkmarch, tested it in the <a href="#sandbox-shot">sandbox browser</a> and attached this recording. Compare the PR description with the blue mana meter at 0:14 and the cooldown message at 0:24.</p>
+        <p>This earlier Darkmarch recording comes from PR #14. Check the blue mana meter at 0:14 and the cooldown message at 0:24. A reviewer can compare those details with the claim in the PR even after the sandbox is gone.</p>
         <figure>
           <video controls playsinline preload="none" width="1280" height="800" poster="demo-crossbow.jpg" aria-label="Narrated Darkmarch gameplay demo attached to pull request 14">
             <source src="demo-crossbow.mp4" type="video/mp4">
@@ -731,226 +759,450 @@ git status --short</pre>
           <li><strong>Git.</strong> Resolve conflicts on the source branch and review the result. A target that advanced may warrant bringing its changes into the source and checking again. If mergeability is unknown, verify that both local branches still exist.</li>
           <li><strong>Merge.</strong> Choose <strong>Merge pull request</strong> and verify the recorded merge commit on the local target. Publishing that branch to a remote is a separate operation.</li>
         </ol>
-        <figure id="fig-pr-detail">
-          <img class="shot" src="shots/pr-detail.png" width="1641" height="1066" alt="A pull request panel: source and target branches, attachments, a merge gate message, a merge button and the diff.">
-          <figcaption>A PR: branches, attachments, the merge gate and the diff.</figcaption>
-        </figure>
         <div class="note warn"><strong>Cleanup can discard work.</strong> Delete Worktree can remove the checkout and source branch. Check for uncommitted work and later commits first. The merged path checks ancestry before deleting a branch. Cleanup of a rejected PR can discard unmerged changes. Keep a separate copy of anything you need.</div>
       </article>
 
-      <article id="jobs" data-group="Development" data-title="Jobs &amp; pipelines" data-symbol="terminal">
-        <h1>Jobs and pipelines</h1>
-        <p>A Jobfile defines repeatable steps. Register it once as a job. Each execution gets a run number, stage states and a journal. Use Jobs to manage the definition and Pipelines to see what happened.</p>
+      <article id="jobs" data-group="Automation" data-title="Jobs &amp; runs" data-symbol="terminal" data-keywords="pipeline,jobfile,gate">
+        <h1>Jobs and runs</h1>
+        <p>A <strong>Jobfile</strong> describes a repeatable procedure. Chat discovers the file as a <strong>job</strong>. Each execution creates a numbered <strong>run</strong> with a pipeline of stages and a journal. Open both the definition and its history under <strong>Jobs</strong>.</p>
         <h2 id="first-job">Run a job that waits for you</h2>
-        <p>Save this file on the Chat server. Its two shell steps only print text, so you can see the state changes without a repository or model. <code>isolation: host</code> runs commands directly on that machine. Inspect any Jobfile before registering it.</p>
-        <pre data-label="Jobfile.yaml" data-file="Jobfile.yaml">apiVersion: psicom/v0
+        <p>This example needs only a shell. It runs on the host and prints a message before and after an input step. Save it under your deployment’s <code>.factory/</code> using the <a href="#teams-file">example scope</a> or substitute your own team and activity in the path and metadata.</p>
+        <pre data-label="teams/studio/exports/jobs/note-preview.yaml" data-file>apiVersion: chat/v1
 kind: Job
-job:
-  name: note-preview
-params:
-  AUDIENCE:
-    default: "customers"
-stages:
-  - name: preview
-    isolation: host
-    steps:
-      - shell: 'echo "Preparing a note for $AUDIENCE"'
-  - name: acknowledge
-    isolation: host
-    steps:
-      - input:
-          question: "Who checked the wording?"
-      - shell: 'echo "Review recorded"'</pre>
+metadata: {team: studio, activity: exports, name: note-preview}
+spec:
+  params:
+    AUDIENCE: {default: "customers"}
+  stages:
+    - name: preview
+      isolation: host
+      steps:
+        - shell: 'echo "Preparing a note for $AUDIENCE"'
+    - name: acknowledge
+      isolation: host
+      steps:
+        - input:
+            question: Who reviewed the preview?
+        - shell: echo "Review recorded"</pre>
         <ol>
-          <li>In <strong>Jobs → Track a Jobfile</strong>, enter the absolute path and choose <strong>track it</strong>. Find <code>note-preview</code> under its directory.</li>
-          <li>Start a run. Open the numbered run from the job or <strong>Pipelines</strong>. In the journal look for <code>Preparing a note for customers</code>.</li>
-          <li>Watch <code>acknowledge</code> enter <strong>blocked</strong>. Submit a name in the input prompt. The journal should record the answer and then <code>Review recorded</code>.</li>
+          <li>Check <code>chat get jobs</code> after the YAML watcher reloads. Open <strong>Jobs → note-preview</strong>, inspect the source and choose <strong>Run now</strong>.</li>
+          <li>Open the numbered run under Jobs. Find <samp>Preparing a note for customers</samp> in its journal. The second stage should be blocked.</li>
+          <li>Answer <samp>Alice</samp> in the run’s input card. Check for <samp>Review recorded</samp> and a successful run. Answers enter the journal, so keep secrets out of them.</li>
         </ol>
         <figure id="fig-jobs-new">
-          <img class="shot" src="shots/jobs-new.png" width="1641" height="1066" alt="The track-a-Jobfile form: a single path input and a track-it button.">
-          <figcaption>Tracking a Jobfile is one absolute path.</figcaption>
+          <img class="shot" src="shots/job.png" loading="lazy" width="1358" height="978" alt="Track a Jobfile form with a sample path to note-preview.yaml.">
+          <figcaption>If the job already appears, skip manual registration. Otherwise append <code>/new</code> to the scoped Jobs URL to open <strong>Track a Jobfile</strong>. Enter the absolute path on the server and choose <strong>track it</strong>.</figcaption>
         </figure>
-        <figure id="fig-jobs">
-          <img class="shot" src="shots/jobs.png" width="1641" height="1066" alt="The Jobs page: registered Jobfiles grouped by directory, each row a job name.">
-          <figcaption>Jobs are registered Jobfiles, grouped by directory.</figcaption>
+        <h2 id="job-input">Read a run</h2>
+        <p>Queued work awaits dispatch. A provisioning stage is preparing its environment. Running stages append journal entries. A blocked run needs attention. Expand the first failure before investigating skipped stages. Stopping a run can leave completed actions in place.</p>
+        <figure>
+          <img class="shot" src="shots/pipeline.png" loading="lazy" width="1358" height="978" alt="Storybook pipeline with a successful build, a running test and parallel lint and smoke stages.">
+          <figcaption>Storybook’s sample pipeline shows build complete and test running. The next stage splits into lint and smoke. Both must finish before the join.</figcaption>
         </figure>
-        <figure id="fig-job-detail">
-          <img class="shot" src="shots/job-detail.png" width="1641" height="1066" alt="A job panel: name, description, Jobfile path and revision, run-now and disable buttons, and its run history.">
-          <figcaption>A job's detail: path, revision, runs and the controls to run, disable or unregister it.</figcaption>
+        <p>Use the console to fold steps, search output, wrap long lines or download the log. An agent stage can also link to its own chat. Copy the run URL <code>/runs/job/&lt;id&gt;</code> when reporting a problem. Its database ID and the job’s sequential run number can differ.</p>
+        <figure>
+          <img class="shot" src="shots/journal.png" loading="lazy" width="1358" height="978" alt="Storybook journal with numbered lines, stage groups, search and download controls.">
+          <figcaption>Storybook’s Journal Tail example shows commands and output together. Open the enclosing stage for context.</figcaption>
         </figure>
-        <div class="note check"><strong>Verify the sequence.</strong> Preview finishes before acknowledge starts. The run ends in success once the last shell step and any post steps finish. The next launch has its own number and journal.</div>
-        <h2 id="job-input">Interpret run states</h2>
-        <p>Queued work waits for dispatch. A provisioning stage is getting its sandbox. Running stages append events to the journal. A blocked run needs an answer in the run panel. Only blocked runs accept input. The example records whatever you enter and continues, so typing “no” would also resume it. Use Stop to cancel.</p>
-        <figure id="fig-pipelines">
-          <img class="shot" src="shots/pipelines.png" width="1641" height="1066" alt="The Pipelines page: job groups with one row per run, each with a state chip and age.">
-          <figcaption>Pipeline runs per job, newest first, with their states.</figcaption>
-        </figure>
-        <figure id="fig-pipeline-run">
-          <img class="shot" src="shots/pipeline-run.png" width="1641" height="1066" alt="A job run: header with state, an interrupted banner, a waiting-on-you input card, a stage timeline and journal entries.">
-          <figcaption>A job run: stage timeline, journal and any input it waits on.</figcaption>
-        </figure>
-        <p>A failed stage can leave later stages skipped. Start at the first error and check its command, working directory, exit code and any linked agent session. A restart can leave an interrupted run marked aborted. Before launching another run, check whether earlier steps already created artifacts or opened a PR.</p>
         <h2 id="job-steps">Design a pipeline</h2>
+        <p>Use a list for ordered stages or a map keyed by stage name. In a map, use <code>steps</code> or <code>prompt</code>. Add a named <code>gates</code> map to ask for input after the steps. A gate’s <code>when</code> is a prose condition evaluated by a model. Omit it for a required pause. The map format also accepts <code>when</code> on the stage itself, but the linear job graph links successive stages unconditionally. Use a <a href="#edges">blueprint</a> for explicit transitions, loops and conditional routes.</p>
         <table>
           <thead><tr><th>Field</th><th>Behavior</th></tr></thead>
           <tbody>
-            <tr><td><code>env</code> · <code>params</code></td><td>Quote string values, including numbers. A supplied parameter overrides its default and becomes an environment variable. Stage environment entries can override run values.</td></tr>
-            <tr><td><code>shell</code></td><td>Runs a command. A list stage defaults to sandbox isolation. Host steps use the run worktree when present, otherwise the Chat project root. Do not infer the current directory from the Jobfile path.</td></tr>
-            <tr><td><code>agent</code></td><td>At stage level, names an Agentfile path relative to the Jobfile. As a step, supplies an instruction to that agent. Agent stages take sandbox settings from the Agentfile.</td></tr>
-            <tr><td><code>input</code></td><td>Supply a <code>question</code>. Answers are journaled, so keep secrets out of the response.</td></tr>
-            <tr><td><code>pr</code></td><td>Creates a review artifact. Supported replacements include <code>&lt;repo&gt;</code>, <code>&lt;branch&gt;</code>, <code>&lt;job&gt;</code>, <code>&lt;run_id&gt;</code> and <code>&lt;run_number&gt;</code>.</td></tr>
-            <tr><td><code>parallel</code></td><td>Use a stage containing only a name and a list of branch stages. The pipeline joins them before moving on. Forks are one level deep.</td></tr>
-            <tr><td><code>budget</code> · <code>post</code></td><td>Stage budgets accept <code>max_turns</code> and <code>wall_clock_ms</code>. Post lists accept <code>always</code>, <code>success</code> and <code>failure</code>. The orchestrator can finish early on failure or abort, so avoid relying on a post step as the sole cleanup mechanism.</td></tr>
+            <tr><td><code>env</code> and <code>params</code></td><td>Quote string values. Supplied parameters override defaults. Lowercase <code>repo</code> and <code>branch</code> select a checkout.</td></tr>
+            <tr><td><code>shell</code></td><td>Runs a command. List stages default to sandbox isolation. Set <code>isolation: host</code> only for commands you trust. A stage sandbox is cleaned up when the stage ends.</td></tr>
+            <tr><td><code>input</code></td><td>Pauses for an answer. The response resumes the run. A question alone does not validate the answer.</td></tr>
+            <tr><td><code>agent</code></td><td>Binds an Agentfile at stage level and supplies an instruction at step level.</td></tr>
+            <tr><td><code>pr</code></td><td>Opens a local pull request for review. Check the recorded source and target branches on the artifact.</td></tr>
+            <tr><td><code>parallel</code></td><td>Give a list stage a name and a list of branch stages. The pipeline waits for the branches before advancing.</td></tr>
+            <tr><td><code>budget</code></td><td>Use positive integers for <code>max_turns</code> and <code>wall_clock_ms</code> on a list stage. Keep execution limits on the stage.</td></tr>
           </tbody>
         </table>
-        <h2 id="agentfile">Add an Agentfile to a job</h2>
-        <p>Place these two files in the same directory. Use an existing agent name and replace <code>local:model-a</code> with a valid lowercase <code>provider:model</code> reference. Register the Jobfile by its full absolute path so Chat can resolve the Agentfile relative to that directory.</p>
-        <pre data-label="Writer.Agentfile.yaml" data-file="Writer.Agentfile.yaml">apiVersion: psicom/v0
+        <h2 id="agentfile">Add an agent step</h2>
+        <p>The list-stage loader resolves <code>agent</code> as a file path relative to the Jobfile. Its Agentfile parser expects a top-level <code>agent</code> block. Regular <a href="#agent-profile">chat profiles</a> use <code>metadata</code> and <code>spec</code>. Use the <code>.agent</code> suffix to keep this YAML file out of the general resource scanner. Replace the sample model with one you have.</p>
+        <pre data-label="teams/studio/exports/jobs/writer.agent" data-file>apiVersion: chat/v1
 kind: Agent
 agent:
   name: writer
-  model: "local:model-a"
-  system_prompt: Write short release notes using only the supplied facts.
-  tools: []</pre>
-        <pre data-label="Draft.Jobfile.yaml" data-file="Draft.Jobfile.yaml">apiVersion: psicom/v0
-kind: Job
-job:
-  name: draft-note
-stages:
-  - name: compose
-    agent: ./Writer.Agentfile.yaml
-    budget:
-      max_turns: 3
-    steps:
-      - agent: Write one sentence about CSV exports preserving filters.</pre>
-        <p>Open the stage’s session and check the byline and the returned sentence. The current driver can fall back to the first defined agent if it cannot find the requested one. Verify the name before relying on a particular agent’s permissions. The Agentfile’s system prompt supplements the seated agent’s instructions.</p>
-        <h2 id="job-trigger">Check a repository when a PR opens</h2>
-        <p>This second Jobfile expects a tracked repo named <code>exports</code> and a target branch named <code>main</code>. Its shell step checks that the changelog exists and contains text. Register it before opening a new PR. A manual launch of the earlier example does not become a PR check.</p>
-        <pre data-label="Check.Jobfile.yaml" data-file="Check.Jobfile.yaml">apiVersion: psicom/v0
-kind: Job
-job:
-  name: check-changelog
-params:
-  repo:
-    default: "exports"
-  branch:
-    default: "main"
-on:
-  pull_request:
-    repos: [exports]
-    branches: [main]
-    actions: [opened]
-stages:
-  - name: check
-    isolation: host
-    steps:
-      - shell: git rev-parse HEAD
-      - shell: test -s CHANGELOG.md</pre>
-        <p>The filter matches the <strong>target</strong> branch. The trigger supplies the <strong>source</strong> branch as <code>branch</code>. Lowercase <code>repo</code> and <code>branch</code> are special parameters. They populate repository data such as <code>REPO_PATH</code> and <code>REPO_BRANCH</code>. The run uses a temporary detached checkout when provisioning succeeds. Compare the printed commit with the PR head because checkout creation can fall back to HEAD.</p>
-        <p>Only <code>opened</code> is supported here. Updating a source branch does not automatically recheck each new commit. Review the actual revision that ran.</p>
-        <h2 id="cron">Set a schedule</h2>
-        <p>Under <code>job</code>, add a <code>schedule</code> mapping with <code>cron: "0 9 * * *"</code> for 09:00 daily in the server’s local time. The five fields are minute, hour, day of month, month and day of week. Re-register after changing the schedule or trigger and verify the next fire time. Leave out the schedule for a manual job.</p>
-        <p>Run startup re-reads a tracked file. If it no longer validates, the journal can warn that the registered copy ran. Check that warning before debugging a command you thought you had changed.</p>
+  model: local:model-a
+  system_prompt: Write short release notes from the supplied facts.</pre>
+        <pre data-label="Stage fragment · append under spec.stages" data-fragment>- name: draft
+  isolation: host
+  agent: ./writer.agent
+  budget: {max_turns: 3, wall_clock_ms: 90000}
+  steps:
+    - agent: Write a note about CSV exports keeping active filters.</pre>
+        <p>Inspect the stage session to verify the agent, model and answer. For scheduled or event-driven execution, attach an <a href="#automation">automation</a>. Remove old <code>job.schedule</code>, <code>on</code> and <code>post</code> blocks. Make any required follow-up work explicit.</p>
       </article>
 
-      <article id="automation" data-group="Administration" data-title="Automations &amp; webhooks" data-symbol="bolt">
-        <h1>Automations and webhooks</h1>
-        <p>An automation turns an event into a chat session. A webhook receives an HTTP delivery. One delivery can match zero, one or several enabled automations, each opening its own session.</p>
+      <article id="automation" data-group="Automation" data-title="Crons &amp; webhooks" data-symbol="bolt" data-keywords="automation,delivery,schedule,triggers">
+        <h1>Automations, crons and webhooks</h1>
+        <p>An automation connects an event to a target. Put the trigger list and target in YAML frontmatter, then the prompt in the Markdown body of <code>automations/&lt;name&gt;.md</code>. A cron is a schedule trigger. A webhook trigger listens for a named HTTP endpoint.</p>
+        <h2 id="trigger-targets">Choose the target</h2>
+        <table>
+          <thead><tr><th>Destination</th><th>Where the file belongs and what it supplies</th></tr></thead>
+          <tbody>
+            <tr><td>Chat session</td><td>Under the activity. Set <code>project</code> and <code>agent</code>. Chat creates a session in that project and sends the rendered body to the agent.</td></tr>
+            <tr><td>Job run</td><td>Under the activity. Set <code>job</code> and pass values in <code>params</code>. The Jobfile owns the steps. The automation API accepts <code>stage</code>, but the job dispatcher currently enqueues the job from its beginning.</td></tr>
+            <tr><td>Factory cycle</td><td>Under the factory. Supply a blueprint <code>stage</code> and its <code>worker</code>. The blueprint assigns the role. Use <code>request</code> for a payload template or let the Markdown body and event data supply the request.</td></tr>
+          </tbody>
+        </table>
+        <p>Choose one target per file. Set the model on the profile or stage. Keep activity automations outside a factory definition directory when both use the same team. The two loaders inspect their respective <code>automations/</code> directories independently.</p>
         <h2 id="add-trigger">Schedule a session</h2>
-        <p>In <strong>Harness → Automations → New automation</strong>, give the automation a name, choose the agent that should answer, and write the prompt. Add a schedule when the work should recur, and keep the automation disabled until you have reviewed the request.</p>
-        <figure id="fig-automations">
-          <img class="shot" src="shots/automations.png" width="1641" height="1066" alt="The Automations page: a list of automations with trigger chips and run-now buttons, and a webhooks section below.">
-          <figcaption>Automations turn schedules and webhooks into new chat sessions; each can be run now or disabled.</figcaption>
-        </figure>
-        <figure id="fig-automation-editor">
-          <img class="shot" src="shots/automation-editor.png" width="1641" height="1066" alt="The automation editor: name, display name, agent, trigger, parameters and prompt.">
-          <figcaption>The automation editor: trigger, agent, parameters and payload templates.</figcaption>
-        </figure>
-        <figure id="fig-automation-editor-2">
-          <img class="shot" src="shots/automation-editor-2.png" width="1641" height="1066" alt="The lower half of the automation editor: schedule, webhook, current trigger, params, prompt and the Run now section.">
-          <figcaption>The rest of the editor: schedule, webhook, trigger, params, prompt and Run now.</figcaption>
-        </figure>
-        <pre data-label="automations/morning-note/automation.md" data-file="automations/morning-note/automation.md">---
-displayName: Morning note
+        <p>Use the <a href="#group-setup">release project</a> and the writer agent. The five fields are minute, hour, day of month, month and day of week. This example runs at 09:00 server local time once enabled.</p>
+        <pre data-label="teams/studio/exports/automations/morning-note.md" data-file>---
+name: Morning note
+team: studio
+activity: exports
 enabled: false
+project: release
 agent: writer
 triggers:
   - provider: schedule
     event: cron_fired
     schedule:
       cron: "0 9 * * *"
-x-chat:
-  params:
-    AUDIENCE: customers
 ---
-Draft a note explaining that CSV exports respect active filters.</pre>
-        <p>Use <strong>Run now</strong> on a saved automation for a manual trial and inspect the resulting session. Enable a schedule only when you want recurring work. Five-field cron uses the server’s local time; intervals such as <code>@every 6h</code> are also accepted.</p>
-        <div class="note warn"><strong>Run now creates real work.</strong> The simulation action dispatches the saved automation and can consume model time or run tools. A successful manual run verifies the request, while a test delivery checks the trigger and authentication as well.</div>
-        <h2 id="webhooks">Connect a webhook</h2>
-        <ol>
-          <li>In <strong>Automations → Webhooks</strong>, choose <strong>New webhook</strong>. Use a name unique within the team, such as <code>release-ready</code>. The URL contains the team and webhook name.</li>
-          <li>Choose token header authentication for this example. Set delivery ID header to <code>X-Delivery-ID</code>. Save and store the secret when it appears. You will need it in the sender’s <code>CHAT_HOOK_TOKEN</code> environment variable.</li>
-          <li>Choose <strong>New automation on this webhook</strong>. Select the agent, set the prompt to “Write a note about the change described in this event” and add a parameter named <code>AUDIENCE</code> with value <code>${payload.audience}</code>. Save and enable the automation.</li>
-          <li>Send the sample below to the local server. Replace <code>studio</code> if your team slug differs. Then open <strong>Recent deliveries</strong> and follow the resulting session.</li>
-        </ol>
-        <pre data-label="Shell · example delivery">curl -sS -i http://127.0.0.1:3020/wh/studio/release-ready \
-  -H "Authorization: Bearer $CHAT_HOOK_TOKEN" \
+Draft a short reminder to verify CSV filters before release.</pre>
+        <p>Check the target and set <code>enabled: true</code> when ready. Use <code>chat get crons</code> to inspect activity schedules and <code>GET /api/automations?team=studio&amp;activity=exports</code> for the complete activity definitions.</p>
+        <figure>
+          <img class="shot" src="shots/cron.png" loading="lazy" width="1358" height="978" alt="New cron editor with a chat/v1 Cron resource, schedule and enabled flag.">
+          <figcaption>The Crons page edits standalone Cron YAML. The scheduler reads the schedule inside an automation’s triggers. Saving this form alone supplies no target.</figcaption>
+        </figure>
+        <h2 id="webhooks">Connect a webhook to a job</h2>
+        <p>First create an endpoint in <strong>Webhooks</strong> or write the following YAML. Use a unique name within the team because the URL omits the activity. Supply the secret value through the server environment or <code>.factory/.secrets.yaml</code> before sending a request.</p>
+        <figure>
+          <img class="shot" src="shots/webhook.png" loading="lazy" width="1358" height="978" alt="New webhook editor for release-ready with a secret name and the enabled flag.">
+          <figcaption>The endpoint editor is shown in the games activity. Use your own team and activity in both the file and its path.</figcaption>
+        </figure>
+        <pre data-label="teams/studio/exports/webhooks/release-ready.yaml" data-file>apiVersion: chat/v1
+kind: Webhook
+metadata: {team: studio, activity: exports, name: release-ready}
+spec:
+  enabled: true
+  secretName: RELEASE_HOOK_TOKEN</pre>
+        <div class="note warn"><strong>Set an endpoint secret first.</strong> Without a secret name the endpoint accepts anonymous deliveries. Activity triggers can also match without an endpoint file. To stop deliveries, disable the endpoint itself. Keep secret values outside version control.</div>
+        <p>Connect the endpoint to the <a href="#first-job">preview job</a>. The webhook ID must match the endpoint name. The nested field below becomes the value of <code>AUDIENCE</code>.</p>
+        <pre data-label="teams/studio/exports/automations/preview-ready.md" data-file>---
+name: Preview ready
+team: studio
+activity: exports
+enabled: true
+job: note-preview
+params:
+  AUDIENCE: "${payload.release.audience}"
+triggers:
+  - provider: webhook
+    event: received
+    filter:
+      webhook_ids: [release-ready]
+---
+Prepare the release preview.</pre>
+        <pre data-label="Shell · send one test event">curl -i http://localhost:3040/wh/studio/release-ready \
+  -H "Authorization: Bearer $RELEASE_HOOK_TOKEN" \
   -H 'Content-Type: application/json' \
-  -H 'X-Delivery-ID: export-note-001' \
-  --data '{"audience":"developers","change":"CSV exports respect active filters"}'</pre>
+  -H 'Webhook-Id: preview-001' \
+  --data '{"release":{"audience":"developers"}}'</pre>
+        <p>Look for <samp>Preparing a note for developers</samp> in Jobs and answer the input. Reuse the delivery ID only for retries. Treat payload fields as untrusted data and avoid inserting them into commands.</p>
+        <h2 id="factory-trigger">Schedule a blueprint stage</h2>
+        <p>Once you have built the <a href="#factories">notes factory</a>, place this trigger beside its blueprint under <code>automations/</code>. Keep it disabled until you have verified a manual cycle.</p>
+        <pre data-label="teams/studio/notes/automations/daily-draft.md" data-file>---
+name: Daily draft
+team: studio
+activity: notes
+enabled: false
+stage: draft
+worker: author
+triggers:
+  - provider: schedule
+    event: cron_fired
+    schedule:
+      cron: "0 9 * * *"
+---
+Write a release note. CSV exports now preserve active filters.</pre>
+        <p>For a factory webhook, put <code>webhooks/&lt;name&gt;.yaml</code> in the factory tree. Use <code>apiVersion: chat/v1</code>, <code>kind: Webhook</code> and top-level <code>enabled</code> and <code>secretName</code>. The factory receiver looks up the secret in the factory’s own <code>.secrets.yaml</code>. The server tries factory intake first, then activity intake on a 404.</p>
         <h2 id="delivery-results">Read the response</h2>
-        <p><strong>202</strong> means Chat accepted the delivery. Inspect <code>matched</code>, <code>runs</code> and <code>errors</code> to find out what started. A run ID tells you where to follow execution. Completion comes later.</p>
+        <p><code>202</code> acknowledges receipt. Check <code>matched</code>, <code>runs</code> and <code>errors</code> to learn what started. One delivery can match several automations. Follow the returned session or run ID to check completion.</p>
         <table>
           <thead><tr><th>Observation</th><th>What to check</th></tr></thead>
           <tbody>
-            <tr><td><code>duplicate: true</code></td><td>Resending the same ID does not dispatch twice. Reuse the ID for a retry. Give a new event a new ID. If no delivery ID is available, the body digest is the fallback.</td></tr>
-            <tr><td>Empty <code>matched</code></td><td>Confirm that the automation is enabled and saved. Check the webhook name, provider event and filters. A generic webhook trigger uses <code>provider: webhook</code>, <code>event: received</code> and one entry in <code>filter.webhook_ids</code>.</td></tr>
-            <tr><td>Match with errors</td><td>Compare the payload with the parameters the automation declares. In this example <code>developers</code> maps to <code>AUDIENCE</code>; a missing or malformed value fails before the session starts.</td></tr>
-            <tr><td>400 · 401 · 404</td><td>Send a JSON object or array, check the configured credential type, then verify the team, endpoint name and enabled state.</td></tr>
-            <tr><td>413 · 429</td><td>Keep the body at or below 256 KiB. On a rate limit response, wait before retrying.</td></tr>
+            <tr><td><code>duplicate: true</code></td><td>The receiver already recorded the ID. Send a fresh <code>Webhook-Id</code> or <code>X-GitHub-Delivery</code> for a different event.</td></tr>
+            <tr><td>Empty match list</td><td>Compare team, folder, endpoint name and <code>filter.webhook_ids</code>. For a factory, check the automation is enabled.</td></tr>
+            <tr><td>Match with errors</td><td>Check the job name or blueprint stage and any required parameters or choices.</td></tr>
+            <tr><td>400, 401 or 404</td><td>Send a JSON object or array, check the bearer value and confirm the endpoint exists and is enabled.</td></tr>
+            <tr><td>413 or 429</td><td>Keep payloads within 256 KiB. On a rate limit response, wait for the indicated retry interval.</td></tr>
           </tbody>
         </table>
-        <h2 id="trigger-targets">Understand dispatch</h2>
-        <p>An automation opens a chat session for its configured agent. The session receives the automation’s prompt plus the values mapped from the delivery, and the agent brings its own model, isolation and tool settings to the turn.</p>
-        <p>Payload templates can follow nested paths such as <code>${payload.release.audience}</code>. Map values to declared parameters. Treat incoming text as data and keep credentials out of the request body. By default the automation can include event content in the agent’s prompt.</p>
-        <p>Other webhook modes include <code>url_token</code> with the <code>token</code> query parameter and <code>signature</code> with a signature scheme. For the HMAC header form, the receiver checks the SHA-256 HMAC of the original body bytes in <code>X-Webhook-Signature</code> or <code>X-Hub-Signature-256</code>. A change in JSON whitespace changes those bytes.</p>
+        <h2 id="inbox">What Queues shows</h2>
+        <p>The Queues page is a placeholder. The old Inbox folder, ingest token and Play workflow are retired. For a waiting message use the <a href="#queue">session queue</a>. For an enqueued job or cycle, check <a href="#job-input">Jobs</a> or <a href="#run-lifecycle">Cycles</a>. The dispatcher tracks these in <code>run_queue_items</code>.</p>
       </article>
 
-      <article id="inbox" data-group="Administration" data-title="Inbox queues" data-symbol="inbox">
-        <h1>Inbox queues</h1>
-        <p>Use <strong>Harness → Inbox</strong> for independent items that each deserve a session. A folder sets the project, the launch policy and how many items can be running at once.</p>
-        <figure id="fig-inbox">
-          <img class="shot" src="shots/inbox.png" width="1641" height="1066" alt="The Inbox page: state filter tabs above a list of folders.">
-          <figcaption>Inbox folders queue independent requests with a concurrency limit.</figcaption>
+      <article id="factories" data-group="Factory" data-title="Build a factory" data-symbol="workflow">
+        <h1>Build a factory</h1>
+        <p>A factory brings together a blueprint, its workers and the definitions used to evaluate their work. This example turns the <a href="#first-message">release note exercise</a> into a handoff. One worker writes the note, another checks the claims and a coordinator returns the result.</p>
+        <h2 id="definitions">Create the definition directory</h2>
+        <p>Use the <a href="#teams-file">studio team</a> and its notes activity. A factory is identified by team and factory slug. The activity appears in the page URL, but changing activity alone does not create a different factory. Here the activity and factory share the name <code>notes</code>, as <code>games</code> does in Darkmarch.</p>
+        <pre data-label="Shell · from the deployment directory">mkdir -p .factory/teams/studio/notes/workers</pre>
+        <p>Chat’s blueprint syntax is based on the Warp Open Factory Spec. Keep the blueprint fields at the top level in <code>factory.yaml</code>. Its <code>apiVersion</code> identifies the Chat resource format and <code>schemaVersion</code> identifies the graph grammar.</p>
+        <pre data-label="teams/studio/notes/factory.yaml" data-file>apiVersion: chat/v1
+kind: Blueprint
+schemaVersion: v1alpha2
+name: notes
+repositories: []
+params:
+  AUDIENCE:
+    default: customers
+    choices: [customers, developers]
+blueprint:
+  worker: foreman
+  start: {to: draft}
+  stages:
+    draft:
+      worker: author
+      prompt: Write one sentence for the requested audience using only the facts.
+      to: verify
+    verify:
+      worker: checker
+      prompt: Compare the draft with the facts. Return a corrected sentence.
+      to: end</pre>
+        <p>For a factory that needs files, set <code>harnessProject</code> to the name of a configured project and check its <a href="#workspaces">workspace and worktree settings</a>. A label on a stage does not provision a checkout.</p>
+        <h2 id="worker-files">Give each worker a role</h2>
+        <p>Use <strong>Workers → New worker</strong> or save these files. Choose a model with tool support on each profile if the default is unsuitable. Agents and Workers use the same profile fields and separate lists. Give workers unique names within the team because factory lookup uses team and worker name.</p>
+        <figure>
+          <img class="shot" src="shots/workers.png" loading="lazy" width="1358" height="978" alt="Six Darkmarch workers with model, sandbox and tool counts.">
+          <figcaption>The games factory hands implementation, recording and shipping to different workers. The foreman coordinates their work.</figcaption>
         </figure>
-        <h2 id="inbox-first">Process two items in order</h2>
+        <pre data-label="teams/studio/notes/workers/foreman.yaml" data-file>apiVersion: chat/v1
+kind: Worker
+metadata: {team: studio, activity: notes, name: foreman}
+spec:
+  workerRole: foreman
+  engagement: engaged
+  isolation: host
+  system: Pass the facts to the author and both facts and draft to the checker.
+  tools:
+    factory__transit_blueprint: always
+    factory__stage_outcome: always
+    chat__ask: always</pre>
+        <pre data-label="teams/studio/notes/workers/author.yaml" data-file>apiVersion: chat/v1
+kind: Worker
+metadata: {team: studio, activity: notes, name: author}
+spec:
+  engagement: engaged
+  isolation: host
+  system: Write at most 20 words. Report the sentence to the coordinator.
+  tools:
+    factory__notify_supervisor: always
+    factory__stage_outcome: always</pre>
+        <pre data-label="teams/studio/notes/workers/checker.yaml" data-file>apiVersion: chat/v1
+kind: Worker
+metadata: {team: studio, activity: notes, name: checker}
+spec:
+  engagement: engaged
+  isolation: host
+  system: Report the final sentence and identify every unsupported claim.
+  tools:
+    factory__notify_supervisor: always
+    factory__stage_outcome: always</pre>
+        <p>The coordinator needs permission to transition. A task worker needs permission to send findings and finish. These functions are also tied to the calling session’s role. Inviting a worker to a regular chat does not make that chat a cycle.</p>
+        <figure>
+          <img class="shot" src="shots/worker.png" loading="lazy" width="1358" height="978" alt="The coder Worker editor with behavior and model settings.">
+          <figcaption>Workers share the Agent editor. Check the model, isolation and <a href="#allowlist">Tools</a> before assigning a stage.</figcaption>
+        </figure>
+        <h2 id="register-factory">Verify discovery</h2>
+        <p>The server discovers <code>kind: Blueprint</code> under <code>.factory/teams/&lt;team&gt;/&lt;factory&gt;/</code>. It also recognizes the legacy kind <code>Factory</code>. Wait for the YAML watcher, then check the directory, slug and roles.</p>
+        <pre data-label="Shell · inspect definitions">chat get blueprints
+chat describe blueprint
+chat get workers</pre>
+        <p>Open <strong>Blueprint</strong>. Expect Start → draft → verify → End. If a role is missing, compare the stage’s worker name with <code>metadata.name</code> and check the profile’s kind. The factory tools resolve Worker resources from disk.</p>
+        <h2 id="first-run">Start a cycle</h2>
+        <p>Choose <strong>Cycles → New cycle</strong>. Enter the request below and select <strong>Start</strong>. Opening the new cycle shows progress on the blueprint.</p>
+        <pre data-label="Request">Write one release note for customers.
+CSV exports now respect active table filters.
+No other behavior changed.</pre>
+        <figure>
+          <img class="shot" src="shots/new-cycle.png" loading="lazy" width="1358" height="978" alt="The Cycles list with the new request field and Start button.">
+          <figcaption>The request belongs to this cycle. Existing cycles remain available below the form.</figcaption>
+        </figure>
+        <p>Look for the author’s report, then the checker’s corrected sentence. A claim about faster exports has no support in the request. Use <a href="#run-lifecycle">the task sessions</a> to find out where it first appeared.</p>
+        <h2 id="save-definition">Change a definition</h2>
+        <p>Edit the author’s word limit to 12, save and start a new cycle with the same request. Compare the two results. Chat reads the working files directly. A Git commit is useful for review and rollback, but the current loader does not pin execution to a historical tree. Preserve a copy of the inputs when comparing revisions.</p>
+      </article>
+
+      <article id="blueprints" data-group="Factory" data-title="Blueprints &amp; cycles" data-symbol="branch" data-keywords="coordinator,foreman,tasks,artifacts">
+        <h1>Blueprints and cycles</h1>
+        <p>The blueprint shows the paths a request can take. A cycle records one execution. A task records one attempt at a stage. Each attempt can have its own chat, even when the stage name stays the same.</p>
+        <h2 id="graph-controls">Read the graph</h2>
+        <figure>
+          <img class="shot" src="shots/blueprint.png" loading="lazy" width="1358" height="978" alt="The games blueprint routes implement to proof to pr, with workers listed in the inspector.">
+          <figcaption>Start assigns the request to the foreman. Follow the arrows to see who builds the feature, who records it and who opens the PR.</figcaption>
+        </figure>
+        <p>Scroll to zoom, drag the canvas or use the arrow keys to pan, and press <kbd>Tab</kbd> to focus stages. Dragging a node changes its position. To change the workflow itself, edit the definition. Select a node for its overview, configuration and runs.</p>
+        <h2 id="run-lifecycle">Trace a coordinated cycle</h2>
+        <figure>
+          <img class="shot" src="shots/cycles.png" loading="lazy" width="1358" height="978" alt="Cycles filtered by kind, with cycle 106 successful and earlier attempts aborted.">
+          <figcaption>Choose a status and a kind to narrow the list. Open cycle 106 to follow the completed change.</figcaption>
+        </figure>
         <ol>
-          <li>Choose a valid <a href="#group-setup">project with default agents</a>. Confirm that a new chat in it can get a reply.</li>
-          <li>Create an inbox folder named <code>notes</code>. Select that project, set interaction to manual and concurrency to 1.</li>
-          <li>Add two short requests. Press Play on both. Play queues an idle item. The dispatcher starts one session and leaves the other waiting for the slot.</li>
-          <li>Open the running item’s session, named like <code>inbox:notes#12</code>. Verify its output and final state before expecting the second item to start.</li>
+          <li><strong>Request.</strong> Select Start and inspect <strong>Config → User Input</strong>. The Runs tab links to the coordinator session. The integer cycle ID differs from the coordinator’s session ID.</li>
+          <li><strong>Dispatch.</strong> The foreman calls <code>factory__transit_blueprint</code> with a stage and a brief. Its turn ends while a worker acts in a task session.</li>
+          <li><strong>Report.</strong> The worker calls <code>factory__notify_supervisor</code> to report findings and <code>factory__stage_outcome</code> to finish. The coordinator receives the messages and outcome.</li>
+          <li><strong>Decision.</strong> If a question appears, open the indicated session and answer <code>chat__ask</code>. Check that the next brief includes the decision. A failure may call for a retry with more precise instructions.</li>
+          <li><strong>Finish.</strong> The coordinator summarizes delivery and transitions to <code>end</code>. Verify the artifacts and review the change independently.</li>
         </ol>
-        <figure id="fig-inbox-create">
-          <img class="shot" src="shots/inbox-create.png" width="1641" height="1066" alt="The new-inbox-folder form: name, project, manual or automatic launch and a concurrency number.">
-          <figcaption>A new folder: project, manual or automatic launch, concurrency.</figcaption>
+        <figure>
+          <img class="shot" src="shots/attempts.png" loading="lazy" width="1358" height="978" alt="Cycle 106 with implement selected and two successful task sessions in the Runs tab.">
+          <figcaption>The implementation stage ran twice. Open either row to see its brief and result. Follow the <a href="#chat-shot">coordinator timeline</a>, <a href="#lightbox">watch the recording</a> and check the <a href="#pr-shot">pull request</a>.</figcaption>
         </figure>
-        <h2 id="item-states">Understand state and retry</h2>
-        <table>
-          <thead><tr><th>State</th><th>Next step</th></tr></thead>
-          <tbody>
-            <tr><td>Idle</td><td>In manual mode press Play once. In automatic mode arrivals queue immediately. If an item waits, verify the project still exists and a slot is free.</td></tr>
-            <tr><td>Running</td><td>The dispatcher assigned a session. Check for a question, tool approval or missing agent. The prompt asks the agent to call <code>chat__inbox_transit</code> when done.</td></tr>
-            <tr><td>Success · Fail</td><td>Inspect the linked session. To retry, correct the cause and edit the item back to idle. This clears the assignment. Play it again in manual mode.</td></tr>
-          </tbody>
-        </table>
-        <div class="note warn"><strong>Automatic folders requeue idle items immediately.</strong> Repeatedly returning a failing request to idle can consume model time. Use fail while investigating. The folder’s concurrency limit ranges from 1 to 64.</div>
-        <h2 id="ingest">Send an item from another service</h2>
-        <p>Use the folder’s ingest token as <code>INBOX_TOKEN</code> in the sending environment. This request creates an item in <code>notes</code>. Its launch still follows the folder settings.</p>
-        <pre data-label="Shell · inbox ingest">curl -sS -i http://127.0.0.1:3020/api/inbox/ingest \
-  -H "Authorization: Bearer $INBOX_TOKEN" \
-  -H 'Content-Type: application/json' \
-  --data '{"folder":"notes","body":"Draft a note about CSV filters."}'</pre>
-        <p>The token belongs to one folder. If you rotate it, update the sender too. For agent-created items use <code>chat__inbox_add</code>. To match an event to several automations, use a <a href="#webhooks">webhook</a>.</p>
+        <p>For a live cycle, <strong>Stop</strong> requests cancellation of the coordinator and related sessions. Inspect existing commits, PRs and recordings before using Retry. Stopping execution does not undo completed work.</p>
+        <h2 id="edges">Add a revision loop</h2>
+        <p>Replace <code>verify</code> under <code>blueprint.stages</code> in the <a href="#definitions">notes blueprint</a>. Give the coordinator an explicit exit condition and a limit on revisions.</p>
+        <pre data-label="Blueprint fragment · replace verify" data-fragment>verify:
+  worker: checker
+  prompt: Report any unsupported claims and a corrected sentence.
+  to:
+    - stage: draft
+      when: The first draft contains an unsupported claim.
+    - stage: end
+      when: The draft is supported or one revision has already been made.</pre>
+        <p>Conditions are prose. The coordinator interprets them using the reports it receives. If the second draft still makes unsupported claims, ask for human review before publishing.</p>
+        <h2 id="nested">Read a nested scope</h2>
+        <p>A stage can contain its own <code>start</code> and <code>stages</code>. A child routes to a sibling or the inner <code>end</code>. Leaving the inner scope follows the parent’s <code>to</code>. The outer <code>end</code> finishes the cycle.</p>
+        <ul>
+          <li>Give each scope a local entry stage and a reachable exit. Use unique stage names across the graph. Avoid slashes and the reserved names <code>start</code>, <code>end</code> and <code>foreman</code>.</li>
+          <li>Give each stage a destination and one of <code>prompt</code>, nested <code>stages</code> or <code>extends</code>. A prompt can be inline or use <code>prompt: {file: stages/verify.md}</code> inside the factory.</li>
+        </ul>
+        <h2 id="run-inputs">Parameters and routing</h2>
+        <p>Declare <code>params</code> at the top level of <code>factory.yaml</code>. The notes example defaults to customers. A caller can supply developers instead. Unknown names, missing required values and values outside <code>choices</code> fail validation.</p>
+        <p>Coordinator routing is the default. With top-level <code>routing: deterministic</code>, the orchestrator walks the graph. A prose condition can still require a model decision or human input when the route is unclear.</p>
+      </article>
+
+      <article id="evaluation" data-group="Factory" data-title="Judges &amp; benchmarks" data-symbol="chart" data-keywords="scorer,rubric,verdict,exercise,trial,self-improvement,metrics">
+        <h1>Judges and benchmarks</h1>
+        <p>A cycle can finish successfully and still produce a misleading note. Use a judge to check evidence in a session. Use a benchmark to compare alternatives on a repeatable set of prompts.</p>
+        <h2 id="rubric">Write a judge</h2>
+        <p>Save this rubric in the notes factory. Choose one scope per judge. Use <code>workers</code> for named roles, <code>stages</code> for stage paths or <code>scopeMode: task</code> for task-level evaluation. Include at least two distinct labels with scores on either side of the passing threshold.</p>
+        <pre data-label="teams/studio/notes/judges/accuracy.md" data-file>---
+name: Release accuracy
+workers: [author]
+passingScore: 0.8
+samplingRate: 0
+selfImprovement: true
+labels:
+  - value: supported
+    description: Correctly explains the filter behavior.
+    score: 1
+  - value: unsupported
+    description: Omits the change or invents a benefit.
+    score: 0
+---
+Check the final note against the request.
+Require CSV exports and active filters. Reject unsupported speed claims.</pre>
+        <figure>
+          <img class="shot" src="shots/judges.png" loading="lazy" width="1358" height="978" alt="Judges with classification counts, thresholds, sampling rates and observed pass rates.">
+          <figcaption>Read the number of classifications beside each rate. Two judges may have seen different sets of sessions.</figcaption>
+        </figure>
+        <p>Open a judge’s <strong>Config</strong> to check the rubric and model. A sampling rate of zero leaves automatic sampling off. Use <strong>Judge past runs</strong> on Details to evaluate existing sessions. Compare the label, score and explanation with the source transcript.</p>
+        <figure>
+          <img class="shot" src="shots/judge.png" loading="lazy" width="1358" height="978" alt="The tests-run judge shows a pass-rate plot and individual classifications for coder sessions.">
+          <figcaption>The tests-run judge separates a claim that tests ran from evidence of the command and result. Open a failing classification to inspect the source.</figcaption>
+        </figure>
+        <p>In the release example, “CSV exports now preserve active filters” earns 1. “CSV exports are faster” earns 0. The threshold determines pass or fail. A wrong classification is a reason to check the rubric before changing the worker.</p>
+        <h2 id="benchmarks">Compare two models</h2>
+        <p>An <strong>exercise</strong> supplies an input. A <strong>benchmark</strong> names exercises, worker configurations, judges and a trial count. Replace both model IDs with available models. Use the same worker and prompts so the model is the only change.</p>
+        <pre data-label="teams/studio/notes/exercises/filters.yaml" data-file>apiVersion: chat/v1
+kind: Exercise
+metadata: {name: filters}
+spec:
+  prompt: Write a release note. CSV exports now respect active filters.</pre>
+        <pre data-label="teams/studio/notes/benchmarks/release.yaml" data-file>apiVersion: chat/v1
+kind: Benchmark
+metadata: {name: Release notes}
+spec:
+  trials: 3
+  blueprint: {worker: author}
+  benchmarks:
+    - name: Baseline
+      workers:
+        - {worker: author, model: "local:model-a"}
+    - name: Candidate
+      workers:
+        - {worker: author, model: "local:model-b"}
+  exercises: [filters]
+  judges: [accuracy]</pre>
+        <p>In <strong>Benchmarks</strong>, open Release notes and select <strong>Run</strong>. Two configurations with one worker each, one exercise and three repetitions produce six trial sessions. Check individual errors and missing scores before comparing means. Add harder exercises before making a model choice.</p>
+        <figure>
+          <img class="shot" src="shots/benchmark.png" loading="lazy" width="1358" height="978" alt="Scene object benchmark comparing Baseline and Candidate on mean score and time.">
+          <figcaption>Darkmarch’s Scene object benchmark uses three judges. Here the mean scores match, but the configurations took different amounts of time.</figcaption>
+        </figure>
+        <h2 id="improvement">Review self-improvement suggestions</h2>
+        <ol>
+          <li>Enable <code>selfImprovement: true</code> on judges whose failures should inform the review. Collect failed judgements first.</li>
+          <li>Open <strong>Self-Improvement → Configure</strong>. Select an analyst profile with access to <code>chat__si_suggest</code> and choose <strong>Run now</strong>. The analyst receives failing judgements and excerpts from the associated transcripts.</li>
+          <li>Check the problem and proposed solution against the evidence. Approve or reject the suggestion. <strong>Cycle</strong> starts a new cycle with the proposal as its request. Review the resulting change and repeat the benchmark.</li>
+        </ol>
+        <figure>
+          <img class="shot" src="shots/improvement.png" loading="lazy" width="1358" height="978" alt="Approved suggestion to require concrete test evidence, with Cycle and Reject actions.">
+          <figcaption>Approval records a decision. Starting a cycle to implement it is a separate action.</figcaption>
+        </figure>
+        <h2 id="metrics">Read the metrics</h2>
+        <p>Select a date range, user and trigger. Compare Spend, Efficiency, Productivity, Judges and Autonomy using the same filters. Check inference and background spend separately. A higher pass rate based on fewer judgements may simply reflect a change in sampling.</p>
+        <figure>
+          <img class="shot" src="shots/metrics.png" loading="lazy" width="1358" height="978" alt="Metrics Spend tab with total, inference and background spend, token counts and time series.">
+          <figcaption>Start with the spend breakdown, then use the Judges view to check whether quality changed over the same period.</figcaption>
+        </figure>
+      </article>
+      <article id="factory-of-factories" data-group="Factory" data-title="Factory of Factories" data-symbol="factory" data-keywords="deployment,pinning,offline,Kubernetes,Warp,F2F,swarm,Slurm,aigw,GPU,VRAM">
+        <div class="factory-intro">
+          <div class="factory-art" aria-hidden="true">
+            <video muted loop playsinline preload="none" poster="factory-preview.png" width="768" height="768">
+              <source src="h3-video.mp4" type="video/mp4">
+            </video>
+          </div>
+          <div class="eyebrow">Design notes</div>
+          <h1>Factory of <span>Factories</span></h1>
+          <p>Give a factory Chat’s source code and it can build the software that runs the next factory.</p>
+          <button class="square" id="factory-motion" type="button" hidden></button>
+        </div>
+        <h2 id="independent-factories">What works today</h2>
+        <p>Imagine two teams sharing a machine. One is shipping a game. The other is changing how Chat routes work between agents. The game team can finish a <a href="#run-lifecycle">cycle</a> on a known version while the Chat team rebuilds and restarts its own server.</p>
+        <p>Two design choices make this possible. A factory’s instructions live in ordinary files. The server, conversation engine and web app ship together in a single portable <code>chat</code> binary.</p>
+        <h3>Describe the work in YAML</h3>
+        <p>Warp.dev’s Open Factory Spec inspired Chat’s workflow graphs. Kubernetes inspired the structure of the YAML resources. In a <a href="#worker-files">Worker</a> file, <code>apiVersion</code> and <code>kind</code> identify the format, <code>metadata</code> names the worker and <code>spec</code> describes its behavior. The <a href="#definitions">blueprint</a> in <code>factory.yaml</code> connects those workers through stages and transitions.</p>
+        <p>Changing who reviews a patch can be a one-line Git diff. Another factory with access to the repository can propose that change, run checks in a separate checkout and open a <a href="#review">local pull request</a> for the owner to review.</p>
+        <h3>Choose where each factory runs</h3>
+        <p>For a centralized setup, host several factories in one Chat deployment. Each has a team and a factory name. They share a server version and database. For a decentralized setup, give each deployment its own <code>.factory/</code> directory, process and port. Each can run a different build on a compatible machine.</p>
+        <p>Like Git, Chat can work locally and connect when needed. With a local model, a checkout and the tools it needs on hand, a factory can work offline. Remote inference, hosted repositories and external services need a connection.</p>
+        <h3>Pin the version that works</h3>
+        <p>Run <a href="#deploy"><code>chat init --bin</code></a> in the deployment directory and start <code>./.factory/bin/chat</code> explicitly. Commit that executable alongside the definitions it understands. A checkout then gives you the exact build and definitions that worked together.</p>
+        <p>Back up <code>conversations.db</code> and artifacts separately before a migration. Checking out an older executable cannot undo a database migration.</p>
+        <p>You can keep developing Chat at <code>HEAD</code> while a pinned deployment stays on its current release indefinitely. Give parallel sessions separate <a href="#workspaces">worktrees and sandboxes</a> so they can edit and test without overwriting each other’s files. Sessions on one host still compete for CPU, memory and GPU time.</p>
+
+        <h2 id="factory-feedback">When the product is a factory</h2>
+        <p>Follow the two paths in the diagram. The upper path delivers an application. The lower path builds and tests the parent factory’s own software. The orange arrow is a separate decision about when to install that tested update.</p>
+        <figure>
+          <img class="diagram" src="factory-of-factories.png" width="2160" height="1320" loading="lazy" alt="A software factory creates two pipelines. A service factory releases an application. A tooling factory builds the parent’s source, tests the update and returns it to the original factory for deployment.">
+          <figcaption>The tooling factory can update its parent while the service factory keeps running its pinned release. <a href="factory-of-factories.png">Open the full diagram</a>.</figcaption>
+        </figure>
+
+        <h2 id="harness-factory">What’s next for harness</h2>
+        <p>The Chat source checkout already has <code>harness/.factory/</code>. The goal is to turn that deployment into a factory that maintains <code>chat@main</code>. Here’s how a bug report could travel through it.</p>
+        <ol>
+          <li>A coordinator assigns the report to a worker. Its chat session gets a fresh branch, worktree and sandbox.</li>
+          <li>The worker reproduces the bug, tests a fix and opens a local PR with the evidence. A feature request could follow the same path.</li>
+          <li>A reviewer checks the change. After merge, the tooling factory builds a new <code>chat</code> binary and tests it in a separate deployment. Each owner decides when to upgrade.</li>
+        </ol>
+        <p>Running 100 sessions in parallel, each working on a different change, is a design goal. Actual capacity depends on available sandboxes, inference throughput and how quickly people can review the results.</p>
+
+        <h2 id="factory-swarms">Factory swarms</h2>
+        <p>Today, Chat exposes a set of tools over HTTP through <code>POST /mcp</code>. A proposed <strong>Factory-to-Factory (F2F)</strong> mail system would extend that interface so independent deployments could send and receive work. Think of Agent-to-Agent (A2A) communication at the scale of a factory.</p>
+        <p>For example, a game factory could send a reproducible Chat bug to the harness factory. The harness factory could reply with a candidate build. The game factory could test it against the original failure and send back the result. Each side would keep its own sessions, permissions and upgrade schedule.</p>
+        <p>A planned <code>SKILL.md</code> would teach agents to turn a short prompt into YAML definitions under <code>./.factory/</code>. Ask for a factory that writes release notes and checks every claim, and the agent could generate the <a href="#factories">blueprint and workers</a> together with a <a href="#rubric">judge</a>. The owner could review the YAML in Git before running the first cycle.</p>
+
+        <h2 id="factory-compute">Scaling inference</h2>
+        <p>Independent factories can still share a scarce resource. A dozen workers may need the same model while a single judge needs a different one that barely fits in GPU memory.</p>
+        <p>The longer-term goal is to run the <code>aigw</code> inference gateway in the cloud or on premises, on bare metal, in virtual machines or in containers. A scheduler such as Kubernetes or Slurm could coordinate GPU capacity. The gateway could route queued requests to a GPU that already has the model loaded, or load it elsewhere when enough VRAM is free.</p>
+        <p>Eventually, a Kubernetes controller could manage <code>.factory/**/*.yaml</code> definitions as cluster resources. With autoscaling, the controller could provision more workers and model capacity as the queue grows, then release idle resources as demand falls. Today, Chat reads those files directly from disk.</p>
       </article>
 
       <article id="access" data-group="Administration" data-title="Access &amp; sharing" data-symbol="users">
@@ -971,6 +1223,7 @@ Draft a note explaining that CSV exports respect active filters.</pre>
           </tbody>
         </table>
         <p><code>grant</code> and <code>delete</code> are separate privileges outside those presets. An agent’s roster seat, a person’s session grant and a team membership serve different purposes.</p>
+        <p>Factory actions check membership in the owning team. Sharing one session gives the recipient the selected privileges on that conversation. To work with the whole blueprint and its cycles, check <a href="#teams-file">team membership</a> separately.</p>
         <h2 id="capabilities">Check the action too</h2>
         <p>If a shared item is visible but an action is refused, ask the administrator to check the specific capability for the current account.</p>
         <table>
@@ -978,18 +1231,116 @@ Draft a note explaining that CSV exports respect active filters.</pre>
           <tbody>
             <tr><td>Create or invite</td><td><code>project.create</code>, <code>session.create</code>, <code>agent.create</code>, <code>session.invite</code></td></tr>
             <tr><td>Manage repositories and reviews</td><td><code>repo.manage</code>, <code>pr.create</code>, <code>pr.review</code>, <code>pr.merge</code>. Merge privileges also cover cleanup.</td></tr>
-            <tr><td>Manage jobs</td><td><code>job.manage</code> for registration and scheduling. <code>job.trigger</code> for starting, answering or stopping a run.</td></tr>
-            <tr><td>Other controls</td><td><code>inbox.manage</code>, <code>mcp.manage</code> and <code>automation.create</code> for harness automations.</td></tr>
+            <tr><td>Manage jobs</td><td><code>job.manage</code> for job management. <code>job.trigger</code> for starting, answering or stopping a run.</td></tr>
+            <tr><td>Other controls</td><td><code>mcp.manage</code> for tool servers and <code>automation.create</code> for activity automations, crons and webhooks.</td></tr>
           </tbody>
         </table>
         <h2 id="shields">Shields and network access</h2>
         <p>Shields start up by default. Ordinary unauthenticated requests from outside loopback can result in an address ban. With shields down, a browser can be directed to name-based sign-in. Administrators can inspect bans and lift them in Settings. Where supported, Chat also synchronizes bans with the host firewall.</p>
-        <div class="note warn"><strong>Keep access restricted to trusted users.</strong> Knowing a name is enough to select an existing account. Local API traffic and credentialed ingest routes have special handling. Review exposure of all services, especially before allowing host commands, and keep device cookies and webhook tokens private.</div>
+        <div class="note warn"><strong>Keep access restricted to trusted users.</strong> Knowing a name is enough to select an existing account. Local API traffic and webhook routes have special handling. Review exposure of all services, especially before allowing host commands, and keep device cookies and webhook tokens private.</div>
+      </article>
+
+      <article id="build" data-group="Administration" data-title="Build &amp; deploy" data-symbol="terminal" data-keywords="Blaze,Cargo,install,release,wasm-bindgen,HMR,upgrade,restart">
+        <h1>Build and deploy Chat</h1>
+        <p>Build in the source checkout. Run Chat in the directory that owns the deployment’s <code>.factory/</code>. Each deployment has its own port, configuration and database.</p>
+        <table>
+          <thead><tr><th>Goal</th><th>Start here</th></tr></thead>
+          <tbody>
+            <tr><td>Install a release from source</td><td>Build the <a href="#build-wasm">frontend</a>, compile the <a href="#build-release">server with Blaze</a>, then <a href="#deploy">start Chat</a>.</td></tr>
+            <tr><td>Run an installed binary</td><td>Go straight to <a href="#deploy">the deployment directory</a>.</td></tr>
+            <tr><td>Try an edit in another deployment</td><td>Use <a href="#fast-install">build-fast.sh</a> to update its pinned copy.</td></tr>
+            <tr><td>Edit Chat itself</td><td>Run <a href="#runtime">the development server</a> with hot reload.</td></tr>
+          </tbody>
+        </table>
+        <h2 id="build-wasm">Build the frontend</h2>
+        <p>These commands assume Bash on x86-64 Linux with Git, rustup, stable Rust, Cargo, Blaze, curl, tar and <code>strip</code> available. Clone the companion crates alongside Chat. The factory modules ship in the Chat checkout.</p>
+        <pre data-label="Example workspace">workspace/
+├── agl-rs/                  model and provider configuration
+├── angela-rs/               conversation engine
+├── harness/                 Chat source checkout
+│   └── vendor/rustex1/      frontend kit and dev server
+├── chat-demo/               example deployment
+└── sbox-b/                  optional sandbox backend</pre>
+        <p>Run the build commands from <code>harness/</code>. The frontend requires Cargo and the <code>wasm-bindgen</code> version pinned by <code>vendor/rustex1/kit/Cargo.toml</code>. Blaze currently fails on closures in <code>chat-app</code>.</p>
+        <pre data-label="Shell · prepare the Wasm tools">rustup target add wasm32-unknown-unknown
+version=0.2.129
+package=wasm-bindgen-$version-x86_64-unknown-linux-musl
+if [ ! -x "tools/$package/wasm-bindgen" ]; then
+  mkdir -p tools
+  curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$package.tar.gz" |
+    tar -xz -C tools
+fi</pre>
+        <p>The release server embeds <code>web/</code> at compile time. Generate the browser files first, then mark the asset module for recompilation. If the development server is watching this checkout, wait for active turns to finish before touching the server source.</p>
+        <pre data-label="Shell · build chat-app">cargo build -p chat-app --target wasm32-unknown-unknown --profile wasm &amp;&amp;
+  ./tools/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl/wasm-bindgen \
+    --target web --out-dir web/pkg \
+    target/wasm32-unknown-unknown/wasm/chat_app.wasm &amp;&amp;
+  touch server/src/assets.rs</pre>
+        <h2 id="build-release">Compile the release server with Blaze</h2>
+        <p>Blaze is fast on incremental builds and can use substantial CPU and memory. Use the release profile and disable the procedural macro sandbox so the server can embed the web files. Stop the Blaze daemon before a fresh build, after switching branches and after any failed build.</p>
+        <pre data-label="Shell · build chat-server">BLAZE_PROC_MACRO_WASM=0 blaze stop
+BLAZE_PROC_MACRO_WASM=0 blaze build --release -p chat-server</pre>
+        <p>After a successful build, strip the executable into a temporary file, run it and then replace the global <code>chat</code> on your path. This leaves the running executable intact until you restart. Never strip directly over a running binary.</p>
+        <pre data-label="Shell · install the tested release">(
+  set -e
+  mkdir -p "$HOME/.local/bin"
+  candidate=$(mktemp "$HOME/.local/bin/chat.XXXXXXXX")
+  strip target/release/chat-server -o "$candidate"
+  chmod 755 "$candidate"
+  "$candidate" --help
+  mv -f "$candidate" "$HOME/.local/bin/chat"
+)</pre>
+        <div class="note warn"><strong>Check the stripped copy.</strong> The help text should appear before the file moves into place. If the test crashes, the previous installation stays in place. Run <code>BLAZE_PROC_MACRO_WASM=0 blaze stop</code>, perform a fresh release build and repeat the install test. Leave the running deployment alone until the test passes.</div>
+        <p>Confirm that the shell finds the installed copy.</p>
+        <pre data-label="Shell · check the executable">export PATH="$HOME/.local/bin:$PATH"
+command -v chat</pre>
+        <h2 id="deploy">Initialize, restart and open Chat</h2>
+        <p>From the checkout, switch to the directory that will contain <code>.factory/</code>. Replace <code>../chat-demo</code> with your deployment path. Check that <code>ANGELA_ROOT</code> points there or is unset. For an existing deployment, keep its usual environment and skip initialization unless you need to refresh the defaults.</p>
+        <pre data-label="Shell · new deployment">mkdir -p ../chat-demo &amp;&amp;
+  cd ../chat-demo &amp;&amp;
+  chat init</pre>
+        <p><code>chat init</code> creates missing directories and a default <code>.factory/config.yaml</code>. It keeps an existing config, refreshes <code>.factory/.gitignore</code> and leaves <code>.factory/bin/</code> alone. Check the configured port before starting. The default is <code>3040</code>.</p>
+        <p>Wait for any active turns to finish. Run one of the next two sequences from the deployment directory. On first launch, <code>chat server stop</code> simply reports that the server is idle.</p>
+        <pre data-label="Shell · run the global chat">chat server stop &amp;&amp;
+  chat server start &amp;&amp;
+  chat server status</pre>
+        <p>For a deployment that keeps its own binary, use the following sequence instead. After stopping the server, <code>chat init --bin</code> copies the newly installed global executable to <code>.factory/bin/chat</code>. Start that file explicitly. The CLI launches whichever executable you invoked.</p>
+        <pre data-label="Shell · install and run a pinned release">chat server stop &amp;&amp;
+  chat init --bin &amp;&amp;
+  cmp "$(command -v chat)" .factory/bin/chat &amp;&amp;
+  ./.factory/bin/chat server start &amp;&amp;
+  ./.factory/bin/chat server status</pre>
+        <p>Check the health response for <code>ok</code>, the expected <code>port</code> and <code>projectRoot</code>. Open the URL printed at startup in a browser, normally <a href="http://localhost:3040/">http://localhost:3040/</a>. Reload an existing tab to pick up the new frontend, then <a href="#first-message">send a first message</a>.</p>
+        <pre data-label="Shell · verify the deployment">curl -fsS http://localhost:3040/api/health</pre>
+        <h2 id="fast-install">Update a pinned deployment during development</h2>
+        <p>For quick iterations, run the incremental Cargo helper from the source checkout. It requires Python 3, the <a href="#build-wasm">Wasm tools</a> and an existing <code>.factory/bin/</code> in each target. It builds both parts, tests the stripped binary, checks the embedded Wasm and installs the result globally and in each named deployment.</p>
+        <pre data-label="Shell · update one deployment from the checkout">time ./build-fast.sh ../chat-demo</pre>
+        <p>Once the build succeeds, restart only the deployment you updated. The script has already installed the pinned copy.</p>
+        <pre data-label="Shell · restart the updated copy">cd ../chat-demo &amp;&amp;
+  ./.factory/bin/chat server stop &amp;&amp;
+  ./.factory/bin/chat server start</pre>
+        <p>Repeat the <a href="#deploy">health check</a> with the deployment’s port and reload its browser tab.</p>
+        <h2 id="runtime">Run from a source checkout</h2>
+        <p>For the harness editing instance, run <code>dev.sh</code> from the repository root. Force Cargo for the debug build. The example uses port 3022.</p>
+        <pre data-label="Shell · hot reload in harness">CHAT_BUILD=cargo ./dev.sh --port 3022</pre>
+        <p>Open <a href="http://localhost:3022/">http://localhost:3022/</a>. The launcher builds <code>target/debug/chat-server</code> and the development server rebuilds the WebAssembly app as you edit. A server change restarts the process and interrupts active turns. See <a href="#rebuild">rebuild troubleshooting</a> if an edit does not appear.</p>
       </article>
 
       <article id="configuration" data-group="Administration" data-title="Configuration" data-symbol="settings" data-keywords="environment,env,settings">
         <h1>Configuration</h1>
         <p>Set environment variables in the shell that launches Chat. After changing them, restart the affected process when work is idle. Recheck its health, model list and a real reply.</p>
+        <h2 id="teams-file">Set up a team and activities</h2>
+        <p>Chat writes team membership and activities to <code>.factory/teams.yaml</code>. The example below supplies the scopes used in this guide. On a new installation, replace Alice with the account you signed in with. On an existing one, preserve the other teams and members.</p>
+        <pre data-label="teams.yaml" data-file>apiVersion: chat/v1
+kind: Team
+metadata: {}
+spec:
+  teams:
+    - team: studio
+      activities: [exports, notes]
+      members:
+        - {user: Alice, role: admin}</pre>
+        <p>Check <code>GET /api/teams</code> and reopen the scope switcher. The server also reads older per-activity Team definitions. The current writer consolidates membership into the top-level file.</p>
         <h2 id="providers">Models and decision services</h2>
         <table>
           <thead><tr><th>Variable</th><th>Default and purpose</th></tr></thead>
@@ -997,53 +1348,90 @@ Draft a note explaining that CSV exports respect active filters.</pre>
             <tr><td><code>AIGW_URL</code></td><td><code>dev.sh</code> supplies <code>https://127.0.0.1:1234</code> when unset. Point it at your gateway base URL. An explicit empty value selects the agl configuration for chat. Gateway-dependent features still need a gateway.</td></tr>
             <tr><td><code>AIGW_CA_FILE</code></td><td>PEM certificate authority for the gateway. Falls back to <code>~/.config/aigw/ca.pem</code> when available.</td></tr>
             <tr><td><code>AIGW_API_KEY</code></td><td>Optional credential for gateway completions when the peer requires one.</td></tr>
-            <tr><td><code>MUSE_API_KEY</code></td><td>Provider credential. If neither this nor <code>META_API_KEY</code> is present, the launcher looks for this key in <code>.angela/.env</code>. It does not load arbitrary variables from the file.</td></tr>
+            <tr><td><code>MUSE_API_KEY</code></td><td>Provider credential. Export this or <code>META_API_KEY</code> in the launching shell if your provider requires it.</td></tr>
             <tr><td><code>ANGELA_DECISIONS_URL</code></td><td><code>http://127.0.0.1:1237/v1</code> for Relevant engagement decisions. The optional <code>ANGELA_DECISIONS_MODEL</code> and <code>ANGELA_DECISIONS_API_KEY</code> apply to that service.</td></tr>
             <tr><td><code>ANGELA_COMPACTOR</code></td><td>Override the model used for memory summaries. The session model is the fallback.</td></tr>
           </tbody>
         </table>
-        <h2 id="runtime">Paths and processes</h2>
+        <p>Judges use their own <code>model</code> or the factory’s <code>judgeDefaults.model</code>. The built-in fallback is <code>local:h2o-lightning-4b</code>. Check that the selected decision model is available before starting a batch.</p>
+        <h2 id="runtime-settings">Runtime paths and ports</h2>
+        <p>See <a href="#build">Build and deploy</a> for the release, pinned installation and hot reload commands.</p>
         <table>
           <thead><tr><th>Variable</th><th>Default and purpose</th></tr></thead>
           <tbody>
-            <tr><td><code>ANGELA_ROOT</code></td><td>Chat project root, normally the server working directory. Set it to the directory containing <code>.angela</code>. Check <code>projectRoot</code> in the health response.</td></tr>
-            <tr><td><code>CHAT_MCP_CONFIG</code></td><td>Overrides the MCP preset file, normally <code>.angela/mcp.json</code>.</td></tr>
+            <tr><td><code>ANGELA_ROOT</code></td><td>Chat project root, normally the server working directory. Set it to the directory containing <code>.factory</code>. Check <code>projectRoot</code> in the health response.</td></tr>
+            <tr><td><code>CHAT_MCP_CONFIG</code></td><td>Overrides the MCP preset file, normally <code>.factory/mcp.json</code>.</td></tr>
             <tr><td><code>ANGELA_MCP_ROOT</code></td><td>Base path for MCP servers. Defaults to <code>/workspace/mcp</code>.</td></tr>
             <tr><td><code>SBOX_HOST</code> · <code>SBOX_PORT</code></td><td>The backend address used by Chat defaults to <code>127.0.0.1</code> and <code>3000</code>.</td></tr>
-            <tr><td><code>CHAT_BUILD</code></td><td>Set to <code>cargo</code> to force Cargo. Otherwise the launcher prefers blaze when available.</td></tr>
+            <tr><td><code>CHAT_BUILD</code></td><td>Set to <code>cargo</code> for <code>dev.sh</code>. The launcher otherwise prefers Blaze when installed, which can fail on the debug profile.</td></tr>
           </tbody>
         </table>
-        <p><code>rustex1.json</code> sets the default web port to 3020. Pass a port to <code>dev.sh</code> to change it for one launch, or <code>--rebuild</code> to request a fresh WebAssembly build. The local links in this guide assume the defaults.</p>
+        <p>The <code>--root</code> flag points directly at the data directory. For example, <code>chat --root /srv/notes/.factory server status</code> checks that deployment. The top-level <code>port</code> and <code>bind</code> keys in <code>config.yaml</code> select the listener.</p>
         <h2 id="storage">Where state lives</h2>
-        <ul>
-          <li><code>.angela/conversations.db</code> holds the SQLite conversation tree, agents, projects, identities, run records and review metadata. <code>.angela/media/</code> holds uploaded files.</li>
-          <li><code>.angela/worktrees/</code> is the default home for session checkouts. Temporary job checkouts use <code>.angela/vcs/runs/</code>. Registered repositories and custom worktree paths can be elsewhere.</li>
-          <li>Browser preferences include panel state and the selected team. The device cookie identifies the login. Clearing browser data can change what you see without removing server sessions.</li>
-        </ul>
-        <p>For a move, inventory the database, media, external repositories, worktrees and secret files together. Preserve unfinished checkout changes separately. Check absolute paths after a move. Keep private data out of version control.</p>
+        <pre data-label="Deployment layout · example paths">.factory/
+├── config.yaml
+├── teams.yaml
+├── mcp.json
+├── mcps.yaml
+├── conversations.db
+├── artifacts/
+├── worktrees/
+└── teams/studio/
+    ├── exports/
+    │   ├── projects.yaml
+    │   ├── repos.yaml
+    │   ├── agents/writer.yaml
+    │   ├── sandboxes/desktop.yaml
+    │   ├── jobs/note-preview.yaml
+    │   ├── automations/preview-ready.md
+    │   └── webhooks/release-ready.yaml
+    └── notes/
+        ├── factory.yaml
+        ├── workers/foreman.yaml
+        ├── stages/verify.md
+        ├── automations/daily-draft.md
+        ├── judges/accuracy.md
+        ├── exercises/filters.yaml
+        └── benchmarks/release.yaml</pre>
+        <p>YAML resources use <code>apiVersion: chat/v1</code> and a <code>kind</code>. The scanner supports multiple documents separated by <code>---</code>. Use one flat file per named profile or job. Project and Repo documents bundle entries under <code>spec.projects</code> and <code>spec.repositories</code>. Each repository needs a name and a server path. Its branch defaults to <code>main</code>.</p>
+        <p>Startup and the YAML watcher refresh database caches for definitions and membership. Review the server log for skipped files. The watcher monitors YAML. After editing Markdown automations, verify the trigger and next scheduled time separately.</p>
+        <p>SQLite holds conversations, identities, reviews and execution history. Back up the database consistently together with definitions, artifacts, media, local secrets and unfinished checkouts. Check external repository paths and Git worktree links after moving an installation.</p>
+        <h2 id="migration">What moved since 0.3.0</h2>
+        <p>The split Chat and Factory services each kept identities and execution data. The merged server can now open a worker session, pause it for a question and attach a PR to the same cycle using one database. The two services no longer exchange access tokens.</p>
+        <table>
+          <thead><tr><th>Earlier guide</th><th>Current location</th></tr></thead>
+          <tbody>
+            <tr><td>Separate Chat and Factory apps</td><td>One <code>chat</code> process and one <code>.factory/</code> per deployment. Factory tools run in process. External MCP servers remain optional.</td></tr>
+            <tr><td>Factory Runs</td><td><a href="#blueprints">Cycles</a> shows blueprint executions. Task sessions hold individual attempts. The old Factory definition page has given way to files and resource editors.</td></tr>
+            <tr><td>Worker Markdown and Scorers</td><td>Use <a href="#worker-files">Worker YAML</a> for roles and <a href="#rubric">Judges</a> for evaluation. Benchmarks now reference exercises and judges.</td></tr>
+            <tr><td>Pipelines and Inbox</td><td>Runs live under <a href="#jobs">Jobs</a>. See <a href="#inbox">Queues</a> for the status of the old folder workflow.</td></tr>
+            <tr><td>Job schedules and trigger blocks</td><td>Put triggers in <a href="#automation">automation Markdown</a>. Keep job steps and blueprint routing in their own definitions.</td></tr>
+          </tbody>
+        </table>
+        <div class="note warn"><strong>Preserve both old databases.</strong> An earlier <code>.harness/</code> and <code>.factory/</code> can contain overlapping run IDs. Back up both roots and reconcile their records and references before retiring either installation. Copying one database over the other loses history.</div>
       </article>
 
-      <article id="architecture" data-group="Reference" data-title="Architecture &amp; API" data-symbol="layers">
-        <h1>Architecture and API</h1>
-        <p>The browser runs a Rust application compiled to WebAssembly. One Chat process serves that application and embeds the conversation engine. Model providers and the sandbox backend run separately.</p>
-        <pre data-label="Runtime map">Browser · app/src
-    │ HTTP requests and server-sent events
-    ▼
-chat-server · :3020
-    ├─ rustex1          static assets and hot reload
-    ├─ angela           sessions, agents, queues, approvals
-    │   └─ agl / aigw   model calls
-    ├─ jobs / inbox     orchestration and queued work
-    ├─ vcs / hostgit    local Git operations
-    ├─ SQLite + files   project state
-    └─ sbox adapter ──► sbox-b · :3000</pre>
+      <article id="architecture" data-group="Reference" data-title="CLI, architecture &amp; API" data-symbol="layers">
+        <h1>CLI, architecture and API</h1>
+        <p>The Rust server serves one WebAssembly app and embeds the conversation engine. Jobs and factories share the execution store. Model providers and the optional sandbox backend run separately.</p>
+        <h2 id="cli">Inspect a deployment from the shell</h2>
+        <p>Run these commands from the deployment directory. The CLI reads local files and SQLite. Replace the example cycle ID with one returned by <code>chat get cycles</code>.</p>
+        <pre data-label="Shell · inspect the Darkmarch example">chat server status
+chat get all
+chat get workers -o yaml
+chat get cycles -o json
+chat describe cycle 106</pre>
+        <p><code>chat get</code> defaults to Markdown tables. Other resource names include <code>chats</code>, <code>users</code>, <code>agents</code>, <code>sandboxes</code>, <code>repos</code>, <code>worktrees</code>, <code>pullreqs</code>, <code>crons</code>, <code>webhooks</code>, <code>queues</code>, <code>jobs</code>, <code>blueprints</code>, <code>judges</code>, <code>si</code>, <code>benches</code> and <code>mcps</code>. Use <code>chat describe blueprint</code> for blueprint YAML.</p>
         <h2 id="turn-path">Follow a prompt through the code</h2>
         <ol>
           <li><code>app/src/components/composer.rs</code> handles input. <code>live.rs</code> owns the draft and current session. <code>app/src/api.rs</code> sends requests.</li>
           <li><code>server/src/main.rs</code> mounts the routes, initializes background services and registers extra agent tools. <code>auth.rs</code> and <code>api.rs</code> handle identity, capabilities and request dispatch.</li>
-          <li>The embedded engine in <code>/workspace/angela-rs/src/</code> queues and assigns work. Read <code>queue.rs</code> for waiting prompts, <code>group.rs</code> for invitation rules and <code>harness.rs</code> for the turn loop. The server connects workspace checks through <code>hostgit.rs</code>.</li>
+          <li>The embedded engine in <code>../angela-rs/src/</code> queues and assigns work. Read <code>queue.rs</code> for waiting prompts, <code>group.rs</code> for invitation rules and <code>harness.rs</code> for the turn loop. The server connects workspace checks through <code>hostgit.rs</code>.</li>
           <li><code>server/src/events.rs</code> publishes updates. The browser combines the selected session history and live turn state, and <code>components/session.rs</code> composes the rows.</li>
         </ol>
+        <h2 id="execution">Follow a job or cycle</h2>
+        <p>The server records dispatch in <code>run_queue_items</code>. In <code>runs</code>, a job execution has <code>kind = 'job'</code> and a job ID. A cycle has <code>kind = 'cycle'</code> and a factory ID. The same run ID links stages, task attempts and log entries in <code>run_stages</code>, <code>run_tasks</code> and <code>run_log_entries</code>.</p>
+        <p>For an event-driven request, trace the delivery in <code>webhook_log_entries</code>, the firing in <code>automation_runs</code> and the resulting run or session. <code>automation_state</code> holds the schedule cursor independently of the definition on disk.</p>
         <h2 id="endpoints">Useful read endpoints</h2>
         <p>Paths are relative to the running Chat origin. Use your normal signed-in session for account and team data. Replace braces with the indicated identifier. These are application routes and may evolve alongside the UI.</p>
         <table>
@@ -1055,29 +1443,38 @@ chat-server · :3020
             <tr><td><code>/api/sessions</code><br><code>/api/sessions/{id}/effective</code></td><td>Session list and the settings resolved for one session.</td></tr>
             <tr><td><code>/api/events</code></td><td>Long-lived server-sent event stream. A connection staying open is expected.</td></tr>
             <tr><td><code>/api/jobs/jobs</code><br><code>/api/jobs/runs</code></td><td>Registered definitions and executions. Match the job name and run number.</td></tr>
+            <tr><td><code>/api/teams</code><br><code>/api/projects</code><br><code>/api/agents</code><br><code>/api/workers</code></td><td>Check the scope first. For activity lists, append <code>?team=studio&amp;activity=exports</code>.</td></tr>
+            <tr><td><code>/api/automations</code><br><code>/api/crons</code><br><code>/api/webhooks</code></td><td>Compare Markdown definitions with the Cron and Webhook YAML resources in the selected activity.</td></tr>
+            <tr><td><code>/api/factory/teams</code></td><td>Teams and available factory slugs. Use the slug for factory queries.</td></tr>
+            <tr><td><code>/api/factory/blueprint</code><br><code>/api/factory/cycles</code></td><td>Append <code>?team=studio&amp;slug=notes</code> for the graph or execution list. Add <code>&amp;run=106</code> to the blueprint query for a specific cycle, using an ID from that factory.</td></tr>
+            <tr><td><code>/api/factory/judges</code><br><code>/api/factory/benchmarks</code><br><code>/api/factory/metrics</code></td><td>Use the same team and slug to check the evaluation definitions and results.</td></tr>
           </tbody>
         </table>
+        <h2 id="validate-api">Check a proposed graph</h2>
+        <p><code>POST /api/factory/validate</code> accepts a JSON object with a <code>files</code> array of <code>path</code> and <code>content</code> strings. It checks the supplied files in isolation. Read <code>valid</code> and <code>problems</code> even after HTTP 200. Missing worker references here can mean the validator lacks the team’s profiles. Also verify discovery with <a href="#register-factory">the installed definitions</a>.</p>
         <h2 id="code-map">Find the implementation</h2>
         <table>
           <thead><tr><th>Question</th><th>Start in <code>server/src/</code></th></tr></thead>
           <tbody>
-            <tr><td>Why did this check block a merge?</td><td><code>vcs/engine.rs</code>, <code>vcs/merge.rs</code> and <code>jobs/triggers.rs</code></td></tr>
+            <tr><td>Why did this check block a merge?</td><td><code>vcs/engine.rs</code> and <code>vcs/merge.rs</code></td></tr>
             <tr><td>How did this job choose its next stage?</td><td><code>jobs/jobfile.rs</code> validates, <code>jobs/graph.rs</code> builds the graph, <code>jobs/orchestrator.rs</code> executes it.</td></tr>
-            <tr><td>Where did this request originate?</td><td><code>inbox/pump.rs</code> for queued items and <code>automations.rs</code> for harness dispatch.</td></tr>
+            <tr><td>Where did this request originate?</td><td><code>automations.rs</code> for activity dispatch or <code>factory/intake.rs</code> for factory schedules and webhooks.</td></tr>
+            <tr><td>Why did a cycle stop?</td><td>Start with <code>factory/run.rs</code>, <code>factory/coordinate.rs</code>, <code>factory/tasks.rs</code> and <code>ask.rs</code>.</td></tr>
+            <tr><td>How was this score calculated?</td><td>Compare <code>factory/judges.rs</code>, <code>factory/bench.rs</code>, <code>factory/improve.rs</code> and <code>factory/metrics.rs</code>.</td></tr>
           </tbody>
         </table>
       </article>
 
       <article id="storybook" data-group="Reference" data-title="Storybook &amp; UI" data-symbol="blocks">
         <h1>Storybook and UI components</h1>
-        <p>Open <a href="http://127.0.0.1:3020/storybook">Storybook</a> on a running Chat server to explore individual UI parts. This documentation page explains how to use Chat. Storybook mounts the app’s actual components on sample data.</p>
-        <figure id="fig-storybook">
-          <img class="shot" src="shots/storybook.png" width="1641" height="1066" alt="The Storybook Design Guide: a component list on the left and the Approval Card rendered on sample data in the pane beside it.">
-          <figcaption>The Design Guide: pick a component in the list and its real builder renders beside it, on sample data.</figcaption>
+        <p>Open <a href="http://localhost:3040/storybook">Storybook</a> on a running Chat server to explore individual UI parts. This documentation page explains how to use Chat. Storybook mounts the app’s actual components on sample data.</p>
+        <figure>
+          <img class="shot" src="shots/storybook.png" loading="lazy" width="1358" height="978" alt="Storybook renders a sample approval card with Allow once, Always and Deny.">
+          <figcaption>The same builder renders a live approval. For a factory example, compare <a href="http://localhost:3040/storybook/run-details">Run Details</a> with the pinned session panel.</figcaption>
         </figure>
         <h2 id="shared-builder">Trace an approval card</h2>
         <ol>
-          <li>Open <a href="http://127.0.0.1:3020/storybook/approval-card">Approval Card</a>. Compare it with the card inside <a href="http://127.0.0.1:3020/storybook/session">Session</a> and a live conversation in the same state.</li>
+          <li>Open <a href="http://localhost:3040/storybook/approval-card">Approval Card</a>. Compare it with the card inside <a href="http://localhost:3040/storybook/session">Session</a> and a live conversation in the same state.</li>
           <li>Find <code>app/src/components/approval_card.rs</code>. The card owns its markup, row condition and CSS. The session chooses which builders to mount. The sample store supplies the example state.</li>
           <li>Follow the store expression. The page chooses <code>$store.live</code> or <code>$store.samples</code>. The builder receives that expression and the row expression. Actions should affect the supplied store.</li>
         </ol>
@@ -1116,6 +1513,7 @@ cargo check -p chat-app --target wasm32-unknown-unknown</pre>
           <tbody>
             <tr><td><code>/invite @writer</code></td><td>Add a participant.</td></tr>
             <tr><td><code>/kick @writer</code></td><td>Remove a participant. <code>/uninvite @writer</code> is equivalent.</td></tr>
+            <tr><td><code>/phrase Check the diff</code></td><td>Save “Check the diff” above the composer for reuse in this session.</td></tr>
             <tr><td><code>/help</code></td><td>List the commands supported by your running build.</td></tr>
           </tbody>
         </table>
@@ -1131,10 +1529,8 @@ cargo check -p chat-app --target wasm32-unknown-unknown</pre>
         <h1>Troubleshooting</h1>
         <p>Start with the first step that failed. Keep the session ID, run number and branch handy. These identifiers help distinguish a stale screen from a different run or checkout.</p>
         <h2 id="startup-errors">The app won’t start</h2>
-        <p>Repeat the <a href="#start-services">two health checks</a>. If port 3020 answers, check <code>projectRoot</code>. An unexpected root can explain an empty session list. If a build failed, read the first compiler error and compare the paths with the <a href="#prerequisites">workspace layout</a>.</p>
-        <pre data-label="Shell · after launching with the quickstart">tail -n 60 /tmp/chat-server.log
-tail -n 60 /tmp/sbox-b.log</pre>
-        <p>If only port 3000 is down, check the sandbox build terminal and backend log. “The sandbox service is not answering” points to that backend. Confirm the configured address before restarting anything.</p>
+        <p>Run <code>chat server status</code> from the intended deployment and repeat the <a href="#start-services">health check</a>. Check <code>projectRoot</code>, the port in <code>.factory/config.yaml</code> and <code>tail -n 60 .factory/chat.log</code>. For a development launch, inspect the terminal running <code>dev.sh</code>.</p>
+        <p>If only port 3000 is down, check the sandbox backend. “The sandbox service is not answering” refers to that service. Confirm the configured address before changing a profile.</p>
         <h2 id="no-reply">A sent message has no reply</h2>
         <ol>
           <li>Check the <a href="#roster">roster</a>. A message can be recorded with no active agent. Invite a known agent, clear an old Reply target and try a direct question.</li>
@@ -1151,15 +1547,20 @@ tail -n 60 /tmp/sbox-b.log</pre>
             <tr><td>Merge disabled</td><td>Read the <a href="#merge-gate">review decision, checks and Git status</a>. Check the latest decisive review even if an earlier approval is visible.</td></tr>
             <tr><td>Job blocked</td><td>Open the numbered run and find its <a href="#job-input">input question</a>. A new chat message in a different session cannot answer it.</td></tr>
             <tr><td>Webhook accepted, no run</td><td>Look for a duplicate ID, empty match list or parameter errors in the <a href="#delivery-results">delivery response</a>.</td></tr>
-            <tr><td>Inbox stays idle</td><td>Check manual Play, the linked project, default agents and the <a href="#item-states">folder concurrency limit</a>.</td></tr>
+            <tr><td>Schedule never fires</td><td>Check the Markdown file, target and <code>triggers</code> list. A Cron YAML entry alone cannot dispatch a job.</td></tr>
+            <tr><td>Blueprint missing</td><td>Check team membership, slug, kind and definition path with <code>chat get blueprints</code>. Check the server log for YAML errors.</td></tr>
+            <tr><td>No judgements</td><td>Check scope, completed sessions, model availability and sampling rate. Try <a href="#rubric">Judge past runs</a>.</td></tr>
           </tbody>
         </table>
+        <h2 id="no-run">A cycle stops routing</h2>
+        <p>Open the coordinator session from Start and look for a pending question, tool approval or failed model turn. Confirm the foreman can call <code>factory__transit_blueprint</code>. In the last task, check the brief, report and <code>factory__stage_outcome</code> call. A written summary alone leaves the handoff incomplete.</p>
+        <p>When the coordinator stops without a task, question or outcome, Chat prompts it once to transition. A second such stop fails the cycle. Check <a href="#worker-files">role permissions</a> before retrying.</p>
         <h2 id="restart">A restart interrupted work</h2>
         <p>Queued chat prompts are resubmitted at startup. Check the queue and transcript before sending the same request again. An interrupted pipeline can be finalized as aborted. Inspect the last completed step before retrying actions that write files or create PRs.</p>
         <h2 id="rebuild">A code change seems invisible</h2>
-        <p>The development watcher covers <code>app</code>, <code>server</code>, <code>vendor/rustex1/kit</code> and <code>vendor/rustex1/devserver</code>. Edits to the sibling <code>angela-rs</code> and <code>agl-rs</code> crates require a Chat server restart. Stop the intended process once its work is idle, then use the <a href="#start-services">background launch command</a>.</p>
-        <p>For a sudden SIGSEGV after a structural change, stale blaze patch objects are a known cause. With the old process stopped, try a Cargo build before investigating a crash in safe Rust. The following starts the replacement process from the Chat checkout.</p>
-        <pre data-label="Shell · replacement server">CHAT_BUILD=cargo nohup ./dev.sh --rebuild &gt; /tmp/chat-server.log 2&gt;&amp;1 &amp;</pre>
+        <p><strong>Installed copy.</strong> Check which executable started the server. A change in <code>web/pkg</code> reaches the browser after you rebuild the server, install the new executable, <a href="#deploy">restart that deployment</a> and reload its tab. Rebuild the frontend first if its source changed.</p>
+        <p><strong>Blaze build failure or SIGSEGV.</strong> Run <code>BLAZE_PROC_MACRO_WASM=0 blaze stop</code>. Repeat the <a href="#build-release">release build</a> and test the stripped executable before installing it. A stale daemon can produce an executable that crashes only after stripping.</p>
+        <p><strong>Hot reload.</strong> The development watcher covers <code>app/</code>, <code>server/</code> and the Rustex kit and dev server. A failed frontend build leaves the previous app visible. Check the terminal, browser console and <code>window.__HMR__.error</code>. For edits in <code>angela-rs</code> or <code>agl-rs</code>, restart <a href="#runtime">the development launcher</a> after active turns finish.</p>
         <p>For a console error like <code>could not set …</code>, compare the field in the template with the store definition. Follow the <a href="#template-checks">template checks</a> and test the same component in Storybook and the live app.</p>
       </article>
       <nav id="outline" aria-label="On this page" hidden></nav>
@@ -1175,8 +1576,8 @@ tail -n 60 /tmp/sbox-b.log</pre>
   <div id="results" role="listbox" aria-label="Search results"></div>
   <div id="status" role="status"></div>
 </dialog>
-<dialog id="viewer" aria-label="Enlarged screenshot">
-  <button class="square" data-icon="close" aria-label="Close screenshot"></button>
+<dialog id="viewer" aria-label="Enlarged image">
+  <button class="square" data-icon="close" aria-label="Close image"></button>
   <img alt="">
 </dialog>
 <script>
@@ -1211,6 +1612,9 @@ tail -n 60 /tmp/sbox-b.log</pre>
     workflow:'M9 2h6v6H9ZM2 16h6v6H2Zm14 0h6v6h-6Zm-4-8v4m-7 4v-4h14v4',
     bolt:'M14 2 4 14h7l-1 8 10-12h-7Z',
     inbox:'M2 13 6 4h12l4 9v7H2ZM2 13h6l2 3h4l2-3h6',
+    factory:'M3 21V10l6 4v-4l6 4 1-11h4l1 18ZM7 17h1m3 0h1m3 0h1',
+    pause:'M8 5v14m8-14v14',
+    play:'M6 4l13 8-13 8Z',
     chart:'M4 3v17h17M9 16v-4m5 4V6m5 10V9',
     users:'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21q0-6 7-6t7 6M17 4a4 4 0 0 1 0 8m1 3q4 1 4 6',
     settings:'M3 7h4m4 0h10M3 17h11m4 0h3M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm7 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
@@ -1331,9 +1735,9 @@ tail -n 60 /tmp/sbox-b.log</pre>
   for (const btn of slides) btn.onclick = () => selectSlide(btn.getAttribute('aria-controls'))
   selectSlide('chat-shot')
   const viewer = $('#viewer')
-  all('.shot').forEach(img => {
+  all('.shot,.diagram').forEach(img => {
     const zoom = el('button',null,'zoom')
-    zoom.setAttribute('aria-label','Enlarge screenshot. ' + img.alt)
+    zoom.setAttribute('aria-label','Enlarge image. ' + img.alt)
     img.before(zoom)
     zoom.append(img)
     zoom.onclick = () => {
@@ -1358,6 +1762,38 @@ tail -n 60 /tmp/sbox-b.log</pre>
     }
   }
 
+  const assembly = $('.factory-art video')
+  const motion = $('#factory-motion')
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  let animate = !reducedMotion.matches
+  let inView = false
+  function updateMotion() {
+    if (inView && animate && !document.hidden) assembly.play().catch(() => {})
+    else assembly.pause()
+  }
+  function updateMotionButton() {
+    const label = assembly.paused ? 'Play factory animation' : 'Pause factory animation'
+    motion.title = label
+    motion.setAttribute('aria-label',label)
+    motion.replaceChildren(icon(assembly.paused ? 'play' : 'pause'))
+    motion.hidden = false
+  }
+  motion.onclick = () => {
+    animate = assembly.paused
+    updateMotion()
+  }
+  assembly.onplay = assembly.onpause = updateMotionButton
+  updateMotionButton()
+  reducedMotion.onchange = () => {
+    animate = !reducedMotion.matches
+    updateMotion()
+  }
+  document.addEventListener('visibilitychange',updateMotion)
+  new IntersectionObserver(([entry]) => {
+    inView = entry.isIntersecting
+    updateMotion()
+  }).observe(assembly)
+
   let current = 0
   let sections = []
   function trackHeading() {
@@ -1373,7 +1809,12 @@ tail -n 60 /tmp/sbox-b.log</pre>
     })
   }
   function route() {
-    const dest = document.getElementById(location.hash.slice(1))
+    const aliases = new Map([
+      ['job-trigger','trigger-targets'], ['cron','add-trigger'], ['item-states','inbox'],
+      ['ingest','inbox'], ['inbox-first','inbox'], ['sandbox-shot','sandbox-desktop']
+    ])
+    const id = location.hash.slice(1)
+    const dest = document.getElementById(aliases.get(id) || id)
     if (dest && slides.some(btn => btn.getAttribute('aria-controls') === dest.id)) selectSlide(dest.id)
     const article = dest?.closest('article') || articles[0]
     current = articles.indexOf(article)
@@ -1505,7 +1946,7 @@ tail -n 60 /tmp/sbox-b.log</pre>
         (entry.index.includes(q) ? 10 : 0) + terms.filter(t => heading.includes(t)).length * 4
     }
     const hits = q ? entries.filter(entry => terms.every(t => entry.index.includes(t))).sort((a,b) => rank(b)-rank(a))
-      : ['quickstart','branch-history','allowlist','merge-gate','first-job','automation'].map(id => entries.find(e => e.id === id))
+      : ['quickstart','branch-history','allowlist','merge-gate','first-job','automation','factories','evaluation'].map(id => entries.find(e => e.id === id))
     results.replaceChildren()
     hits.forEach((entry,i) => {
       const option = link(entry.id)

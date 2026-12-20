@@ -1,12 +1,12 @@
 # 💬 Chat
 
-The conversation half of the split: agents hold branching conversations, ask before they act, and work in real checkouts — written in Rust, compiled to wasm, served by one process. The factory features (blueprints, runs, judges) live in the sibling [factory](https://github.com/mikesmullin/factory) app, which drives its work through these chat sessions.
+Chat combines branching conversations, repeatable jobs and factory workflows in one Rust server and WebAssembly app. Follow a request from the first message through worker sessions, recordings and a reviewed pull request.
 
 **📖 User guide:** <https://mikesmullin.github.io/chat/> — a self-contained tour of the whole surface.
 
-![The app at a glance: navigation rail on the left, a conversation in the middle, and the inspector on the right holding a pull request](docs/screenshot1.png)
+![The coordinator session for Evil Snail Gary with the icon toolbar, stage timeline, and artifacts for PR 22](docs/screenshot1.png)
 
-![The agent reports a gameplay test in Chat while the Sandbox desktop shows Darkmarch running in a browser](docs/screenshot3.png)
+![Cycle 106 on the Darkmarch blueprint, showing the workers responsible for implementation, recording and the pull request](docs/screenshot3.png)
 
 ## The problem
 
@@ -16,42 +16,45 @@ An agent that can act is an agent that can surprise you. The default way to work
 
 **Conversations that branch.** Every session is a tree: move the cursor back to any point, fork a new line, keep both. Seated agents reply in turn, or a lead routes who speaks.
 
-**Agents that ask before they act.** A tool call outside an agent's allowlist stops at an approval card — allow once, always, or deny. An agent that needs a decision pauses the turn and asks you with options.
+**Agents that ask before they act.** Set a tool to `ask` to review each proposed call. Choose Allow once, Always or Deny on its approval card. An agent that needs a decision pauses the turn and asks you with options.
 
-**Real workspaces.** A session can have its own Git worktree and sandbox. Agents edit the checkout at `/work`. Open the sandbox desktop beside the conversation to watch the agent test a change, then review the recording attached to its pull request.
+**Real workspaces.** A session can have its own Git worktree and sandbox. In the sandbox, agents edit the checkout at `/work`. Open the sandbox desktop in the conversation to watch the agent test a change, then review the recording attached to its pull request.
 
-**Review gates.** Pull requests carry job-run checks and an approval policy; merging needs green checks and a decisive approve. Cleanup deletes the branch and reaps the worktree.
+**Review gates.** Inspect the diff, linked job runs and review decisions before merging a pull request. Check the checkout before removing its branch and worktree.
 
-**Work that runs itself.** Jobs run on cron, on webhook, or from an inbox of items. Automations open sessions on a schedule or an event.
+**Automations.** A schedule or webhook can start a session, enqueue a job or launch a factory cycle.
 
-## How it talks to factory
+## How factories work
 
-Chat mounts the [factory](https://github.com/mikesmullin/factory) app's tools as an MCP server (`FACTORY=`), so a factory run's coordinating worker — running here, in a chat session — can route stages and report outcomes back to factory. Cross-service requests authenticate with a Personal Access Token bearer (`FACTORY_TOKEN`); users manage their tokens in the profile form.
+A blueprint defines stages and the workers who perform them. A cycle records one execution. The coordinator routes work through in-process tools, and each attempt can have its own chat. [Build a factory](https://mikesmullin.github.io/chat/#factories) or [trace a cycle](https://mikesmullin.github.io/chat/#run-lifecycle).
 
 ## Why it's built this way
 
-- **One process.** The Rust server embeds the conversation engine; the wasm frontend hot-swaps as you edit. One binary, one log, no proxy hop.
-- **No JavaScript.** The UI is Rust compiled to wasm over a keyed VDOM; every component is defined exactly once, and the guide shows each by mounting the same builder.
-- **Everything on disk.** Conversations, agents, settings and memory live in one SQLite file; nothing is trapped in a browser tab.
+- **One process.** The Rust server embeds the conversation engine and runs factory tools in process.
+- **Shared components.** The WebAssembly app and Storybook use the same Rust components. Storybook supplies sample data so you can inspect each component in isolation.
+- **One data root.** Each deployment keeps definitions in YAML and Markdown under `.factory/`. Conversations, reviews and execution history share `.factory/conversations.db`.
 
 ## Run it
 
-Two services, both backgrounded — the web app on **:3020** and the sandbox backend [`sbox-b`](../sbox-b) on **:3000**. Check what is already listening first; don't restart a healthy server.
+Follow [Build and deploy](https://mikesmullin.github.io/chat/#build) to compile the WebAssembly frontend with Cargo and the release server with Blaze. If `chat` is already on your path, initialize a new deployment from the directory that will contain `.factory/`.
 
 ```bash
-# from the directory containing the repos (they are siblings)
-cd harness && nohup ./dev.sh > /tmp/chat-server.log 2>&1 &
-cd ../sbox-b && cargo build && nohup ./target/debug/sbox-b > /tmp/sbox-b.log 2>&1 &
-
-curl -s 127.0.0.1:3020/api/health   # {"ok":true,...}
-curl -s 127.0.0.1:3000/healthz      # {"ok":true}
+mkdir chat-demo && cd chat-demo && chat init
 ```
 
-Open <http://127.0.0.1:3020> and type a name to sign in — the first name on a server becomes its admin. `dev.sh` builds the wasm frontend and hot-swaps it as you edit; the guide covers the rest.
+Check the port in `.factory/config.yaml`. For an existing deployment, wait for active turns to finish before restarting. Run these commands from the deployment directory, substituting the configured port if it differs from 3040.
+
+```bash
+chat server stop
+chat server start
+chat server status
+curl -fsS http://localhost:3040/api/health
+```
+
+Open [Chat](http://localhost:3040) and follow the [quickstart](https://mikesmullin.github.io/chat/#quickstart). To build from source with hot reload, follow [Run from a source checkout](https://mikesmullin.github.io/chat/#runtime). Sandboxed work also requires the sandbox backend.
 
 ## References
 
-- [factory](https://github.com/mikesmullin/factory) — the factory app; its runs operate via these chat sessions.
 - [sandbox](https://github.com/mikesmullin/sandbox) — the isolated execution backend (sbox-b) and desktop viewer (sbox-a).
 - [angela](https://github.com/mikesmullin/angela) — the embedded conversation engine.
 - [agl](https://github.com/mikesmullin/agl) — the agent/model config layer.
