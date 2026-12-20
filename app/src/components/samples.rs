@@ -2626,7 +2626,9 @@ pub fn register() {
     {
         let seat = js::obj();
         js::set_num(&seat, "id", (i + 1) as f64);
+        js::set_str(&seat, "kind", "agent");
         js::set_str(&seat, "handle", handle);
+        js::set_str(&seat, "agentName", handle);
         js::set_str(&seat, "icon", icon);
         js::set_str(&seat, "accentColor", accent);
         js::set_bool(&seat, "active", true);
@@ -3005,6 +3007,7 @@ pub fn register() {
                 .method("runRows", runs_rows)
         .method("openRunRow", inert)
         .method("stopCycle", inert)
+        .method("openAgent", inert)
         .method("openSessionEditor", inert)
         .method("setTab", runs_set_tab)
         .str("kindTab", "all")

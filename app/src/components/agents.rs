@@ -1069,6 +1069,34 @@ fn select(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+pub fn open_editor(name: &str) {
+    let name = name.trim();
+    if name.is_empty() {
+        return;
+    }
+    if mjs::has_store("home") {
+        let _ = js::call(
+            &mjs::store_ref("home"),
+            "setPrimary",
+            &[JsValue::from_str("agents")],
+        );
+    }
+    let s = mjs::store_ref(STORE);
+    if js::get_str(&s, "kind") != KIND_AGENT {
+        js::call(&s, "useKind", &[JsValue::from_str(KIND_AGENT)]);
+    }
+    let list = js_sys::Array::from(&js::get(&s, "agents"));
+    let found = list.iter().any(|a| js::get_str(&a, "name") == name);
+    if found {
+        js::call(&s, "select", &[JsValue::from_str(name)]);
+        return;
+    }
+    let path = edit_route(&s, Some(name));
+    set_route(&path);
+    js::call(&s, "loadAgents", &[]);
+    mjs::redraw();
+}
+
 fn toggle(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let name = js::arg_str(&args, 0);

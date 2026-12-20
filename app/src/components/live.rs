@@ -1420,6 +1420,7 @@ pub fn register() {
         .method("editSession", edit_session)
         .method("judgeSession", judge_session)
         .method("chatRows", chat_rows)
+        .method("openAgent", open_agent)
         .method("openSessionEditor", open_session_editor)
         .method("openGroupEditor", crate::components::group_editor::open)
         .method("openTreeFolder", crate::components::group_editor::open_folder)
@@ -3553,6 +3554,11 @@ fn open_session_row(_this: JsValue, args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     preview_session(JsValue::UNDEFINED, args)
+}
+
+fn open_agent(_this: JsValue, args: js_sys::Array) -> JsValue {
+    crate::components::agents::open_editor(&js::arg_str(&args, 0));
+    JsValue::UNDEFINED
 }
 
 fn open_session_editor(_this: JsValue, _args: js_sys::Array) -> JsValue {

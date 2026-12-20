@@ -62,12 +62,14 @@ pub fn roster(st: &str) -> Node {
                         "false",
                         &format!("({st}.activeOthers.length + 1)"),
                     ),
-                    presence::seat(
+                    presence::seat_link(
                         "p.handle",
                         &format!("{st}.iconOf(p.handle)"),
                         &format!("{st}.accentOf(p.handle)"),
                         "!p.active",
                         &format!("({st}.activeOthers.length - i)"),
+                        "p.kind === 'agent'",
+                        &format!("{st}.openAgent(p.agentName)"),
                     )
                     .for_each(&format!("(p, i) in {st}.activeOthers"))
                     .key("p.id"),

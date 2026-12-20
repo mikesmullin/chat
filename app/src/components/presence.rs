@@ -15,6 +15,10 @@ pub const CSS: &str = r#"
 }
 :is(#sb, #home) .presence-seat { position: relative; display: inline-flex; }
 :is(#sb, #home) .presence-seat + .presence-seat { margin-left: -6px; }
+:is(#sb, #home) .presence-seat.is-clickable { cursor: pointer; }
+:is(#sb, #home) .presence-seat.is-clickable:hover .seat-disc {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--agent-accent);
+}
 
 :is(#sb, #home) .seat-disc {
   width: 22px; height: 22px; flex: 0 0 auto;
@@ -56,6 +60,12 @@ pub fn seat(handle: &str, icon: &str, accent: &str, off: &str, z: &str) -> Node 
         .class("presence-seat")
         .bind("style", &format!("('z-index:' + ({z}))"))
         .child(disc)
+}
+
+pub fn seat_link(handle: &str, icon: &str, accent: &str, off: &str, z: &str, enabled: &str, on: &str) -> Node {
+    seat(handle, icon, accent, off, z)
+        .bind("class", &format!("({enabled} ? 'is-clickable' : '')"))
+        .on("click", &format!("({enabled}) && ({on})"))
 }
 
 pub fn more(count: &str) -> Node {
