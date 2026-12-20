@@ -634,6 +634,19 @@ fn sessions() -> JsValue {
         js::set_str(&o, "project", project);
         js::set_str(&o, "agent", "fish");
         js::set_str(&o, "model", "muse:opus");
+        let seat_handles: Vec<(&str, &str)> = if *id == "s-2" {
+            vec![("user", "user"), ("researcher", "agent"), ("joker", "agent"), ("fish", "agent"), ("homie", "agent"), ("phony", "agent"), ("dummy", "agent")]
+        } else {
+            vec![("user", "user"), ("fish", "agent")]
+        };
+        let seat_list = js_sys::Array::new();
+        for (handle, kind) in seat_handles {
+            let p = js::obj();
+            js::set_str(&p, "handle", handle);
+            js::set_str(&p, "kind", kind);
+            seat_list.push(&p);
+        }
+        js::set(&o, "seatList", &seat_list.into());
         js::set_num(&o, "turns", *turns);
         js::set_num(&o, "contextWindow", *context_window);
         js::set_num(&o, "totalTokens", *total_tokens);
@@ -2677,6 +2690,41 @@ pub fn register() {
         others.push(&seat);
     }
 
+    let presence_seats = js_sys::Array::new();
+    let me = js::obj();
+    js::set_num(&me, "id", 0.0);
+    js::set_str(&me, "kind", "user");
+    js::set_str(&me, "handle", "user");
+    js::set_bool(&me, "current", true);
+    js::set_bool(&me, "active", true);
+    js::set_str(&me, "icon", crate::components::presence::USER_ICON);
+    js::set_str(&me, "accentColor", crate::components::presence::USER_ACCENT);
+    presence_seats.push(&me);
+    for p in others.iter() {
+        presence_seats.push(&p);
+    }
+    for (i, (handle, icon, accent)) in [("researcher", "flask", "#0091ff"), ("homie", "house", "#de4a91"), ("phony", "phone", "#2bc5c2"), ("bowser", "browser", "#96949e"), ("dummy", "lego-smiley", "#eeff00")].iter().enumerate() {
+        let seat = js::obj();
+        js::set_num(&seat, "id", (i + 3) as f64);
+        js::set_str(&seat, "kind", "agent");
+        js::set_str(&seat, "handle", handle);
+        js::set_str(&seat, "agentName", handle);
+        js::set_str(&seat, "icon", icon);
+        js::set_str(&seat, "accentColor", accent);
+        js::set_bool(&seat, "active", true);
+        presence_seats.push(&seat);
+    }
+    let presence_empty = js_sys::Array::new();
+    let solo = js::obj();
+    js::set_num(&solo, "id", 0.0);
+    js::set_str(&solo, "kind", "user");
+    js::set_str(&solo, "handle", "user");
+    js::set_bool(&solo, "current", true);
+    js::set_bool(&solo, "active", true);
+    js::set_str(&solo, "icon", crate::components::presence::USER_ICON);
+    js::set_str(&solo, "accentColor", crate::components::presence::USER_ACCENT);
+    presence_empty.push(&solo);
+
     let metrics = crate::helpers::metrics_html(&crate::helpers::SessionMetrics {
         tok_per_sec: 42.0,
         duration_ms: 3100.0,
@@ -2991,6 +3039,8 @@ pub fn register() {
         .str("cursor", "four")
         .val("others", &others.clone().into())
         .val("activeOthers", &others.into())
+        .val("presenceSeats", &presence_seats.into())
+        .val("presenceEmpty", &presence_empty.into())
         .str("userName", "Bob")
         .val("agents", &sample_agent_deps())
         .num("agentCount", 2.0)

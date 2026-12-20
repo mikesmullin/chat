@@ -9,7 +9,6 @@ pub const CSS: &str = r#"
   justify-content: flex-end;
   padding: 6px 10px; font-size: 11px;
 }
-:is(#sb, #home) .roster .presence-seat:nth-child(n+7) { display: none; }
 :is(#sb, #home) .roster .roster-btn {
   width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px;
   display: inline-flex; align-items: center; justify-content: center;
@@ -55,29 +54,7 @@ pub fn roster(st: &str) -> Node {
         ))
         .child(notification_toggle::button(st))
         .child(
-            presence::row(
-                presence::seats(vec![
-                    presence::seat(
-                        &presence::user_name(st),
-                        &format!("'{}'", presence::USER_ICON),
-                        &format!("'{}'", presence::USER_ACCENT),
-                        "false",
-                        &format!("({st}.activeOthers.length + 1)"),
-                    ),
-                    presence::seat_link(
-                        "p.handle",
-                        &format!("{st}.iconOf(p.handle)"),
-                        &format!("{st}.accentOf(p.handle)"),
-                        "!p.active",
-                        &format!("({st}.activeOthers.length - i)"),
-                        "p.kind === 'agent'",
-                        &format!("{st}.openAgent(p.agentName)"),
-                    )
-                    .for_each(&format!("(p, i) in {st}.activeOthers"))
-                    .key("p.id"),
-                    presence::more(&format!("{st}.activeOthers.length - 5")),
-                ]),
-            ),
+            presence::row(presence::cluster(st, &format!("{st}.presenceSeats"), 6.0, false, true)),
         )
         .child(
             Node::host("uiPieRing", &[("color", "var(--accent)")])

@@ -121,22 +121,13 @@ pub(crate) fn routing_modes(draft: &str) -> Node {
     ])
 }
 fn participants() -> Node {
-    let seat = presence::seat(
-        "s.handle",
-        "s.icon",
-        "s.accentColor",
-        "!s.active",
-        "(100 - i)",
-    )
-    .for_each(&format!("(s, i) in {ST}.seats"))
-    .key("s.id");
 
     m("div").class("se-participants").kids(vec![
         m("label").class("ae-label").kids(vec![
             m("span").child(lit("Participants")),
             m("span").class("hint").child(lit("seated, then unseated — they keep their messages")),
         ]),
-        presence::seats(vec![seat]),
+        presence::cluster(ST, &format!("{ST}.seats"), 0.0, false, false),
         m("div").class("se-invite").kids(vec![
             m("div").class("se-invite-field").kids(vec![
                 Node::icon("magnifying-glass"),

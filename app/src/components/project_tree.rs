@@ -4,7 +4,7 @@ use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
-use crate::components::rail_head;
+use crate::components::{presence, rail_head};
 use crate::components::session_state;
 use crate::css;
 
@@ -211,6 +211,9 @@ fn row(st: &str, sessions: &str, on_open: &str, section: &str) -> Node {
                 .on("keydown.enter", &format!("$event.preventDefault(); $store.{STORE}.editing === r.key && ({st}.renameTreeRow(r.kind, r.name, r.id, $el.value), $store.{STORE}.finish())"))
                 .on("keydown.escape", &format!("$store.{STORE}.finish()"))
                 .on("focusout", &format!("$store.{STORE}.editing === r.key && ({st}.renameTreeRow(r.kind, r.name, r.id, $el.value), $store.{STORE}.finish())")),
+            presence::cluster(st, "r.seatList", 4.0, true, true)
+                .class("ptree-presence")
+                .show("r.kind === 'session' && (r.seatList || []).length > 0"),
             Node::host("uiSessionState", &[])
                 .bind("tone", &session_state::tone_of("r"))
                 .bind("title", &session_state::label_of("r"))
@@ -390,6 +393,7 @@ fn session_row(s: &JsValue, depth: usize) -> JsValue {
     js::set_str(&r, "icon", "chat-circle");
     js::set_str(&r, "lastEventAt", &session_event_time(s));
     js::set_str(&r, "status", &js::get_str(s, "status"));
+    js::set(&r, "seatList", &js::get(s, "seatList"));
     let turns = js::get(s, "turns");
     if !turns.is_undefined() && !turns.is_null() {
         js::set_num(&r, "turns", turns.as_f64().unwrap_or(0.0));

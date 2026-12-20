@@ -210,6 +210,7 @@ fn clear_roster(s: &JsValue) {
     js::set(s, "participants", &js_sys::Array::new().into());
     js::set(s, "others", &js_sys::Array::new().into());
     js::set(s, "activeOthers", &js_sys::Array::new().into());
+    js::set(s, "presenceSeats", &js_sys::Array::new().into());
     js::set(s, "handles", &js::obj().into());
     js::set(s, "accents", &js::obj().into());
     js::set(s, "icons", &js::obj().into());
@@ -1485,6 +1486,7 @@ pub fn register() {
         .val("participants", &js_sys::Array::new().into())
         .val("others", &js_sys::Array::new().into())
         .val("activeOthers", &js_sys::Array::new().into())
+        .val("presenceSeats", &js_sys::Array::new().into())
         .val("handles", &js::obj().into())
         .val("accents", &js::obj().into())
         .val("icons", &js::obj().into())
@@ -3656,8 +3658,22 @@ fn store_roster(s: &JsValue, list: &js_sys::Array) {
             others.push(&p);
         }
     }
+    let presence_seats = js_sys::Array::new();
+    let me = js::obj();
+    js::set_num(&me, "id", 0.0);
+    js::set_str(&me, "kind", "user");
+    js::set_str(&me, "handle", "user");
+    js::set_bool(&me, "current", true);
+    js::set_bool(&me, "active", true);
+    js::set_str(&me, "icon", crate::components::presence::USER_ICON);
+    js::set_str(&me, "accentColor", crate::components::presence::USER_ACCENT);
+    presence_seats.push(&me);
+    for p in active_others.iter() {
+        presence_seats.push(&p);
+    }
     js::set(s, "others", &others.into());
     js::set(s, "activeOthers", &active_others.into());
+    js::set(s, "presenceSeats", &presence_seats.into());
     js::set(s, "accents", &accents);
     js::set(s, "icons", &icons);
     js::set(s, "handles", &by_id);

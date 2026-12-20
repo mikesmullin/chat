@@ -288,7 +288,7 @@ pub(crate) fn sessions(port: u16) -> Value {
     if let Ok(conn) = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
         add_latest_events(&mut data, &conn);
         add_token_counts(&mut data, &conn);
-        add_seat_counts(&mut data, &conn);
+        add_seat_participants(&mut data, port);
         add_session_scopes(&mut data, &conn);
     }
     data
@@ -311,16 +311,34 @@ fn add_session_scopes(data: &mut Value, db: &rusqlite::Connection) {
     }
 }
 
-fn add_seat_counts(data: &mut Value, db: &rusqlite::Connection) {
+fn add_seat_participants(data: &mut Value, port: u16) {
     let Some(rows) = data.get_mut("sessions").and_then(Value::as_array_mut) else { return; };
-    let Ok(mut query) = db.prepare_cached(
-        "SELECT COUNT(*) FROM participants WHERE conversation_id = ?1 AND active = 1"
-    ) else { return; };
+    let server = angela(port);
+    let store = &server.state.store;
+    let agents = store.agents();
     for row in rows {
-        let Some(id) = row.get("id").and_then(Value::as_str) else { continue; };
-        let n: i64 = query.query_row([id], |r| r.get(0)).unwrap_or(0);
+        let Some(id) = row.get("id").and_then(Value::as_str).map(str::to_string) else { continue; };
+        let list: Vec<Value> = store
+            .participants(&id)
+            .iter()
+            .filter(|p| p.active)
+            .map(|p| {
+                let def = p.agent_name.as_deref().and_then(|n| agents.get(n));
+                let full = p.to_json_with(def.as_ref());
+                serde_json::json!({
+                    "id": full["id"],
+                    "handle": full["handle"],
+                    "kind": full["kind"],
+                    "agentName": full["agentName"],
+                    "icon": full["icon"],
+                    "accentColor": full["accentColor"],
+                    "active": full["active"],
+                })
+            })
+            .collect();
         if let Some(row) = row.as_object_mut() {
-            row.insert("seats".into(), Value::from(n));
+            row.insert("seats".into(), Value::from(list.len() as i64));
+            row.insert("seatList".into(), Value::from(list));
         }
     }
 }
