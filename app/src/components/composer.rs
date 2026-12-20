@@ -54,7 +54,7 @@ pub const CSS: &str = r#"
   border: 1px solid var(--mjs-line);
   border-radius: 999px;
   background: var(--mjs-panel-2);
-  padding: 0 2px 0 0;
+  padding: 0 0 0 2px;
 }
 .mjs-chat .composer-preset-text {
   appearance: none;
@@ -66,7 +66,7 @@ pub const CSS: &str = r#"
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 4px 4px 4px 10px;
+  padding: 4px 10px 4px 4px;
   font: inherit;
   font-size: 12px;
   line-height: 18px;
@@ -417,18 +417,18 @@ pub fn panel(st: &str) -> Node {
                     .key("p")
                     .kids(vec![
                         m("button")
-                            .class("composer-preset-text")
-                            .attr("type", "button")
-                            .bind("title", "p")
-                            .on("click", &format!("{st}.usePhrase(i)"))
-                            .text("p"),
-                        m("button")
                             .class("composer-preset-x")
                             .attr("type", "button")
                             .attr("title", "Remove phrase")
                             .attr("aria-label", "Remove phrase")
                             .on("click", &format!("{st}.removePhrase(i)"))
                             .child(Node::icon("x")),
+                        m("button")
+                            .class("composer-preset-text")
+                            .attr("type", "button")
+                            .bind("title", "p")
+                            .on("click", &format!("{st}.usePhrase(i)"))
+                            .text("p"),
                     ]),
                 ]),
             m("div")
