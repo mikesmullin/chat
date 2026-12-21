@@ -83,7 +83,7 @@ pub const CSS: &str = r#"
   border: 0;
   background: transparent;
   cursor: pointer;
-  width: 18px;
+  width: 0;
   height: 18px;
   padding: 0;
   border-radius: 999px;
@@ -92,13 +92,16 @@ pub const CSS: &str = r#"
   justify-content: center;
   color: var(--gray-dim, var(--mjs-dim, #8b9bb4));
   font-size: 11px;
+  overflow: hidden;
   visibility: hidden;
+  transition: width .18s ease, color .18s ease, background-color .18s ease;
 }
 .mjs-chat .composer-preset:hover .composer-preset-x,
 .mjs-chat .composer-preset:focus-within .composer-preset-x {
+  width: 18px;
   visibility: visible;
 }
-.mjs-chat .composer-preset-x:hover { background: var(--panel-2); }
+.mjs-chat .composer-preset-x:hover { background: color-mix(in srgb, var(--danger, #d9534f) 16%, transparent); color: var(--danger, #d9534f); }
 .mjs-chat.mode-sidebar .composer-inner { max-width: none; }
 .mjs-chat .draft-ta {
   width: 100%;
