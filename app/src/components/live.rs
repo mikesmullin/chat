@@ -1303,6 +1303,7 @@ fn apply_cached_approvals() {
     }
     if arr.length() != 0 || js_sys::Array::from(&js::get(&s, "approvals")).length() != 0 {
         js::set(&s, "approvals", &arr.into());
+        virt_schedule();
     }
 }
 
