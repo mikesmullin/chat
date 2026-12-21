@@ -69,7 +69,9 @@ pub fn print_help() {
     println!();
     line(s.green, "usage:");
     line(s.sky, "  chat                                  print this help");
-    line(s.sky, "  chat init [--bin]                     create the data dir (.factory) and config");
+    line(s.sky, "  chat init [--bin] [--team <team> --activity <activity>]");
+    line(s.sky, "                                create the data dir (.factory) and config;");
+    line(s.sky, "                                --team/--activity define a scope in teams.yaml");
     line(s.sky, "  chat server start [-fg]               start the server (background by default)");
     line(s.sky, "  chat server stop                      stop the running server");
     line(s.sky, "  chat server status                    show server status");

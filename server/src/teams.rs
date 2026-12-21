@@ -127,7 +127,13 @@ fn read_members_file(path: &Path) -> Vec<(String, String)> {
 /// `teams/<team>/<activity>/teams.yaml` files are pruned so they cannot shadow
 /// the top-level definition on the next read.
 fn write_top_level_teams(root: &Path, teams: &[TeamDef]) -> Result<(), String> {
-    let path = data_dir(root).join("teams.yaml");
+    write_teams_yaml(&data_dir(root), teams)?;
+    prune_legacy_team_files(root);
+    Ok(())
+}
+
+fn write_teams_yaml(data: &Path, teams: &[TeamDef]) -> Result<(), String> {
+    let path = data.join("teams.yaml");
     let mut list: Vec<&TeamDef> = teams.iter().collect();
     list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     let mut out = String::new();
@@ -160,8 +166,60 @@ fn write_top_level_teams(root: &Path, teams: &[TeamDef]) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     std::fs::write(&path, out).map_err(|e| e.to_string())?;
-    prune_legacy_team_files(root);
     Ok(())
+}
+
+/// Merge one `team`/`activity` scope into the top-level `.factory/teams.yaml`,
+/// preserving any existing teams, activities, and members. Idempotent: adding
+/// an existing team/activity is a no-op.
+pub fn add_scope(data: &Path, team: &str, activity: &str) -> Result<(), String> {
+    let team = validate_part(team, true)?;
+    let activity = validate_part(activity, false)?;
+    let mut defs: Vec<TeamDef> = Vec::new();
+    let path = data.join("teams.yaml");
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        if let Ok(docs) = crate::jobs::yaml::parse_documents(&text) {
+            for doc in docs {
+                if doc.get("kind").and_then(Value::as_str) != Some("Team") {
+                    continue;
+                }
+                let Some(entries) = crate::resources::field(&doc, "teams").and_then(Value::as_array) else { continue };
+                for e in entries {
+                    let Some(name) = e
+                        .get("team")
+                        .or_else(|| e.get("name"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        continue;
+                    };
+                    let activities = e
+                        .get("activities")
+                        .and_then(Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    defs.push(TeamDef { name: name.to_string(), activities, members: parse_members(e) });
+                }
+            }
+        }
+    }
+    match defs.iter_mut().find(|t| slug_of(&t.name) == slug_of(&team)) {
+        Some(t) => {
+            if !t.activities.iter().any(|a| a.eq_ignore_ascii_case(&activity)) {
+                t.activities.push(activity);
+            }
+        }
+        None => defs.push(TeamDef { name: team, activities: vec![activity], members: Vec::new() }),
+    }
+    write_teams_yaml(data, &defs)
 }
 
 fn prune_legacy_team_files(root: &Path) {

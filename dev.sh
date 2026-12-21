@@ -37,7 +37,7 @@ have_cli() {
 
 if ! have_cli; then
   case "$(uname -s)" in
-    Darwin) ARCH="$(uname -m)-apple-darwin" ;;
+    Darwin) case "$(uname -m)" in arm64) ARCH=aarch64-apple-darwin ;; *) ARCH="$(uname -m)-apple-darwin" ;; esac ;;
     *)      ARCH="$(uname -m)-unknown-linux-musl" ;;
   esac
   echo "chat: installing wasm-bindgen ${V} (${ARCH}) into tools/"

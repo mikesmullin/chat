@@ -466,8 +466,12 @@ body:has(dialog[open]) { overflow:hidden }
         <p>If you need the executable, <a href="#build">build and install Chat</a> first. Run <code>chat init</code> from the directory that will contain <code>.factory/</code>. For an existing installation, open that directory and follow the <a href="#deploy">restart instructions</a>.</p>
         <pre data-label="Shell · new installation">mkdir chat-demo &amp;&amp;
   cd chat-demo &amp;&amp;
-  chat init</pre>
-        <p>Inspect <code>.factory/config.yaml</code>. A new installation defaults to port <code>3040</code>, used throughout this guide. Change it before starting if the port is taken. To keep a separate executable in this deployment, follow the <a href="#deploy">pinned release instructions</a>.</p>
+  chat init --team studio --activity general</pre>
+        <p>Pass <code>--team &lt;team&gt; --activity &lt;activity&gt;</code> to define the first scope in <code>.factory/teams.yaml</code> while initializing. Inspect <code>.factory/config.yaml</code>. A new installation defaults to port <code>3040</code>, used throughout this guide. Change it before starting if the port is taken. To keep a separate executable in this deployment, follow the <a href="#deploy">pinned release instructions</a>.</p>
+        <p>Chat cannot answer without a model provider, so set one up before starting. Most installations point Chat at an <a href="https://github.com/mikesmullin/aigw">AIGW gateway</a> by exporting <code>AIGW_URL</code> in the shell that launches the server:</p>
+        <pre data-label="Shell · model gateway">export AIGW_URL=https://127.0.0.1:1234
+export AIGW_API_KEY=…        # only when the gateway requires a key</pre>
+        <p>With <code>AIGW_URL</code> unset, Chat falls back to the agl configuration (<code>~/.config/agl/config.yaml</code>). Either way, a gateway on a self-signed certificate needs its CA — see <a href="#providers">Models and decision services</a>. Neither configured leaves the model list empty and messages without a reply.</p>
         <h2 id="start-services">Start Chat</h2>
         <pre data-label="Shell · from the deployment directory">chat server start
 chat server status
@@ -1289,7 +1293,12 @@ spec:
           </tbody>
         </table>
         <h2 id="build-wasm">Build the frontend</h2>
-        <p>These commands assume Bash on x86-64 Linux with Git, rustup, stable Rust, Cargo, Blaze, curl, tar and <code>strip</code> available. Clone the companion crates alongside Chat. The factory modules ship in the Chat checkout.</p>
+        <p>These commands assume Bash on x86-64 Linux with Git, rustup, stable Rust, Cargo, Blaze, curl, tar and <code>strip</code> available. The factory modules ship in the Chat checkout. Clone the companion crates alongside it and initialize the frontend kit submodule:</p>
+        <pre data-label="Shell · companions">git clone -b rust https://github.com/mikesmullin/agl.git agl-rs
+git clone -b rust https://github.com/mikesmullin/angela.git angela-rs
+git clone -b sbox-b https://github.com/mikesmullin/sandbox.git sbox-b   # optional sandbox backend
+git clone -b sbox-a https://github.com/mikesmullin/sandbox.git sbox-a   # optional desktop viewer
+cd harness &amp;&amp; git submodule update --init</pre>
         <pre data-label="Example workspace">workspace/
 ├── agl-rs/                  model and provider configuration
 ├── angela-rs/               conversation engine
@@ -1306,6 +1315,7 @@ if [ ! -x "tools/$package/wasm-bindgen" ]; then
   curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$package.tar.gz" |
     tar -xz -C tools
 fi</pre>
+        <p>The package name follows the release asset naming: on macOS Apple Silicon set <code>package=wasm-bindgen-$version-aarch64-apple-darwin</code>, even though <code>uname -m</code> reports <code>arm64</code>.</p>
         <p>The release server embeds <code>web/</code> at compile time. Generate the browser files first, then mark the asset module for recompilation. If the development server is watching this checkout, wait for active turns to finish before touching the server source.</p>
         <pre data-label="Shell · build chat-app">cargo build -p chat-app --target wasm32-unknown-unknown --profile wasm &amp;&amp;
   ./tools/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl/wasm-bindgen \
@@ -1335,7 +1345,7 @@ command -v chat</pre>
         <pre data-label="Shell · new deployment">mkdir -p ../chat-demo &amp;&amp;
   cd ../chat-demo &amp;&amp;
   chat init</pre>
-        <p><code>chat init</code> creates missing directories and a default <code>.factory/config.yaml</code>. It keeps an existing config, refreshes <code>.factory/.gitignore</code> and leaves <code>.factory/bin/</code> alone. Check the configured port before starting. The default is <code>3040</code>.</p>
+        <p><code>chat init</code> creates missing directories and a default <code>.factory/config.yaml</code>. It keeps an existing config, refreshes <code>.factory/.gitignore</code> and leaves <code>.factory/bin/</code> alone. Adding <code>--team &lt;team&gt; --activity &lt;activity&gt;</code> also merges that scope into <code>.factory/teams.yaml</code>, preserving existing teams. Check the configured port before starting. The default is <code>3040</code>.</p>
         <p>Wait for any active turns to finish. Run one of the next two sequences from the deployment directory. On first launch, <code>chat server stop</code> simply reports that the server is idle.</p>
         <pre data-label="Shell · run the global chat">chat server stop &amp;&amp;
   chat server start &amp;&amp;
@@ -1389,6 +1399,7 @@ spec:
             <tr><td><code>ANGELA_COMPACTOR</code></td><td>Override the model used for memory summaries. The session model is the fallback.</td></tr>
           </tbody>
         </table>
+        <p>Chat resolves the bare <code>default</code> model through the agl configuration at <code>~/.config/agl/config.yaml</code>: a <code>default_model</code> plus an <code>endpoints</code> map from provider name to an OpenAI-compatible URL, with optional <code>api_key</code> and <code>ca_file</code>. A gateway served over a private certificate authority must set <code>ca_file</code> on its endpoint (or <code>AIGW_CA_FILE</code>): Chat verifies TLS with rustls, which never reads the operating system keychain, so a CA that curl trusts still fails with <em>error sending request</em>.</p>
         <p>Judges use their own <code>model</code> or the factory’s <code>judgeDefaults.model</code>. The built-in fallback is <code>local:h2o-lightning-4b</code>. Check that the selected decision model is available before starting a batch.</p>
         <h2 id="runtime-settings">Runtime paths and ports</h2>
         <p>See <a href="#build">Build and deploy</a> for the release, pinned installation and hot reload commands.</p>

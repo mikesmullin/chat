@@ -99,7 +99,7 @@ fn main() {
     };
 
     if args.iter().any(|a| a == "init") {
-        init(&data, args.iter().any(|a| a == "--bin"));
+        init(&data, args.iter().any(|a| a == "--bin"), flag_value(&args, "--team"), flag_value(&args, "--activity"));
     }
 
     if let Err(e) = std::fs::create_dir_all(&data) {
@@ -390,7 +390,7 @@ pub(crate) fn config_bind(data: &Path) -> Option<std::net::Ipv4Addr> {
     bind.parse().ok()
 }
 
-fn init(data: &Path, with_bin: bool) -> ! {
+fn init(data: &Path, with_bin: bool, team: Option<&str>, activity: Option<&str>) -> ! {
     if let Err(e) = std::fs::create_dir_all(data) {
         eprintln!("chat init: cannot create {}: {e}", data.display());
         std::process::exit(1);
@@ -443,6 +443,17 @@ worktrees/
     let gitignore = data.join(".gitignore");
     if let Err(e) = std::fs::write(&gitignore, FACTORY_GITIGNORE) {
         eprintln!("chat init: cannot write {}: {e}", gitignore.display());
+    }
+    if team.is_some() || activity.is_some() {
+        let (Some(team), Some(activity)) = (team, activity) else {
+            eprintln!("chat init: --team and --activity must be used together");
+            std::process::exit(1);
+        };
+        if let Err(e) = teams::add_scope(data, team, activity) {
+            eprintln!("chat init: {e}");
+            std::process::exit(1);
+        }
+        println!("chat: defined team `{team}` activity `{activity}` in {}", data.join("teams.yaml").display());
     }
     println!("chat: data dir {}", data.display());
     std::process::exit(0);
