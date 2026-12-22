@@ -72,9 +72,9 @@ pub fn print_help() {
     line(s.sky, "  chat init [--bin] [--team <team> --activity <activity>]");
     line(s.sky, "                                create the data dir (.factory) and config;");
     line(s.sky, "                                --team/--activity define a scope in teams.yaml");
-    line(s.sky, "  chat server start [-fg]               start the server (background by default)");
-    line(s.sky, "  chat server stop                      stop the running server");
-    line(s.sky, "  chat server status                    show server status");
+    line(s.sky, "  chat server start [-fg] [--nolock]   start the server (background by default)");
+    line(s.sky, "  chat server stop [--nolock]          stop the running server");
+    line(s.sky, "  chat server status [--nolock]        show server status");
     line(s.sky, "  chat get <resource|all> [-o fmt]      print resource tables (md, json, yaml)");
     line(s.sky, "  chat describe <resource> <id>         print an individual resource as YAML");
     println!();
@@ -82,6 +82,7 @@ pub fn print_help() {
     line(s.amber, "  --root <dir>    data root (default: .factory under cwd or $ANGELA_ROOT)");
     line(s.amber, "  --bin           with `chat init`, also lay down .factory/bin/chat");
     line(s.amber, "  -fg, --fg       run the server in the foreground");
+    line(s.amber, "  --nolock        skip the .lock file entirely (for systemd/supervised units)");
     line(s.amber, "  -h, --help      print this help");
     println!();
     line(s.green, "resources:");
@@ -229,8 +230,13 @@ pub fn remove_lock(data: &Path) {
     let _ = std::fs::remove_file(lock_path(data));
 }
 
-pub fn cmd_status(data: &Path) -> i32 {
+pub fn cmd_status(data: &Path, nolock: bool) -> i32 {
     let s = Style::for_stdout();
+    if nolock {
+        // No lock to consult — the supervisor (systemd) owns liveness.
+        println!("{}chat server status is managed by the supervisor (--nolock){}", s.dim, s.off);
+        return 0;
+    }
     let Some((pid, started)) = read_lock(data) else {
         println!("{}chat server is not running{} (no lock file)", s.dim, s.off);
         return 1;
@@ -247,8 +253,12 @@ pub fn cmd_status(data: &Path) -> i32 {
     0
 }
 
-pub fn cmd_stop(data: &Path) -> i32 {
+pub fn cmd_stop(data: &Path, nolock: bool) -> i32 {
     let s = Style::for_stdout();
+    if nolock {
+        println!("{}chat server stop is the supervisor's job (--nolock): use systemctl stop{}", s.dim, s.off);
+        return 0;
+    }
     let Some((pid, started)) = read_lock(data) else {
         println!("{}chat server is not running{}", s.dim, s.off);
         return 0;
@@ -275,15 +285,17 @@ pub fn cmd_stop(data: &Path) -> i32 {
     0
 }
 
-pub fn cmd_start_background(data: &Path, args: &[String]) -> i32 {
+pub fn cmd_start_background(data: &Path, args: &[String], nolock: bool) -> i32 {
     let style = Style::for_stdout();
     let es = Style::for_stderr();
     // First line: the data dir this invocation resolved to, so it is
     // obvious which .factory/ is in use even if startup is slow or fails.
     println!("👀 read {}{}{}", style.bold, data.display(), style.off);
-    if let Err(e) = check_lock_free(data) {
-        eprintln!("{}fatal:{} {e}", es.red, es.off);
-        return 1;
+    if !nolock {
+        if let Err(e) = check_lock_free(data) {
+            eprintln!("{}fatal:{} {e}", es.red, es.off);
+            return 1;
+        }
     }
     let exe = match std::env::current_exe() {
         Ok(e) => e,
@@ -314,7 +326,16 @@ pub fn cmd_start_background(data: &Path, args: &[String]) -> i32 {
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     while std::time::Instant::now() < deadline {
-        if let Some((pid, _)) = read_lock(data) {
+        // With --nolock there is no lock file to signal readiness; probe the
+        // port directly (the child inherits --nolock, so it skips the lock).
+        let ready = if nolock {
+            child.try_wait().ok().flatten().is_none()
+                && port_open(&clickable_host(&url_host(data, args)), effective_port(data, args))
+        } else {
+            read_lock(data).is_some()
+        };
+        if ready {
+            let pid = if nolock { child.id() as i64 } else { read_lock(data).map(|(p, _)| p).unwrap_or(0) };
             let port = effective_port(data, args);
             let host = url_host(data, args);
             let probe_host = clickable_host(&host);
@@ -338,7 +359,11 @@ pub fn cmd_start_background(data: &Path, args: &[String]) -> i32 {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    eprintln!("{}fatal:{} chat server did not create a lock file within 15s", es.red, es.off);
+    if nolock {
+        eprintln!("{}fatal:{} chat server did not open its port within 15s", es.red, es.off);
+    } else {
+        eprintln!("{}fatal:{} chat server did not create a lock file within 15s", es.red, es.off);
+    }
     1
 }
 

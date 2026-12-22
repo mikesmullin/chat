@@ -146,24 +146,30 @@ fn main() {
         is_server_cmd = true;
         let sub = positional.get(1).copied().unwrap_or("");
         let fg = args.iter().any(|a| a == "-fg" || a == "--fg");
+        let nolock = args.iter().any(|a| a == "--nolock");
         match sub {
             "start" => {
                 if !fg {
-                    let code = cli::cmd_start_background(&data, &args);
+                    let code = cli::cmd_start_background(&data, &args, nolock);
                     std::process::exit(code);
                 }
             }
-            "stop" => std::process::exit(cli::cmd_stop(&data)),
-            "status" => std::process::exit(cli::cmd_status(&data)),
+            "stop" => std::process::exit(cli::cmd_stop(&data, nolock)),
+            "status" => std::process::exit(cli::cmd_status(&data, nolock)),
             other => {
                 eprintln!("chat: unknown server subcommand `{other}` (use start, stop, status)");
                 std::process::exit(2);
             }
         }
     }
-    if let Err(e) = cli::write_lock(&data) {
-        cli::fatal(e);
-        std::process::exit(1);
+    // --nolock: systemd (and other supervisors) manage liveness; never check
+    // for or write the .lock file.
+    let nolock = args.iter().any(|a| a == "--nolock");
+    if !nolock {
+        if let Err(e) = cli::write_lock(&data) {
+            cli::fatal(e);
+            std::process::exit(1);
+        }
     }
 
     let dev = dev_tree(&cwd);

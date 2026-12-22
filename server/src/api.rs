@@ -1054,6 +1054,9 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                     "masquerade": crate::auth::is_masked(&u, &dev),
                     "realName": real.name,
                     "shields": if crate::auth::instance().shields_down() { "down" } else { "up" },
+                    // CHAT_SHIELDS set at boot means shields-down is intentional
+                    // and permanent; the app stops the pulse animation then.
+                    "shields_static": std::env::var_os("CHAT_SHIELDS").is_some(),
                 })
             }
             None => serde_json::json!({ "user": null }),

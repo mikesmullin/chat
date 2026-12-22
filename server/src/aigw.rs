@@ -36,14 +36,24 @@ fn ca_pem() -> Option<Vec<u8>> {
     std::fs::read(&path).ok()
 }
 
-fn client() -> Option<reqwest::blocking::Client> {
-    client_with(Duration::from_secs(5))
-}
+fn client_with(base: &str, timeout: Duration) -> Option<reqwest::blocking::Client> {
+    use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
 
-fn client_with(timeout: Duration) -> Option<reqwest::blocking::Client> {
     let mut b = reqwest::blocking::Client::builder()
         .timeout(timeout)
-        .connect_timeout(Duration::from_secs(2));
+        .connect_timeout(Duration::from_secs(5));
+    if base.starts_with("https://") {
+        if let Some(key) = std::env::var("AIGW_API_KEY").ok().filter(|k| !k.trim().is_empty()) {
+            let Ok(mut value) = HeaderValue::from_str(&format!("Bearer {}", key.trim())) else {
+                eprintln!("chat: invalid AIGW_API_KEY header value");
+                return None;
+            };
+            value.set_sensitive(true);
+            let mut headers = HeaderMap::new();
+            headers.insert(AUTHORIZATION, value);
+            b = b.default_headers(headers).redirect(reqwest::redirect::Policy::none());
+        }
+    }
     if let Some(pem) = ca_pem() {
         if let Ok(ca) = reqwest::Certificate::from_pem(&pem) {
             b = b.add_root_certificate(ca);
@@ -137,7 +147,10 @@ fn ensure_preset(base: &str, model: &str, block_secs: u64) -> Result<(), String>
     let Some(alias) = model.strip_prefix("local:") else {
         return Ok(());
     };
-    let client = client_with(Duration::from_secs(block_secs + 30))
+    if lifecycle_state()?.is_none() {
+        return Ok(());
+    }
+    let client = client_with(base, Duration::from_secs(block_secs + 30))
         .ok_or_else(|| "could not build the aigw client".to_string())?;
     let mut last = String::new();
     for attempt in 0..6 {
@@ -160,7 +173,7 @@ fn ensure_preset(base: &str, model: &str, block_secs: u64) -> Result<(), String>
         let deadline = Instant::now() + Duration::from_secs(block_secs.min(240));
         loop {
             std::thread::sleep(Duration::from_secs(3));
-            let phase = phase_of(base, alias);
+            let phase = phase_of(alias);
             if phase == "running" {
                 return Ok(());
             }
@@ -175,14 +188,8 @@ fn ensure_preset(base: &str, model: &str, block_secs: u64) -> Result<(), String>
     Err(last)
 }
 
-pub fn phase_of(base: &str, alias: &str) -> String {
-    let Some(client) = client_with(Duration::from_secs(5)) else {
-        return String::new();
-    };
-    let Ok(resp) = client.get(format!("{}/state", base.trim_end_matches('/'))).send() else {
-        return String::new();
-    };
-    let Ok(v) = resp.json::<Value>() else {
+fn phase_of(alias: &str) -> String {
+    let Ok(Some(v)) = lifecycle_state() else {
         return String::new();
     };
     v.get("presets")
@@ -199,10 +206,7 @@ pub fn phase_of(base: &str, alias: &str) -> String {
 /// Is the preset already serving? Sampling uses this so a background judge
 /// never evicts the model a person is chatting with.
 pub fn preset_running(model: &str) -> bool {
-    let (Some(base), Some(alias)) = (url(), model.strip_prefix("local:")) else {
-        return false;
-    };
-    phase_of(&base, alias) == "running"
+    model.strip_prefix("local:").is_some_and(|alias| phase_of(alias) == "running")
 }
 
 /// POST `/v1/systemone` on aigw. A System One model answers typed questions in
@@ -216,7 +220,7 @@ pub fn systemone(
 ) -> Result<Value, String> {
     let base = url().ok_or_else(|| "AIGW_URL is not set".to_string())?;
     ensure_preset(&base, model, 240)?;
-    let client = client_with(Duration::from_secs(300))
+    let client = client_with(&base, Duration::from_secs(300))
         .ok_or_else(|| "could not build the aigw client".to_string())?;
     let mut payload = body.clone();
     if let Some(obj) = payload.as_object_mut() {
@@ -246,7 +250,7 @@ pub fn systemone(
             if attempt == 0 || attempt % 4 == 0 {
                 let _ = ensure_preset(&base, model, 60);
             }
-            let _ = phase_of(&base, alias);
+            let _ = phase_of(alias);
         }
         std::thread::sleep(Duration::from_secs(5));
     }
@@ -260,16 +264,23 @@ struct Cache {
 
 static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
 
-fn fetch_from(base: &str) -> Option<Value> {
-    let client = client()?;
-    let resp = client
-        .get(format!("{}/v1/models", base.trim_end_matches('/')))
-        .send()
-        .ok()?;
+fn catalog_json(base: &str, path: &str) -> Option<Value> {
+    let client = client_with(base, Duration::from_secs(20))?;
+    let resp = client.get(format!("{}{path}", base.trim_end_matches('/')))
+        .send().map_err(|e| eprintln!("chat: aigw GET {path}: {}", e.without_url())).ok()?;
     if !resp.status().is_success() {
+        eprintln!("chat: aigw GET {path}: HTTP {}", resp.status());
         return None;
     }
-    let v: Value = resp.json().ok()?;
+    resp.json().map_err(|_| eprintln!("chat: aigw GET {path}: invalid JSON")).ok()
+}
+
+fn fetch_from(base: &str) -> Option<Value> {
+    let v = catalog_json(base, "/v1/models")?;
+    if !v["data"].is_array() {
+        eprintln!("chat: aigw GET /v1/models: missing data array");
+        return None;
+    }
     Some(map_catalog(&v))
 }
 
@@ -297,32 +308,20 @@ pub fn catalog_or_stale() -> Option<Value> {
     CACHE.lock().unwrap().as_ref().map(|c| c.body.clone())
 }
 
-fn base() -> Option<String> {
-    url().map(|u| u.trim_end_matches('/').to_string())
-}
-
-fn get(path: &str) -> Option<(u16, String)> {
-    let base = base()?;
-    let resp = client()?
-        .get(format!("{base}{path}"))
-        .send()
-        .ok()?;
-    let status = resp.status().as_u16();
-    let text = resp.text().ok()?;
-    Some((status, text))
+fn lifecycle_state() -> Result<Option<Value>, String> {
+    use std::sync::{Arc, OnceLock};
+    static GATEWAY: OnceLock<Option<Arc<angela::aigw::Aigw>>> = OnceLock::new();
+    GATEWAY.get_or_init(angela::aigw::from_env)
+        .as_deref()
+        .ok_or("AIGW_URL is not set")?
+        .lifecycle_state()
 }
 
 pub fn state() -> Value {
-    if base().is_none() {
-        return json!({"available": false, "error": "AIGW_URL is not set"});
-    }
-    match get("/state") {
-        Some((200, text)) => match serde_json::from_str::<Value>(&text) {
-            Ok(v) => json!({"available": true, "state": v}),
-            Err(e) => json!({"available": false, "error": e.to_string()}),
-        },
-        Some((status, text)) => json!({"available": false, "status": status, "error": text}),
-        None => json!({"available": false, "error": "aigw unreachable"}),
+    match lifecycle_state() {
+        Ok(Some(v)) => json!({"available": true, "state": v}),
+        Ok(None) => json!({"available": false, "lifecycle": "gateway"}),
+        Err(e) => json!({"available": false, "error": e}),
     }
 }
 
@@ -331,20 +330,12 @@ static SPEC_CACHE: std::sync::Mutex<Option<(Instant, Value)>> = std::sync::Mutex
 /// Map model refs (e.g. `local:qwen4-...`) to their aigw preset capabilities
 /// (`llm` / `vlm` / `jev`), sourced from aigw's `/state`.
 pub fn specializations() -> Value {
-    let base = match base() {
-        Some(b) => b,
-        None => return json!({}),
-    };
     if let Some((at, body)) = SPEC_CACHE.lock().unwrap().as_ref() {
         if at.elapsed() < TTL {
             return body.clone();
         }
     }
-    let Some(client) = client() else { return json!({}); };
-    let Ok(resp) = client.get(format!("{base}/state")).send() else {
-        return json!({});
-    };
-    let Ok(v) = resp.json::<Value>() else { return json!({}); };
+    let Ok(Some(v)) = lifecycle_state() else { return json!({}); };
     let mut out = serde_json::Map::new();
     if let Some(presets) = v.get("presets").and_then(Value::as_array) {
         for p in presets {
@@ -466,15 +457,7 @@ fn price_table() -> Option<Value> {
             return Some(body.clone());
         }
     }
-    let client = client()?;
-    let resp = client
-        .get(format!("{}/v1/prices", base.trim_end_matches('/')))
-        .send()
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body: Value = resp.json().ok()?;
+    let body = catalog_json(&base, "/v1/prices")?;
     *PRICES.lock().unwrap() = Some((Instant::now(), body.clone()));
     Some(body)
 }
@@ -499,7 +482,7 @@ pub fn completion(
 ) -> Result<Value, String> {
     let base = url().ok_or_else(|| "AIGW_URL is not set".to_string())?;
     ensure_preset(&base, model, 240)?;
-    let client = client_with(Duration::from_secs(600))
+    let client = client_with(&base, Duration::from_secs(600))
         .ok_or_else(|| "could not build the aigw client".to_string())?;
     let body = json!({
         "model": model,

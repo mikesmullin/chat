@@ -1,0 +1,55 @@
+# chat — assemble-only image (the laptop build path). Compilation happens
+# natively on the host:
+#
+#   BLAZE_PROC_MACRO_WASM=0 cargo build --profile wasm --target wasm32-unknown-unknown -p chat-app
+#   tools/wasm-bindgen-0.2.129-*/wasm-bindgen --target web --out-dir web/pkg \
+#     target/wasm32-unknown-unknown/wasm/chat_app.wasm
+#   touch server/src/assets.rs
+#   cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.36 -p chat-server
+#   podman build --format docker --platform=linux/amd64 -f Containerfile.prebuilt \
+#     -t your-registry.example.com/chat:latest .
+#   podman push --format=v2s2 your-registry.example.com/chat:latest
+#
+# The server embeds web/, vendor/rustex1/kit/web and rustex1.json at compile time
+# (server/src/assets.rs include_str!/include_dir!), so the image carries only the
+# binary. Data root comes from a mounted volume at /app/.factory (the default
+# dirname under cwd, main.rs). glibc pinned to 2.36 = debian:bookworm-slim.
+
+FROM --platform=linux/amd64 debian:bookworm-slim
+
+# git — the app shells out to it for worktrees / vcs / factory features.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git curl \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+RUN mkdir -p /app/.factory
+COPY target/x86_64-unknown-linux-gnu/release/chat-server ./chat-server
+
+RUN cat > /entrypoint.sh <<'EOF'
+#!/bin/sh
+set -eu
+# Friendly service URLs -> the names the app reads. Native names win.
+if [ -z "${AIGW_URL:-}" ] && [ -n "${AIGW:-}" ]; then
+  export AIGW_URL="$AIGW"
+fi
+if [ -n "${SBOX:-}" ] && { [ -z "${SBOX_HOST:-}" ] || [ -z "${SBOX_PORT:-}" ]; }; then
+  _hp="${SBOX#*://}"; _hp="${_hp%%/*}"; _hp="${_hp%%\?*}"
+  _h="${_hp%%:*}"
+  if [ "$_hp" = "$_h" ]; then _p=80; else _p="${_hp#*:}"; fi
+  [ -n "${SBOX_HOST:-}" ] || export SBOX_HOST="$_h"
+  [ -n "${SBOX_PORT:-}" ] || export SBOX_PORT="$_p"
+fi
+# Opt-in: seed the perimeter with shields down so port-mapped (non-loopback)
+# clients aren't banned by the app's firewall. Only when the file is absent.
+if [ -n "${CHAT_SHIELDS:-}" ] && [ ! -f /app/.factory/perimeter.json ]; then
+  mkdir -p /app/.factory
+  printf '{"shields":"%s","bans":[]}\n' "$CHAT_SHIELDS" > /app/.factory/perimeter.json
+fi
+exec /app/chat-server --port "${PORT:-8080}" --nolock "$@"
+EOF
+RUN chmod +x /entrypoint.sh
+
+ENV RUSTEX1_NO_BUILD=1
+EXPOSE 8080
+ENTRYPOINT ["/entrypoint.sh"]

@@ -1,0 +1,28 @@
+# chat.service — run the chat server binary directly under systemd.
+#
+# The bare binary runs in the foreground (no `server start` wrapper needed —
+# that subcommand's job is to fork a background child, which is exactly what
+# systemd does for us). Type=exec keeps the unit tied to the real process.
+#
+# Install on the host:
+#   sudo cp chat-server /usr/local/bin/
+#   sudo cp chat.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now chat
+#
+# Environment lives in /etc/chat/chat.env (AIGW_URL, AIGW_API_KEY, SBOX).
+[Unit]
+Description=chat server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/chat/chat.env
+# --nolock: systemd owns liveness; the app never checks/writes .factory/.lock.
+# --root points at the SEEDED data dir (.factory), not its parent.
+ExecStart=/usr/local/bin/chat-server --root /var/lib/chat/.factory --port 8080 --nolock
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

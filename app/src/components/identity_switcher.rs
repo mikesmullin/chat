@@ -182,6 +182,22 @@ fn apply_shields(state: &str) {
     );
 }
 
+// CHAT_SHIELDS provided at boot = shields-down is intentional and permanent;
+// the server reports shields_static and we mute the pulse animation (CSS).
+fn apply_shields_static(static_: bool) {
+    let doc = js::get(&js::global(), "document");
+    let body = js::get(&doc, "body");
+    let classes = js::get(&body, "classList");
+    js::call(
+        &classes,
+        "toggle",
+        &[
+            JsValue::from_str("shields-static"),
+            JsValue::from_bool(static_),
+        ],
+    );
+}
+
 pub fn receive_shields(state: &str) {
     js::set_str(&mjs::store_ref(STORE), "shields", state);
     apply_shields(state);
@@ -204,6 +220,7 @@ fn load(_this: JsValue, _args: js_sys::Array) -> JsValue {
             js::set(&s, "capabilities", &js::get(&v, "capabilities"));
             js::set_str(&s, "shields", &js::get_str(&v, "shields"));
             apply_shields(&js::get_str(&v, "shields"));
+            apply_shields_static(js::get_bool(&v, "shields_static"));
             js::set_bool(&s, "masquerade", js::get_bool(&v, "masquerade"));
             js::set_str(&s, "realName", &js::get_str(&v, "realName"));
         } else {
