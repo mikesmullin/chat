@@ -133,6 +133,28 @@ fn trigger_name(t: &Value) -> String {
     }
 }
 
+fn render_title(tpl: &str, payload: &Value) -> String {
+    let mut out = String::new();
+    let mut rest = tpl;
+    while let Some(at) = rest.find("{{") {
+        let Some(end) = rest[at..].find("}}") else { break };
+        out.push_str(&rest[..at]);
+        let key = rest[at + 2..at + end].trim();
+        let v = key
+            .split('.')
+            .fold(Some(payload), |acc, seg| acc.and_then(|v| v.get(seg)));
+        let text = match v {
+            Some(Value::String(s)) => s.clone(),
+            Some(other) if !other.is_null() => other.to_string(),
+            _ => String::new(),
+        };
+        out.push_str(text.trim());
+        rest = &rest[at + end + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn render_template(template: &str, payload: &Value) -> String {
     let mut out = String::new();
     let mut rest = template;
@@ -422,7 +444,13 @@ fn record_run(root: &Path, team: &str, activity: &str, name: &str, triggered_by:
     });
 }
 
-pub fn fire(root: &Path, e: &Entry, triggered_by: &str, payload: &Value) -> Result<Value, String> {
+pub fn fire(
+    root: &Path,
+    e: &Entry,
+    triggered_by: &str,
+    payload: &Value,
+    title_tpl: Option<&str>,
+) -> Result<Value, String> {
     let team = e.team.clone();
     let activity = e.activity.clone();
     let aid = automation_id(&team, &activity, &e.id);
@@ -447,7 +475,17 @@ pub fn fire(root: &Path, e: &Entry, triggered_by: &str, payload: &Value) -> Resu
         run_id = enq.get("runId").and_then(Value::as_i64);
         result = json!({ "job": job, "enqueued": enq });
     } else if !project.is_empty() {
-        let title = format!("{} · {}", human, chrono::Local::now().format("%H:%M"));
+        let title = match title_tpl.filter(|t| !t.trim().is_empty()) {
+            Some(tpl) => {
+                let rendered = render_title(tpl, payload);
+                if rendered.trim().is_empty() {
+                    format!("{} · {}", human, chrono::Local::now().format("%H:%M"))
+                } else {
+                    rendered
+                }
+            }
+            None => format!("{} · {}", human, chrono::Local::now().format("%H:%M")),
+        };
         let args = json!({
             "title": title,
             "from": "automation",
@@ -500,7 +538,7 @@ pub fn simulate(root: &Path, body: &Value) -> Result<Value, String> {
         .get("payload")
         .cloned()
         .unwrap_or_else(|| json!({ "user": user, "text": text }));
-    let result = fire(root, &e, "manual", &payload)?;
+    let result = fire(root, &e, "manual", &payload, None)?;
     Ok(json!({ "fired": id, "result": result, "payload": payload }))
 }
 
@@ -628,7 +666,7 @@ fn tick(root: &Path) {
             continue;
         }
         let payload = json!({ "schedule": cron, "firedAt": now });
-        match fire(root, &e, "cron", &payload) {
+        match fire(root, &e, "cron", &payload, None) {
             Ok(_) => crate::events::bump_jobs(),
             Err(err) => eprintln!("automation {}: {err}", e.id),
         }
@@ -773,10 +811,14 @@ pub fn deliver_webhook(root: &Path, team: &str, name: &str, method: &str, header
     if inserted == 0 {
         return Some(make(202, json!({ "accepted": true, "duplicate": true, "deliveryId": delivery_id })));
     }
+    let title_tpl = docs
+        .first()
+        .and_then(|(_, d)| d.pointer("/spec/titleTemplate"))
+        .and_then(Value::as_str);
     let mut runs = Vec::new();
     let mut errors = Vec::new();
     for e in &matching {
-        match fire(root, e, "webhook", &body) {
+        match fire(root, e, "webhook", &body, title_tpl) {
             Ok(v) => runs.push(v),
             Err(err) => errors.push(json!({ "automation": e.id, "error": err })),
         }

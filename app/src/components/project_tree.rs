@@ -289,7 +289,18 @@ fn rows(_this: JsValue, args: js_sys::Array) -> JsValue {
 
     let session_project = |s: &JsValue| js::get_str(s, "project");
 
-    for name in folders(&projects) {
+    // Sessions may reference a project that has no row yet (dangling
+    // reference). Show them as if the folder existed; submitting the project
+    // form creates the row at that point.
+    let mut folders = folders(&projects);
+    for s in sessions.iter() {
+        let p = session_project(s);
+        if !p.is_empty() && !folders.iter().any(|f| f == &p) {
+            folders.push(p);
+        }
+    }
+
+    for name in folders.iter() {
         if hidden_under(&name) {
             continue;
         }
@@ -298,11 +309,11 @@ fn rows(_this: JsValue, args: js_sys::Array) -> JsValue {
         let label = name.rsplit('/').next().unwrap_or(&name).to_string();
         let mut n = 0usize;
         for s in sessions.iter() {
-            if session_project(&s) == name {
+            if session_project(&s) == name.as_str() {
                 n += 1;
             }
         }
-        let has_child_folder = folders(&projects)
+        let has_child_folder = folders
             .iter()
             .any(|f| f.len() > name.len() && f.starts_with(&format!("{name}/")));
         let r = row_obj("project", &format!("p:{name}"), depth);
@@ -319,7 +330,7 @@ fn rows(_this: JsValue, args: js_sys::Array) -> JsValue {
             continue;
         }
         for s in sessions.iter() {
-            if session_project(&s) != name {
+            if session_project(&s) != name.as_str() {
                 continue;
             }
             out.push(&session_row(&s, depth + 1));

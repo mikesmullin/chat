@@ -8,6 +8,7 @@ use crate::components::{
     approval_card,
     ask_card,
     stage_event_card,
+    slack_tool_card,
     task_card,
     assistant_card,
     browser_pane,
@@ -209,6 +210,12 @@ fn toggle_rail(_this: JsValue, args: js_sys::Array) -> JsValue {
 }
 
 pub fn register(rt: &mut Runtime) {
+    // Same shields-static mute as the `/` route: storybook never mounts the
+    // identity switcher (whose /api/me load applies the body class), so fetch
+    // once here and apply it ourselves.
+    rustex1_kit::api::get("/api/me", None, |v| {
+        identity_switcher::apply_shields_static(js::get_bool(&v, "shields_static"));
+    });
     register_spa_nav();
     rt.route("/storybook", "Settings Menu Item", |_| {
         route_def(
@@ -723,6 +730,13 @@ pub fn register(rt: &mut Runtime) {
             "route /storybook/tool-call-card",
             "Tool Call Card",
             tool_call_card::demo(),
+        )
+    });
+    rt.route("/storybook/slack-tool-card", "Slack Tool Card", |_| {
+        route_def(
+            "route /storybook/slack-tool-card",
+            "Slack Tool Card",
+            slack_tool_card::demo(),
         )
     });
     rt.route("/storybook/tool-bash-card", "Tool Bash Card", |_| {

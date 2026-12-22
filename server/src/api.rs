@@ -2012,6 +2012,32 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                         .collect();
                     let keep: std::collections::HashSet<String> =
                         visible_session_ids(Some(u.id), &names).into_iter().collect();
+                    let mut keep = keep;
+                    // Webhooks are a shared resource: sessions born from a
+                    // webhook run are visible to everyone in the team->activity
+                    // scope that produced them.
+                    if !q_team.is_empty() && !q_activity.is_empty() {
+                        let db = angela::db::data_dir(&project_root()).join("conversations.db");
+                        if let Ok(conn) = rusqlite::Connection::open_with_flags(
+                            db,
+                            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                        ) {
+                            if let Ok(mut st) = conn.prepare(
+                                "SELECT DISTINCT session_id FROM webhook_log_entries
+                                 WHERE team = ?1 AND activity = ?2
+                                   AND session_id IS NOT NULL",
+                            ) {
+                            if let Ok(rows) = st.query_map(
+                                rusqlite::params![q_team, q_activity],
+                                |r| r.get::<_, String>(0),
+                            ) {
+                                for id in rows.filter_map(|r| r.ok()) {
+                                    keep.insert(id);
+                                }
+                            }
+                            }
+                        }
+                    }
                     rows.retain(|s| {
                         s.get("id")
                             .and_then(Value::as_str)

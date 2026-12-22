@@ -184,7 +184,7 @@ fn apply_shields(state: &str) {
 
 // CHAT_SHIELDS provided at boot = shields-down is intentional and permanent;
 // the server reports shields_static and we mute the pulse animation (CSS).
-fn apply_shields_static(static_: bool) {
+pub fn apply_shields_static(static_: bool) {
     let doc = js::get(&js::global(), "document");
     let body = js::get(&doc, "body");
     let classes = js::get(&body, "classList");

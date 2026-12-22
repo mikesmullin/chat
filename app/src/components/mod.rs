@@ -169,6 +169,7 @@ pub mod ui_duration;
 pub mod ui_tooltip;
 pub mod vcs;
 pub mod tool_call_card;
+pub mod slack_tool_card;
 pub mod tool_bash_card;
 pub mod tool_access;
 pub mod tool_codemode_card;
@@ -270,6 +271,7 @@ pub fn register() {
     roster::register();
     toggle_button::register();
     tool_call_card::register();
+    slack_tool_card::register();
     tool_bash_card::register();
     tool_access::register();
     tool_codemode_card::register();
