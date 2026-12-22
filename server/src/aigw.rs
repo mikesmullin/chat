@@ -311,10 +311,10 @@ pub fn catalog_or_stale() -> Option<Value> {
 fn lifecycle_state() -> Result<Option<Value>, String> {
     use std::sync::{Arc, OnceLock};
     static GATEWAY: OnceLock<Option<Arc<angela::aigw::Aigw>>> = OnceLock::new();
-    GATEWAY.get_or_init(angela::aigw::from_env)
+    let gateway = GATEWAY.get_or_init(angela::aigw::from_env)
         .as_deref()
-        .ok_or("AIGW_URL is not set")?
-        .lifecycle_state()
+        .ok_or("AIGW_URL is not set")?;
+    gateway.state().map(Some).ok_or_else(|| "could not fetch aigw state".to_string())
 }
 
 pub fn state() -> Value {

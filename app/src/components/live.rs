@@ -426,6 +426,14 @@ fn adjacent_session(delta: isize) -> JsValue {
         return JsValue::UNDEFINED;
     }
     open_session(JsValue::UNDEFINED, js_sys::Array::of1(&JsValue::from_str(&target)));
+    js::set_bool(&s, "stickBottom", false);
+    if let Some(nodes) = js::query_all("#home .messages") {
+        for i in 0..js::get_num(&nodes, "length") as u32 {
+            let node = js_sys::Reflect::get(&nodes, &JsValue::from(i)).unwrap_or(JsValue::UNDEFINED);
+            set_scroll_top(&node, 0.0);
+        }
+    }
+    virt_schedule();
     JsValue::UNDEFINED
 }
 
