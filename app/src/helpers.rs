@@ -1545,3 +1545,14 @@ pub fn highlight_json(src: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod md_smoke {
+    #[test]
+    fn bold_lead() {
+        let src = "**Bold lead**—the connection.\n\n- one\n- two";
+        let h = super::markdown_to_html(src);
+        assert!(!h.is_empty(), "empty html");
+        println!("HTML: {h}");
+    }
+}

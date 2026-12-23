@@ -48,11 +48,18 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .slack-bubble {
   margin-top: 4px; border: 1px solid color-mix(in srgb, #36c5f0 30%, transparent);
   border-radius: 8px; padding: 8px 10px; font-size: 14px; line-height: 1.45;
-  white-space: pre-wrap; word-break: break-word;
+  word-break: break-word;
   background: color-mix(in srgb, #36c5f0 6%, transparent);
   color: #fff;
 }
 :is(#sb, #home) .slack-bubble.is-empty { opacity: .6; font-style: italic; }
+:is(#sb, #home) .slack-bubble > :first-child { margin-top: 0; }
+:is(#sb, #home) .slack-bubble > :last-child { margin-bottom: 0; }
+:is(#sb, #home) .slack-bubble p { margin: 0 0 8px; }
+:is(#sb, #home) .slack-bubble ul, :is(#sb, #home) .slack-bubble ol { margin: 0 0 8px; padding-left: 20px; }
+:is(#sb, #home) .slack-bubble code { background: rgba(255,255,255,.08); border-radius: 4px; padding: 0 4px; }
+:is(#sb, #home) .slack-bubble pre { background: rgba(0,0,0,.3); border-radius: 6px; padding: 8px; overflow-x: auto; }
+:is(#sb, #home) .slack-bubble pre code { background: none; padding: 0; }
 :is(#sb, #home) .slack-foot {
   margin-top: 6px; font-size: 11px; opacity: .75;
   display: flex; gap: 12px; flex-wrap: wrap;
@@ -89,8 +96,8 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
                             "('slack-bubble' + (({v}.args && {v}.args.text) ? '' : ' is-empty'))"
                         ),
                     )
-                    .text(&format!(
-                        "({v}.args && {v}.args.text) ? {v}.args.text : '(no message text)'"
+                    .inner_html(&format!(
+                        "({v}.args && {v}.args.text) ? {st}.mdHtml({v}.args.text) : '(no message text)'"
                     )),
                 m("div").class("slack-foot").kids(vec![
                     m("span")

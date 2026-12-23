@@ -1579,6 +1579,7 @@ pub fn register() {
         .method("refreshStream", refresh_stream)
         .method("virt", virt_now)
         .method("relAgo", rel_ago)
+        .method("mdHtml", md_html)
         .method("askView", ask_view)
         .method("taskState", task_state)
         .method("taskLabel", task_label)
@@ -1660,6 +1661,15 @@ fn add_html(msg: &JsValue) {
         return;
     }
     js::set_str(msg, "html", &helpers::markdown_to_html(&text));
+}
+
+/// Markdown → HTML for reactive card bindings (e.g. the slack bubble).
+pub(crate) fn md_html(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = js::arg_str(&args, 0);
+    if s.is_empty() {
+        return JsValue::from_str("");
+    }
+    JsValue::from_str(&helpers::markdown_to_html(&s))
 }
 
 pub(crate) fn rel_ago(_this: JsValue, args: js_sys::Array) -> JsValue {
