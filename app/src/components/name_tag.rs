@@ -88,6 +88,7 @@ pub fn byline(st: &str, handle_expr: &str, ts_expr: &str, when: &str, extras: Ve
         m("span")
             .class("name-tag-when")
             .show(ts_expr)
+            .bind("title", &format!("({ts_expr} ? new Date({ts_expr}).toString() : '')"))
             .text(&format!("'· ' + {st}.relAgo({ts_expr})")),
     ];
     kids.extend(extras);
@@ -113,6 +114,7 @@ pub fn user_byline_as(
             m("span")
                 .class("name-tag-when")
                 .show(ts_expr)
+                .bind("title", &format!("({ts_expr} ? new Date({ts_expr}).toString() : '')"))
                 .text(&format!("'· ' + {st}.relAgo({ts_expr})")),
         ])
         .kids(actions)
