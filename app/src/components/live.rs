@@ -1008,6 +1008,21 @@ fn replay_active_turn(id: &str) -> bool {
         .or_else(|| TURNS.with(|t| t.borrow().get(id).cloned()));
     let Some(turn) = turn else { return false; };
     let s = mjs::store_ref(STORE);
+    // Snapshot fold state by row id: replay rebuilds row objects from
+    // baseline+events, which would drop user toggles made mid-turn.
+    let prev = js_sys::Array::from(&js::get(&s, "messages"));
+    let mut fold_snap: Vec<(String, JsValue, JsValue)> = Vec::new();
+    for r in prev.iter() {
+        let id = js::get_str(&r, "id");
+        if id.is_empty() {
+            continue;
+        }
+        let level = js::get(&r, "level");
+        let expanded = js::get(&r, "expanded");
+        if !level.is_undefined() || !expanded.is_undefined() {
+            fold_snap.push((id, level, expanded));
+        }
+    }
     let baseline = js_sys::Array::from(&js::get(&turn, "baseline"));
     for row in baseline.iter() { add_html(&row); }
     js::set(&s, "messages", &baseline.into());
@@ -1022,6 +1037,21 @@ fn replay_active_turn(id: &str) -> bool {
         on_row(&row);
     }
     js::set_bool(&s, "waiting", started && !done);
+    // Restore fold state onto the rebuilt rows.
+    let msgs = js_sys::Array::from(&js::get(&s, "messages"));
+    for (id, level, expanded) in fold_snap {
+        for r in msgs.iter() {
+            if js::get_str(&r, "id") == id {
+                if !level.is_undefined() {
+                    js::set(&r, "level", &level);
+                }
+                if !expanded.is_undefined() {
+                    js::set(&r, "expanded", &expanded);
+                }
+                break;
+            }
+        }
+    }
     if done { TURNS.with(|t| { t.borrow_mut().remove(id); }); }
     done
 }
@@ -4371,6 +4401,22 @@ fn toggle_reasoning(_this: JsValue, args: js_sys::Array) -> JsValue {
         let default = js::arg_str(&args, 1);
         let has_partial = js::arg(&args, 2).as_bool();
         crate::components::session::toggle_row(&row, &default, has_partial);
+        // While streaming, the transcript renders from the virtualized
+        // `window` array; its row objects are distinct from `messages`'.
+        // Toggle the window twin too, or the click appears to do nothing.
+        if !from_approvals && !from_threads {
+            let win = js_sys::Array::from(&js::get(&s, "window"));
+            if let Some(wrow) = crate::components::session::find_row(&win, &id) {
+                let same = wasm_bindgen::JsValue::from(js::call(
+                    &wasm_bindgen::JsValue::from_str("Object"),
+                    "is",
+                    &[wrow.clone(), row.clone()],
+                ));
+                if same.as_bool() == Some(false) {
+                    crate::components::session::toggle_row(&wrow, &default, has_partial);
+                }
+            }
+        }
         if from_approvals {
             let next = js_sys::Array::from(&js::get(&s, "approvals"));
             js::set(&s, "approvals", &next.into());
