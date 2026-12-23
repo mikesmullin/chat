@@ -1666,7 +1666,7 @@ pub fn register() {
         .method("treeChooseSelected", tree_choose_selected)
         .method("forkPrompt", fork_prompt)
         .method("handleOf", handle_of)
-        .method("toggleCard", toggle_reasoning)
+        .method("toggleCard", toggle_card)
         .method("accentOf", accent_of)
         .method("iconOf", icon_of)
         .method("stop", stop)
@@ -4367,16 +4367,18 @@ fn find_thread_row(threads: &JsValue, id: &str) -> Option<JsValue> {
     None
 }
 
-fn toggle_reasoning(_this: JsValue, args: js_sys::Array) -> JsValue {
+fn toggle_card(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
+    let window = js::get(&s, "window");
+    let visible = crate::components::session::find_row(&window, &id);
     let mut from_approvals = false;
     let mut from_threads = false;
     let row = GROUPS
         .with(|groups| groups.borrow().get(&id).cloned())
         .or_else(|| (id == crate::components::reasoning_card::STREAM_ID).then(|| js::get(&s, "streamRow")))
         .or_else(|| crate::components::session::find_row(&js::get(&s, "messages"), &id))
-        .or_else(|| crate::components::session::find_row(&js::get(&s, "window"), &id))
+        .or_else(|| visible.clone())
         .or_else(|| {
             let found = find_thread_row(&js::get(&s, "threads"), &id);
             if found.is_some() {
@@ -4400,20 +4402,13 @@ fn toggle_reasoning(_this: JsValue, args: js_sys::Array) -> JsValue {
         }
         let default = js::arg_str(&args, 1);
         let has_partial = js::arg(&args, 2).as_bool();
-        crate::components::session::toggle_row(&row, &default, has_partial);
-        // While streaming, the transcript renders from the virtualized
-        // `window` array; its row objects are distinct from `messages`'.
-        // Toggle the window twin too, or the click appears to do nothing.
-        if !from_approvals && !from_threads {
-            let win = js_sys::Array::from(&js::get(&s, "window"));
-            if let Some(wrow) = crate::components::session::find_row(&win, &id) {
-                let same = wasm_bindgen::JsValue::from(js::call(
-                    &wasm_bindgen::JsValue::from_str("Object"),
-                    "is",
-                    &[wrow.clone(), row.clone()],
-                ));
-                if same.as_bool() == Some(false) {
-                    crate::components::session::toggle_row(&wrow, &default, has_partial);
+        let clicked = visible.as_ref().unwrap_or(&row);
+        crate::components::session::toggle_row(clicked, &default, has_partial);
+        if !js_sys::Object::is(clicked, &row) {
+            for key in ["level", "expanded"] {
+                let state = js::get(clicked, key);
+                if !state.is_undefined() {
+                    js::set(&row, key, &state);
                 }
             }
         }
@@ -4426,9 +4421,8 @@ fn toggle_reasoning(_this: JsValue, args: js_sys::Array) -> JsValue {
         } else {
             let next = js_sys::Array::from(&js::get(&s, "messages"));
             js::set(&s, "messages", &next.into());
-            let win = js_sys::Array::from(&js::get(&s, "window"));
-            if win.length() > 0 {
-                js::set(&s, "window", &win.into());
+            if js::get_num(&window, "length") > 0.0 {
+                js::set(&s, "window", &js_sys::Array::from(&window).into());
             }
         }
     }

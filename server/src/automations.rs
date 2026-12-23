@@ -175,55 +175,6 @@ fn render_template(template: &str, payload: &Value) -> String {
     out
 }
 
-/// Render a webhook `promptTemplate` ({{key}} slots). Special slots:
-/// - `ts`: epoch seconds → human "Dec 23 11:48 AM" (server local time)
-/// - `message`/`text`: every line is prefixed with a 4-space indent
-///   (quote-block convention), including the first
-fn render_prompt(tpl: &str, payload: &Value) -> String {
-    let mut out = String::new();
-    let mut rest = tpl;
-    while let Some(at) = rest.find("{{") {
-        let Some(end) = rest[at..].find("}}") else { break };
-        out.push_str(&rest[..at]);
-        let key = rest[at + 2..at + end].trim();
-        let v = key
-            .split('.')
-            .fold(Some(payload), |acc, seg| acc.and_then(|v| v.get(seg)));
-        let text = match v {
-            Some(Value::String(s)) if key == "ts" && s.trim().parse::<f64>().is_ok() => {
-                let secs = s.trim().parse::<f64>().unwrap_or_default();
-                chrono::DateTime::<chrono::Local>::from(chrono::DateTime::<chrono::Utc>::from_timestamp(secs as i64, 0).unwrap_or_default())
-                    .format("%b %d %I:%M %p")
-                    .to_string()
-            }
-            Some(Value::String(s)) => {
-                if key == "message" || key == "text" {
-                    s.lines()
-                        .map(|l| format!("    {l}"))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                } else {
-                    s.clone()
-                }
-            }
-            Some(Value::Number(n)) if key == "ts" => n
-                .as_f64()
-                .map(|secs| {
-                    chrono::DateTime::<chrono::Local>::from(chrono::DateTime::<chrono::Utc>::from_timestamp(secs as i64, 0).unwrap_or_default())
-                        .format("%b %d %I:%M %p")
-                        .to_string()
-                })
-                .unwrap_or_default(),
-            Some(Value::Number(n)) => n.to_string(),
-            _ => String::new(),
-        };
-        out.push_str(&text);
-        rest = &rest[at + end + 2..];
-    }
-    out.push_str(rest);
-    out
-}
-
 fn render_params(front: &Value, payload: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     if let Some(map) = front.get("params").and_then(Value::as_object) {
@@ -499,7 +450,6 @@ pub fn fire(
     triggered_by: &str,
     payload: &Value,
     title_tpl: Option<&str>,
-    prompt_tpl: Option<&str>,
 ) -> Result<Value, String> {
     let team = e.team.clone();
     let activity = e.activity.clone();
@@ -544,10 +494,7 @@ pub fn fire(
             "activity": activity,
         });
         let sid = crate::mcp::session_create(&args)?;
-        let prompt = match prompt_tpl.filter(|t| !t.trim().is_empty()) {
-            Some(tpl) => render_prompt(tpl, payload),
-            None => render_template(&e.body, payload),
-        };
+        let prompt = render_template(&e.body, payload);
         if !prompt.trim().is_empty() {
             let s = sid.clone();
             let a = agent.clone();
@@ -591,7 +538,7 @@ pub fn simulate(root: &Path, body: &Value) -> Result<Value, String> {
         .get("payload")
         .cloned()
         .unwrap_or_else(|| json!({ "user": user, "text": text }));
-    let result = fire(root, &e, "manual", &payload, None, None)?;
+    let result = fire(root, &e, "manual", &payload, None)?;
     Ok(json!({ "fired": id, "result": result, "payload": payload }))
 }
 
@@ -719,7 +666,7 @@ fn tick(root: &Path) {
             continue;
         }
         let payload = json!({ "schedule": cron, "firedAt": now });
-        match fire(root, &e, "cron", &payload, None, None) {
+        match fire(root, &e, "cron", &payload, None) {
             Ok(_) => crate::events::bump_jobs(),
             Err(err) => eprintln!("automation {}: {err}", e.id),
         }
@@ -902,14 +849,10 @@ pub fn deliver_webhook(root: &Path, team: &str, name: &str, method: &str, header
         .first()
         .and_then(|(_, d)| d.pointer("/spec/titleTemplate"))
         .and_then(Value::as_str);
-    let prompt_tpl = docs
-        .first()
-        .and_then(|(_, d)| d.pointer("/spec/promptTemplate"))
-        .and_then(Value::as_str);
     let mut runs = Vec::new();
     let mut errors = Vec::new();
     for e in &matching {
-        match fire(root, e, "webhook", &body, title_tpl, prompt_tpl) {
+        match fire(root, e, "webhook", &body, title_tpl) {
             Ok(v) => runs.push(v),
             Err(err) => errors.push(json!({ "automation": e.id, "error": err })),
         }

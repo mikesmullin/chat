@@ -48,7 +48,7 @@ This repo is the **merged successor** to the old split `harness/` (chat) +
 | **Blueprint** | Factory workflow graph in `factory.yaml` inside a factory definition tree. | Based on Warp Open Factory Spec. |
 | **Cycle** | Factory-side name for one execution of a Blueprint. | Factory-side “Run” is renamed **Cycle** everywhere; `runs.kind = 'cycle'`; UI route `cycles`. |
 | **Automation** | Trigger attached to a definition; YAML frontmatter + Markdown prompt body at `automations/<name>.md`. | Required `triggers[]` array. Cron = `provider: schedule` / `event: cron_fired` / `schedule.cron`; Webhook = `provider: webhook` / `event: received`. Both declare `team` + `activity`. Harness targets a Job (`job:` + optional `stage:`, templated `params`) **or** a Chat Session (`project:` + required `agent:`); factory targets a blueprint `stage` + `worker`. No automation timeout/model. |
-| **Cron / Webhook** | Trigger subtypes inside `triggers[]` — **not** separate definition files. | Webhook definition keeps only optional `secretName` (Bearer required when present; anonymous otherwise) + `enabled`. |
+| **Cron / Webhook** | Trigger subtypes inside `triggers[]` — **not** separate definition files. | Webhook definition keeps optional `secretName` (Bearer required when present; anonymous otherwise), optional `titleTemplate` (`{{key}}` slots rendered into the session title), and `enabled`. Prompt text lives **only** in the automation md body (`${payload.X}` slots); webhook `promptTemplate` was removed. |
 | **Worker vs Agent** | Same YAML schema/fields; the `kind` differs. | `kind: Agent` lives in `.factory/teams/<team>/<activity>/agents/<name>.yaml` and is listed only under **Agents**. `kind: Worker` lives in `.../workers/<name>.yaml` and is listed only under **Workers**. Factories may only reference Workers for Blueprint stages; Chat Sessions can reference either Agents or Workers. |
 | **Pipeline** | Not a resource, table, or page anymore. | A job run’s stages (`run_stages`); job runs live under Jobs. |
 | **Project** | Project group settings. | `projects.yaml` is a **bundled** `kind: Project` document: `metadata.team/activity` + `spec.projects[]`. Each entry has `name`, optional `workspaceRoot`, `worktree`, `soul`, `agents`, `routing`, etc. Keys are `soul` and `agents` (not `soulAppendage`/`defaultAgents`). |
@@ -236,8 +236,10 @@ Hot reload (rustex1 devserver):
 To install an edited build into a deployed instance, run
 `time ./build-fast.sh <deployment-root>` from the repo root — deployment roots
 are listed in USER.md. Append another deployment root to update several. The
-script always updates the global `chat` and updates the pinned copy in each
-listed root. It checks the stripped binary and its
+script installs to `~/.local/bin/chat` and the pinned copy in each
+listed root; it does **not** touch the global `chat` on `$PATH` (see
+USER.md for where that lives) — install it manually after a build.
+It checks the stripped binary and its
 embedded Wasm before installing. Restart only the instance under test,
 preserving its working directory and environment, then confirm health and
 reload the browser tab. Do not use this to run the `harness` deployment; it

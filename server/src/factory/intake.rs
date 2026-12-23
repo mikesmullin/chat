@@ -36,6 +36,13 @@ impl Automation {
             .unwrap_or_default()
             .to_string()
     }
+    /// Chat-targeted automations (`job:`, `project:`+`agent:`) belong to the
+    /// activity path (automations.rs), never to a factory blueprint cycle.
+    pub fn chat_targeted(&self) -> bool {
+        self.front.get("job").is_some()
+            || self.front.get("project").is_some()
+            || self.front.get("agent").is_some()
+    }
     pub fn display(&self) -> String {
         self.front
             .get("name")
@@ -905,6 +912,17 @@ pub fn deliver(root: &Path, team: &str, name: &str, method: &str, headers: &[(St
         .map(str::to_string)
         .unwrap_or_else(|| format!("sha256:{}", &super::registry::sha256(&String::from_utf8_lossy(raw))[..32]));
     let activity = automations(&tree).first().map(|a| a.activity()).unwrap_or_default();
+    let (provider, event) = event_of(headers, &body);
+    let claiming: Vec<Automation> = automations(&tree)
+        .into_iter()
+        .filter(|a| a.enabled() && !a.chat_targeted())
+        .filter(|a| a.triggers().iter().any(|t| trigger_matches(t, &provider, &event, name, &body)))
+        .collect();
+    if claiming.is_empty() {
+        // Nothing factory-side claims this delivery; 404 lets the router fall
+        // through to the activity automation path (chat sessions / jobs).
+        return reply(404, "resource_not_found", format!("no factory automation matched webhook '{name}'"));
+    }
     let inserted = crate::db::with(root, |c| {
         c.execute(
             "INSERT OR IGNORE INTO webhook_log_entries (team, activity, webhook, delivery_id, status, outcome, bytes, created_at)
@@ -922,17 +940,14 @@ pub fn deliver(root: &Path, team: &str, name: &str, method: &str, headers: &[(St
     let mut matched = Vec::new();
     let mut runs = Vec::new();
     let mut errors = Vec::new();
-    for a in automations(&tree).iter().filter(|a| a.enabled()) {
-        if !a.triggers().iter().any(|t| trigger_matches(t, &provider, &event, name, &body)) {
-            continue;
-        }
+    for a in &claiming {
         matched.push(a.name.clone());
         match fire(root, &f, a, "webhook", &body, &explicit, &format!("webhook:{name}")) {
             Ok(v) => runs.push(v),
             Err(e) => errors.push(json!({ "automation": a.name, "error": e.message })),
         }
     }
-    let outcome = if matched.is_empty() { "no automation matched".to_string() } else { format!("matched {}", matched.join(", ")) };
+    let outcome = format!("matched {}", matched.join(", "));
     let first_run = runs.iter().find_map(|r| r.get("runId").and_then(Value::as_i64));
     let session_id = runs.iter().find_map(|r| r.get("sessionId").and_then(Value::as_str).map(str::to_string));
     let _ = crate::db::with(root, |c| {
@@ -980,7 +995,7 @@ pub fn schedule_all(root: &Path) {
         let tree = defs::committed(&f.dir);
         for a in automations(&tree) {
             let next = match (a.enabled(), a.cron()) {
-                (true, Some(cron)) => next_fire(&cron, now),
+                (true, Some(cron)) if !a.chat_targeted() => next_fire(&cron, now),
                 _ => 0,
             };
             let id = aid(&f, &a);
@@ -1004,7 +1019,7 @@ fn tick(root: &Path) {
     let now = crate::jobs::registry::now_ms();
     for f in defs::all(root) {
         let tree = defs::committed(&f.dir);
-        for a in automations(&tree).iter().filter(|a| a.enabled()) {
+        for a in automations(&tree).iter().filter(|a| a.enabled() && !a.chat_targeted()) {
             let Some(cron) = a.cron() else { continue };
             let id = aid(&f, a);
             let next: i64 = crate::db::with(root, |c| {
