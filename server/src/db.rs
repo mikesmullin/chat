@@ -876,7 +876,19 @@ pub fn parse_json(text: &str) -> Value {
 }
 
 
-/// Mirror teams.yaml members into the team_members cache table (best effort).
+/// Mirror teams.yaml members into the team_members cache table (best effort),
+/// and ensure every listed member has a principal account so admins see the
+/// full roster before a member's first sign-in.
 pub fn sync_team_members(root: &Path) {
     crate::teams::sync_cache(root);
+    let ident = crate::api::angela(0).state.store.identity();
+    for (team, activity) in crate::teams::scope_pairs(root) {
+        for (user, _role) in crate::teams::members_of(root, &team) {
+            let _ = activity;
+            if user.is_empty() || ident.user_by_name(&user).is_some() {
+                continue;
+            }
+            let _ = ident.create_user(&user, &user);
+        }
+    }
 }
