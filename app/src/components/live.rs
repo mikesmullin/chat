@@ -1183,9 +1183,13 @@ fn push_card(s: &JsValue, card: &JsValue, kind: &str, text_override: Option<&str
     add_html(&m.clone().into());
     attach_turn(&list, &m.clone().into(), &js::get_str(card, "turn"));
     let next = list.clone();
+    let pushed_kind = js::get_str(&m, "kind");
     next.push(&m.into());
     crate::components::session::pair_tool_rows(&next.clone().into());
     js::set(s, "messages", &next.into());
+    if pushed_kind == crate::components::ask_card::KIND {
+        load_asks(JsValue::UNDEFINED, js_sys::Array::new());
+    }
     virt_schedule();
 }
 
@@ -1305,9 +1309,14 @@ fn apply_cached_approvals() {
     let copy = js_sys::JSON::stringify(&rows).ok().and_then(|v| v.as_string()).and_then(|v| js_sys::JSON::parse(&v).ok()).unwrap_or(rows);
     let arr = js_sys::Array::from(&copy);
     for r in arr.iter() {
-        js::set_bool(&r, "expanded", true);
+        js::set_str(&r, "kind", crate::components::approval_card::KIND);
+        if js::get_str(&r, "status").is_empty() {
+            js::set_str(&r, "status", "pending");
+        }
         js::set_bool(&r, "turn", true);
-        js::set_str(&r, "handle", &js::get_str(&s, "streamHandle"));
+        if js::get_str(&r, "handle").is_empty() {
+            js::set_str(&r, "handle", &js::get_str(&s, "streamHandle"));
+        }
     }
     if arr.length() != 0 || js_sys::Array::from(&js::get(&s, "approvals")).length() != 0 {
         js::set(&s, "approvals", &arr.into());
@@ -1329,6 +1338,7 @@ fn decide_approval(_this: JsValue, args: js_sys::Array) -> JsValue {
     }
     js::set(&s, "approvals", &kept.into());
     mjs::redraw();
+    virt_schedule();
     crate::api::approve(&id, &verdict, |_| {});
     JsValue::UNDEFINED
 }
@@ -2105,10 +2115,54 @@ fn group_object(kind: &str, id: String, _members: &[JsValue]) -> JsValue {
     })
 }
 
-fn message_rows(list: &js_sys::Array, advanced: bool) -> Vec<Row> {
+fn merge_approvals(list: &js_sys::Array, approvals: &js_sys::Array) -> js_sys::Array {
+    if approvals.length() == 0 {
+        return list.clone();
+    }
+    let merged = js_sys::Array::new();
+    let mut last_turn: Option<JsValue> = None;
+    let mut last_handle = String::new();
+    for m in list.iter() {
+        let k = js::get_str(&m, "kind");
+        if k != "paired" {
+            let t = js::get(&m, "turn");
+            if t.is_truthy() {
+                last_turn = Some(t);
+            } else if k == "user" || k == "assistant" {
+                last_turn = None;
+            }
+            let h = js::get_str(&m, "handle");
+            if !h.is_empty() && k != "user" {
+                last_handle = h;
+            }
+        }
+        merged.push(&m);
+    }
+    for ap in approvals.iter() {
+        if js::get_str(&ap, "kind").is_empty() {
+            js::set_str(&ap, "kind", crate::components::approval_card::KIND);
+        }
+        if js::get_str(&ap, "status").is_empty() {
+            js::set_str(&ap, "status", "pending");
+        }
+        if let Some(ref t) = last_turn {
+            js::set(&ap, "turn", t);
+        } else {
+            js::set_bool(&ap, "turn", true);
+        }
+        if js::get_str(&ap, "handle").is_empty() && !last_handle.is_empty() {
+            js::set_str(&ap, "handle", &last_handle);
+        }
+        merged.push(&ap);
+    }
+    merged
+}
+
+fn message_rows(list: &js_sys::Array, approvals: &js_sys::Array, advanced: bool) -> Vec<Row> {
     let s = mjs::store_ref(STORE);
     let active = js::get_bool(&s, "waiting");
-    let items = crate::components::session::build_rows(&list.clone().into(), active, &group_object);
+    let combined = merge_approvals(list, approvals);
+    let items = crate::components::session::build_rows(&combined.into(), active, &group_object);
     crate::components::session::assign_rail(&items, advanced);
     let mut rows = Vec::with_capacity(items.len());
     for item in items {
@@ -2129,6 +2183,9 @@ fn message_rows(list: &js_sys::Array, advanced: bool) -> Vec<Row> {
 struct RowCache {
     messages: JsValue,
     count: u32,
+    approvals: JsValue,
+    approvals_count: u32,
+    asks: JsValue,
     advanced: bool,
     rows: std::rc::Rc<Vec<Row>>,
 }
@@ -2140,18 +2197,43 @@ thread_local! {
 fn current_rows(s: &JsValue, dirty: bool) -> std::rc::Rc<Vec<Row>> {
     let messages = js::get(s, "messages");
     let count = js::get_num(&messages, "length") as u32;
+    let approvals = js::get(s, "approvals");
+    let approvals_count = js::get_num(&approvals, "length") as u32;
+    let asks = js::get(s, "asks");
     let advanced = js::get_bool(&mjs::store_ref("mode"), "advanced");
     let hit = ROWS.with(|c| {
         c.borrow()
             .as_ref()
-            .filter(|c| !dirty && c.messages == messages && c.count == count && c.advanced == advanced)
+            .filter(|c| {
+                !dirty
+                    && c.messages == messages
+                    && c.count == count
+                    && c.approvals == approvals
+                    && c.approvals_count == approvals_count
+                    && c.asks == asks
+                    && c.advanced == advanced
+            })
             .map(|c| c.rows.clone())
     });
     if let Some(rows) = hit {
         return rows;
     }
-    let rows = std::rc::Rc::new(message_rows(&js_sys::Array::from(&messages), advanced));
-    ROWS.with(|c| *c.borrow_mut() = Some(RowCache { messages, count, advanced, rows: rows.clone() }));
+    let rows = std::rc::Rc::new(message_rows(
+        &js_sys::Array::from(&messages),
+        &js_sys::Array::from(&approvals),
+        advanced,
+    ));
+    ROWS.with(|c| {
+        *c.borrow_mut() = Some(RowCache {
+            messages,
+            count,
+            approvals,
+            approvals_count,
+            asks,
+            advanced,
+            rows: rows.clone(),
+        })
+    });
     rows
 }
 
@@ -3419,11 +3501,26 @@ fn ask_row(s: &JsValue, id: &str) -> JsValue {
         .unwrap_or(JsValue::UNDEFINED)
 }
 
+fn sync_ask_answered(s: &JsValue, asks_map: &JsValue) {
+    let arr = js_sys::Array::from(&js::get(s, "messages"));
+    for row in arr.iter() {
+        if js::get_str(&row, "kind") != crate::components::ask_card::KIND {
+            continue;
+        }
+        let rec = js::get(asks_map, &js::get_str(&row, "askId"));
+        let answered = !js::is_missing(&rec) && js::get_str(&rec, "status") == "answered";
+        js::set_bool(&row, "answered", answered);
+    }
+}
+
 fn ask_submit(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
     let drafts = js::get(&s, "askDrafts");
-    let view = crate::components::ask_card::view(&ask_row(&s, &id), &js::get(&s, "asks"), &drafts);
+    let row = ask_row(&s, &id);
+    let reply_handle = js::get_str(&row, "handle");
+    let reply_event = js::get_str(&row, "eventId");
+    let view = crate::components::ask_card::view(&row, &js::get(&s, "asks"), &drafts);
     if !js::get_bool(&view, "complete") || js::get_bool(&view, "answered") {
         return JsValue::UNDEFINED;
     }
@@ -3444,12 +3541,25 @@ fn ask_submit(_this: JsValue, args: js_sys::Array) -> JsValue {
         js::set(&s, "askDrafts", &crate::components::ask_card::set_busy(&drafts, &id, false, ""));
         let asks = js_sys::JSON::parse(&js_sys::JSON::stringify(&js::get(&s, "asks")).ok().and_then(|t| t.as_string()).unwrap_or_else(|| "{}".into())).unwrap_or_else(|_| js::obj().into());
         js::set(&asks, &id, &record);
+        let target = ask_row(&s, &id);
+        if !js::is_missing(&target) {
+            js::set_str(&target, "level", "");
+        }
+        sync_ask_answered(&s, &asks);
         js::set(&s, "asks", &asks);
+        let _ = current_rows(&s, true);
         if js::get_str(&v, "resume") == "chat" && js::get_str(&s, "activeId") == session {
+            // The operator's answers go out as a thread direct reply to the
+            // message that asked them, not as a fresh top-level prompt.
+            if !reply_handle.is_empty() && !reply_event.is_empty() {
+                js::set_str(&s, "replyTo", &reply_handle);
+                js::set_str(&s, "replyToEvent", &reply_event);
+            }
             crate::components::composer::set_draft(&s, &js::get_str(&v, "text"));
             send(JsValue::UNDEFINED, js_sys::Array::new());
         }
         mjs::redraw();
+        virt_schedule();
     });
     JsValue::UNDEFINED
 }
@@ -3469,7 +3579,12 @@ fn load_asks(_this: JsValue, _args: js_sys::Array) -> JsValue {
         for a in js_sys::Array::try_from(js::get(&v, "asks")).unwrap_or_default().iter() {
             js::set(&map, &js::get_str(&a, "id"), &a);
         }
-        js::set(&s, "asks", &map.into());
+        let map_val: JsValue = map.into();
+        sync_ask_answered(&s, &map_val);
+        js::set(&s, "asks", &map_val);
+        let _ = current_rows(&s, true);
+        mjs::redraw();
+        virt_schedule();
     });
     JsValue::UNDEFINED
 }
@@ -4180,17 +4295,32 @@ fn uninvite_command(s: &JsValue, names: &[String]) {
 fn toggle_reasoning(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
+    let mut from_approvals = false;
     let row = GROUPS
         .with(|groups| groups.borrow().get(&id).cloned())
         .or_else(|| (id == crate::components::reasoning_card::STREAM_ID).then(|| js::get(&s, "streamRow")))
-        .or_else(|| crate::components::session::find_row(&js::get(&s, "messages"), &id));
+        .or_else(|| crate::components::session::find_row(&js::get(&s, "messages"), &id))
+        .or_else(|| {
+            let found = crate::components::session::find_row(&js::get(&s, "approvals"), &id);
+            if found.is_some() {
+                from_approvals = true;
+            }
+            found
+        });
     if has_selection() && row.as_ref().map(|r| js::get_str(r, "kind") != "error").unwrap_or(true) {
         return JsValue::UNDEFINED;
     }
     if let Some(row) = row {
-        crate::components::session::toggle_row(&row);
-        let next = js_sys::Array::from(&js::get(&s, "messages"));
-        js::set(&s, "messages", &next.into());
+        let default = js::arg_str(&args, 1);
+        let has_partial = js::arg(&args, 2).as_bool();
+        crate::components::session::toggle_row(&row, &default, has_partial);
+        if from_approvals {
+            let next = js_sys::Array::from(&js::get(&s, "approvals"));
+            js::set(&s, "approvals", &next.into());
+        } else {
+            let next = js_sys::Array::from(&js::get(&s, "messages"));
+            js::set(&s, "messages", &next.into());
+        }
     }
     mjs::redraw();
     schedule_virtual();

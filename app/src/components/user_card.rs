@@ -1,6 +1,8 @@
 use rustex1_kit::h::{m, Node};
+use rustex1_kit::js;
+use wasm_bindgen::JsValue;
 
-use crate::components::{automation_chip, name_tag, samples, session};
+use crate::components::{automation_chip, card, name_tag, samples, session};
 use crate::css;
 
 pub const CSS: &str = r#"
@@ -20,15 +22,33 @@ pub const CSS: &str = r#"
   border-radius: 14px 14px 14px 4px;
 }
 :is(#sb, #home) .bubble-user.is-collapsed,
-:is(#sb, #home) .bubble-user.is-partial { cursor: pointer; }
-:is(#sb, #home) .bubble-user.is-collapsed .md-body,
-:is(#sb, #home) .bubble-user.is-partial .md-body { overflow: hidden; }
-:is(#sb, #home) .bubble-user.is-collapsed .md-body { max-height: calc(1.45em * 1); }
-:is(#sb, #home) .bubble-user.is-partial .md-body { max-height: calc(1.45em * 5); }
+:is(#sb, #home) .bubble-user.is-expanded { cursor: pointer; }
+:is(#sb, #home) .bubble-user.is-collapsed .md-body {
+  overflow: hidden;
+  max-height: calc(1.45em * 1);
+}
+:is(#sb, #home) .bubble-user.is-collapsed .md-body :first-child { margin-top: 0; }
+:is(#sb, #home) .bubble-user .user-more {
+  display: none;
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--gray-dim, var(--mjs-gray));
+}
+:is(#sb, #home) .bubble-user.is-collapsed .user-more { display: block; }
 
 .user-demo { width: min(560px, 100%); }
 .user-demo .mjs-chat.mode-sidebar { border-left: 0; }
 "#;
+
+pub fn prepare(row: &JsValue) {
+    if js::get_str(row, "kind") != "user" {
+        return;
+    }
+    let text = js::get_str(row, "text");
+    let non_empty = text.lines().filter(|l| !l.trim().is_empty()).count();
+    js::set_num(row, "moreLines", non_empty.saturating_sub(1) as f64);
+}
 
 fn fork_button(st: &str, v: &str) -> Node {
     m("button")
@@ -46,6 +66,9 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
         "(({v}.from ? {v}.from : {}) + ({st}.runInfo.requestNote && {v}.from === {st}.runInfo.requester ? ' ' + {st}.runInfo.requestNote : ''))",
         crate::components::presence::user_name(st)
     );
+    let default = format!("({v}.directReply ? 'expanded' : 'collapsed')");
+    let lvl = card::level_expr(v, &default);
+    let toggle = card::toggle_expr(st, v, &default, false);
     vec![
         m("div")
             .class("bubble-user")
@@ -53,13 +76,21 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
             .attr("title", "Click to expand or collapse")
             .bind(
                 "class",
-                &format!("(({other} ? 'from-other ' : '') + 'is-' + {} + ({v}.directReply ? ' direct-reply-bubble' : ''))", crate::components::fold_card::lvl(v)),
+                &format!("(({other} ? 'from-other ' : '') + 'is-' + {lvl} + ({v}.directReply ? ' direct-reply-bubble' : ''))"),
             )
             .on(
                 "click",
-                &format!("($event.target.closest && $event.target.closest('a,button')) ? null : {st}.toggleCard({v}.id)"),
+                &format!("($event.target.closest && $event.target.closest('a,button')) ? null : {toggle}"),
             )
-            .child(m("div").class("md-body").inner_html(&format!("{v}.html"))),
+            .kids(vec![
+                m("div").class("md-body").inner_html(&format!("{v}.html")),
+                m("div")
+                    .class("user-more")
+                    .show(&format!("{v}.moreLines > 0"))
+                    .text(&format!(
+                        "({v}.moreLines === 1 ? '1 more line...' : {v}.moreLines + ' more lines...')"
+                    )),
+            ]),
         name_tag::user_byline_as(
             st,
             &name_expr,

@@ -2,10 +2,25 @@ use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::js;
 use wasm_bindgen::{JsCast, JsValue};
 
+use crate::components::card::{self, CardOpts};
 use crate::components::{samples, session};
 use crate::css;
 
 pub const TOOL: &str = "chat__ask";
+pub const KIND: &str = "ask";
+pub const ICON: &str = "question";
+
+pub fn phrase(n: usize, running: bool) -> String {
+    format!(
+        "{} {n} {}",
+        if running { "asking" } else { "asked" },
+        if n == 1 { "question" } else { "questions" }
+    )
+}
+
+pub fn brief(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "ask" } else { "asks" })
+}
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .ask-card {
@@ -19,15 +34,15 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .ask-head .ph { font-size: 13px; }
 :is(#sb, #home) .ask-q { padding: 10px 14px 6px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 :is(#sb, #home) .ask-q + .ask-q { border-top: 1px solid var(--border); }
-:is(#sb, #home) .ask-text { padding: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--fg); }
+:is(#sb, #home) .ask-text { padding: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text, #f1f3f6); }
 :is(#sb, #home) .ask-opt {
   display: flex; align-items: center; gap: 10px; width: 100%;
   padding: 6px 8px; border: 1px solid transparent; border-radius: 8px;
-  background: transparent; color: var(--gray); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  background: transparent; color: var(--text, #f1f3f6); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
 }
-:is(#sb, #home) .ask-opt:hover:not(:disabled) { background: var(--panel-2); color: var(--fg); }
+:is(#sb, #home) .ask-opt:hover:not(:disabled) { background: var(--panel-2); color: #fff; }
 :is(#sb, #home) .ask-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-:is(#sb, #home) .ask-opt.is-picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--fg); }
+:is(#sb, #home) .ask-opt.is-picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: #fff; }
 :is(#sb, #home) .ask-opt:disabled { cursor: default; }
 :is(#sb, #home) .ask-opt:disabled:not(.is-picked) { opacity: .55; }
 :is(#sb, #home) .ask-n {
@@ -39,7 +54,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .ask-rec { flex: none; font-size: 11px; color: var(--gray-dim); }
 :is(#sb, #home) .ask-other {
   margin: 4px 0 4px 38px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
-  background: var(--panel-2); color: var(--fg); font: inherit; font-size: 13px;
+  background: var(--panel-2); color: var(--text, #f1f3f6); font: inherit; font-size: 13px;
 }
 :is(#sb, #home) .ask-other:focus { outline: none; border-color: var(--accent); }
 :is(#sb, #home) .ask-foot {
@@ -54,6 +69,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .ask-submit:disabled { background: var(--panel-2); border-color: var(--border); color: var(--gray-dim); cursor: default; }
 .ask-demo { width: min(640px, 100%); }
 .ask-demo .mjs-chat.mode-sidebar { border-left: 0; }
+:is(#sb, #home) .fold-ask-card.is-pending > .fold-head { color: var(--text, #f1f3f6); }
 "#;
 
 fn arr(v: JsValue) -> js_sys::Array {
@@ -73,7 +89,8 @@ pub fn prepare(row: &JsValue) {
         return;
     }
     let parsed = parse(&js::get_str(row, "text"));
-    js::set_str(row, "kind", "ask");
+    js::set_str(row, "kind", KIND);
+    js::set_bool(row, "answered", false);
     js::set_str(row, "askId", &js::get_str(&parsed, "ask"));
     js::set(row, "questions", &js::get(&parsed, "questions"));
     js::set_str(row, "askFrom", &js::get_str(&parsed, "from"));
@@ -237,12 +254,19 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
         .key("q.index")
         .bind("aria-label", "q.question")
         .kids(vec![m("div").class("ask-text").text("q.question"), option, other, typed]);
-    vec![m("div").iff(&format!("{v}.kind === 'ask'")).child(m("div")
-        .class("ask-card")
-        .for_each(&format!("a in [{st}.askView({v})]"))
-        .key("a.id")
-        .kids(vec![
-            m("div").class("ask-head").kids(vec![Node::icon("question"), m("span").text(&format!("(({v}.askFrom || {v}.handle) ? ({v}.askFrom || {v}.handle) + ' asks' : 'Questions')"))]),
+
+    let head = card::head(
+        ICON,
+        m("span")
+            .class("fold-label")
+            .text(&format!(
+                "(({v}.askFrom || {v}.handle) ? ({v}.askFrom || {v}.handle) + (a.answered ? ' asked' : ' asks') : 'Questions')"
+            )),
+        Some("(a.questions && a.questions.length > 0 ? a.questions[0].question : '')"),
+        Vec::new(),
+    );
+    let body = m("div").class("fold-body tool-body").child(
+        m("div").class("ask-card").kids(vec![
             question,
             m("div").class("ask-foot").kids(vec![
                 m("span").class("ask-hint").text(&format!(
@@ -256,7 +280,28 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
                     .on("click", &format!("{st}.askSubmit(a.id)"))
                     .text("(a.busy ? 'Submitting…' : 'Submit answers')"),
             ]),
-        ]))]
+        ]),
+    );
+
+    vec![m("div").iff(&format!("{v}.kind === '{KIND}'")).child(
+        m("div")
+            .for_each(&format!("a in [{st}.askView({v})]"))
+            .key("a.id")
+            .child(card::render(
+                st,
+                v,
+                CardOpts {
+                    class: "fold-ask-card",
+                    default: "(a.answered ? 'collapsed' : 'expanded')",
+                    has_partial: false,
+                    head_only_toggle: true,
+                    failed: "false",
+                    extra_class: "(!a.answered ? ' is-pending' : ' is-answered')",
+                },
+                head,
+                body,
+            )),
+    )]
 }
 
 pub fn demo() -> Node {

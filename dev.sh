@@ -51,6 +51,6 @@ if [[ -z "$BUILD" ]]; then
   BUILD=cargo
   command -v blaze >/dev/null 2>&1 && BUILD=blaze
 fi
-$BUILD build -q -p chat-server
+$BUILD build -q -p chat-server 2>/dev/null || $BUILD build -p chat-server
 
 exec ./target/debug/chat-server "$@"

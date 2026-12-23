@@ -1331,6 +1331,57 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         }
         return;
     }
+    // Scope-configured assets for the slack tool card: the path lives in the
+    // scope's mcp.yaml (spec.slack.avatar, relative to the data dir) so a
+    // deployment can swap the avatar without a rebuild.
+    if req.method == "GET" && req.path == "/api/slack/avatar" {
+        let (q_team, q_activity) = crate::scope::from_query(&req.query);
+        if q_team.is_empty() || q_activity.is_empty() {
+            let _ = out.start(400, &[("content-type", "text/plain")]);
+            let _ = out.chunk(b"team and activity required");
+            return;
+        }
+        let root = project_root();
+        let dir = crate::paths::data_dir(&root);
+        let yaml_path = dir.join(format!("teams/{}/{}/mcp.yaml", q_team, q_activity));
+        let rel = std::fs::read_to_string(&yaml_path)
+            .ok()
+            .and_then(|t| {
+                if let Ok(docs) = crate::jobs::yaml::parse_documents(&t) {
+                    for doc in docs {
+                        if let Some(avatar) =
+                            doc.pointer("/spec/slack/avatar").and_then(Value::as_str)
+                        {
+                            return Some(avatar.to_string());
+                        }
+                    }
+                }
+                None
+            });
+        let served = rel
+            .as_ref()
+            .and_then(|r| crate::artifacts::read_under(&dir, r).map(|data| (r.clone(), data)));
+        match served {
+            Some((r, data)) => {
+                let ext = r.rsplit('.').next().unwrap_or("").to_lowercase();
+                let ctype = match ext.as_str() {
+                    "png" => "image/png",
+                    "jpg" | "jpeg" => "image/jpeg",
+                    "gif" => "image/gif",
+                    "webp" => "image/webp",
+                    "svg" => "image/svg+xml",
+                    _ => "application/octet-stream",
+                };
+                let _ = out.start(200, &[("content-type", ctype), ("cache-control", "no-cache")]);
+                let _ = out.chunk(&data);
+            }
+            None => {
+                let _ = out.start(404, &[("content-type", "text/plain")]);
+                let _ = out.chunk(b"no avatar configured");
+            }
+        }
+        return;
+    }
     if req.method == "GET" && (req.path.starts_with("/artifacts/") || req.path.starts_with("/media/")) {
         let rel = if let Some(rest) = req.path.strip_prefix("/artifacts/") {
             rest

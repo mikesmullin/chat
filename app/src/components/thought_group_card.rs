@@ -1,6 +1,9 @@
 use rustex1_kit::h::{m, Node};
 
-use crate::components::{group_card, reasoning_card, samples, session};
+use crate::components::{
+    group_card::{self, GroupSpec},
+    reasoning_card, samples, session,
+};
 use crate::css;
 
 pub const KIND: &str = "thought_group";
@@ -11,15 +14,20 @@ pub const CSS: &str = r#"
 "#;
 
 pub fn parts(st: &str, v: &str) -> Vec<Node> {
-    vec![group_card::shell(
+    vec![group_card::render(
         st,
         v,
-        KIND,
-        "thought-group-card",
-        "brain",
-        group_card::label(v, "Thinking for ", "Thought for "),
-        "k",
-        reasoning_card::parts(st, "k"),
+        GroupSpec {
+            kind: KIND,
+            class: "thought-group-card",
+            icon: "brain",
+            heading: group_card::duration_heading(v, "Thinking for ", "Thought for "),
+            summary: None,
+            default: "'collapsed'",
+            has_partial: true,
+            item_var: "k",
+            items: reasoning_card::parts(st, "k"),
+        },
     )]
 }
 

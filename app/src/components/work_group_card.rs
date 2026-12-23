@@ -1,7 +1,8 @@
 use rustex1_kit::h::{m, Node};
 
 use crate::components::{
-    group_card, reasoning_card, samples, session, thought_group_card, tool_group_card,
+    group_card::{self, GroupSpec},
+    reasoning_card, samples, session, thought_group_card, tool_card, tool_group_card,
 };
 use crate::css;
 
@@ -13,20 +14,27 @@ pub const CSS: &str = r#"
 "#;
 
 pub fn parts(st: &str, v: &str) -> Vec<Node> {
-    let mut item = Vec::new();
-    item.extend(thought_group_card::parts(st, "g"));
-    item.extend(tool_group_card::parts(st, "g"));
-    item.extend(reasoning_card::parts(st, "g"));
-    item.extend(tool_group_card::leaves(st, "g"));
-    vec![group_card::shell(
+    let mut items = Vec::new();
+    items.extend(thought_group_card::parts(st, "g"));
+    items.extend(tool_group_card::parts(st, "g"));
+    items.extend(reasoning_card::parts(st, "g"));
+    items.extend(tool_card::parts(st, "g"));
+    let digest = format!("{v}.digest || ''");
+    let default = format!("({v}.defaultLevel || 'collapsed')");
+    vec![group_card::render(
         st,
         v,
-        KIND,
-        "work-group-card",
-        "hammer",
-        group_card::label(v, "Working for ", "Worked for "),
-        "g",
-        item,
+        GroupSpec {
+            kind: KIND,
+            class: "work-group-card",
+            icon: "hammer",
+            heading: group_card::duration_heading(v, "Working for ", "Worked for "),
+            summary: Some(&digest),
+            default: &default,
+            has_partial: true,
+            item_var: "g",
+            items,
+        },
     )]
 }
 

@@ -338,7 +338,7 @@ pub fn card_with(st: &str, v: &str, kind: &str, class: &str, icon: &str, extra: 
 }
 
 pub fn parts(st: &str, v: &str) -> Vec<Node> {
-    let generic = fold_card::fold_lvl(
+    vec![fold_card::fold_lvl(
         st,
         v,
         "fold-tool-call",
@@ -346,12 +346,7 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
         head(v, ICON),
         body(v, &format!("{v}.args ? JSON.stringify({v}.args, null, 2) : ''")),
     )
-    .iff(&format!(
-        "({v}.kind === '{KIND}' && {v}.name !== 'slack__speak' && {v}.name !== 'scv__slack_speak')"
-    ));
-    let mut out = vec![generic];
-    out.extend(crate::components::slack_tool_card::parts(st, v));
-    out
+    .iff(&format!("{v}.kind === '{KIND}'"))]
 }
 
 pub fn demo() -> Node {

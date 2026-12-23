@@ -1,7 +1,8 @@
-use rustex1_kit::h::{m, Node};
+use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::js;
 use wasm_bindgen::JsValue;
 
+use crate::components::card::{self, CardOpts};
 use crate::components::{error_card, samples, session, tool_call_card};
 use crate::css;
 
@@ -39,6 +40,14 @@ pub const CSS: &str = r#"
   background: #3d3006;
   opacity: .55;
 }
+:is(#sb, #home) .fold-tool-label:not(.is-collapsed) {
+  border-left: 0;
+  padding: 0;
+  margin: 2px 0;
+}
+:is(#sb, #home) .fold-tool-label:not(.is-collapsed) > .fold-head {
+  display: none;
+}
 .tool-label-demo { width: min(560px, 100%); }
 .tool-label-demo .mjs-chat.mode-sidebar { border-left: 0; }
 "#;
@@ -62,23 +71,38 @@ pub fn brief(n: usize) -> String {
 
 pub fn parts(st: &str, v: &str) -> Vec<Node> {
     let failed = format!("({v}.done && !{v}.resultOk)");
-    vec![
-        m("div")
-            .class("label-tag-line")
-            .iff(&format!("{v}.kind === '{KIND}' && !{failed}"))
+    let label_expr = format!("{v}.labelText || ({v}.args && {v}.args.label) || ''");
+    let head = card::head(
+        ICON,
+        m("span").class("fold-label").child(lit("Labeled")),
+        Some(&label_expr),
+        Vec::new(),
+    );
+    let body = m("div").class("label-tag-line").child(
+        m("span")
+            .class("label-tag")
+            .bind("title", &format!("(({v}.args && {v}.args.label) || '')"))
             .child(
-                m("span")
-                    .class("label-tag")
-                    .bind("title", &format!("(({v}.args && {v}.args.label) || '')"))
-                    .child(
-                        m("span").class("label-tag-in").kids(vec![
-                            m("span").class("label-tag-hole"),
-                            m("span")
-                                .class("label-tag-text")
-                                .text(&format!("{v}.labelText || ({v}.args && {v}.args.label) || ''")),
-                        ]),
-                    ),
+                m("span").class("label-tag-in").kids(vec![
+                    m("span").class("label-tag-hole"),
+                    m("span").class("label-tag-text").text(&label_expr),
+                ]),
             ),
+    );
+    vec![
+        card::render(
+            st,
+            v,
+            CardOpts {
+                class: "fold-tool-label",
+                default: "'expanded'",
+                has_partial: false,
+                ..CardOpts::default()
+            },
+            head,
+            body,
+        )
+        .iff(&format!("{v}.kind === '{KIND}' && !{failed}")),
         error_card::card(st, v, &format!("{v}.resultText || ''"))
             .iff(&format!("{v}.kind === '{KIND}' && {failed}")),
     ]

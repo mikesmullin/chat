@@ -2562,26 +2562,43 @@ fn row_of(_this: JsValue, args: js_sys::Array) -> JsValue {
     js::obj().into()
 }
 
+fn refresh_group_defaults(rows: &JsValue) {
+    for r in js_sys::Array::from(rows).iter() {
+        let kids = js::get(&r, "rows");
+        if js_sys::Array::is_array(&kids) {
+            refresh_group_defaults(&kids);
+        }
+        let kind = js::get_str(&r, "kind");
+        if kind == "work_group" || kind == "tool_group" {
+            js::set_str(&r, "defaultLevel", crate::components::session::row_default_level(&r));
+        }
+    }
+}
+
 fn decide_approval(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     let verdict = js::arg_str(&args, 1);
-    let rows = js_sys::Array::from(&js::get(&mjs::store_ref(STORE), "messages"));
-    for i in 0..rows.length() {
-        let r = rows.get(i);
+    let s = mjs::store_ref(STORE);
+    let mut all: Vec<JsValue> = Vec::new();
+    flatten(&js::get(&s, "messages"), &mut all);
+    for r in all {
         if js::get_str(&r, "id") == id {
             js::set_str(&r, "status", &verdict);
-            js::set_bool(&r, "expanded", false);
+            js::set_str(&r, "level", "");
         }
     }
+    refresh_group_defaults(&js::get(&s, "messages"));
     mjs::redraw();
     JsValue::UNDEFINED
 }
 
 fn toggle_card(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
+    let default = js::arg_str(&args, 1);
+    let has_partial = js::arg(&args, 2).as_bool();
     let s = mjs::store_ref(STORE);
     if let Some(row) = crate::components::session::find_row(&js::get(&s, "messages"), &id) {
-        crate::components::session::toggle_row(&row);
+        crate::components::session::toggle_row(&row, &default, has_partial);
     }
     mjs::redraw();
     JsValue::UNDEFINED
@@ -3607,7 +3624,12 @@ fn ask_type_sample(this: JsValue, args: js_sys::Array) -> JsValue {
 
 fn ask_submit_sample(this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
-    let row = js_sys::Array::from(&js::get(&this, "messages")).iter().find(|m| js::get_str(m, "askId") == id).unwrap_or(JsValue::UNDEFINED);
+    let mut all: Vec<JsValue> = Vec::new();
+    flatten(&js::get(&this, "messages"), &mut all);
+    let row = all
+        .into_iter()
+        .find(|m| js::get_str(m, "askId") == id)
+        .unwrap_or(JsValue::UNDEFINED);
     let view = crate::components::ask_card::view(&row, &js::get(&this, "asks"), &js::get(&this, "askDrafts"));
     if !js::get_bool(&view, "complete") {
         return JsValue::UNDEFINED;
@@ -3629,7 +3651,13 @@ fn ask_submit_sample(this: JsValue, args: js_sys::Array) -> JsValue {
     js::set_str(&record, "answeredBy", "Alice");
     let asks = js::obj();
     js::set(&asks, &id, &record.into());
-    js::set(&mjs::store_ref(STORE), "asks", &asks.into());
+    let s = mjs::store_ref(STORE);
+    if !js::is_missing(&row) {
+        js::set_bool(&row, "answered", true);
+        js::set_str(&row, "level", "");
+    }
+    refresh_group_defaults(&js::get(&s, "messages"));
+    js::set(&s, "asks", &asks.into());
     mjs::redraw();
     JsValue::UNDEFINED
 }

@@ -156,10 +156,17 @@ pub fn summary(ask: &Value) -> String {
 pub fn answer_text(ask: &Value) -> String {
     let questions = ask["questions"].as_array().cloned().unwrap_or_default();
     let answers = ask["answers"].as_array().cloned().unwrap_or_default();
-    let mut out = String::from("These are the operator's answers to the questions you asked with chat__ask. They are final: continue the task with them.\n");
+    let mut out = String::new();
     for (i, q) in questions.iter().enumerate() {
         let a = answers.get(i).and_then(|a| a["text"].as_str()).unwrap_or("(no answer)");
-        out.push_str(&format!("\n- {} → **{a}**", q["question"].as_str().unwrap_or_default()));
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&format!(
+            "You asked:\n> {}\n\nMy answer:\n{}",
+            q["question"].as_str().unwrap_or_default(),
+            a
+        ));
     }
     out
 }

@@ -2,6 +2,7 @@ use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::js;
 use wasm_bindgen::JsValue;
 
+use crate::components::card::{self, CardOpts};
 use crate::components::{fold_card, samples, session, ui_duration};
 use crate::css;
 
@@ -13,8 +14,7 @@ pub const CSS: &str = r#"
   max-height: calc(var(--lh) * 5); overflow: hidden; line-height: var(--lh);
   display: flex; flex-direction: column; justify-content: flex-end;
 }
-:is(#sb, #home) .fold-gist { font-weight: 400; opacity: .7; }
-:is(#sb, #home) .fold-card:not(.is-collapsed) .fold-gist { display: none; }
+:is(#sb, #home) .fold-reasoning .card-summary { opacity: .7; }
 "#;
 
 pub fn prepare(row: &JsValue) {
@@ -60,19 +60,19 @@ pub fn stream(st: &str) -> Node {
 }
 
 pub fn parts(st: &str, v: &str) -> Vec<Node> {
-    let level = fold_card::lvl(v);
-    vec![fold_card::fold_lvl(
+    let level = card::level_expr(v, "'collapsed'");
+    let gist = format!("{v}.gist || ''");
+    let head = card::head(
+        "brain",
+        m("span").class("fold-label").text(&format!("{v}.label || 'Thought'")),
+        Some(&gist),
+        Vec::new(),
+    );
+    vec![card::render(
         st,
         v,
-        "fold-reasoning",
-        "false",
-        vec![
-            m("i").bind("class", "'ph ph-brain'"),
-            m("span").class("fold-label").kids(vec![
-                m("span").text(&format!("{v}.label || 'Thought'")),
-                m("span").class("fold-gist").text(&format!("' ' + ({v}.gist || '')")),
-            ]),
-        ],
+        CardOpts { class: "fold-reasoning", ..CardOpts::default() },
+        head,
         m("div").class("fold-body-wrap").kids(vec![
             m("div")
                 .iff(&format!("{level} === 'partial'"))

@@ -1,8 +1,8 @@
 use rustex1_kit::h::{m, Node};
 
 use crate::components::{
-    group_card, samples, session, tool_bash_card, tool_browser_evaluate_card,
-    tool_browser_open_card, tool_call_card, tool_codemode_card, tool_vcs_pr_card,
+    group_card::{self, GroupSpec},
+    samples, session, tool_card,
 };
 use crate::css;
 
@@ -14,27 +14,22 @@ pub const CSS: &str = r#"
 .tool-group-demo .mjs-chat.mode-sidebar { border-left: 0; }
 "#;
 
-pub fn leaves(st: &str, v: &str) -> Vec<Node> {
-    let mut out = Vec::new();
-    out.extend(tool_call_card::parts(st, v));
-    out.extend(tool_bash_card::parts(st, v));
-    out.extend(tool_codemode_card::parts(st, v));
-    out.extend(tool_browser_evaluate_card::parts(st, v));
-    out.extend(tool_browser_open_card::parts(st, v));
-    out.extend(tool_vcs_pr_card::parts(st, v));
-    out
-}
-
 pub fn parts(st: &str, v: &str) -> Vec<Node> {
-    vec![group_card::shell(
+    let default = format!("({v}.defaultLevel || 'collapsed')");
+    vec![group_card::render(
         st,
         v,
-        KIND,
-        "tool-group-card",
-        ICON,
-        group_card::summary(v),
-        "k",
-        leaves(st, "k"),
+        GroupSpec {
+            kind: KIND,
+            class: "tool-group-card",
+            icon: ICON,
+            heading: group_card::text_heading(v),
+            summary: None,
+            default: &default,
+            has_partial: true,
+            item_var: "k",
+            items: tool_card::parts(st, "k"),
+        },
     )]
 }
 

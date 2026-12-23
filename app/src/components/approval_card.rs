@@ -1,7 +1,23 @@
 use rustex1_kit::h::{lit, m, Node};
 
+use crate::components::card::{self, CardOpts};
 use crate::components::{fold_card, samples, session};
 use crate::css;
+
+pub const KIND: &str = "approval";
+pub const ICON: &str = "shield-warning";
+
+pub fn phrase(n: usize, running: bool) -> String {
+    format!(
+        "{} {n} {}",
+        if running { "awaiting" } else { "resolved" },
+        if n == 1 { "approval" } else { "approvals" }
+    )
+}
+
+pub fn brief(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "approval" } else { "approvals" })
+}
 
 pub const CSS: &str = r#"
 :is(#sb, #home) .fold-card.fold-approval {
@@ -9,7 +25,9 @@ pub const CSS: &str = r#"
   background: var(--panel-2);
   color: var(--muted);
 }
-:is(#sb, #home) .fold-card.fold-approval .fold-head { color: #fb923c; }
+:is(#sb, #home) .fold-card.fold-approval.is-collapsed { background: transparent; }
+:is(#sb, #home) .fold-card.fold-approval.is-ask > .fold-head { color: #fb923c; }
+:is(#sb, #home) .fold-card.fold-approval.is-partial > .fold-body { max-height: none; overflow: visible; }
 
 :is(#sb, #home) .approval-actions {
   display: flex; flex-wrap: wrap; gap: 8px;
@@ -115,15 +133,24 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
                 )),
             ]),
     ]);
-    vec![fold_card::fold_as(
+    let failed = format!("({v}.status === 'deny')");
+    let extra = format!("({v}.status === 'pending' ? ' is-ask' : ' is-done')");
+    let default = format!("({v}.status === 'pending' ? 'expanded' : 'collapsed')");
+    vec![card::render(
         st,
         v,
-        "fold-approval",
-        &format!("({v}.status === 'pending' ? 'is-ask' : 'is-done')"),
-        fold_card::head("shield-warning", "Approval", Some(&format!("{v}.name"))),
+        CardOpts {
+            class: "fold-approval",
+            default: &default,
+            has_partial: true,
+            head_only_toggle: true,
+            failed: &failed,
+            extra_class: &extra,
+        },
+        fold_card::head(ICON, "Approval", Some(&format!("{v}.name"))),
         body,
     )
-    .iff(&format!("{v}.kind === 'approval'"))]
+    .iff(&format!("{v}.kind === '{KIND}'"))]
 }
 
 pub fn demo() -> Node {

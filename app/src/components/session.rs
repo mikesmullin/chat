@@ -1,13 +1,11 @@
 use rustex1_kit::h::{m, Node};
-use rustex1_kit::{js, mjs};
+use rustex1_kit::js;
 use wasm_bindgen::JsValue;
 
 use crate::components::{
-    approval_card, ask_card, assistant_card, decision_card, error_card, prompt_card, queued_card,
-    reasoning_card, stage_event_card, system_card, task_card, thread, tool_bash_card,
-    tool_browser_evaluate_card, tool_browser_open_card, tool_call_card, tool_codemode_card,
-    thought_group_card, tool_group_card, tool_label_card, tool_vcs_pr_card, user_card,
-    work_group_card,
+    approval_card, ask_card, assistant_card, card, decision_card, error_card, prompt_card,
+    queued_card, reasoning_card, stage_event_card, system_card, task_card, thread,
+    thought_group_card, tool_card, tool_group_card, user_card, work_group_card,
 };
 use crate::css;
 
@@ -113,95 +111,77 @@ fn card_kids(st: &str, v: &str) -> Vec<Node> {
     out.extend(prompt_card::system_parts(st, v));
     out.extend(prompt_card::user_parts(st, v));
     out.extend(decision_card::parts(st, v));
-    out.extend(tool_group_card::leaves(st, v));
+    out.extend(tool_card::parts(st, v));
     out.extend(work_group_card::parts(st, v));
     out.extend(thought_group_card::parts(st, v));
     out.extend(tool_group_card::parts(st, v));
-    out.extend(approval_card::parts(st, v));
-    out.extend(ask_card::parts(st, v));
-    out.extend(tool_label_card::parts(st, v));
     out.extend(task_card::parts(st, v));
     out.extend(stage_event_card::parts(st, v));
     out
 }
 
 pub fn prepare_row(row: &wasm_bindgen::JsValue) {
+    user_card::prepare(row);
     ask_card::prepare(row);
     task_card::prepare(row);
     stage_event_card::prepare(row);
 }
-
-pub const TOOL_KINDS: &[&str] = &[
-    "tool_call",
-    "tool_bash",
-    "tool_codemode",
-    "tool_browser_evaluate",
-    "tool_browser_open",
-    "tool_vcs_open_pr",
-    "tool_label",
-];
 
 pub const GROUP_KINDS: &[&str] = &["work_group", "thought_group", "tool_group"];
 
 pub const PARTIAL_LINES: usize = 5;
 
 pub fn tool_kind(name: &str) -> &'static str {
-    match name {
-        "bash" | "term_local__bash" | "sandbox__bash" => tool_bash_card::KIND,
-        "codemode" => tool_codemode_card::KIND,
-        "sandbox__browser_evaluate" => tool_browser_evaluate_card::KIND,
-        "sandbox__browser_open" => tool_browser_open_card::KIND,
-        "chat__vcs_open_pr" => tool_vcs_pr_card::KIND,
-        "chat__label" => tool_label_card::KIND,
-        _ => tool_call_card::KIND,
-    }
+    tool_card::kind_for(name)
 }
 
 pub fn is_leveled(kind: &str) -> bool {
     kind == "reasoning"
         || kind == "user"
-        || (TOOL_KINDS.contains(&kind) && kind != tool_label_card::KIND)
+        || tool_card::is_work_kind(kind)
         || GROUP_KINDS.contains(&kind)
 }
 
 fn is_work(kind: &str) -> bool {
-    kind == "reasoning" || (TOOL_KINDS.contains(&kind) && kind != tool_label_card::KIND)
+    kind == "reasoning" || tool_card::is_work_kind(kind)
 }
 
-fn prepare_tool(kind: &str, row: &JsValue) {
-    match kind {
-        tool_bash_card::KIND => tool_bash_card::prepare(row),
-        tool_codemode_card::KIND => tool_codemode_card::prepare(row),
-        tool_browser_evaluate_card::KIND => tool_browser_evaluate_card::prepare(row),
-        tool_browser_open_card::KIND => tool_browser_open_card::prepare(row),
-        tool_vcs_pr_card::KIND => tool_vcs_pr_card::prepare(row),
-        tool_label_card::KIND => tool_label_card::prepare(row),
-        _ => tool_call_card::prepare(row),
-    }
-    tool_call_card::finish_row(row);
-}
-
-fn tool_icon(kind: &str) -> &'static str {
-    match kind {
-        tool_bash_card::KIND => tool_bash_card::ICON,
-        tool_codemode_card::KIND => tool_codemode_card::ICON,
-        tool_browser_evaluate_card::KIND => tool_browser_evaluate_card::ICON,
-        tool_browser_open_card::KIND => tool_browser_open_card::ICON,
-        tool_vcs_pr_card::KIND => tool_vcs_pr_card::ICON,
-        tool_label_card::KIND => tool_label_card::ICON,
-        _ => tool_call_card::ICON,
+/// Whether clicking this card cycles through `partial` (`true`) or strictly
+/// `collapsed <-> expanded` (`false`).
+pub fn row_has_partial(row: &JsValue) -> bool {
+    let kind = js::get_str(row, "kind");
+    match kind.as_str() {
+        "user" => false,
+        _ => tool_card::has_partial(&kind),
     }
 }
 
-fn tool_phrase(kind: &str, name: &str, n: usize, running: bool) -> String {
-    match kind {
-        tool_bash_card::KIND => tool_bash_card::phrase(n, running),
-        tool_codemode_card::KIND => tool_codemode_card::phrase(n, running),
-        tool_browser_evaluate_card::KIND => tool_browser_evaluate_card::phrase(n, running),
-        tool_browser_open_card::KIND => tool_browser_open_card::phrase(n, running),
-        tool_vcs_pr_card::KIND => tool_vcs_pr_card::phrase(n, running),
-        tool_label_card::KIND => tool_label_card::phrase(n, running),
-        _ => tool_call_card::phrase(name, n, running),
+/// Per-instance default fold level for a row or group. Groups inherit
+/// `"expanded"` iff at least one of their actual child rows defaults to
+/// `"expanded"`, so groups containing only collapsed tools stay collapsed.
+pub fn row_default_level(row: &JsValue) -> &'static str {
+    let kind = js::get_str(row, "kind");
+    match kind.as_str() {
+        "user" => {
+            if js::get_bool(row, "directReply") {
+                "expanded"
+            } else {
+                "collapsed"
+            }
+        }
+        "work_group" | "tool_group" => {
+            let rows = js::get(row, "rows");
+            if js_sys::Array::is_array(&rows)
+                && js_sys::Array::from(&rows)
+                    .iter()
+                    .any(|child| row_default_level(&child) == "expanded")
+            {
+                "expanded"
+            } else {
+                "collapsed"
+            }
+        }
+        _ => tool_card::default_level(row),
     }
 }
 
@@ -209,12 +189,21 @@ pub fn pair_tool_rows(list: &JsValue) {
     let rows = js_sys::Array::from(list);
     let n = rows.length();
     let mut results: std::collections::HashMap<String, JsValue> = std::collections::HashMap::new();
+    let mut replaced: std::collections::HashMap<String, JsValue> = std::collections::HashMap::new();
     for row in rows.iter() {
-        if js::get_str(&row, "kind") == "tool_result" {
-            let id = js::get_str(&row, "callId");
-            if !id.is_empty() {
+        let k = js::get_str(&row, "kind");
+        let id = js::get_str(&row, "callId");
+        if id.is_empty() {
+            continue;
+        }
+        match k.as_str() {
+            "tool_result" => {
                 results.insert(id, row);
             }
+            "ask" | "task" => {
+                replaced.insert(id, row);
+            }
+            _ => {}
         }
     }
     for i in 0..n {
@@ -224,12 +213,22 @@ pub fn pair_tool_rows(list: &JsValue) {
             kind = tool_kind(&js::get_str(&row, "name")).to_string();
             js::set_str(&row, "kind", &kind);
         }
-        if !TOOL_KINDS.contains(&kind.as_str()) {
+        if !tool_card::is_pairable_kind(&kind) {
             continue;
         }
         if !js::get_bool(&row, "done") {
             let id = js::get_str(&row, "callId");
             let name = js::get_str(&row, "name");
+            if !id.is_empty() {
+                if let Some(rep) = replaced.get(&id) {
+                    let (from, to) = (ts_ms(&row), ts_ms(rep));
+                    if from > 0.0 && to >= from && js::get(rep, "ms").as_f64().is_none() {
+                        js::set_num(rep, "ms", to - from);
+                    }
+                    js::set_str(&row, "kind", "paired");
+                    continue;
+                }
+            }
             let mut result = if id.is_empty() { None } else { results.get(&id).cloned() };
             if result.is_none() && id.is_empty() && i + 1 < n {
                 let next = rows.get(i + 1);
@@ -260,7 +259,7 @@ pub fn pair_tool_rows(list: &JsValue) {
             }
         }
         if js::get_str(&row, "kind") != "paired" {
-            prepare_tool(&kind, &row);
+            tool_card::prepare(&kind, &row);
         }
     }
 }
@@ -295,14 +294,6 @@ fn num(row: &JsValue, key: &str) -> f64 {
     js::get(row, key).as_f64().unwrap_or(0.0)
 }
 
-fn first_upper(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
-}
-
 fn set_span(g: &JsValue, start: f64, end: f64, running: bool) {
     js::set_num(g, "durStart", if running { start } else { 0.0 });
     let end_at = if running || end <= 0.0 { js_sys::Date::now() } else { end };
@@ -311,43 +302,40 @@ fn set_span(g: &JsValue, start: f64, end: f64, running: bool) {
     js::set_bool(g, "running", running);
 }
 
-fn tool_brief(kind: &str, name: &str, n: usize) -> String {
-    match kind {
-        tool_bash_card::KIND => tool_bash_card::brief(n),
-        tool_codemode_card::KIND => tool_codemode_card::brief(n),
-        tool_browser_evaluate_card::KIND => tool_browser_evaluate_card::brief(n),
-        tool_browser_open_card::KIND => tool_browser_open_card::brief(n),
-        tool_vcs_pr_card::KIND => tool_vcs_pr_card::brief(n),
-        tool_label_card::KIND => tool_label_card::brief(n),
-        _ => tool_call_card::brief(name, n),
-    }
-}
-
 fn tool_phrases(members: &[JsValue], brief: bool) -> String {
     let mut order: Vec<(String, String, usize, bool)> = Vec::new();
     for m in members {
-        let name = js::get_str(m, "name");
+        let kind = js::get_str(m, "kind");
+        let name = if kind == approval_card::KIND {
+            approval_card::KIND.to_string()
+        } else {
+            js::get_str(m, "name")
+        };
         let running = js::get_bool(m, "running")
             || (js::get_bool(m, "done") && !js::get_bool(m, "resultOk"));
-        match order.iter_mut().find(|(n, _, _, _)| *n == name) {
+        match order.iter_mut().find(|(n, k, _, _)| *n == name && *k == kind) {
             Some(slot) => {
                 slot.2 += 1;
                 slot.3 |= running;
             }
-            None => order.push((name, js::get_str(m, "kind"), 1, running)),
+            None => order.push((name, kind, 1, running)),
         }
     }
     let phrases: Vec<String> = order
         .iter()
         .map(|(name, kind, n, running)| {
-            if brief { tool_brief(kind, name, *n) } else { tool_phrase(kind, name, *n, *running) }
+            if brief {
+                tool_card::brief(kind, name, *n)
+            } else {
+                tool_card::phrase(kind, name, *n, *running)
+            }
         })
         .collect();
     phrases.join(", ")
 }
 
 fn tool_summary(members: &[JsValue]) -> String {
-    first_upper(&tool_phrases(members, false))
+    tool_phrases(members, true)
 }
 
 fn finish_group(g: &JsValue, kind: &str, members: &[JsValue], ctx: &Ctx) {
@@ -365,8 +353,9 @@ fn finish_group(g: &JsValue, kind: &str, members: &[JsValue], ctx: &Ctx) {
             js::set_str(g, "summary", &tool_summary(members));
             let first_kind = js::get_str(first, "kind");
             let same = members.iter().all(|m| js::get_str(m, "kind") == first_kind);
-            js::set_str(g, "icon", if same { tool_icon(&first_kind) } else { tool_group_card::ICON });
+            js::set_str(g, "icon", if same { tool_card::icon(&first_kind) } else { tool_group_card::ICON });
             js::set_bool(g, "running", any_running);
+            js::set_str(g, "defaultLevel", row_default_level(g));
         }
         "thought_group" => {
             let start = ts_ms(first) - num(first, "ms");
@@ -542,6 +531,7 @@ fn work_node(run: &[JsValue], ctx: &Ctx, make: &dyn Fn(&str, String, &[JsValue])
     finish_group(&g, "work_group", run, ctx);
     js::set(&g, "rows", &members_js(&nodes).into());
     js::set_num(&g, "moreRows", nodes.len().saturating_sub(PARTIAL_LINES) as f64);
+    js::set_str(&g, "defaultLevel", row_default_level(&g));
     g
 }
 
@@ -560,35 +550,10 @@ pub fn find_row(roots: &JsValue, id: &str) -> Option<JsValue> {
     None
 }
 
-pub fn toggle_level(row: &JsValue) {
-    let advanced = js::get_bool(&mjs::store_ref("mode"), "advanced");
-    let running = js::get_bool(row, "running");
-    let default = if advanced && running {
-        "partial"
-    } else if js::get_bool(row, "nested") {
-        "expanded"
-    } else {
-        "collapsed"
-    };
-    let current = js::get_str(row, "level");
-    let current = if current.is_empty() { default.to_string() } else { current };
-    let whole_when_partial = GROUP_KINDS.contains(&js::get_str(row, "kind").as_str())
-        && js::get(row, "moreRows").as_f64().unwrap_or(0.0) == 0.0;
-    let two_state = js::get_bool(row, "twoState");
-    let next = match current.as_str() {
-        "collapsed" if two_state => "expanded",
-        "partial" if two_state => "collapsed",
-        "collapsed" => "partial",
-        "partial" if whole_when_partial => "collapsed",
-        "partial" => "expanded",
-        _ => "collapsed",
-    };
-    js::set_str(row, "level", next);
-}
-
-pub fn toggle_row(row: &JsValue) {
+pub fn toggle_row(row: &JsValue, default: &str, has_partial: Option<bool>) {
     if is_leveled(&js::get_str(row, "kind")) {
-        toggle_level(row);
+        let hp = has_partial.unwrap_or_else(|| row_has_partial(row));
+        card::toggle_level(row, default, row_default_level(row), hp, GROUP_KINDS);
     } else {
         let open = js::get_bool(row, "expanded");
         js::set_bool(row, "expanded", !open);
@@ -767,10 +732,6 @@ pub fn messages(st: &str) -> Node {
         m("div").class("vpad"),
 
         stage_event_card::running(st),
-
-        row(st, "ap", approval_card::parts(st, "ap"))
-            .for_each(&format!("ap in {st}.approvals"))
-            .key("ap.id"),
 
         m("div")
             .class("turn-row in-turn")

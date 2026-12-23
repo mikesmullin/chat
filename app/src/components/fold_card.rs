@@ -1,5 +1,6 @@
 use rustex1_kit::h::{lit, m, Node};
 
+use crate::components::card::{self, CardOpts};
 use crate::css;
 
 pub const CSS: &str = r#"
@@ -152,7 +153,7 @@ pub fn fold_as(st: &str, v: &str, class: &str, extra: &str, head: Vec<Node>, bod
 }
 
 pub fn lvl(v: &str) -> String {
-    format!("({v}.level || (($store.mode.advanced && {v}.running) ? 'partial' : ({v}.nested ? 'expanded' : 'collapsed')))")
+    card::level_expr(v, "'collapsed'")
 }
 
 pub fn more(count_expr: &str) -> Node {
@@ -163,12 +164,7 @@ pub fn more(count_expr: &str) -> Node {
 }
 
 pub fn fold_lvl(st: &str, v: &str, class: &str, failed: &str, head: Vec<Node>, body: Node) -> Node {
-    m("div")
-        .class(&format!("fold-card fold-lv {class}"))
-        .bind("class", &format!("('is-' + {} + ({v}.running ? ' is-running' : '') + ({failed} ? ' is-failed' : ''))", lvl(v)))
-        .attr("title", "Click to expand or collapse")
-        .on("click", &format!("{st}.toggleCard({v}.id)"))
-        .kids(vec![m("div").class("fold-head").kids(head), body])
+    card::render(st, v, CardOpts { class, failed, ..CardOpts::default() }, head, body)
 }
 
 pub fn pre_html(expr: &str) -> Node {

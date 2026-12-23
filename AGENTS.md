@@ -18,6 +18,9 @@ If you change something on `/`, it changes on `/storybook` too, and the other
 way around — not because the two were kept in sync, but because there is only
 one of it to change.
 
+For transcript cards and groups (`Card` → `GroupCard` / `ToolCard`), read
+[`docs/CARDS.md`](docs/CARDS.md) before adding or modifying any card component.
+
 ## What this repo is now
 
 This repo is the **merged successor** to the old split `harness/` (chat) +

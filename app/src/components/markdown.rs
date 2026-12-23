@@ -5,6 +5,14 @@ pub const CSS: &str = r#"
 .mjs-chat .md-body > :first-child { margin-top: 0; }
 .mjs-chat .md-body > :last-child { margin-bottom: 0; }
 .mjs-chat .md-body p { margin: 0.55em 0; }
+.mjs-chat .md-body blockquote {
+  margin: 0.45em 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--agent-accent, var(--accent, #7c7ef8)) 70%, transparent);
+  color: color-mix(in srgb, currentColor 82%, transparent);
+}
+.mjs-chat .md-body blockquote > :first-child { margin-top: 0; }
+.mjs-chat .md-body blockquote > :last-child { margin-bottom: 0; }
 .mjs-chat .md-body h1, .mjs-chat .md-body h2, .mjs-chat .md-body h3 {
   color: var(--mjs-ink); font-weight: 600; line-height: 1.3; margin: 0.9em 0 0.4em;
 }
