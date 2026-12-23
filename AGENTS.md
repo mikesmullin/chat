@@ -71,10 +71,10 @@ Everything scoped lives under:
   webhooks/<name>.yaml      # kind: Webhook (optional secretName)
 ```
 
-Factory definition trees live in `.factory/teams/<team>/<factory>/`
-(team-scoped; activity is not part of factory identity):
-`factory.yaml`, `automations/<name>.md`, `runners/`, `judges/`, `benchmarks/`,
-`stages/`, `skills/`, etc.
+Factory definitions live **inside the activity directory** — exactly one
+factory per activity (the team-scoped tree is deprecated):
+`teams/<team>/<activity>/factory.yaml` + `workers/`, `runners/`, `judges/`,
+`benchmarks/`, `stages/`, `skills/`, etc. beside the other activity resources.
 
 Root `.factory/` also holds `config.yaml`, `inboxes.yaml`, `mcps.yaml`,
 `mcp.json`, `conversations.db`, `artifacts/`, `hosts.json`, `perimeter.json`.

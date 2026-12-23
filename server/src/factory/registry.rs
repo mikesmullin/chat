@@ -78,7 +78,8 @@ pub fn register(root: &Path, body: &Value) -> Result<Value, ApiError> {
                 .ok_or_else(|| ApiError::validation("a factory needs a 'path' to its definition folder, or 'text' for a new factory.yaml"))?;
             let doc = grammar::parse_factory_yaml(text)?;
             let name = doc.get("name").and_then(Value::as_str).unwrap_or_default();
-            let dir = defs::factories_root(root).join(&team_slug).join(store::slugify(name));
+            let activity = body.get("activity").and_then(Value::as_str).unwrap_or(&store::slugify(&name)).to_string();
+            let dir = defs::factories_root(root).join(&team_slug).join(&activity);
             std::fs::create_dir_all(&dir).map_err(|e| ApiError::internal(e.to_string()))?;
             std::fs::write(dir.join("factory.yaml"), text).map_err(|e| ApiError::internal(e.to_string()))?;
             dir
@@ -1482,19 +1483,20 @@ pub fn run_detail(root: &Path, team: &str, session: &str) -> Result<Value, ApiEr
 pub fn sync_from_disk(root: &Path) {
     let base = defs::factories_root(root);
     let Ok(teams) = std::fs::read_dir(&base) else { return };
-    let reserved = ["bin", "artifacts", "agents", "jobs", "automations", "webhooks", "projects", "worktrees"];
     for tentry in teams.flatten() {
         let tpath = tentry.path();
         if !tpath.is_dir() { continue; }
         let tname = tpath.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-        if tname.starts_with('.') || reserved.contains(&tname.as_str()) { continue; }
+        if tname.starts_with('.') { continue; }
         let team_slug = super::teams_yaml::find(root, &tname)
             .map(|t| store::slugify(&t.name))
             .unwrap_or_else(|| store::slugify(&tname));
         let Ok(entries) = std::fs::read_dir(&tpath) else { continue };
         for fentry in entries.flatten() {
             let dir = fentry.path();
-            if !dir.is_dir() || (!crate::resources::dir_has_kind(&dir, "Blueprint") && !crate::resources::dir_has_kind(&dir, "Factory")) { continue; }
+            // One factory per activity: its factory.yaml lives directly in
+            // teams/<team>/<activity>/.
+            if !dir.is_dir() || !dir.join("factory.yaml").is_file() { continue; }
             let tree = defs::committed(&dir);
             let doc = tree.factory();
             let name = doc.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();

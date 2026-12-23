@@ -1039,6 +1039,16 @@ fn to_draft(a: &JsValue) -> JsValue {
             deps.push(&row);
         }
     }
+    if deps.length() == 0 {
+        // A worker with no models (it inherits the factory default) still needs
+        // one row: the add-model button lives inside the first row, so an empty
+        // list renders a dead end with no way to add one.
+        let row = js::obj();
+        js::set_str(&row, "ref", "");
+        js::set(&row, "fallbacks", &js_sys::Array::new().into());
+        js::set_bool(&row, "optional", false);
+        deps.push(&row);
+    }
     js::set(&d, "models", &deps.into());
     sync_default_model(&d);
     d.into()
