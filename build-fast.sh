@@ -19,7 +19,7 @@ export BLAZE_PROC_MACRO_WASM=0
 cargo --config 'profile.wasm.package.chat-app.incremental=true' \
       --config 'profile.wasm.package.chat-app.codegen-units=64' \
       build --profile wasm --target wasm32-unknown-unknown -p chat-app
-RAYON_NUM_THREADS=8 ./tools/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl/wasm-bindgen \
+RAYON_NUM_THREADS=8 "$(ls -d tools/wasm-bindgen-*/wasm-bindgen 2>/dev/null | head -1)" \
     --target web --out-dir "$work/pkg" target/wasm32-unknown-unknown/wasm/chat_app.wasm
 
 mkdir -p web/pkg

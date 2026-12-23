@@ -104,6 +104,18 @@ pub fn open_session_by_id(id: &str) {
             SESSION_LOADING.with(|v| v.borrow_mut().clear());
             return;
         }
+        let prev_levels = {
+            let mut map = std::collections::HashMap::new();
+            let existing = js_sys::Array::from(&js::get(&s, "messages"));
+            for row in existing.iter() {
+                let rid = js::get_str(&row, "id");
+                let lvl = js::get_str(&row, "level");
+                if !rid.is_empty() && !lvl.is_empty() {
+                    map.insert(rid, lvl);
+                }
+            }
+            map
+        };
         let raw = js::get(&v, "messages");
         let msgs = if js::is_missing(&raw) || raw.is_null() {
             js_sys::Array::new()
@@ -112,6 +124,10 @@ pub fn open_session_by_id(id: &str) {
         };
         for m in msgs.iter() {
             add_html(&m);
+            let rid = js::get_str(&m, "id");
+            if let Some(lvl) = prev_levels.get(&rid) {
+                js::set_str(&m, "level", lvl);
+            }
         }
         crate::components::session::pair_tool_rows(&msgs.clone().into());
         js::set(&s, "messages", &msgs.clone().into());
@@ -4292,14 +4308,42 @@ fn uninvite_command(s: &JsValue, names: &[String]) {
 
 
 
+fn find_thread_row(threads: &JsValue, id: &str) -> Option<JsValue> {
+    for t in js_sys::Array::from(threads).iter() {
+        let msg = js::get(&t, "message");
+        if js::is_missing(&msg) || msg.is_null() {
+            continue;
+        }
+        if js::get_str(&msg, "id") == id {
+            return Some(msg);
+        }
+        let kids = js::get(&msg, "rows");
+        if js_sys::Array::is_array(&kids) {
+            if let Some(found) = crate::components::session::find_row(&kids, id) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
 fn toggle_reasoning(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
     let mut from_approvals = false;
+    let mut from_threads = false;
     let row = GROUPS
         .with(|groups| groups.borrow().get(&id).cloned())
         .or_else(|| (id == crate::components::reasoning_card::STREAM_ID).then(|| js::get(&s, "streamRow")))
         .or_else(|| crate::components::session::find_row(&js::get(&s, "messages"), &id))
+        .or_else(|| crate::components::session::find_row(&js::get(&s, "window"), &id))
+        .or_else(|| {
+            let found = find_thread_row(&js::get(&s, "threads"), &id);
+            if found.is_some() {
+                from_threads = true;
+            }
+            found
+        })
         .or_else(|| {
             let found = crate::components::session::find_row(&js::get(&s, "approvals"), &id);
             if found.is_some() {
@@ -4311,15 +4355,25 @@ fn toggle_reasoning(_this: JsValue, args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     if let Some(row) = row {
+        if id != crate::components::reasoning_card::STREAM_ID {
+            js::set_bool(&s, "stickBottom", false);
+        }
         let default = js::arg_str(&args, 1);
         let has_partial = js::arg(&args, 2).as_bool();
         crate::components::session::toggle_row(&row, &default, has_partial);
         if from_approvals {
             let next = js_sys::Array::from(&js::get(&s, "approvals"));
             js::set(&s, "approvals", &next.into());
+        } else if from_threads {
+            let next = js_sys::Array::from(&js::get(&s, "threads"));
+            js::set(&s, "threads", &next.into());
         } else {
             let next = js_sys::Array::from(&js::get(&s, "messages"));
             js::set(&s, "messages", &next.into());
+            let win = js_sys::Array::from(&js::get(&s, "window"));
+            if win.length() > 0 {
+                js::set(&s, "window", &win.into());
+            }
         }
     }
     mjs::redraw();

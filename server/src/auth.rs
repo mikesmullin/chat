@@ -261,6 +261,72 @@ impl Gate for GateImpl {
             return GateVerdict::Allow;
         }
 
+        let sso = crate::sso::instance();
+        if req.method == "GET" && req.path == "/sso/login" {
+            let Some(sso) = sso else {
+                return GateVerdict::Reply(GateReply {
+                    status: 404,
+                    headers: vec![],
+                    content_type: "text/plain",
+                    body: b"sso is not configured".to_vec(),
+                });
+            };
+            return match sso.authorize() {
+                Ok(url) => GateVerdict::Reply(GateReply {
+                    status: 302,
+                    headers: vec![("location".into(), url)],
+                    content_type: "text/plain",
+                    body: b"redirecting to identity provider".to_vec(),
+                }),
+                Err(e) => GateVerdict::Reply(GateReply {
+                    status: 502,
+                    headers: vec![],
+                    content_type: "text/plain",
+                    body: format!("sso: {e}").into_bytes(),
+                }),
+            };
+        }
+        if req.method == "POST" && req.path == "/login" && sso.is_some() {
+            return GateVerdict::Reply(GateReply {
+                status: 403,
+                headers: vec![],
+                content_type: "application/json",
+                body: br#"{"ok":false,"error":"sign in with company SSO"}"#.to_vec(),
+            });
+        }
+        if req.method == "GET" && req.path == "/sso/callback" {
+            let Some(sso) = sso else {
+                return GateVerdict::Reply(GateReply {
+                    status: 404,
+                    headers: vec![],
+                    content_type: "text/plain",
+                    body: b"sso is not configured".to_vec(),
+                });
+            };
+            let ua = header(req, "user-agent");
+            let ip = peer.map(|p| p.to_string()).unwrap_or_default();
+            return match sso.complete(&req.query, &ua, &ip) {
+                Ok(cookie) => GateVerdict::Reply(GateReply {
+                    status: 302,
+                    headers: vec![
+                        ("location".into(), "/".into()),
+                        ("set-cookie".into(), cookie),
+                    ],
+                    content_type: "text/plain",
+                    body: b"signed in".to_vec(),
+                }),
+                Err(e) => GateVerdict::Reply(GateReply {
+                    status: 302,
+                    headers: vec![(
+                        "location".into(),
+                        format!("/login?error={}", sso_enc(&e)),
+                    )],
+                    content_type: "text/plain",
+                    body: b"sign-in failed".to_vec(),
+                }),
+            };
+        }
+
         let token = cookie_of(req);
         let logged_in = token
             .as_ref()
@@ -275,6 +341,20 @@ impl Gate for GateImpl {
             ("POST", "/logout", true) => return logout(token.as_ref().unwrap()),
             ("POST", "/masquerade", true) => return masquerade(req, token.as_ref().unwrap(), peer),
             ("GET", "/login", false) => {
+                if sso.is_some() {
+                    let button = format!(
+                        "<a class=\"sso\" href=\"/sso/login\">Sign in with company SSO</a>"
+                    );
+                    let body = LOGIN_FORM
+                        .replace("<!--SSO_BUTTON-->", &button)
+                        .replace("<!--FORM_HIDDEN-->", " style=\"display:none\"");
+                    return GateVerdict::Reply(GateReply {
+                        status: 200,
+                        headers: vec![],
+                        content_type: "text/html; charset=utf-8",
+                        body: body.into_bytes(),
+                    });
+                }
                 return GateVerdict::Reply(GateReply {
                     status: 200,
                     headers: vec![],
@@ -307,7 +387,9 @@ impl Gate for GateImpl {
 
         let ip = peer.map(|p| p.to_string()).unwrap_or_default();
 
-        if !self.perimeter.shields_down() {
+        // Shields and auto-ban are local-dev features: CHAT_SHIELDS set at
+        // boot (production) or shields down both disable the ban path.
+        if std::env::var_os("CHAT_SHIELDS").is_none() && !self.perimeter.shields_down() {
             self.perimeter.ban(&ip);
             return GateVerdict::HangUp;
         }
@@ -341,56 +423,75 @@ fn login(req: &Request, peer: Option<IpAddr>) -> GateVerdict {
         });
     }
     let fingerprint = body.get("fingerprint").and_then(|v| v.as_str()).unwrap_or("");
-    let ident = crate::api::angela(0).state.store.identity();
-    let user = match ident.user_by_name(name) {
-        Some(u) if u.disabled => {
-            return GateVerdict::Reply(GateReply {
-                status: 403,
-                headers: vec![],
-                content_type: "application/json",
-                body: br#"{"ok":false,"error":"that account is disabled"}"#.to_vec(),
-            });
-        }
-        Some(u) => u,
-        None => match ident.create_user(name, name) {
-            Ok(u) => u,
-            Err(e) => {
-                return GateVerdict::Reply(GateReply {
-                    status: 400,
-                    headers: vec![],
-                    content_type: "application/json",
-                    body: serde_json::to_vec(&json!({ "ok": false, "error": e }))
-                        .unwrap_or_default(),
-                });
-            }
-        },
-    };
     let ua = header(req, "user-agent");
     let ip = peer.map(|p| p.to_string()).unwrap_or_default();
-    match ident.issue_device(user.id, fingerprint, &ua, &ip) {
-        Ok((token, _dev)) => {
-            ident.audit(&user.name, "", "login", &format!("{ip} {fingerprint}"));
-            let cookie = format!(
-                "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000"
-            );
+    match establish(name, fingerprint, &ua, &ip) {
+        Ok((cookie, who)) => {
+            let admin = crate::api::angela(0)
+                .state
+                .store
+                .identity()
+                .user_by_name(&who)
+                .map(|u| crate::teams::is_admin(&crate::api::project_root(), &u.name))
+                .unwrap_or(false);
             GateVerdict::Reply(GateReply {
                 status: 200,
                 headers: vec![("set-cookie".into(), cookie)],
                 content_type: "application/json",
                 body: serde_json::to_vec(&json!({
                     "ok": true,
-                    "user": { "id": user.id, "name": user.name, "admin": user.is_admin() },
+                    "user": { "name": who, "admin": admin },
                 }))
                 .unwrap_or_default(),
             })
         }
-        Err(e) => GateVerdict::Reply(GateReply {
-            status: 500,
+        Err((status, err)) => GateVerdict::Reply(GateReply {
+            status,
             headers: vec![],
             content_type: "application/json",
-            body: serde_json::to_vec(&json!({ "ok": false, "error": e })).unwrap_or_default(),
+            body: err.into_bytes(),
         }),
     }
+}
+
+/// Find-or-create `name` and issue a session device; returns the Set-Cookie
+/// header value. Shared by the local login form and the SSO callback.
+pub fn establish(name: &str, fingerprint: &str, ua: &str, ip: &str) -> Result<(String, String), (u16, String)> {
+    let err = |status: u16, msg: String| {
+        (status, serde_json::to_string(&json!({ "ok": false, "error": msg })).unwrap_or_default())
+    };
+    let ident = crate::api::angela(0).state.store.identity();
+    let user = match ident.user_by_name(name) {
+        Some(u) if u.disabled => return Err(err(403, "that account is disabled".into())),
+        Some(u) => u,
+        None => match ident.create_user(name, name) {
+            Ok(u) => u,
+            Err(e) => return Err(err(400, e)),
+        },
+    };
+    match ident.issue_device(user.id, fingerprint, ua, ip) {
+        Ok((token, _dev)) => {
+            ident.audit(&user.name, "", "login", &format!("{ip} {fingerprint}"));
+            Ok((
+                format!(
+                    "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000"
+                ),
+                user.name,
+            ))
+        }
+        Err(e) => Err(err(500, e)),
+    }
+}
+
+fn sso_enc(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 fn header(req: &Request, name: &str) -> String {
@@ -415,7 +516,7 @@ fn masquerade(req: &Request, token: &str, peer: Option<IpAddr>) -> GateVerdict {
         return denied("unknown session");
     };
     let real = real_actor(&ident, &acting, &dev);
-    if !real.is_admin() {
+    if !crate::teams::is_admin(&crate::api::project_root(), &real.name) {
         return denied("only the admin may switch users");
     }
     let body: serde_json::Value =
@@ -452,7 +553,7 @@ fn masquerade(req: &Request, token: &str, peer: Option<IpAddr>) -> GateVerdict {
                 content_type: "application/json",
                 body: serde_json::to_vec(&json!({
                     "ok": true,
-                    "user": { "id": target.id, "name": target.name, "admin": target.is_admin() },
+                    "user": { "id": target.id, "name": target.name, "admin": crate::teams::is_admin(&crate::api::project_root(), &target.name) },
                 }))
                 .unwrap_or_default(),
             })

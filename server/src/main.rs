@@ -28,6 +28,7 @@ mod projects_disk;
 mod resources;
 mod sbox;
 mod scope;
+mod sso;
 mod teams;
 mod tool_acl;
 mod toolfns;
@@ -99,7 +100,7 @@ fn main() {
     };
 
     if args.iter().any(|a| a == "init") {
-        init(&data, args.iter().any(|a| a == "--bin"), flag_value(&args, "--team"), flag_value(&args, "--activity"));
+        init(&data, args.iter().any(|a| a == "--bin"), flag_value(&args, "--team"), flag_value(&args, "--activity"), flag_value(&args, "--user"));
     }
 
     if let Err(e) = std::fs::create_dir_all(&data) {
@@ -260,6 +261,7 @@ fn main() {
     automations::recover_queue();
     let perimeter = std::sync::Arc::new(auth::Perimeter::load(&api::project_root()));
     auth::init(std::sync::Arc::clone(&perimeter));
+    sso::init(&api::project_root());
     let mut server = Server::new(config)
         .gate(perimeter.gate())
         .raw("/api/", api::handle_api)
@@ -396,7 +398,7 @@ pub(crate) fn config_bind(data: &Path) -> Option<std::net::Ipv4Addr> {
     bind.parse().ok()
 }
 
-fn init(data: &Path, with_bin: bool, team: Option<&str>, activity: Option<&str>) -> ! {
+fn init(data: &Path, with_bin: bool, team: Option<&str>, activity: Option<&str>, user: Option<&str>) -> ! {
     if let Err(e) = std::fs::create_dir_all(data) {
         eprintln!("chat init: cannot create {}: {e}", data.display());
         std::process::exit(1);
@@ -469,6 +471,21 @@ worktrees/
             std::process::exit(1);
         }
         println!("chat: defined team `{team}` activity `{activity}` in {}", data.join("teams.yaml").display());
+    }
+    if let Some(user) = user {
+        let (Some(team), Some(_)) = (team, activity) else {
+            eprintln!("chat init: --user requires --team and --activity");
+            std::process::exit(1);
+        };
+        if user.trim().is_empty() {
+            eprintln!("chat init: --user needs a name");
+            std::process::exit(1);
+        }
+        if let Err(e) = teams::add_member(data, team, user, "admin") {
+            eprintln!("chat init: {e}");
+            std::process::exit(1);
+        }
+        println!("chat: seeded founding admin `{user}` on team `{team}`");
     }
     println!("chat: data dir {}", data.display());
     std::process::exit(0);

@@ -17,18 +17,36 @@
   button { padding: 10px 12px; border: 0; border-radius: 8px;
            background: #3b82f6; color: #fff; font-size: 15px; cursor: pointer; }
   .err { color: #f87171; font-size: 13px; min-height: 18px; }
+  .sso { display: block; text-align: center; padding: 10px 12px; border-radius: 8px;
+         background: #1d4ed8; color: #fff; text-decoration: none; font-size: 15px; }
+  .sso:hover { background: #2563eb; }
 </style>
 </head>
 <body>
-<form id="f">
+<div id="sso-wrap" style="display:grid;gap:12px;width:min(320px,86vw)">
+<!--SSO_BUTTON-->
+<div class="err" id="sso-err" style="text-align:center"></div>
+</div>
+<form id="f"<!--FORM_HIDDEN-->>
   <h1>chat</h1>
-  <p>Type your name to sign in. First name on this server becomes the admin.</p>
-  <input id="name" name="name" placeholder="your name" autocomplete="username"
+  <p>Sign in with your name. Access is limited to the member lists in teams.yaml.</p>
+  <input id="name" name="name" placeholder="your name" autocomplete="off"
          spellcheck="false" autofocus>
   <div class="err" id="err"></div>
   <button>Sign in</button>
 </form>
 <script>
+  const p = new URLSearchParams(location.search);
+  const errParam = p.get("error");
+  if (errParam) {
+    document.getElementById("sso-err").textContent = errParam;
+    const wrap = document.getElementById("sso-wrap");
+    const btn = wrap.querySelector("a.sso");
+    if (btn) btn.style.display = "none";
+  }
+  if (p.get("error") && !document.getElementById("f").offsetParent)
+    document.getElementById("err").textContent = errParam;
+
   const fp = [navigator.userAgent, screen.width + "x" + screen.height,
               Intl.DateTimeFormat().resolvedOptions().timeZone,
               navigator.language].join("|");

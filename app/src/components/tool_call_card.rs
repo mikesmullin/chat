@@ -171,23 +171,94 @@ pub fn phrase(name: &str, n: usize, running: bool) -> String {
     }
 }
 
+fn is_singular_s_word(word: &str) -> bool {
+    word.ends_with("ss")
+        || word.ends_with("us")
+        || word.ends_with("is")
+        || word.ends_with("os")
+        || word.ends_with("as")
+        || matches!(word, "bus" | "gas" | "lens" | "plus" | "yes")
+}
+
+fn singularize_word(word: &str) -> String {
+    if word.len() <= 2 || !word.ends_with('s') || is_singular_s_word(word) {
+        return word.to_string();
+    }
+    if word.ends_with("ies") && word.len() > 3 {
+        return format!("{}y", &word[..word.len() - 3]);
+    }
+    if (word.ends_with("ches")
+        || word.ends_with("shes")
+        || word.ends_with("xes")
+        || word.ends_with("zes")
+        || word.ends_with("sses")
+        || word.ends_with("uses")
+        || word.ends_with("ases"))
+        && word.len() > 3
+    {
+        return word[..word.len() - 2].to_string();
+    }
+    word[..word.len() - 1].to_string()
+}
+
+fn pluralize_word(word: &str) -> String {
+    if word.is_empty() {
+        return String::new();
+    }
+    if word.ends_with('s') && !is_singular_s_word(word) {
+        return word.to_string();
+    }
+    if word.ends_with("ch")
+        || word.ends_with("sh")
+        || word.ends_with('s')
+        || word.ends_with('x')
+        || word.ends_with('z')
+    {
+        return format!("{word}es");
+    }
+    if word.ends_with('y') && word.len() > 1 {
+        let prev = word.as_bytes()[word.len() - 2];
+        if !matches!(prev, b'a' | b'e' | b'i' | b'o' | b'u') {
+            return format!("{}ies", &word[..word.len() - 1]);
+        }
+    }
+    format!("{word}s")
+}
+
+fn inflect_noun(noun: &str, n: usize) -> String {
+    match noun.rsplit_once(' ') {
+        Some((prefix, last)) => {
+            let inflected = if n == 1 {
+                singularize_word(last)
+            } else {
+                pluralize_word(last)
+            };
+            format!("{prefix} {inflected}")
+        }
+        None => {
+            if n == 1 {
+                singularize_word(noun)
+            } else {
+                pluralize_word(noun)
+            }
+        }
+    }
+}
+
 pub fn brief(name: &str, n: usize) -> String {
     let noun = match verb_for(name) {
         Some(v) if !v.brief.is_empty() => v.brief.to_string(),
         _ => {
             let tail = short(name);
             let tail = tail.strip_prefix("browser_").unwrap_or(tail);
-            let tail = tail.strip_suffix("_files").or_else(|| tail.strip_suffix("_file")).unwrap_or(tail);
+            let tail = tail
+                .strip_suffix("_files")
+                .or_else(|| tail.strip_suffix("_file"))
+                .unwrap_or(tail);
             tail.replace('_', " ")
         }
     };
-    if n == 1 {
-        format!("1 {noun}")
-    } else if noun.ends_with("ch") || noun.ends_with('s') || noun.ends_with('x') {
-        format!("{n} {noun}es")
-    } else {
-        format!("{n} {noun}s")
-    }
+    format!("{n} {}", inflect_noun(&noun, n))
 }
 
 const SIMPLE_CALL_CHARS: usize = 100;

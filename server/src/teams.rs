@@ -527,6 +527,28 @@ pub fn members_of(root: &Path, team: &str) -> Vec<(String, String)> {
     team_by_slug(root, team).map(|t| t.members).unwrap_or_default()
 }
 
+/// Username is a member of any of `teams` (case-insensitive).
+pub fn is_member_of_any(root: &Path, teams: &[String], user: &str) -> bool {
+    teams.iter().any(|t| {
+        members_of(root, t)
+            .iter()
+            .any(|(u, _)| u.eq_ignore_ascii_case(user))
+    })
+}
+
+/// Admin is defined solely by `role: admin` in teams.yaml — not by user id.
+pub fn is_admin(root: &Path, user: &str) -> bool {
+    for t in load(root) {
+        if t.members
+            .iter()
+            .any(|(u, r)| u.eq_ignore_ascii_case(user) && r.eq_ignore_ascii_case("admin"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn add_member(root: &Path, team: &str, user: &str, role: &str) -> Result<(), String> {
     let slug = slug_of(team);
     let mut teams = load(root);

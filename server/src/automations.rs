@@ -713,7 +713,7 @@ fn webhook_docs(root: &Path, team: &str, name: &str) -> Vec<(String, Value)> {
     out
 }
 
-fn secret_value(root: &Path, secret_name: &str) -> String {
+pub(crate) fn secret_value(root: &Path, secret_name: &str) -> String {
     if let Ok(v) = std::env::var(secret_name) {
         if !v.trim().is_empty() { return v; }
     }

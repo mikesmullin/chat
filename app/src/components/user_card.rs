@@ -80,7 +80,7 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
             )
             .on(
                 "click",
-                &format!("($event.target.closest && $event.target.closest('a,button')) ? null : {toggle}"),
+                &format!("($event.target && $event.target.closest && $event.target.closest('a,button')) ? null : {toggle}"),
             )
             .kids(vec![
                 m("div").class("md-body").inner_html(&format!("{v}.html")),

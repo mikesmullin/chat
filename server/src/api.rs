@@ -502,8 +502,12 @@ fn actor_id(req: &Request) -> i64 {
     crate::auth::current_user(req).map(|u| u.id).unwrap_or(1)
 }
 
+fn admin_of(u: &angela::identity::User) -> bool {
+    crate::teams::is_admin(&crate::api::project_root(), &u.name)
+}
+
 fn is_admin(req: &Request) -> bool {
-    crate::auth::current_user(req).map(|u| u.is_admin()).unwrap_or(true)
+    crate::auth::current_user(req).map(|u| admin_of(&u)).unwrap_or(true)
 }
 
 pub(crate) fn session_open_to(uid: Option<i64>, sid: &str, privilege: &str) -> bool {
@@ -512,7 +516,7 @@ pub(crate) fn session_open_to(uid: Option<i64>, sid: &str, privilege: &str) -> b
     };
     let server = angela(0);
     let ident = server.state.store.identity();
-    if ident.user_by_id(uid).map(|u| u.is_admin()).unwrap_or(false) {
+    if ident.user_by_id(uid).map(|u| admin_of(&u)).unwrap_or(false) {
         return true;
     }
     if ident.can(uid, "session", sid, privilege) {
@@ -530,7 +534,7 @@ pub(crate) fn visible_session_ids(uid: Option<i64>, names: &[String]) -> Vec<Str
     };
     let server = angela(0);
     let ident = server.state.store.identity();
-    if ident.user_by_id(uid).map(|u| u.is_admin()).unwrap_or(false) {
+    if ident.user_by_id(uid).map(|u| admin_of(&u)).unwrap_or(false) {
         return names.to_vec();
     }
     let allowed: std::collections::HashSet<String> =
@@ -554,7 +558,7 @@ fn sandbox_visible_with(
     let Some(uid) = viewer else {
         return true;
     };
-    if ident.user_by_id(uid).map(|u| u.is_admin()).unwrap_or(false) {
+    if ident.user_by_id(uid).map(|u| admin_of(&u)).unwrap_or(false) {
         return true;
     }
     !agent.is_empty() && ident.can(uid, "agent", agent, "edit")
@@ -671,7 +675,7 @@ pub(crate) fn session_scope(root: &std::path::Path, sid: &str) -> Option<(String
 fn visible_projects(req: &Request, store: &angela::conv_store::ConvStore) -> Value {
     let mut body = store.projects_detail();
     if let Some(user) = crate::auth::current_user(req) {
-        if !user.is_admin() {
+        if !admin_of(&user) {
             let all = store.list_meta();
             let names: Vec<String> = all.iter().filter_map(|v| v.get("id").and_then(Value::as_str).map(str::to_string)).collect();
             let visible: std::collections::HashSet<String> = visible_session_ids(Some(user.id), &names).into_iter().collect();
@@ -1042,14 +1046,14 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let body = match crate::auth::current_session(req) {
             Some((u, dev)) => {
                 let real = crate::auth::real_actor(&ident, &u, &dev);
-                let caps: Vec<String> = if u.is_admin() {
+                let caps: Vec<String> = if admin_of(&u) {
                     angela::identity::CAPABILITIES.iter().map(|s| s.to_string()).collect()
                 } else {
                     ident.capabilities(u.id)
                 };
                 serde_json::json!({
                     "user": { "id": u.id, "name": u.name, "displayName": u.display_name,
-                              "admin": u.is_admin(), "disabled": u.disabled },
+                              "admin": admin_of(&u), "disabled": u.disabled },
                     "capabilities": caps,
                     "masquerade": crate::auth::is_masked(&u, &dev),
                     "realName": real.name,
@@ -1138,7 +1142,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                 let mut row = serde_json::json!({
                     "id": u.id, "name": u.name, "displayName": u.display_name,
                     "handle": angela::conv_store::handle_from(&u.name).to_ascii_lowercase(),
-                    "admin": u.is_admin(), "disabled": u.disabled,
+                    "admin": admin_of(&u), "disabled": u.disabled,
                 });
                 if admin_view || u.id == me {
                     row["capabilities"] = serde_json::json!(ident.capabilities(u.id));
@@ -1874,7 +1878,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
 
     if req.method == "POST" && req.path == "/api/session/new" {
         if let Some(user) = crate::auth::current_user(req) {
-            if !user.is_admin() {
+            if !admin_of(&user) {
                 let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
                 let project = body.get("project").and_then(Value::as_str).unwrap_or("").trim();
                 if !project.is_empty() {
@@ -2055,7 +2059,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             }
         }
         if let Some(u) = crate::auth::current_user(req) {
-            if !u.is_admin() {
+            if !admin_of(&u) {
                 if let Some(rows) = body.get_mut("sessions").and_then(Value::as_array_mut) {
                     let names: Vec<String> = rows
                         .iter()
@@ -2460,7 +2464,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         let (q_team, q_activity) = crate::scope::from_query(&req.query);
         let mut body = crate::automations::list_scoped(&project_root(), &q_team, &q_activity);
         if let Some(u) = crate::auth::current_user(req) {
-            if !u.is_admin() {
+            if !admin_of(&u) {
                 let ident = angela(state.config.port).state.store.identity();
                 if let Some(rows) = body.get_mut("automations").and_then(Value::as_array_mut) {
                     let names: Vec<String> = rows
@@ -2624,7 +2628,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
             }),
             "settings" => {
                 if let Some(user) = crate::auth::current_user(req) {
-                    if !user.is_admin() {
+                    if !admin_of(&user) {
                         let name = field("name");
                         let affected: Vec<Value> = store.list_meta().into_iter().filter(|s| {
                             let project = s.get("project").and_then(Value::as_str).unwrap_or("");
