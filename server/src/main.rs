@@ -252,6 +252,23 @@ fn main() {
     }));
     angela::media::set_tool_hook(std::sync::Arc::new(|session: &str, tool: &str, _args: &serde_json::Value, text: &mut String| {
         let root = api::project_root();
+        if tool.ends_with("__webhook_reply") {
+            if let Ok(Ok((pending, total))) = crate::db::with(&root, |c| {
+                c.query_row(
+                    "SELECT webhook_pending, webhook_total FROM conversation WHERE id = ?1",
+                    [session],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+                )
+            }) {
+                let used = (total - pending).max(0);
+                text.push_str(&format!(
+                    "\n\nYou have now responded to {used}/{total} webhook requests."
+                ));
+                if pending <= 0 {
+                    text.push_str(" You will need to wait for additional webhook events before using this tool again.");
+                }
+            }
+        }
         *text = crate::artifacts::after_tool_result(&root, session, tool, text);
     }));
     angela::media::set_pre_tool_hook(std::sync::Arc::new(|session: &str, tool: &str, args: &mut serde_json::Value| {

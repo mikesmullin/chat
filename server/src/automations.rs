@@ -563,7 +563,8 @@ pub fn fire(
                 let _ = crate::db::with(root, |c| {
                     c.execute(
                         "UPDATE conversation SET webhook_channel = ?1, webhook_thread = ?2,
-                             webhook_pending = webhook_pending + 1 WHERE id = ?3",
+                             webhook_pending = webhook_pending + 1,
+                             webhook_total = webhook_total + 1 WHERE id = ?3",
                         rusqlite::params![channel, thread, sid],
                     )
                 });

@@ -790,6 +790,12 @@ ALTER TABLE conversation ADD COLUMN webhook_thread TEXT;
 ALTER TABLE conversation ADD COLUMN webhook_pending INTEGER NOT NULL DEFAULT 0;
 "#,
     ),
+    (
+        "0024_webhook_total",
+        r#"
+ALTER TABLE conversation ADD COLUMN webhook_total INTEGER NOT NULL DEFAULT 0;
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {
