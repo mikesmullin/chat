@@ -464,7 +464,7 @@ pub fn panel(st: &str) -> Node {
                     .on("click", &format!("{st}.markSessionRead({st}.activeId)"))
                     .on("keydown", &format!("$event.key !== 'Escape' && {st}.treeResetEscape()"))
                     .on("keydown.enter", &format!("{st}.treeOpen ? ($event.preventDefault(), {st}.treeChooseSelected()) : ($event.shiftKey || ($event.preventDefault(), {st}.send()))"))
-                    .on("keydown.escape", &format!("{st}.treeEscape($event)"))
+                    .on("keydown.escape", &format!("({st}.replyToEvent ? {st}.cancelReply() : {st}.treeEscape($event))"))
                     .on("keydown.up", &format!("{st}.treeOpen ? ($event.preventDefault(), {st}.treeMove(-1)) : (!$event.shiftKey && !$event.ctrlKey && !$event.altKey && !$event.metaKey && $el.selectionStart === $el.selectionEnd && !$el.value.slice(0, $el.selectionStart).includes('\\n') && {st}.historyMove(-1, $event))"))
                     .on("keydown.down", &format!("{st}.treeOpen ? ($event.preventDefault(), {st}.treeMove(1)) : (!$event.shiftKey && !$event.ctrlKey && !$event.altKey && !$event.metaKey && $el.selectionStart === $el.selectionEnd && !$el.value.slice($el.selectionEnd).includes('\\n') && {st}.historyMove(1, $event))")),
                 m("div").class("composer-attach-chip").show(&format!("{st}.image")).kids(vec![
