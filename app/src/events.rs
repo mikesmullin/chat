@@ -203,6 +203,7 @@ fn connect(key: &'static str, query: &str) {
         "runtime",
         "shields",
         "stage-activity",
+        "targets",
     ] {
         let token = lifecycle::token();
         let callback = Closure::wrap(Box::new(move |event: JsValue| {
@@ -246,6 +247,9 @@ fn connect(key: &'static str, query: &str) {
                     "factory-runs" => crate::components::factory::apply_runs_topic(&value),
                     "inbox" => crate::components::inbox::apply_topic(value),
                     "prs" => crate::components::vcs::apply_topic(value),
+                    "targets" => {
+                        crate::components::live::load_targets(JsValue::UNDEFINED, js_sys::Array::new());
+                    }
                     _ => {}
                 }
             }

@@ -162,6 +162,10 @@ pub fn bump_prs() {
     if watched(6) { publish(6, crate::api::prs_topic(0)); }
 }
 
+pub fn bump_targets() {
+    if watched(13) { publish(13, json!({"changed": true})); }
+}
+
 pub(crate) fn publish_models(value: Value) {
     publish(1, value);
 }
@@ -473,9 +477,10 @@ fn approval_delta(previous: &Value, current: &Value) -> Value {
     json!({"changed":changed, "removed":removed})
 }
 
-const TOPICS: [&str; 13] = [
+const TOPICS: [&str; 14] = [
     "sessions", "models", "approvals", "sandboxes", "queues", "jobs", "prs",
     "inbox", "runtime", "shields", "stage-activity", "blueprint", "factory-runs",
+    "targets",
 ];
 static WATCHERS: [AtomicUsize; TOPICS.len()] = [const { AtomicUsize::new(0) }; TOPICS.len()];
 
@@ -497,7 +502,7 @@ impl Subscription {
         let view = param("view");
         let topics = TOPICS.map(|name| match view.as_str() {
             "" => true,
-            "global" => matches!(name, "sessions" | "models" | "shields"),
+            "global" => matches!(name, "sessions" | "models" | "shields" | "targets"),
             "chat" => matches!(name, "approvals" | "sandboxes" | "queues" | "runtime" | "stage-activity"),
             "sandboxes" => name == "sandboxes",
             "jobs" | "run" => name == "jobs",

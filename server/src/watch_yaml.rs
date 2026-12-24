@@ -69,6 +69,7 @@ fn reload(root: &Path, changed: &[PathBuf]) {
     crate::events::bump_jobs();
     crate::events::bump_prs();
     crate::events::bump_queues();
+    crate::events::bump_targets();
 }
 
 pub fn start(root: PathBuf) {

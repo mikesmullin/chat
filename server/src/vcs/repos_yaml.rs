@@ -268,7 +268,13 @@ pub fn sync(c: &Connection, root: &Path) {
             rusqlite::params![id, d.team, d.activity, d.name, d.path, d.description, d.default_branch, now],
         );
     }
-    let _ = keep;
+    if keep.is_empty() {
+        let _ = c.execute("DELETE FROM repos", []);
+    } else {
+        let ph: Vec<String> = keep.iter().map(|_| "?".to_string()).collect();
+        let sql = format!("DELETE FROM repos WHERE id NOT IN ({})", ph.join(","));
+        let _ = c.execute(&sql, rusqlite::params_from_iter(keep.iter()));
+    }
 }fn write_scope(root: &Path, team: &str, activity: &str, repos: &[RepoDef]) -> Result<(), String> {
     let path = scope_path(root, team, activity);
     if repos.is_empty() {
