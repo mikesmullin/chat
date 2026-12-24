@@ -768,31 +768,14 @@ pub fn render_params(a: &Automation, body: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     if let Some(map) = a.front.get("params").or_else(|| a.front.pointer("/x-chat/params")).and_then(Value::as_object) {
         for (k, v) in map {
-            let template = text_of(v);
-            let rendered = if let Some(path) = template.strip_prefix("${payload.").and_then(|r| r.strip_suffix('}')) {
-                let ptr = format!("/{}", path.replace('.', "/"));
-                body.pointer(&ptr).map(text_of).unwrap_or_default()
-            } else {
-                template
-            };
-            out.insert(k.clone(), json!(rendered));
+            out.insert(k.clone(), json!(crate::automations::render_title(&text_of(v), body)));
         }
     }
     out
 }
 
 pub fn render_template(template: &str, body: &Value) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    while let Some(at) = rest.find("${payload.") {
-        let Some(end) = rest[at..].find('}') else { break };
-        out.push_str(&rest[..at]);
-        let path = &rest[at + "${payload.".len()..at + end];
-        out.push_str(&body.pointer(&format!("/{}", path.replace('.', "/"))).map(text_of).unwrap_or_default());
-        rest = &rest[at + end + 1..];
-    }
-    out.push_str(rest);
-    out
+    crate::automations::render_title(template, body)
 }
 
 pub fn fire(root: &Path, f: &Factory, a: &Automation, source: &str, body: &Value, extra: &Map<String, Value>, actor: &str) -> Result<Value, ApiError> {

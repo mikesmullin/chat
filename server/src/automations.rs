@@ -133,7 +133,9 @@ fn trigger_name(t: &Value) -> String {
     }
 }
 
-fn render_title(tpl: &str, payload: &Value) -> String {
+/// The one template renderer for webhook automations: `{{key}}` handlebars
+/// slots resolved against the payload (dotted paths walk nested objects).
+pub(crate) fn render_title(tpl: &str, payload: &Value) -> String {
     let mut out = String::new();
     let mut rest = tpl;
     while let Some(at) = rest.find("{{") {
@@ -155,32 +157,12 @@ fn render_title(tpl: &str, payload: &Value) -> String {
     out
 }
 
-fn render_template(template: &str, payload: &Value) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    while let Some(at) = rest.find("${payload.") {
-        let Some(end) = rest[at..].find('}') else { break };
-        out.push_str(&rest[..at]);
-        let path = &rest[at + "${payload.".len()..at + end];
-        let v = payload.pointer(&format!("/{}", path.replace('.', "/")));
-        let text = match v {
-            Some(Value::String(s)) => s.clone(),
-            Some(Value::Null) | None => String::new(),
-            Some(other) => other.to_string(),
-        };
-        out.push_str(&text);
-        rest = &rest[at + end + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
 fn render_params(front: &Value, payload: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     if let Some(map) = front.get("params").and_then(Value::as_object) {
         for (k, v) in map {
             let rendered = match v {
-                Value::String(s) => render_template(s, payload),
+                Value::String(s) => render_title(s, payload),
                 other => other.to_string(),
             };
             out.insert(k.clone(), json!(rendered));
@@ -573,7 +555,7 @@ pub fn fire(
                 announce_session(root, &sid, &team, &activity, payload);
             }
         }
-        let prompt = render_template(&e.body, payload);
+        let prompt = render_title(&e.body, payload);
         if !prompt.trim().is_empty() {
             let s = sid.clone();
             let a = agent.clone();
