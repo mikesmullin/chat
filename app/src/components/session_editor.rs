@@ -176,7 +176,7 @@ fn project_block(st: &str) -> Node {
     ])
 }
 
-pub(crate) fn worktree_config(st: &str, draft: &str) -> Vec<Node> {
+pub(crate) fn worktree_config(_st: &str, draft: &str) -> Vec<Node> {
     vec![
         m("label").class("ae-label").kids(vec![
             m("span").child(lit("Worktree")),

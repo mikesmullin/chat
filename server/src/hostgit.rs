@@ -699,7 +699,6 @@ pub fn session_properties_ready(
 ) -> Result<(), String> {
     let id = meta.get("id").and_then(Value::as_str).unwrap_or("");
     let store = angela::conv_store::ConvStore::new(root).map_err(|e| e.to_string())?;
-    let authored = store.load(id).unwrap_or(Value::Null);
     let mut resolved = meta.clone();
     let mut workspace_only = meta.clone();
     workspace_only["worktree"] = Value::Null;
