@@ -2734,7 +2734,7 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                         let wt = wt.as_object().ok_or("worktree must be an object")?;
                         if wt.keys().any(|k| !["repoId", "branchPattern", "pathPattern"].contains(&k.as_str())) { return Err("invalid worktree setting".into()); }
                         if wt.values().any(|v| !v.is_string()) { return Err("worktree settings must be text".into()); }
-                        if wt.get("repoId").and_then(Value::as_str).unwrap_or("").is_empty() || wt.get("branchPattern").and_then(Value::as_str).unwrap_or("").is_empty() { return Err("worktree requires a repo and branch pattern".into()); }
+                        if wt.get("branchPattern").and_then(Value::as_str).unwrap_or("").is_empty() { return Err("worktree requires a branch pattern".into()); }
                     }
                     Ok(())
                 })();
@@ -2834,46 +2834,16 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
                 }
             }
             if let Some(wt) = body.get("worktree").and_then(Value::as_object).cloned() {
-                let repo_id = wt.get("repoId").and_then(Value::as_str).unwrap_or_default().trim().to_string();
                 let branch_pattern = wt.get("branchPattern").and_then(Value::as_str).unwrap_or_default().trim().to_string();
                 let path_pattern = wt.get("pathPattern").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-                if !repo_id.is_empty() && !branch_pattern.is_empty() {
-                    let store = &angela(state.config.port).state.store;
-                    let Some(current_session) = store.load(id) else {
-                        let _ = out.json(404, &serde_json::json!({"ok": false, "error": "not found"}));
-                        return;
-                    };
-                    let current = current_session.get("worktree").cloned();
-                    let keep = current.as_ref().map(|c| {
-                        let obj = c.as_object();
-                        obj.is_some_and(|o| {
-                            o.get("provisioned").and_then(Value::as_bool).unwrap_or(false)
-                                && o.get("repoId").and_then(Value::as_str) == Some(repo_id.as_str())
-                                && o.get("branchPattern").and_then(Value::as_str).unwrap_or("") == branch_pattern
-                                && o.get("pathPattern").and_then(Value::as_str).unwrap_or("") == path_pattern
-                                && o.get("path").and_then(Value::as_str)
-                                    .map(|p| std::path::Path::new(p).is_dir())
-                                    .unwrap_or(false)
-                        })
-                    }).unwrap_or(false);
-                    let resolved = if keep {
-                        current.unwrap()
-                    } else {
-                        match crate::hostgit::provision_session_worktree(&root, id, &repo_id, &branch_pattern, &path_pattern) {
-                            Ok(r) => r,
-                            Err(e) => {
-                                let _ = out.json(400, &serde_json::json!({"ok": false, "error": e}));
-                                return;
-                            }
-                        }
-                    };
-                    body["worktree"] = resolved;
-                } else {
-                    body["worktree"] = Value::Null;
-                    if angela(state.config.port).state.store.load(id).and_then(|s| s.get("worktree").cloned()).is_some_and(|w| !w.is_null()) {
-                        crate::hostgit::reap_session_worktree(&root, id);
-                    }
+                if branch_pattern.is_empty() {
+                    let _ = out.json(400, &serde_json::json!({"ok": false, "error": "worktree requires a branch pattern"}));
+                    return;
                 }
+                let mut cfg = serde_json::Map::new();
+                cfg.insert("branchPattern".into(), serde_json::json!(branch_pattern));
+                cfg.insert("pathPattern".into(), serde_json::json!(path_pattern));
+                body["worktree"] = serde_json::Value::Object(cfg);
             } else if body.get("worktree").is_some_and(|w| w.is_null()) {
                 if angela(state.config.port).state.store.load(id).and_then(|s| s.get("worktree").cloned()).is_some_and(|w| !w.is_null()) {
                     crate::hostgit::reap_session_worktree(&root, id);

@@ -69,6 +69,14 @@ fn repo_rows(root: &Path) -> Vec<Value> {
     crate::db::with(root, |c| crate::vcs::store::list_repos(c)).unwrap_or_default()
 }
 
+pub fn repo_id_for_path(root: &Path, path: &str) -> Option<String> {
+    let rows = repo_rows(root);
+    rows.iter()
+        .find(|r| r.get("path").and_then(Value::as_str) == Some(path))
+        .and_then(|r| r.get("id").and_then(Value::as_str))
+        .map(str::to_string)
+}
+
 fn repo_row(root: &Path, id: &str) -> Option<Value> {
     crate::db::with(root, |c| crate::vcs::store::repo_by_id(c, id))
         .ok()
@@ -519,6 +527,11 @@ fn provision_session_worktree_full(
         ));
     }
 
+    // A repo with no commits can't branch a worktree from; seed an empty
+    // initial commit so `worktree add` succeeds.
+    if git(&repo_path, &["rev-parse", "--verify", "HEAD"]).is_err() {
+        git(&repo_path, &["commit", "--allow-empty", "-m", "initial commit"])?;
+    }
     let branch_exists = git(
         &repo_path,
         &[
@@ -691,29 +704,48 @@ pub fn session_properties_ready(
     let mut workspace_only = meta.clone();
     workspace_only["worktree"] = Value::Null;
     session_worktree_ready(root, &workspace_only, def)?;
-    if authored.get("worktree").is_none_or(Value::is_null) {
-        if let Some(wt) = meta.get("worktree").filter(|v| v.is_object()) {
+    if let Some(wt) = meta.get("worktree").filter(|v| v.is_object()) {
+        let provisioned = wt.get("provisioned").and_then(Value::as_bool).unwrap_or(false);
+        if !provisioned {
             let repo = wt.get("repoId").and_then(Value::as_str).unwrap_or("");
             let branch = wt.get("branchPattern").and_then(Value::as_str).unwrap_or("");
             let path = wt.get("pathPattern").and_then(Value::as_str).unwrap_or("");
-            if repo.is_empty() || branch.is_empty() {
-                return Err("worktree requires a repo and branch pattern".into());
+            let repo = if repo.is_empty() {
+                let ws = meta.get("workspaceRoot").and_then(Value::as_str).unwrap_or("").trim();
+                let rows = repo_rows(root);
+                let found = rows
+                    .iter()
+                    .find(|r| r.get("path").and_then(Value::as_str) == Some(ws))
+                    .and_then(|r| r.get("id").and_then(Value::as_str))
+                    .unwrap_or("");
+                if found.is_empty() {
+                    return Err(format!("worktree requires a repo; workspace root '{ws}' is not a registered repo"));
+                }
+                found.to_string()
+            } else {
+                repo.to_string()
+            };
+            if branch.is_empty() {
+                return Err("worktree requires a branch pattern".into());
             }
             let _guard = PROVISION.lock().map_err(|e| e.to_string())?;
             let cached = store.inherited_worktree(id).filter(|v| {
-                v.get("repoId").and_then(Value::as_str) == Some(repo)
+                v.get("repoId").and_then(Value::as_str) == Some(repo.as_str())
                     && v.get("branchPattern").and_then(Value::as_str) == Some(branch)
                     && v.get("pathPattern").and_then(Value::as_str).unwrap_or("") == path
             });
             let record = match cached {
                 Some(record) => record,
                 None => {
-                    let record = provision_session_worktree(root, id, repo, branch, path)?;
+                    let record = provision_session_worktree(root, id, &repo, branch, path)?;
                     store.set_inherited_worktree(id, &record)?;
                     record
                 }
             };
-            resolved["worktree"] = record;
+            resolved["worktree"] = record.clone();
+            let mut patch = serde_json::Map::new();
+            patch.insert("worktree".into(), record);
+            let _ = store.update_meta(id, patch);
         }
     }
     session_worktree_ready(root, &resolved, def)

@@ -178,24 +178,23 @@ fn project_block(st: &str) -> Node {
 
 pub(crate) fn worktree_config(st: &str, draft: &str) -> Vec<Node> {
     vec![
-        m("label").class("ae-label").child(m("span").child(lit("Worktree"))),
-        picker::repo(st, draft),
-        field("Branch pattern", "the branch to check out; {{hex}} draws a fresh suffix", &format!("{draft}.worktreeBranchPattern"), "chat/{{hex}}", 0).show(&format!("{draft}.worktreeRepoId")),
-        field("Path pattern", "where the checkout lands", &format!("{draft}.worktreePathPattern"), "{{parent}}/{{repo}}/{{prefix}}-{{hash}}", 0).show(&format!("{draft}.worktreeRepoId")),
+        m("label").class("ae-label").kids(vec![
+            m("span").child(lit("Worktree")),
+            m("span").class("hint").child(lit("dedicated git checkout for this session")),
+        ]),
+        crate::components::switch::switch(
+            &format!("{draft}.worktreeEnabled"),
+            &format!("{draft}.toggleWorktree()"),
+            Some("'use worktrees'"),
+            None,
+        ),
+        field("Branch pattern", "the branch to check out; {{hex}} draws a fresh suffix", &format!("{draft}.worktreeBranchPattern"), "wt/{{hex}}", 0).show(&format!("{draft}.worktreeEnabled")),
+        field("Path pattern", "where the checkout lands", &format!("{draft}.worktreePathPattern"), "{{parent}}/{{repo}}/{{prefix}}-{{hash}}", 0).show(&format!("{draft}.worktreeEnabled")),
     ]
 }
 
 fn worktree_section(st: &str) -> Node {
-    let readout = format!("({ST}.worktreeRepoId ? ({st}.session.worktree && {st}.session.worktree.provisioned ? {st}.session.worktree.path : 'will be provisioned on save') : 'no worktree — this session does not manage git')");
-    let mut children = worktree_config(st, ST);
-    children.push(m("p").class("se-worktree-path").text(&readout));
-    children.push(m("div").class("se-worktree-actions").kids(vec![
-        m("button").class("ae-btn").attr("type", "button")
-            .show(&format!("({st}.session.worktree && {st}.session.worktree.provisioned)"))
-            .on("click", &format!("{ST}.removeWorktree()"))
-            .kids(vec![Node::icon("trash"), m("span").child(lit("Remove worktree"))]),
-    ]));
-    m("div").class("se-worktree").kids(children)
+    m("div").class("se-worktree").kids(worktree_config(st, ST))
 }
 
 pub fn panel(st: &str) -> Node {
@@ -420,12 +419,10 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
         js::set(&payload, "memoryHigh", &mh);
     }
     js::set_str(&payload, "workspaceRoot", &js::get_str(&s, "workspaceRoot").trim().to_string());
-    let repo = js::get_str(&s, "worktreeRepoId").trim().to_string();
-    if repo.is_empty() {
+    if !js::get_bool(&s, "worktreeEnabled") {
         js::set(&payload, "worktree", &JsValue::NULL);
     } else {
         let wt = js::obj();
-        js::set_str(&wt, "repoId", &repo);
         js::set_str(&wt, "branchPattern", &js::get_str(&s, "worktreeBranchPattern").trim().to_string());
         js::set_str(&wt, "pathPattern", &js::get_str(&s, "worktreePathPattern").trim().to_string());
         js::set(&payload, "worktree", &wt);
@@ -523,9 +520,10 @@ fn seed(_this: JsValue, args: js_sys::Array) -> JsValue {
     }
     js::set_str(&s, "workspaceRoot", &js::get_str(&meta, "workspaceRoot"));
     let wt = js::get(&meta, "worktree");
+    js::set_bool(&s, "worktreeEnabled", wt.is_object());
     js::set_str(&s, "worktreeRepoId", &js::get_str(&wt, "repoId"));
     let bp = js::get_str(&wt, "branchPattern");
-    js::set_str(&s, "worktreeBranchPattern", if bp.trim().is_empty() { "chat/{{hex}}" } else { &bp });
+    js::set_str(&s, "worktreeBranchPattern", if bp.trim().is_empty() { "wt/{{hex}}" } else { &bp });
     let pp = js::get_str(&wt, "pathPattern");
     js::set_str(&s, "worktreePathPattern", if pp.trim().is_empty() { "{{parent}}/{{repo}}/{{prefix}}-{{hash}}" } else { &pp });
     js::set_str(&s, "message", "");
@@ -642,6 +640,14 @@ fn git_init(_this: JsValue, _args: js_sys::Array) -> JsValue {
             } else if js::get_bool(&v, "initialized") {
                 ws_status(&s, "ok", "git repo initialized");
                 js::set_bool(&s, "wsGitDone", true);
+                let scope = mjs::store_ref("scope");
+                let rp = js::obj();
+                js::set_str(&rp, "path", &p);
+                js::set_str(&rp, "team", &js::get_str(&scope, "team"));
+                js::set_str(&rp, "activity", &js::get_str(&scope, "slug"));
+                crate::api::vcs_post("repo-add", &rp.into(), move |_| {
+                    js::call(&mjs::store_ref("live"), "loadTargets", &[]);
+                });
                 let cb = wasm_bindgen::closure::Closure::once_into_js(move |_: JsValue| {
                     let s = mjs::store_ref(STORE);
                     js::set_bool(&s, "wsGitDone", false);
@@ -655,6 +661,13 @@ fn git_init(_this: JsValue, _args: js_sys::Array) -> JsValue {
             mjs::redraw();
         });
     });
+    JsValue::UNDEFINED
+}
+
+fn toggle_worktree(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_bool(&s, "worktreeEnabled", !js::get_bool(&s, "worktreeEnabled"));
+    mjs::redraw();
     JsValue::UNDEFINED
 }
 
@@ -750,7 +763,8 @@ fn store_register() {
         .str("memoryHigh", "")
         .str("workspaceRoot", "")
         .str("worktreeRepoId", "")
-        .str("worktreeBranchPattern", "chat/{{hex}}")
+        .bool("worktreeEnabled", false)
+        .str("worktreeBranchPattern", "wt/{{hex}}")
         .str("worktreePathPattern", "{{parent}}/{{repo}}/{{prefix}}-{{hash}}")
         .str("inviteHandle", "")
         .str("message", "")
@@ -768,7 +782,8 @@ fn store_register() {
         .method("ensureDir", ensure_dir)
         .method("gitInit", git_init)
         .method("wsDebounce", ws_debounce)
-        .method("wsQuery", ws_query);
+        .method("wsQuery", ws_query)
+        .method("toggleWorktree", toggle_worktree);
     mjs::store(STORE, &d.finish());
 }
 

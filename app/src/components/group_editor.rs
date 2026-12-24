@@ -103,6 +103,13 @@ pub fn demo() -> Node {
     m("div").init("$store.groupDraft.seed('psicom/chat', $store.samples); $store.groupDraft.open = true").child(panel(crate::components::samples::EXPR))
 }
 
+fn toggle_worktree(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(ST);
+    js::set_bool(&s, "worktreeEnabled", !js::get_bool(&s, "worktreeEnabled"));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn seed(_this: JsValue, args: js_sys::Array) -> JsValue {
     let name = js::arg_str(&args, 0);
     let source = args.get(1);
@@ -156,6 +163,7 @@ fn seed(_this: JsValue, args: js_sys::Array) -> JsValue {
     let n = js::get(&props, "memoryHigh");
     js::set_str(&draft, "memoryHigh", &n.as_f64().map(|n| n.to_string()).unwrap_or_default());
     let wt = js::get(&props, "worktree");
+    js::set_bool(&draft, "worktreeEnabled", wt.is_object());
     for (key, field) in [("repoId", "worktreeRepoId"), ("branchPattern", "worktreeBranchPattern"), ("pathPattern", "worktreePathPattern")] { js::set_str(&draft, field, &js::get_str(&wt, key)); }
     js::set_str(&draft, "message", "");
     js::set_bool(&draft, "confirmDelete", false);
@@ -246,7 +254,7 @@ fn pick_repo(_this: JsValue, args: js_sys::Array) -> JsValue {
     let id = js::arg_str(&args, 0);
     js::set_str(&draft, "worktreeRepoId", &id);
     if !id.is_empty() && js::get_str(&draft, "worktreeBranchPattern").is_empty() {
-        js::set_str(&draft, "worktreeBranchPattern", "chat/{{hex}}");
+        js::set_str(&draft, "worktreeBranchPattern", "wt/{{hex}}");
     }
     js::call(&mjs::store_ref("dropdown"), "closeIf", &[JsValue::from_str("repo")]);
     mjs::redraw();
@@ -290,10 +298,9 @@ fn save(_this: JsValue, _args: js_sys::Array) -> JsValue {
     if memory.trim().is_empty() { js::set(&patch, "memoryHigh", &JsValue::NULL); }
     else if let Ok(n) = memory.trim().parse::<u64>() { js::set(&patch, "memoryHigh", &JsValue::from_f64(n as f64)); }
     else { js::set_str(&s, "messageTone", "error"); js::set_str(&s, "message", "Memory budget must be a non-negative integer"); mjs::redraw(); return JsValue::UNDEFINED; }
-    let repo = js::get_str(&s, "worktreeRepoId");
-    if repo.trim().is_empty() { js::set(&patch, "worktree", &JsValue::NULL); } else {
+    if !js::get_bool(&s, "worktreeEnabled") { js::set(&patch, "worktree", &JsValue::NULL); } else {
         let wt = js::obj();
-        for (key, field) in [("repoId", "worktreeRepoId"), ("branchPattern", "worktreeBranchPattern"), ("pathPattern", "worktreePathPattern")] { js::set_str(&wt, key, &js::get_str(&s, field)); }
+        for (key, field) in [("branchPattern", "worktreeBranchPattern"), ("pathPattern", "worktreePathPattern")] { js::set_str(&wt, key, &js::get_str(&s, field)); }
         js::set(&patch, "worktree", &wt.into());
     }
     js::set(&payload, "patch", &patch.into());
@@ -344,6 +351,6 @@ fn remove(_this: JsValue, _args: js_sys::Array) -> JsValue {
 
 pub fn register() {
     let mut d = Def::new().named("store groupDraft");
-    d.bool("open", false).bool("confirmDelete", false).str("from", "samples").str("name", "").str("purpose", "").str("notes", "").str("soul", "").str("agents", "").val("participants", &js_sys::Array::new().into()).str("leadAgent", "").str("leadReasoning", "").bool("hydrated", false).str("routing", "").str("memoryHigh", "").str("workspaceRoot", "").str("worktreeRepoId", "").str("worktreeBranchPattern", "").str("worktreePathPattern", "").str("message", "").str("messageTone", "").method("seed", seed).method("save", save).method("remove", remove).method("pickRepo", pick_repo).method("setRouting", set_routing).method("routingNote", routing_note);
+    d.bool("open", false).bool("confirmDelete", false).str("from", "samples").str("name", "").str("purpose", "").str("notes", "").str("soul", "").str("agents", "").val("participants", &js_sys::Array::new().into()).str("leadAgent", "").str("leadReasoning", "").bool("hydrated", false).str("routing", "").str("memoryHigh", "").str("workspaceRoot", "").str("worktreeRepoId", "").str("worktreeBranchPattern", "").str("worktreePathPattern", "").bool("worktreeEnabled", false).str("message", "").str("messageTone", "").method("seed", seed).method("save", save).method("remove", remove).method("pickRepo", pick_repo).method("setRouting", set_routing).method("routingNote", routing_note).method("toggleWorktree", toggle_worktree);
     mjs::store("groupDraft", &d.finish());
 }
