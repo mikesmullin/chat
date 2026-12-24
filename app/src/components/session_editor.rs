@@ -37,6 +37,28 @@ pub const CSS: &str = r#"
   font-size: 13px; color: var(--gray-dim); pointer-events: none;
 }
 :is(#sb, #home) .se-invite-field input { padding-left: 30px; }
+:is(#sb, #home) .ae-ws-row { display: flex; align-items: center; gap: 6px; }
+:is(#sb, #home) .ae-ws-row input { flex: 1 1 auto; min-width: 0; width: auto; }
+:is(#sb, #home) .ae-icon-btn {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel-2); color: var(--gray); cursor: pointer;
+}
+:is(#sb, #home) .ae-icon-btn:hover { color: var(--fg); border-color: var(--accent); }
+:is(#sb, #home) .ae-icon-btn i { font-size: 15px; }
+:is(#sb, #home) .ae-icon-btn .ae-check { display: none; }
+:is(#sb, #home) .ae-icon-btn.is-done .ae-act { display: none; }
+:is(#sb, #home) .ae-icon-btn.is-done .ae-check {
+  display: inline-block; color: var(--pastel-green, var(--ok, #22c55e));
+  animation: ui-copy-pop .45s cubic-bezier(.2, .9, .3, 1.3);
+}
+:is(#sb, #home) .ae-icon-btn.is-done { color: var(--pastel-green, var(--ok, #22c55e)); }
+:is(#sb, #home) .ae-icon-btn.is-off { opacity: .4; cursor: default; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  :is(#sb, #home) .ae-icon-btn.is-done .ae-check { animation: none; }
+}
+:is(#sb, #home) .hint.ws-status-ok { color: var(--pastel-green, var(--ok, #22c55e)); }
+:is(#sb, #home) .hint.ws-status-err { color: var(--pastel-red, var(--err, #ef4444)); }
 
 :is(#sb, #home) .se-worktree { display: flex; flex-direction: column; gap: 8px; }
 :is(#sb, #home) .se-worktree .picker { display: flex; width: 100%; }
@@ -251,13 +273,39 @@ pub fn panel(st: &str) -> Node {
                 .model(&format!("{ST}.memoryHigh")),
         ]),
         project_block(st),
-        field(
-            "Workspace root",
-            "optional — absolute path; blank falls back to the project root",
-            &format!("{ST}.workspaceRoot"),
-            "/workspace/vibe-arcade",
-            0,
-        ),
+        m("div").class("ae-field").kids(vec![
+            m("label").class("ae-label").kids(vec![
+                m("span").child(lit("Workspace root")),
+                m("span")
+                    .bind("class", &format!("('hint' + ({ST}.wsStatus ? (' ws-status-' + {ST}.wsStatusTone) : ''))"))
+                    .text(&format!("({ST}.wsStatus ? {ST}.wsStatus : 'agent will not be able to read/write files outside this path. (default is chat cwd)')")),
+            ]),
+            m("div").class("ae-ws-row").kids(vec![
+                m("input")
+                    .attr("type", "text")
+                    .attr("placeholder", "/workspace/vibe-arcade")
+                    .model(&format!("{ST}.workspaceRoot"))
+                    .on("input", &format!("{ST}.wsDebounce($event.target.value)")),
+                m("button")
+                    .bind("class", &format!("('ae-icon-btn' + ({ST}.wsDirExists ? ' is-off' : '') + ({ST}.wsDirDone ? ' is-done' : ''))"))
+                    .attr("type", "button")
+                    .attr("title", "Create directory")
+                    .on("click", &format!("{ST}.ensureDir()"))
+                    .kids(vec![
+                        m("i").class("ph ph-folder-plus ae-act"),
+                        m("i").class("ph ph-check ae-check"),
+                    ]),
+                m("button")
+                    .bind("class", &format!("('ae-icon-btn' + ({ST}.wsRepoExists ? ' is-off' : '') + ({ST}.wsGitDone ? ' is-done' : ''))"))
+                    .attr("type", "button")
+                    .attr("title", "git init")
+                    .on("click", &format!("{ST}.gitInit()"))
+                    .kids(vec![
+                        m("i").class("ph ph-git-branch ae-act"),
+                        m("i").class("ph ph-check ae-check"),
+                    ]),
+            ]),
+        ]),
         worktree_section(st),
     ])
 }
@@ -522,6 +570,151 @@ fn remove_worktree(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn ensure_dir(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let draft = js::get_str(&s, "wsDraft");
+    let path = if draft.trim().is_empty() { js::get_str(&s, "workspaceRoot") } else { draft }.trim().to_string();
+    if path.is_empty() {
+        ws_status(&s, "err", "please provide a value");
+        mjs::redraw();
+        return JsValue::UNDEFINED;
+    }
+    let probe = js::obj();
+    js::set_str(&probe, "path", &path);
+    rustex1_kit::api::post_json("/api/workspace/state", &probe.into(), move |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get_bool(&v, "dirExists") {
+            js::set_bool(&s, "wsDirExists", true);
+            ws_status(&s, "ok", "directory already exists");
+            mjs::redraw();
+            return;
+        }
+        let p = path.clone();
+        let payload = js::obj();
+        js::set_str(&payload, "path", &p);
+        rustex1_kit::api::post_json("/api/workspace/ensure-dir", &payload.into(), move |v| {
+            let s = mjs::store_ref(STORE);
+            if js::get(&v, "ok").as_bool() == Some(false) {
+                ws_status(&s, "err", &js::get_str(&v, "error"));
+            } else {
+                ws_status(&s, "ok", "directory created");
+                js::set_bool(&s, "wsDirDone", true);
+                let cb = wasm_bindgen::closure::Closure::once_into_js(move |_: JsValue| {
+                    let s = mjs::store_ref(STORE);
+                    js::set_bool(&s, "wsDirDone", false);
+                    js::set_bool(&s, "wsDirExists", true);
+                    mjs::redraw();
+                });
+                js::call_global("setTimeout", &[cb, JsValue::from_f64(1400.0)]);
+            }
+            mjs::redraw();
+        });
+    });
+    JsValue::UNDEFINED
+}
+
+fn git_init(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let draft = js::get_str(&s, "wsDraft");
+    let path = if draft.trim().is_empty() { js::get_str(&s, "workspaceRoot") } else { draft }.trim().to_string();
+    if path.is_empty() {
+        ws_status(&s, "err", "please provide a value");
+        mjs::redraw();
+        return JsValue::UNDEFINED;
+    }
+    let probe = js::obj();
+    js::set_str(&probe, "path", &path);
+    rustex1_kit::api::post_json("/api/workspace/state", &probe.into(), move |v| {
+        let s = mjs::store_ref(STORE);
+        if js::get_bool(&v, "repoExists") {
+            js::set_bool(&s, "wsRepoExists", true);
+            ws_status(&s, "ok", "git repo already exists");
+            mjs::redraw();
+            return;
+        }
+        let p = path.clone();
+        let payload = js::obj();
+        js::set_str(&payload, "path", &p);
+        rustex1_kit::api::post_json("/api/workspace/git-init", &payload.into(), move |v| {
+            let s = mjs::store_ref(STORE);
+            if js::get(&v, "ok").as_bool() == Some(false) {
+                ws_status(&s, "err", &js::get_str(&v, "error"));
+            } else if js::get_bool(&v, "initialized") {
+                ws_status(&s, "ok", "git repo initialized");
+                js::set_bool(&s, "wsGitDone", true);
+                let cb = wasm_bindgen::closure::Closure::once_into_js(move |_: JsValue| {
+                    let s = mjs::store_ref(STORE);
+                    js::set_bool(&s, "wsGitDone", false);
+                    js::set_bool(&s, "wsRepoExists", true);
+                    mjs::redraw();
+                });
+                js::call_global("setTimeout", &[cb, JsValue::from_f64(1400.0)]);
+            } else {
+                ws_status(&s, "ok", "git repo already exists");
+            }
+            mjs::redraw();
+        });
+    });
+    JsValue::UNDEFINED
+}
+
+fn ws_status(s: &JsValue, tone: &str, msg: &str) {
+    js::set_str(s, "wsStatus", msg);
+    js::set_str(s, "wsStatusTone", tone);
+    let old = js::get_num(s, "wsTimerStatus");
+    if old != 0.0 {
+        js::call_global("clearTimeout", &[JsValue::from_f64(old)]);
+    }
+    let cb = wasm_bindgen::closure::Closure::once_into_js(move |_: JsValue| {
+        let s = mjs::store_ref(STORE);
+        js::set_str(&s, "wsStatus", "");
+        mjs::redraw();
+    });
+    let t = js::call_global("setTimeout", &[cb, JsValue::from_f64(3000.0)]);
+    js::set_num(s, "wsTimerStatus", t.as_f64().unwrap_or(0.0));
+}
+
+fn ws_query(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let draft = js::get_str(&s, "wsDraft");
+    let path = if draft.trim().is_empty() { js::get_str(&s, "workspaceRoot") } else { draft }.trim().to_string();
+    if path.is_empty() {
+        js::set_bool(&s, "wsDirExists", false);
+        js::set_bool(&s, "wsRepoExists", false);
+        js::set_str(&s, "wsStatus", "");
+        mjs::redraw();
+        return JsValue::UNDEFINED;
+    }
+    let payload = js::obj();
+    js::set_str(&payload, "path", &path);
+    rustex1_kit::api::post_json("/api/workspace/state", &payload.into(), move |v| {
+        let s = mjs::store_ref(STORE);
+        let dir = js::get_bool(&v, "dirExists");
+        js::set_bool(&s, "wsDirExists", dir);
+        js::set_bool(&s, "wsRepoExists", js::get_bool(&v, "repoExists"));
+        ws_status(&s, if dir { "ok" } else { "err" }, if dir { "directory already exists" } else { "directory does not exist" });
+        mjs::redraw();
+    });
+    JsValue::UNDEFINED
+}
+
+fn ws_debounce(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let v = js::arg_str(&args, 0);
+    js::set_str(&s, "wsDraft", &v);
+    js::set_str(&s, "workspaceRoot", &v);
+    let old = js::get_num(&s, "wsTimer");
+    if old != 0.0 {
+        js::call_global("clearTimeout", &[JsValue::from_f64(old)]);
+    }
+    let cb = wasm_bindgen::closure::Closure::once_into_js(move |_: JsValue| {
+        ws_query(JsValue::UNDEFINED, js_sys::Array::new());
+    });
+    let t = js::call_global("setTimeout", &[cb, JsValue::from_f64(500.0)]);
+    js::set_num(&s, "wsTimer", t.as_f64().unwrap_or(0.0));
+    JsValue::UNDEFINED
+}
+
 fn store_register() {
     let seats = js_sys::Array::new();
     for (i, (name, icon, accent)) in KNOWN.iter().enumerate() {
@@ -537,6 +730,15 @@ fn store_register() {
     d.bool("open", false)
         .bool("hydrated", false)
         .bool("confirmDelete", false)
+        .bool("wsDirExists", false)
+        .bool("wsRepoExists", false)
+        .bool("wsDirDone", false)
+        .bool("wsGitDone", false)
+        .str("wsDraft", "")
+        .str("wsStatus", "")
+        .str("wsStatusTone", "")
+        .num("wsTimer", 0.0)
+        .num("wsTimerStatus", 0.0)
         .str("id", "")
         .str("title", "iran war status")
         .str("project", "").str("purpose", "")
@@ -562,7 +764,11 @@ fn store_register() {
         .method("routingNote", routing_note)
         .method("save", save)
         .method("delete", delete)
-        .method("close", close);
+        .method("close", close)
+        .method("ensureDir", ensure_dir)
+        .method("gitInit", git_init)
+        .method("wsDebounce", ws_debounce)
+        .method("wsQuery", ws_query);
     mjs::store(STORE, &d.finish());
 }
 

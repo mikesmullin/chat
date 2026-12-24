@@ -2019,6 +2019,49 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         }
         return;
     }
+    if req.path == "/api/workspace/ensure-dir" && req.method == "POST" {
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let path = body.get("path").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        if path.is_empty() || !path.starts_with('/') || path.contains("..") {
+            let _ = out.json(400, &serde_json::json!({"ok": false, "error": "workspace root must be an absolute path"}));
+            return;
+        }
+        match std::fs::create_dir_all(&path) {
+            Ok(()) => { let _ = out.json(200, &serde_json::json!({"ok": true})); }
+            Err(e) => { let _ = out.json(500, &serde_json::json!({"ok": false, "error": e.to_string()})); }
+        }
+        return;
+    }
+    if req.path == "/api/workspace/git-init" && req.method == "POST" {
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let path = body.get("path").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        if path.is_empty() || !path.starts_with('/') || path.contains("..") {
+            let _ = out.json(400, &serde_json::json!({"ok": false, "error": "workspace root must be an absolute path"}));
+            return;
+        }
+        if std::path::Path::new(&path).join(".git").exists() {
+            let _ = out.json(200, &serde_json::json!({"ok": true, "initialized": false}));
+            return;
+        }
+        std::fs::create_dir_all(&path).ok();
+        match std::process::Command::new("git").args(["init", &path]).output() {
+            Ok(o) if o.status.success() => { let _ = out.json(200, &serde_json::json!({"ok": true, "initialized": true})); }
+            _ => { let _ = out.json(500, &serde_json::json!({"ok": false, "error": "git init failed"})); }
+        }
+        return;
+    }
+    if req.path == "/api/workspace/state" && req.method == "POST" {
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let path = body.get("path").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        if path.is_empty() || !path.starts_with('/') || path.contains("..") {
+            let _ = out.json(400, &serde_json::json!({"ok": false, "error": "workspace root must be an absolute path"}));
+            return;
+        }
+        let dir_exists = std::path::Path::new(&path).is_dir();
+        let repo_exists = std::path::Path::new(&path).join(".git").exists();
+        let _ = out.json(200, &serde_json::json!({"ok": true, "dirExists": dir_exists, "repoExists": repo_exists}));
+        return;
+    }
     if req.path == "/api/sessions" && req.method == "GET" {
         let mut body = sessions(state.config.port);
         // Scope filter: ?team=&activity= restricts the listing to the sessions
