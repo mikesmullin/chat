@@ -429,7 +429,7 @@ fn adjacent_session(delta: isize) -> JsValue {
         };
         rows.push((id, parsed));
     }
-    rows.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    rows.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     let ids: Vec<String> = rows.into_iter().map(|(id, _)| id).collect();
     if ids.len() <= 1 {
         return JsValue::UNDEFINED;
