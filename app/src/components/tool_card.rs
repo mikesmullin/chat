@@ -74,7 +74,7 @@ fn noop_prepare(_row: &JsValue) {}
 pub const SPECS: &[ToolSpec] = &[
     ToolSpec {
         kind: slack_tool_card::KIND,
-        tool_names: &["slack__speak", "scv__slack_speak"],
+        tool_names: &["slack__webhook_reply", "slack__speak", "scv__slack_speak"],
         pairable: true,
         icon: slack_tool_card::ICON,
         has_partial: true,

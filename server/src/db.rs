@@ -775,6 +775,21 @@ CREATE TABLE si_settings (
 );
 "#,
     ),
+    (
+        "0022_webhook_ref",
+        r#"
+ALTER TABLE conversation ADD COLUMN webhook_ref TEXT;
+CREATE INDEX IF NOT EXISTS idx_conversation_webhook_ref ON conversation (webhook_ref) WHERE webhook_ref IS NOT NULL;
+"#,
+    ),
+    (
+        "0023_webhook_pending",
+        r#"
+ALTER TABLE conversation ADD COLUMN webhook_channel TEXT;
+ALTER TABLE conversation ADD COLUMN webhook_thread TEXT;
+ALTER TABLE conversation ADD COLUMN webhook_pending INTEGER NOT NULL DEFAULT 0;
+"#,
+    ),
 ];
 
 pub fn open(root: &Path) -> Result<Connection, String> {

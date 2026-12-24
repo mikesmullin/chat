@@ -444,12 +444,41 @@ fn record_run(root: &Path, team: &str, activity: &str, name: &str, triggered_by:
     });
 }
 
+/// Deterministic announcement posted straight to the slack MCP server when a
+/// webhook event instantiates a chat session — before inference begins.
+fn announce_session(root: &Path, sid: &str, team: &str, activity: &str, payload: &Value) {
+    let Some(base) = crate::config_public_url(&crate::paths::data_dir(root)) else { return };
+    let channel = payload.get("channel").and_then(Value::as_str).unwrap_or_default().trim();
+    if channel.is_empty() {
+        return;
+    }
+    let thread_ts = payload.get("reply_in_thread").and_then(Value::as_str).map(str::to_string);
+    let short = if sid.len() == 32 && sid.chars().all(|c| c.is_ascii_hexdigit()) { &sid[..6] } else { sid };
+    let text = format!("Started new [chat session]({base}/team/{team}/activity/{activity}/sessions/{short})");
+    let Some(server) = angela::mcp_presets::preset("slack", root)
+        .and_then(|spec| spec.url)
+    else { return };
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "webhook_reply", "arguments": { "channel": channel, "thread_ts": thread_ts, "text": text } },
+    });
+    let client = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(10)).build();
+    let Ok(client) = client else { return };
+    match client.post(&server).json(&body).send() {
+        Ok(_) => {}
+        Err(err) => eprintln!("automation session announcement failed: {err}"),
+    }
+}
+
 pub fn fire(
     root: &Path,
     e: &Entry,
     triggered_by: &str,
     payload: &Value,
     title_tpl: Option<&str>,
+    ref_tpl: Option<&str>,
 ) -> Result<Value, String> {
     let team = e.team.clone();
     let activity = e.activity.clone();
@@ -493,7 +522,56 @@ pub fn fire(
             "team": team,
             "activity": activity,
         });
-        let sid = crate::mcp::session_create(&args)?;
+        // Webhook `referenceId`: a {{key}} template over the payload that
+        // uniquely identifies the source request (e.g. a Slack thread). The
+        // rendered id is stored on the conversation; later deliveries with
+        // the same id reuse the live session instead of forking a new one.
+        let reference = ref_tpl
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| render_title(t, payload).trim().to_string())
+            .filter(|r| !r.is_empty());
+        let existing = reference.as_ref().and_then(|r| {
+            crate::db::with(root, |c| {
+                c.query_row(
+                    "SELECT id FROM conversation WHERE webhook_ref = ?1 AND COALESCE(team,'') = ?2 AND COALESCE(activity,'') = ?3",
+                    rusqlite::params![r, team, activity],
+                    |row| row.get::<_, String>(0),
+                )
+                .ok()
+            })
+            .ok()
+            .flatten()
+        });
+        let (sid, reused) = match existing {
+            Some(id) => (id, true),
+            None => {
+                let sid = crate::mcp::session_create(&args)?;
+                if let Some(r) = reference.as_ref() {
+                    let _ = crate::db::with(root, |c| {
+                        c.execute("UPDATE conversation SET webhook_ref = ?1 WHERE id = ?2", rusqlite::params![r, sid])
+                    });
+                }
+                (sid, false)
+            }
+        };
+        if triggered_by == "webhook" {
+            // Bank one webhook_reply on the session: channel/thread are
+            // injected at dispatch; the counter is the per-session gate.
+            let channel = payload.get("channel").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+            let thread = payload.get("reply_in_thread").and_then(Value::as_str).map(str::to_string);
+            if !channel.is_empty() {
+                let _ = crate::db::with(root, |c| {
+                    c.execute(
+                        "UPDATE conversation SET webhook_channel = ?1, webhook_thread = ?2,
+                             webhook_pending = webhook_pending + 1 WHERE id = ?3",
+                        rusqlite::params![channel, thread, sid],
+                    )
+                });
+            }
+            if !reused {
+                announce_session(root, &sid, &team, &activity, payload);
+            }
+        }
         let prompt = render_template(&e.body, payload);
         if !prompt.trim().is_empty() {
             let s = sid.clone();
@@ -538,7 +616,7 @@ pub fn simulate(root: &Path, body: &Value) -> Result<Value, String> {
         .get("payload")
         .cloned()
         .unwrap_or_else(|| json!({ "user": user, "text": text }));
-    let result = fire(root, &e, "manual", &payload, None)?;
+    let result = fire(root, &e, "manual", &payload, None, None)?;
     Ok(json!({ "fired": id, "result": result, "payload": payload }))
 }
 
@@ -666,7 +744,7 @@ fn tick(root: &Path) {
             continue;
         }
         let payload = json!({ "schedule": cron, "firedAt": now });
-        match fire(root, &e, "cron", &payload, None) {
+        match fire(root, &e, "cron", &payload, None, None) {
             Ok(_) => crate::events::bump_jobs(),
             Err(err) => eprintln!("automation {}: {err}", e.id),
         }
@@ -849,10 +927,14 @@ pub fn deliver_webhook(root: &Path, team: &str, name: &str, method: &str, header
         .first()
         .and_then(|(_, d)| d.pointer("/spec/titleTemplate"))
         .and_then(Value::as_str);
+    let ref_tpl = docs
+        .first()
+        .and_then(|(_, d)| d.pointer("/spec/referenceId"))
+        .and_then(Value::as_str);
     let mut runs = Vec::new();
     let mut errors = Vec::new();
     for e in &matching {
-        match fire(root, e, "webhook", &body, title_tpl) {
+        match fire(root, e, "webhook", &body, title_tpl, ref_tpl) {
             Ok(v) => runs.push(v),
             Err(err) => errors.push(json!({ "automation": e.id, "error": err })),
         }

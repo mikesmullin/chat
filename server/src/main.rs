@@ -254,6 +254,34 @@ fn main() {
         let root = api::project_root();
         *text = crate::artifacts::after_tool_result(&root, session, tool, text);
     }));
+    angela::media::set_pre_tool_hook(std::sync::Arc::new(|session: &str, tool: &str, args: &mut serde_json::Value| {
+        if !tool.ends_with("__webhook_reply") {
+            return Ok(());
+        }
+        let root = api::project_root();
+        let state = crate::db::with(&root, |c| {
+            c.query_row(
+                "SELECT webhook_pending, COALESCE(webhook_channel, ''), COALESCE(webhook_thread, '') FROM conversation WHERE id = ?1",
+                [session],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            )
+        });
+        let Ok(Ok((pending, channel, thread))) = state else {
+            return Err(format!("you have already replied to this webhook. there are 0 pending webhook events."));
+        };
+        if pending <= 0 || channel.is_empty() || thread.is_empty() {
+            return Err(format!("you have already replied to this webhook. there are 0 pending webhook events."));
+        }
+        let _ = crate::db::with(&root, |c| {
+            c.execute(
+                "UPDATE conversation SET webhook_pending = webhook_pending - 1 WHERE id = ?1",
+                [session],
+            )
+        });
+        args["channel"] = serde_json::Value::from(channel);
+        args["thread_ts"] = serde_json::Value::from(thread);
+        Ok(())
+    }));
     let _ = api::angela(config.port);
     agents_files::sync_from_disk(&api::project_root());
     watch_yaml::start(api::project_root());
@@ -396,6 +424,16 @@ pub(crate) fn config_bind(data: &Path) -> Option<std::net::Ipv4Addr> {
         return Some(std::net::Ipv4Addr::LOCALHOST);
     }
     bind.parse().ok()
+}
+
+/// Public origin for user-facing links (e.g. session permalinks posted to
+/// Slack); absent when the deployment has no reachable URL.
+pub(crate) fn config_public_url(data: &Path) -> Option<String> {
+    let path = data.join("config.yaml");
+    let text = std::fs::read_to_string(&path).ok()?;
+    let doc = crate::jobs::yaml::parse(&text).ok()?;
+    let url = doc.get("public_url")?.as_str()?.trim().trim_end_matches('/');
+    (!url.is_empty()).then(|| url.to_string())
 }
 
 fn init(data: &Path, with_bin: bool, team: Option<&str>, activity: Option<&str>, user: Option<&str>) -> ! {
