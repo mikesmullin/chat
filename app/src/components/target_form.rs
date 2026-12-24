@@ -511,7 +511,7 @@ fn open_with(kind: &str, mode: &str, store: &str, name: &str) {
     let (label, icon) = kind_info(kind);
     let s = mjs::store_ref(STORE);
     js::set_num(&s, "requestId", js::get_num(&s, "requestId") + 1.0);
-    crate::components::aside_panels::close();
+    crate::components::aside_panels::close_keep_session();
     js::set_bool(&s, "open", true);
     js::set_str(&s, "kind", kind);
     js::set_str(&s, "mode", mode);
