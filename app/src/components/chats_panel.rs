@@ -24,7 +24,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .rp-btn[disabled] { opacity: .5; cursor: default; }
 :is(#sb, #home) .runs-page-list {
   display: flex; flex-direction: column; gap: 2px;
-  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  flex: 1 1 auto; min-height: 200px; overflow-y: auto;
 }
 "#;
 
