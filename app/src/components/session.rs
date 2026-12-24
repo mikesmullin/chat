@@ -495,6 +495,21 @@ pub fn build_rows(
         out.push(node);
         i = j;
     }
+    // While a turn is in flight with no work items yet, show an empty running
+    // work group so the user sees "Working for Ns" instead of a blank wait.
+    if active && items.last().map(|r| js::get_str(r, "kind") == "user").unwrap_or(false) {
+        let uid = js::get_str(items.last().unwrap(), "id");
+        let g = make("work_group", format!("{uid}#w"), &[]);
+        js::set_str(&g, "kind", "work_group");
+        js::set_bool(&g, "running", true);
+        js::set_num(&g, "durStart", js_sys::Date::now());
+        js::set_str(&g, "durText", "");
+        js::set(&g, "rows", &js_sys::Array::new().into());
+        js::set_num(&g, "moreRows", 0.0);
+        js::set_str(&g, "defaultLevel", "collapsed");
+        js::set_bool(&g, "nested", false);
+        out.push(g);
+    }
     out
 }
 
