@@ -41,6 +41,7 @@ pub(crate) fn arm_row(store_name: &str, id: &str) {
 
 pub const CSS: &str = r#"
 .sandboxes-menu .item-list { padding-left: 24px; }
+.sandboxes-menu .sandbox-group { max-width: 180px; }
 .sandboxes-menu .item-row { cursor: pointer; }
 .sandboxes-menu .item-name {
   font-size: 12px; font-weight: 400;
@@ -178,6 +179,7 @@ fn row(st: &str) -> Node {
 
 fn group(st: &str) -> Node {
     m("div")
+        .class("sandbox-group")
         .for_each(&format!("g in {st}.sandboxGroups"))
         .key("g.image")
         .kids(vec![
