@@ -581,9 +581,10 @@ pub fn apply_uri(uri: &str, navigated: bool) {
     if mjs::has_store("live") {
         let live = mjs::store_ref("live");
         let active = js::get_str(&live, "activeId");
+        let active_short = short_session(&active);
         let stays = match parts.as_slice() {
-            ["sessions", id] => *id == active,
-            ["sessions", id, "edit"] => *id == active,
+            ["sessions", id] => *id == active || *id == active_short,
+            ["sessions", id, "edit"] => *id == active || *id == active_short,
             _ => false,
         };
         if !active.is_empty() && !stays {
