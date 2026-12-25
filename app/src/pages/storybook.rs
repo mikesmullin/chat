@@ -113,6 +113,9 @@ use crate::components::{
     bar_list,
     data_table,
     metrics_page,
+    global_metrics_page,
+    session_metrics_page,
+    cycle_metrics_page,
     file_tree,
     code_editor,
     scope_switcher,
@@ -370,6 +373,15 @@ pub fn register(rt: &mut Runtime) {
 
     rt.route("/storybook/metrics", "Metrics Page", |_| {
         route_def("route /storybook/metrics", "Metrics Page", metrics_page::demo())
+    });
+    rt.route("/storybook/global-metrics", "Global Metrics", |_| {
+        route_def("route /storybook/global-metrics", "Global Metrics", global_metrics_page::demo())
+    });
+    rt.route("/storybook/session-metrics", "Session Metrics", |_| {
+        route_def("route /storybook/session-metrics", "Session Metrics", session_metrics_page::demo())
+    });
+    rt.route("/storybook/cycle-metrics", "Cycle Metrics", |_| {
+        route_def("route /storybook/cycle-metrics", "Cycle Metrics", cycle_metrics_page::demo())
     });
 
 

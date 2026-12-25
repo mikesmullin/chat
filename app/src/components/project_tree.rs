@@ -208,8 +208,8 @@ fn row(st: &str, sessions: &str, on_open: &str, section: &str) -> Node {
                 .iff(&format!("$store.{STORE}.editing === r.key"))
                 .model(&format!("$store.{STORE}.editDraft"))
                 .init("$el.focus(); $el.select()")
-                .on("click.stop", "")
-                .on("dblclick.stop", "")
+                .on("click.stop", "0")
+                .on("dblclick.stop", "0")
                 .on("keydown.enter", &format!("$event.preventDefault(); $store.{STORE}.editing === r.key && ({st}.renameTreeRow(r.kind, r.name, r.id, $el.value), $store.{STORE}.finish())"))
                 .on("keydown.escape", &format!("$store.{STORE}.finish()"))
                 .on("focusout", &format!("$store.{STORE}.editing === r.key && ({st}.renameTreeRow(r.kind, r.name, r.id, $el.value), $store.{STORE}.finish())")),

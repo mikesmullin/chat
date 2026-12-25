@@ -2828,6 +2828,15 @@ pub fn register() {
         .val("metrics", &metrics_sample())
         .val("metricHidden", &js::obj().into())
         .val("metricsView", &crate::components::metrics_page::view(&metrics_sample(), "spend", &js::obj().into()))
+        .val("globalMetricsSample", &crate::components::metrics_samples::global())
+        .val("sessionMetricsSample", &crate::components::metrics_samples::session())
+        .str("smCategory", "")
+        .str("hoverDay", "")
+        .str("hoverHeat", "")
+        .val("hoverSeg", &js::obj().into())
+        .val("hoverStack", &js::obj().into())
+        .val("mcCollapsed", &js::obj().into())
+        .val("cycleMetricsSample", &crate::components::metrics_samples::cycle())
         .str("metricUser", "")
         .str("metricTrigger", "")
         .val("runnersSample", &runners_sample())
@@ -2877,6 +2886,46 @@ pub fn register() {
         .method("setMetricRange", metrics_range_sample)
         .method("setMetricFilter", metrics_filter_sample)
         .method("toggleSeries", metrics_toggle_sample)
+        .method("gmLoad", inert)
+        .method("gmRange", inert)
+        .method("gmQuery", inert)
+        .method("gmGroup", inert)
+        .method("gmSort", inert)
+        .method("gmDay", inert)
+        .method("gmOpen", inert)
+        .method("gmHover", |_, a| {
+            let s = mjs::store_ref(STORE);
+            js::set_str(&s, "hoverDay", &js::arg_str(&a, 0));
+            mjs::redraw();
+            JsValue::UNDEFINED
+        })
+        .method("gmHeat", |_, a| {
+            let s = mjs::store_ref(STORE);
+            js::set_str(&s, "hoverHeat", &js::arg_str(&a, 0));
+            mjs::redraw();
+            JsValue::UNDEFINED
+        })
+        .method("smLoad", inert)
+        .method("smOpen", inert)
+        .method("smSelect", inert)
+        .method("smCat", |_, a| {
+            let s = mjs::store_ref(STORE);
+            let key = js::arg_str(&a, 0);
+            let cur = js::get_str(&s, "smCategory");
+            js::set_str(&s, "smCategory", if cur == key { "" } else { &key });
+            mjs::redraw();
+            JsValue::UNDEFINED
+        })
+        .method("smReset", inert)
+        .method("smOpenChat", inert)
+        .method("cmLoad", inert)
+        .method("cmOpen", inert)
+        .method("cmSelect", inert)
+        .method("cmOpenSession", inert)
+        .method("cmOpenCycle", inert)
+        .method("mcHoverSeg", |_, a| crate::components::metrics_shared::hover_seg(STORE, &a))
+        .method("mcHoverStack", |_, a| crate::components::metrics_shared::hover_map(STORE, "hoverStack", &a))
+        .method("mcToggle", |_, a| crate::components::metrics_shared::toggle_card(STORE, &a))
         .method("openSuite", suite_open_sample)
         .method("closeSuite", suite_close_sample)
         .method("runSuite", inert)

@@ -85,10 +85,11 @@ pub fn roster(st: &str) -> Node {
             vec![
                 action_menu::item("'session-actions'", "New Chat", "", &format!("{st}.newSession()")),
                 action_menu::item("'session-actions'", "Edit Session", "", &format!("{st}.editSession()")),
+                action_menu::item("'session-actions'", "Session Metrics", "", &format!("{st}.sessionMetrics()")),
                 action_menu::item(
                     "'session-actions'",
                     "Judge Session",
-                    "run the judges that apply to this session",
+                    "",
                     &format!("{st}.judgeSession()"),
                 ),
             ],

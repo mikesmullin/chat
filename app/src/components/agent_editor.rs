@@ -322,7 +322,7 @@ pub fn agent_editor() -> Node {
         .show(&format!("{ST}.open"))
         .kids(vec![
             form_toolbar::bar(vec![
-                form_toolbar::tool("Previous agent", "caret-left", &format!("{ST}.prevAgent()")),
+                form_toolbar::tool("'Previous agent'", "caret-left", &format!("{ST}.prevAgent()")),
                 form_toolbar::tool_save(
                     &format!("({ST}.saving ? 'Saving…' : 'Save')"),
                     "agents",
@@ -343,7 +343,7 @@ pub fn agent_editor() -> Node {
                 .class("ae-tool danger")
                 .bind("class", &format!("({ST}.confirmDelete ? ' is-confirm' : '')"))
                 .show(&format!("!{ST}.creating")),
-                form_toolbar::tool("Next agent", "caret-right", &format!("{ST}.nextAgent()")),
+                form_toolbar::tool("'Next agent'", "caret-right", &format!("{ST}.nextAgent()")),
             ]),
             page::title_expr(
                 &format!("({ST}.creating ? 'New ' + {ST}.kind.toLowerCase() : 'Edit ' + {ST}.kind.toLowerCase())"),

@@ -377,3 +377,27 @@ pub fn vcs_text<F: FnMut(JsValue) + 'static>(action: &str, query: &str, then: F)
         then(text);
     });
 }
+
+pub fn metrics_global<F: FnMut(JsValue) + 'static>(query: &str, then: F) {
+    let url = if query.is_empty() {
+        "/api/metrics/global".to_string()
+    } else {
+        format!("/api/metrics/global?{query}")
+    };
+    rustex1_kit::api::get(&url, None, then);
+}
+
+pub fn metrics_session<F: FnMut(JsValue) + 'static>(id: &str, step: &str, then: F) {
+    let enc = js_sys::encode_uri_component(id).as_string().unwrap_or_default();
+    let step_q = if step.is_empty() { String::new() } else { format!("&step={step}") };
+    rustex1_kit::api::get(&format!("/api/metrics/session?id={enc}{step_q}"), None, then);
+}
+
+pub fn metrics_cycle<F: FnMut(JsValue) + 'static>(team: &str, slug: &str, id: &str, then: F) {
+    let enc = |v: &str| js_sys::encode_uri_component(v).as_string().unwrap_or_default();
+    rustex1_kit::api::get(
+        &format!("/api/metrics/cycle?team={}&slug={}&id={}", enc(team), enc(slug), enc(id)),
+        None,
+        then,
+    );
+}

@@ -27,6 +27,9 @@ fn remember(key: &str, value: &str) {
 pub fn primary_of(section: &str) -> &'static str {
     match section {
         "dashboard" | "metrics" => "metrics",
+        "global-metrics" => "global-metrics",
+        "session-metrics" => "session-metrics",
+        "cycle-metrics" => "cycle-metrics",
         "runs" => "runs",
         "home" => "home",
         "chats" => "chats",
@@ -325,6 +328,25 @@ pub fn judge_path(slug: &str, tab: &str) -> Option<String> {
     }
 }
 
+fn open_cycle_metrics(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let raw = js::arg(&args, 0);
+    let run_id = raw
+        .as_string()
+        .or_else(|| raw.as_f64().map(|n| format!("{}", n as i64)))
+        .unwrap_or_default();
+    if run_id.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let Some(base) = factory_path("cycles", &run_id) else {
+        return JsValue::UNDEFINED;
+    };
+    let path = format!("{base}/metrics");
+    mjs::router_set(&path);
+    apply_uri(&path, true);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn toggle(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let next = !js::get_bool(&s, "open");
@@ -418,6 +440,8 @@ fn go(_this: JsValue, args: js_sys::Array) -> JsValue {
     js::set_str(&s, "section", &section);
     let path = if section == "home" {
         "/home".to_string()
+    } else if section == "global-metrics" {
+        "/metrics".to_string()
     } else if !team.is_empty() && !slug.is_empty() {
         // Scoped permalink: /team/:team/activity/:activity/<resource>.
         format!("/team/{}/activity/{}/{}", enc(&team), enc(&slug), enc(resource_of(&section)))
@@ -580,19 +604,20 @@ fn call(store: &str, method: &str, args: &[&str]) {
 }
 
 pub fn apply_uri(uri: &str, navigated: bool) {
-    let segs = segments(uri);
+    let raw_segs = segments(uri);
+    let was_scoped = raw_segs.len() >= 4 && raw_segs[0] == "team" && raw_segs[2] == "activity";
     // Scoped permalink: /team/:team/activity/:activity/<resource...>. Sync the
     // store from the URL's scope, then treat the remainder as the resource path.
-    let segs: Vec<String> = if segs.len() >= 4 && segs[0] == "team" && segs[2] == "activity" {
-        let team = segs[1].clone();
-        let activity = segs[3].clone();
+    let segs: Vec<String> = if was_scoped {
+        let team = raw_segs[1].clone();
+        let activity = raw_segs[3].clone();
         let s = mjs::store_ref(STORE);
         if js::get_str(&s, "team") != team || js::get_str(&s, "slug") != activity {
             pick_impl(&s, &team, &activity);
         }
-        segs[4..].to_vec()
+        raw_segs[4..].to_vec()
     } else {
-        segs
+        raw_segs
     };
     let parts: Vec<&str> = segs.iter().map(String::as_str).collect();
     if mjs::has_store("live") {
@@ -602,6 +627,7 @@ pub fn apply_uri(uri: &str, navigated: bool) {
         let stays = match parts.as_slice() {
             ["sessions", id] => *id == active || *id == active_short,
             ["sessions", id, "edit"] => *id == active || *id == active_short,
+            ["sessions", id, "metrics"] => *id == active || *id == active_short,
             _ => false,
         };
         if !active.is_empty() && !stays {
@@ -610,6 +636,11 @@ pub fn apply_uri(uri: &str, navigated: bool) {
     }
     js::set_bool(&mjs::store_ref(STORE), "groupView", false);
     match parts.as_slice() {
+        ["metrics"] if !was_scoped => {
+            call("home", "setPrimary", &["global-metrics"]);
+            js::set_str(&mjs::store_ref(STORE), "section", "global-metrics");
+            js::call(&mjs::store_ref("globalMetrics"), "gmLoad", &[]);
+        }
         ["home"] => {
             call("home", "setPrimary", &["home"]);
             js::set_str(&mjs::store_ref(STORE), "section", "home");
@@ -641,6 +672,11 @@ pub fn apply_uri(uri: &str, navigated: bool) {
                     &[JsValue::from_str(name), JsValue::from_str("live")],
                 );
             }
+        }
+        ["sessions", session, "metrics"] => {
+            call("home", "setPrimary", &["session-metrics"]);
+            js::set_str(&mjs::store_ref(STORE), "section", "chats");
+            js::call(&mjs::store_ref("sessionMetrics"), "smOpen", &[JsValue::from_str(session)]);
         }
         ["sessions", session] => {
             call("home", "setPrimary", &[""]);
@@ -884,6 +920,18 @@ pub fn apply_uri(uri: &str, navigated: bool) {
             js::set_str(&mjs::store_ref(STORE), "section", "judges");
             crate::components::factory_defs::open_judge_from_route(id, tab);
         }
+        ["cycles", id, "metrics"] => {
+            call("home", "setPrimary", &["cycle-metrics"]);
+            js::set_str(&mjs::store_ref(STORE), "section", "cycles");
+            let s = mjs::store_ref(STORE);
+            let team = js::get_str(&s, "team");
+            let slug = js::get_str(&s, "slug");
+            js::call(
+                &mjs::store_ref("cycleMetrics"),
+                "cmOpen",
+                &[JsValue::from_str(&team), JsValue::from_str(&slug), JsValue::from_str(id)],
+            );
+        }
         [section, item] if matches!(*section, "blueprint" | "cycles" | "workers" | "judges" | "self-improvement" | "benchmarks" | "metrics" | "dashboard" | "definition") => {
             let section = if *section == "cycles" { "blueprint" } else { section };
             call("home", "setPrimary", &[primary_of(section)]);
@@ -956,6 +1004,7 @@ pub fn register() {
         .method("search", set_filter)
         .method("go", go)
         .method("showRunBlueprint", show_run_blueprint)
+        .method("openCycleMetrics", open_cycle_metrics)
         .method("openItem", open_item)
         .method("route", route)
         .method("syncRoute", sync_route)

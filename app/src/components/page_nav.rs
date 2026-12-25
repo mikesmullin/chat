@@ -86,6 +86,7 @@ pub fn list() -> Vec<Node> {
         item("flag-checkered", "Benchmarks", "benchmarks", "$store.home.primary", "benchmarks", factory),
         item("chart-donut", "Metrics", "metrics", "$store.home.primary", "metrics", factory),
         group("Global", "global", "navGlobalOpen"),
+        item("chart-line", "Metrics", "global-metrics", "$store.home.primary", "global-metrics", global),
         item("plugs", "MCPs", "mcps", "$store.home.primary", "mcps", global),
     ]
 }

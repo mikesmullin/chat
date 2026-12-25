@@ -20,6 +20,7 @@ mod hostgit;
 mod icons;
 mod jobs;
 mod mcp;
+mod metrics;
 mod pivot_migrate;
 mod mcps_yaml;
 mod paths;

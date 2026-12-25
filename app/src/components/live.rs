@@ -327,6 +327,18 @@ fn edit_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn open_session_metrics(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let live = mjs::store_ref(STORE);
+    let id = js::get_str(&live, "activeId");
+    if id.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let path = format!("{}/metrics", crate::components::scope::session_path(&id));
+    mjs::router_set(&path);
+    crate::components::scope::apply_uri(&path, true);
+    JsValue::UNDEFINED
+}
+
 fn judge_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let live = mjs::store_ref(STORE);
     let id = js::get_str(&live, "activeId");
@@ -1665,6 +1677,7 @@ pub fn register() {
         .method("openSessionRow", open_session_row)
         .method("editSession", edit_session)
         .method("judgeSession", judge_session)
+        .method("sessionMetrics", open_session_metrics)
         .method("chatRows", chat_rows)
         .method("openAgent", open_agent)
         .method("openSessionEditor", open_session_editor)

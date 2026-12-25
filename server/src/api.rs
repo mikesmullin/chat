@@ -2151,6 +2151,48 @@ pub fn handle_api(state: &Arc<State>, req: &Request, out: &mut Stream<'_>) {
         crate::events::stream(out, crate::auth::current_user(req).map(|u| u.id), &req.query);
         return;
     }
+    if req.path == "/api/metrics/global" && req.method == "GET" {
+        let root = project_root();
+        let range = query_str(req, "range");
+        let q = query_str(req, "q");
+        let group = query_str(req, "group");
+        let sort = query_str(req, "sort");
+        let day = query_str(req, "day");
+        match crate::metrics::global(&root, &range, &q, &group, &sort, &day) {
+            Ok(body) => { let _ = out.json(200, &body); }
+            Err(e) => { let _ = out.json(e.status, &e.to_json()); }
+        }
+        return;
+    }
+    if req.path == "/api/metrics/session" && req.method == "GET" {
+        let root = project_root();
+        let id = query_str(req, "id");
+        if id.is_empty() {
+            let _ = out.json(422, &serde_json::json!({"ok": false, "error": {"code": "validation_error", "message": "session id is required"}}));
+            return;
+        }
+        let step = query_str(req, "step").parse::<i64>().ok();
+        match crate::metrics::session(&root, &id, step) {
+            Ok(body) => { let _ = out.json(200, &body); }
+            Err(e) => { let _ = out.json(e.status, &e.to_json()); }
+        }
+        return;
+    }
+    if req.path == "/api/metrics/cycle" && req.method == "GET" {
+        let root = project_root();
+        let team = query_str(req, "team");
+        let slug = query_str(req, "slug");
+        let id = query_str(req, "id").parse::<i64>().unwrap_or(0);
+        if id <= 0 {
+            let _ = out.json(422, &serde_json::json!({"ok": false, "error": {"code": "validation_error", "message": "cycle id is required"}}));
+            return;
+        }
+        match crate::metrics::cycle(&root, &team, &slug, id) {
+            Ok(body) => { let _ = out.json(200, &body); }
+            Err(e) => { let _ = out.json(e.status, &e.to_json()); }
+        }
+        return;
+    }
     if req.path == "/api/models" {
         let body = models();
         crate::events::publish_models(body.clone());

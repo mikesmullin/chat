@@ -13,6 +13,7 @@ use crate::components::{
     scope, scope_switcher,
     resource_editor, sandboxes_menu, session_editor, session_panel, share_dialog, target_form, worktrees_menu,
     blueprint_page, factory, factory_definition, metrics_page, run_panel, runs_panel,
+    global_metrics_page, session_metrics_page, cycle_metrics_page,
     judges_table, judge_detail, suggestions_table,
     benchmarks_table, suite_detail,
 };
@@ -500,6 +501,18 @@ fn main_col() -> Node {
             page::page()
                 .iff("$store.home.primary == 'metrics'")
                 .kids(metrics_page::parts(factory::EXPR)),
+            m("div")
+                .class("home-page page-pad")
+                .iff("$store.home.primary == 'global-metrics'")
+                .kids(global_metrics_page::parts(global_metrics_page::EXPR, "$store.globalMetrics.view")),
+            m("div")
+                .class("home-page page-pad")
+                .iff("$store.home.primary == 'session-metrics'")
+                .kids(session_metrics_page::parts(session_metrics_page::EXPR, "$store.sessionMetrics.view")),
+            m("div")
+                .class("home-page page-pad")
+                .iff("$store.home.primary == 'cycle-metrics'")
+                .kids(cycle_metrics_page::parts(cycle_metrics_page::EXPR, "$store.cycleMetrics.view")),
             m("div")
                 .class("home-page page-pad")
                 .iff("$store.home.primary == 'judge'")

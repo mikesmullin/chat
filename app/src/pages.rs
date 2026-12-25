@@ -41,6 +41,11 @@ pub fn register(rt: &mut Runtime) {
         d.tree(home::shell());
         d.finish()
     });
+    rt.route("/sessions/:id/metrics", "Session Metrics", |_params| {
+        let mut d = Def::new().named("route /sessions/:id/metrics");
+        d.tree(home::shell());
+        d.finish()
+    });
     rt.route("/sessions/group/:name", "Edit group", |_params| {
         let mut d = Def::new().named("route /sessions/group/:name");
         d.tree(home::shell());
@@ -53,6 +58,7 @@ pub fn register(rt: &mut Runtime) {
         ("/team/:team/activity/:activity/sessions", "Sessions"),
         ("/team/:team/activity/:activity/sessions/:id", "Session"),
         ("/team/:team/activity/:activity/sessions/:id/edit", "Session Edit"),
+        ("/team/:team/activity/:activity/sessions/:id/metrics", "Session Metrics"),
         ("/team/:team/activity/:activity/sessions/group/:name", "Edit group"),
         ("/team/:team/activity/:activity/agents", "Agents"),
         ("/team/:team/activity/:activity/agents/:id", "Agent"),
@@ -83,6 +89,7 @@ pub fn register(rt: &mut Runtime) {
         ("/team/:team/activity/:activity/runs", "Runs"),
         ("/team/:team/activity/:activity/cycles", "Cycles"),
         ("/team/:team/activity/:activity/cycles/:id", "Cycle"),
+        ("/team/:team/activity/:activity/cycles/:id/metrics", "Cycle Metrics"),
         ("/team/:team/activity/:activity/blueprint", "Blueprint"),
         ("/team/:team/activity/:activity/blueprint/:id", "Blueprint Run"),
         ("/team/:team/activity/:activity/workers", "Workers"),
@@ -132,6 +139,11 @@ pub fn register(rt: &mut Runtime) {
     });
     rt.route("/prs/:repo/:number", "Pull Request", |_params| {
         let mut d = Def::new().named("route /prs/:repo/:number");
+        d.tree(home::shell());
+        d.finish()
+    });
+    rt.route("/metrics", "Metrics", |_params| {
+        let mut d = Def::new().named("route /metrics");
         d.tree(home::shell());
         d.finish()
     });

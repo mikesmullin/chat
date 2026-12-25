@@ -16,6 +16,12 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .bp-run-prompt { flex: 0 1 auto; min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--gray); }
 :is(#sb, #home) .bp-run-state-chip { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border); color: var(--gray); }
 :is(#sb, #home) .bp-run-reltime { flex: none; font-size: 10.5px; color: var(--gray-dim); }
+:is(#sb, #home) .bp-metrics-link {
+  flex: none; display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px;
+  background: var(--panel); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
+}
+:is(#sb, #home) .bp-metrics-link:hover { color: var(--text); border-color: var(--accent); }
 :is(#sb, #home) .bp-stop-btn {
   flex: none; display: inline-flex; align-items: center; gap: 5px;
   border: 1px solid color-mix(in srgb, var(--danger, #d9534f) 45%, var(--border)); border-radius: 8px;
@@ -67,6 +73,13 @@ pub fn parts(st: &str, field: &str) -> Vec<Node> {
                         .bind("at", &format!("{st}.blueprint.run.startedAt")),
                 ),
             ]),
+            m("button")
+                .class("bp-metrics-link")
+                .attr("type", "button")
+                .attr("title", "Metrics for this cycle run")
+                .show(&format!("{st}.blueprint.run"))
+                .on("click", &format!("$store.scope.openCycleMetrics({st}.blueprint.run.runId)"))
+                .kids(vec![Node::icon("chart-bar"), m("span").child(lit("Metrics"))]),
             m("button")
                 .class("bp-stop-btn")
                 .attr("type", "button")
