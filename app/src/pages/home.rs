@@ -351,7 +351,7 @@ fn home_composer() -> Node {
         extra: "home-project-picker",
         search: "Search project groups…",
         items: "$store.live.projects",
-        value: "$store.ptree.groupSelected",
+        value: "$store.ptree.homeProject",
         null: Some(("(ungrouped)", "")),
         null_icon: "folder",
         on_pick: "$store.ptree.selectGroup({})",

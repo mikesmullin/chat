@@ -662,7 +662,7 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
         return JsValue::UNDEFINED;
     }
     if js::get_str(&mjs::store_ref("home"), "primary") == "home" {
-        let project = js::get_str(&mjs::store_ref("ptree"), "groupSelected");
+        let project = js::get_str(&mjs::store_ref("ptree"), "homeProject");
         crate::components::composer::set_draft(&s, "");
         js::set_str(&s, "image", "");
         let args = js_sys::Array::new();

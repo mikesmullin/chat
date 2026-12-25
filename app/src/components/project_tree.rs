@@ -131,11 +131,13 @@ fn row(st: &str, sessions: &str, on_open: &str, section: &str) -> Node {
     let click = format!(
         "(r.kind === 'session' ? \
             ($event.shiftKey ? $store.{STORE}.rangeSelect(r.id, {rows}) \
-                : $event.metaKey || $event.ctrlKey ? $store.{STORE}.toggleSelect(r.id) \
-                : ($store.{STORE}.selected.includes(r.id) \
+                : ($event.metaKey || $event.ctrlKey) ? $store.{STORE}.toggleSelect(r.id) \
+                : (($store.{STORE}.selected.length === 1 \
+                    && $store.{STORE}.selected.includes(r.id) \
+                    && $store.{STORE}.selectedGroups.length === 0) \
                     ? $store.{STORE}.deselect() \
                     : {plain})) \
-            : r.kind === 'project' ? $store.{STORE}.toggleGroup(r.drop) \
+            : r.kind === 'project' ? $store.{STORE}.toggleGroup(r.drop, $event) \
             : (r.kind === 'unfiled' && $store.{STORE}.toggle(r.drop)))"
     );
     let name_click = if section.is_empty() {
@@ -160,7 +162,7 @@ fn row(st: &str, sessions: &str, on_open: &str, section: &str) -> Node {
                  + (r.id && r.id === {st}.activeId && !$store.groupDraft.open ? ' is-active' : '') \
                  + (r.kind === 'session' && {st}.unreadSessions.includes(r.id) ? ' is-unread' : '') \
                  + (r.kind === 'session' && $store.{STORE}.selected.includes(r.id) ? ' is-selected' : '') \
-                 + (r.kind === 'project' && $store.{STORE}.groupSelected === r.name ? ' is-selected' : '') \
+                 + (r.kind === 'project' && $store.{STORE}.selectedGroups.includes(r.name) ? ' is-selected' : '') \
                  + (r.kind === 'session' && $store.{STORE}.dragIds.includes(r.id) ? ' is-dragging' : '') \
                  + ($store.{STORE}.dropName === r.drop && r.kind !== 'session' ? ' is-drop' : '') \
                  + (r.kind === 'session' && $store.sessionDraft.open \
@@ -465,10 +467,42 @@ fn collapsed_to_storage(collapsed: &JsValue) {
 
 fn toggle_group(_this: JsValue, args: js_sys::Array) -> JsValue {
     let name = js::arg_str(&args, 0);
+    let event = js::arg(&args, 1);
+    let modifier = js::get_bool(&event, "shiftKey")
+        || js::get_bool(&event, "metaKey")
+        || js::get_bool(&event, "ctrlKey");
     let s = mjs::store_ref(STORE);
-    let cur = js::get_str(&s, "groupSelected");
-    js::set_str(&s, "groupSelected", if cur == name { "" } else { name.as_str() });
-    remember_group_selected(&js::get_str(&s, "groupSelected"));
+    let cur = js::get(&s, "selectedGroups")
+        .dyn_into::<js_sys::Array>()
+        .unwrap_or_else(|_| js_sys::Array::new());
+    let next = js_sys::Array::new();
+    let mut found = false;
+    for v in cur.iter() {
+        if v.as_string().unwrap_or_default() == name {
+            found = true;
+        } else {
+            next.push(&v);
+        }
+    }
+    if modifier {
+        if !found {
+            next.push(&JsValue::from_str(&name));
+        }
+        js::set(&s, "selectedGroups", &next.into());
+    } else if found && next.length() == 0 && js_sys::Array::from(&js::get(&s, "selected")).length() == 0 {
+        js::set(&s, "selectedGroups", &js_sys::Array::new().into());
+        js::set_str(&s, "groupSelected", "");
+    } else {
+        let arr = js_sys::Array::new();
+        arr.push(&JsValue::from_str(&name));
+        js::set(&s, "selectedGroups", &arr.into());
+        js::set(&s, "selected", &js_sys::Array::new().into());
+        js::set_str(&s, "anchor", "");
+        js::set_str(&s, "groupSelected", &name);
+    }
+    let groups = js_sys::Array::from(&js::get(&s, "selectedGroups"));
+    let last = groups.iter().last().and_then(|v| v.as_string()).unwrap_or_default();
+    js::set_str(&s, "groupSelected", &last);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -476,7 +510,7 @@ fn toggle_group(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn select_group(_this: JsValue, args: js_sys::Array) -> JsValue {
     let name = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
-    js::set_str(&s, "groupSelected", &name);
+    js::set_str(&s, "homeProject", &name);
     remember_group_selected(&name);
     js::call(&mjs::store_ref("picker"), "close", &[]);
     mjs::redraw();
@@ -586,6 +620,8 @@ fn take(_this: JsValue, _args: js_sys::Array) -> JsValue {
 fn deselect(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let st = mjs::store_ref(STORE);
     js::set(&st, "selected", &js_sys::Array::new().into());
+    js::set(&st, "selectedGroups", &js_sys::Array::new().into());
+    js::set_str(&st, "groupSelected", "");
     js::set_str(&st, "anchor", "");
     let session_form = mjs::store_ref("sessionDraft");
     let had_session_form = js::get_bool(&session_form, "open");
@@ -605,6 +641,8 @@ fn replace_select(_this: JsValue, args: js_sys::Array) -> JsValue {
     let arr = js_sys::Array::new();
     arr.push(&JsValue::from_str(&id));
     js::set(&st, "selected", &arr.into());
+    js::set(&st, "selectedGroups", &js_sys::Array::new().into());
+    js::set_str(&st, "groupSelected", "");
     js::set_str(&st, "anchor", &id);
     crate::components::group_editor::deselect();
     mjs::redraw();
@@ -640,6 +678,8 @@ fn range_select(_this: JsValue, args: js_sys::Array) -> JsValue {
         }
     }
     js::set(&st, "selected", &selected.into());
+    js::set(&st, "selectedGroups", &js_sys::Array::new().into());
+    js::set_str(&st, "groupSelected", "");
     crate::components::group_editor::deselect();
     mjs::redraw();
     JsValue::UNDEFINED
@@ -689,9 +729,11 @@ pub fn register() {
         .str("editDraft", "")
         .str("anchor", "")
         .val("selected", &js_sys::Array::new().into())
+        .val("selectedGroups", &js_sys::Array::new().into())
         .val("dragIds", &js_sys::Array::new().into())
         .str("dropName", "\u{0}")
-        .str("groupSelected", &group_selected_from_storage())
+        .str("groupSelected", "")
+        .str("homeProject", &group_selected_from_storage())
         .method("rows", rows)
         .method("toggle", toggle)
         .method("toggleGroup", toggle_group)
