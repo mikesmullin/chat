@@ -62,7 +62,7 @@ pub fn sandbox_image(root: &Path) -> String {
     .unwrap_or_default();
     let value = value.trim().to_string();
     if value.is_empty() {
-        "alpine-desktop:spacesd".to_string()
+        "sbox-desktop:latest".to_string()
     } else {
         value
     }

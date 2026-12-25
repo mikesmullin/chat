@@ -418,6 +418,19 @@ fn session_row(s: &JsValue, depth: usize) -> JsValue {
 
 
 const COLLAPSED_KEY: &str = "chat.ptree.collapsed";
+const GROUP_SELECTED_KEY: &str = "chat.ptree.groupSelected";
+
+fn group_selected_from_storage() -> String {
+    let storage = js::get(&js::global(), "localStorage");
+    js::call(&storage, "getItem", &[JsValue::from_str(GROUP_SELECTED_KEY)])
+        .as_string()
+        .unwrap_or_default()
+}
+
+fn remember_group_selected(name: &str) {
+    let storage = js::get(&js::global(), "localStorage");
+    js::call(&storage, "setItem", &[JsValue::from_str(GROUP_SELECTED_KEY), JsValue::from_str(name)]);
+}
 
 fn collapsed_from_storage() -> JsValue {
     let storage = js::get(&js::global(), "localStorage");
@@ -455,6 +468,17 @@ fn toggle_group(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     let cur = js::get_str(&s, "groupSelected");
     js::set_str(&s, "groupSelected", if cur == name { "" } else { name.as_str() });
+    remember_group_selected(&js::get_str(&s, "groupSelected"));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn select_group(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let name = js::arg_str(&args, 0);
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "groupSelected", &name);
+    remember_group_selected(&name);
+    js::call(&mjs::store_ref("picker"), "close", &[]);
     mjs::redraw();
     JsValue::UNDEFINED
 }
@@ -667,10 +691,11 @@ pub fn register() {
         .val("selected", &js_sys::Array::new().into())
         .val("dragIds", &js_sys::Array::new().into())
         .str("dropName", "\u{0}")
-        .str("groupSelected", "")
+        .str("groupSelected", &group_selected_from_storage())
         .method("rows", rows)
         .method("toggle", toggle)
         .method("toggleGroup", toggle_group)
+        .method("selectGroup", select_group)
         .method("edit", edit)
         .method("finish", finish)
         .method("replaceSelect", replace_select)

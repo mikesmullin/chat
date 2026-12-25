@@ -409,6 +409,10 @@ pub fn metrics(st: &str) -> Node {
 }
 
 pub fn panel(st: &str) -> Node {
+    panel_with_extra(st, Vec::new(), "Message… (Enter send, Shift+Enter newline)")
+}
+
+pub fn panel_with_extra(st: &str, extra: Vec<Node>, placeholder: &str) -> Node {
     m("footer").class("composer composer-flat").child(
         m("div").class("composer-inner").kids(vec![
             m("div")
@@ -460,7 +464,7 @@ pub fn panel(st: &str) -> Node {
                     .class("draft-ta")
                     .model(&format!("{st}.draft"))
                     .on("input", &format!("{st}.draftInput($event)"))
-                    .attr("placeholder", "Message… (Enter send, Shift+Enter newline)")
+                    .attr("placeholder", placeholder)
                     .on("click", &format!("{st}.markSessionRead({st}.activeId)"))
                     .on("keydown", &format!("$event.key !== 'Escape' && {st}.treeResetEscape()"))
                     .on("keydown.enter", &format!("{st}.treeOpen ? ($event.preventDefault(), {st}.treeChooseSelected()) : ($event.shiftKey || ($event.preventDefault(), {st}.send()))"))
@@ -478,7 +482,7 @@ pub fn panel(st: &str) -> Node {
                         .on("click", &format!("{st}.dropImage()"))
                         .child(Node::icon("x")),
                 ]),
-                m("div").class("composer-row").kids(vec![
+                m("div").class("composer-row").kids(extra).kids(vec![
                     m("button")
                         .class("composer-attach")
                         .attr("type", "button")

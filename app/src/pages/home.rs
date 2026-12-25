@@ -8,7 +8,7 @@ use crate::components::{
     agent_editor, agents, agents_grid, confirm_delete, identity_switcher, inbox, inbox_menu,
     inbox_panel, job_panel,
     jobs_menu, lightbox, mcp_menu, mode_toggle, perf_badge, pipelines_menu, profile_panel,
-    pr_panel, prs_menu, repo_panel, repos_menu, chats_panel, page_nav,
+    pr_panel, prs_menu, repo_panel, repos_menu, chats_panel, composer, page_nav, picker,
     page, automations_table, automation_form, webhooks_table, webhook_form,
     scope, scope_switcher,
     resource_editor, sandboxes_menu, session_editor, session_panel, share_dialog, target_form, worktrees_menu,
@@ -193,6 +193,54 @@ pub const CSS: &str = r#"
 
 .home-main .composer-inner { padding: 0 10px 10px; }
 .home-main .messages { padding-left: 10px; padding-right: 10px; }
+.home-composer {
+  flex: 1 1 auto; min-height: 0;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+}
+.home-composer > .composer { width: min(900px, 100%); }
+.home-composer .composer-inner { width: 100%; max-width: none; }
+.home-composer .composer-box .draft-ta { min-height: 96px; height: 96px; }
+.home-composer .composer-presets,
+.home-composer .composer-reply,
+.home-composer .composer-attach-chip { display: none; }
+.home-composer .composer-row .dropdown { margin-right: 0; }
+.home-composer .composer-row .composer-attach { order: -1; margin-right: 0; }
+#home .home-composer .composer-row .btn-primary { margin-left: auto; }
+#home .home-composer .composer { overflow: visible; }
+#home .home-composer .composer-inner { overflow: visible; }
+#home .home-composer .composer::before { display: none; }
+#home .home-composer .composer-box { box-shadow: none; }
+#home .home-composer .home-project-picker .picker-tile {
+  width: 16px;
+  height: 16px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--accent-soft);
+}
+#home .home-composer .home-project-picker .picker-item {
+  height: 24px;
+  padding: 0 4px;
+  line-height: 16px;
+}
+#home .home-composer .home-project-picker .picker-search {
+  padding: 6px;
+}
+#home .home-composer .home-project-picker .picker-list {
+  gap: 1px;
+}
+#home .home-composer .home-project-picker .picker-row:has(.picker-check.is-on) {
+  background: color-mix(in srgb, var(--text) 20%, var(--panel-2));
+}
+#home .home-composer .home-project-picker .picker-null .picker-item-label {
+  color: var(--gray-dim);
+}
+#home .home-composer .composer:has(.draft-ta:focus) .composer-box {
+  box-shadow:
+    0 0 20px 3px color-mix(in srgb, var(--composer-glow) 35%, transparent),
+    0 0 36px 6px color-mix(in srgb, var(--composer-glow) 18%, transparent);
+}
 
 .home-aside-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 12px 12px; }
 .home-aside-toggle-row { display: none; }
@@ -296,6 +344,29 @@ fn aside_toggle() -> Node {
         .child(Node::icon("sidebar-simple"))
 }
 
+fn home_composer() -> Node {
+    let project = picker::picker_with_item_icon(&picker::Picker {
+        key: "home-project",
+        icon: "folder",
+        extra: "home-project-picker",
+        search: "Search project groups…",
+        items: "$store.live.projects",
+        value: "$store.ptree.groupSelected",
+        null: Some(("(ungrouped)", "")),
+        null_icon: "folder",
+        on_pick: "$store.ptree.selectGroup({})",
+        on_edit: "",
+        actions: &[],
+    }, Some("folder"));
+    m("div")
+        .class("mjs-chat mode-sidebar home-composer")
+        .child(composer::panel_with_extra(
+            "$store.live",
+            vec![project],
+            "Tell me what you'd like to build…",
+        ))
+}
+
 fn main_col() -> Node {
     m("div").class("home-col").kids(vec![
         m("div").class("home-tabs").kids(vec![
@@ -316,6 +387,9 @@ fn main_col() -> Node {
                 aside_toggle(),
             ]),
         m("section").class("home-main").kids(vec![
+            page::page()
+                .iff("$store.home.primary == 'home'")
+                .child(home_composer()),
             m("div")
                 .class("home-page")
                 .show("$store.home.primary == '' && $store.live.tabs.length > 0")

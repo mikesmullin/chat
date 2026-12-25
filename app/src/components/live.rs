@@ -513,9 +513,10 @@ fn new_session_project(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::from_str(&target_project())
 }
 
-fn new_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
+fn new_session(_this: JsValue, args: js_sys::Array) -> JsValue {
     let payload = js::obj();
-    let project = target_project();
+    let project = if args.length() > 0 { js::arg_str(&args, 0) } else { target_project() };
+    let prompt = if args.length() > 1 { js::arg_str(&args, 1) } else { String::new() };
     js::set_str(&payload, "project", &project);
     // Stamp the active scope so the new session lands within it.
     let scope = mjs::store_ref("scope");
@@ -527,7 +528,7 @@ fn new_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
     if !scope_activity.is_empty() {
         js::set_str(&payload, "activity", &scope_activity);
     }
-    api::new_session(&payload.into(), |v| {
+    api::new_session(&payload.into(), move |v| {
         let s = mjs::store_ref(STORE);
         if js::get(&v, "ok").as_bool() == Some(false) {
             let error = js::get_str(&v, "error");
@@ -555,7 +556,13 @@ fn new_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
             js::set_bool(&mjs::store_ref("sessionDraft"), "open", false);
             js::set_str(&mjs::store_ref("home"), "primary", "");
             mjs::router_set(&crate::components::scope::session_path(&id));
-            open_session_by_id(&id);
+            if prompt.is_empty() {
+                open_session_by_id(&id);
+            } else {
+                js::set(&s, "session", &js::get(&v, "session"));
+                js::set_str(&s, "projectId", &project);
+                dispatch_prompt(&s, &prompt);
+            }
             let factory = mjs::store_ref("factory");
             let team = js::get_str(&factory, "team");
             let slug = js::get_str(&factory, "slug");
@@ -652,6 +659,16 @@ fn send(_this: JsValue, _args: js_sys::Array) -> JsValue {
         content.push_str(&format!("![image]({image})"));
     }
     if content.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    if js::get_str(&mjs::store_ref("home"), "primary") == "home" {
+        let project = js::get_str(&mjs::store_ref("ptree"), "groupSelected");
+        crate::components::composer::set_draft(&s, "");
+        js::set_str(&s, "image", "");
+        let args = js_sys::Array::new();
+        args.push(&JsValue::from_str(&project));
+        args.push(&JsValue::from_str(&content));
+        new_session(JsValue::UNDEFINED, args);
         return JsValue::UNDEFINED;
     }
     keep_tab(&js::get_str(&s, "activeId"));

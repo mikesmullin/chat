@@ -39,6 +39,7 @@ fn item(icon: &str, label: &str, section: &str, active: &str, primary: &str) -> 
 pub fn list() -> Vec<Node> {
     vec![
         m("div").class("page-nav-group").child(lit("Inference")),
+        item("house", "Home", "home", "$store.home.primary", "home"),
         item("chat-circle", "Chats", "chats", "$store.home.primary", "chats"),
         item("robot", "Agents", "agents", "$store.home.primary", "agents"),
         item("cube", "Sandboxes", "sandboxes", "$store.home.primary", "sandboxes"),

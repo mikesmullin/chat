@@ -925,8 +925,8 @@ fn definition_input_sample(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn runners_sample() -> JsValue {
     let out = js_sys::Array::new();
     for (name, image, desc, vcpus, mem) in [
-        ("linux-standard", "alpine-desktop:spacesd", "Headless Linux desktop for the foreman, triage, planner and reviewer.", 4.0, 8.0),
-        ("linux-build", "alpine-desktop:spacesd", "Standard desktop plus the toolchains the implementer needs.", 8.0, 16.0),
+        ("linux-standard", "sbox-desktop:latest", "Headless Linux desktop for the foreman, triage, planner and reviewer.", 4.0, 8.0),
+        ("linux-build", "sbox-desktop:latest", "Standard desktop plus the toolchains the implementer needs.", 8.0, 16.0),
     ] {
         let o = js::obj();
         js::set_str(&o, "name", name);
@@ -1941,7 +1941,7 @@ fn run_detail_sample() -> JsValue {
     }
     js::set(&artifacts, "files", &files.into());
     let meta = js_sys::JSON::parse(
-        r#"{"id":61,"factory":"smoke-factory","team":"acme-engineering","definitionSha":"3d768f08f6cc5cce4e327484fb2e23c796e6b509","source":"manual","createdBy":"Alice","coordinator":"foreman","params":{"BRANCH":"feature-rs","MODE":"normal"},"runner":{"name":"lab","image":"alpine-desktop:spacesd","shape":{"vcpus":2,"memoryGb":4}},"harness":"angela","models":[{"model":"muse:opus","inputTokens":21550,"outputTokens":2110,"cost":0.4123},{"model":"muse:sonnet","inputTokens":8800,"outputTokens":930,"cost":0.0412}],"cost":0.4535,"runtimeMs":95000}"#,
+        r#"{"id":61,"factory":"smoke-factory","team":"acme-engineering","definitionSha":"3d768f08f6cc5cce4e327484fb2e23c796e6b509","source":"manual","createdBy":"Alice","coordinator":"foreman","params":{"BRANCH":"feature-rs","MODE":"normal"},"runner":{"name":"lab","image":"sbox-desktop:latest","shape":{"vcpus":2,"memoryGb":4}},"harness":"angela","models":[{"model":"muse:opus","inputTokens":21550,"outputTokens":2110,"cost":0.4123},{"model":"muse:sonnet","inputTokens":8800,"outputTokens":930,"cost":0.0412}],"cost":0.4535,"runtimeMs":95000}"#,
     )
     .unwrap_or_else(|_| js::obj().into());
     js::set_str(&meta, "createdAt", &iso(-2_000.0));

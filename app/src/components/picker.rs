@@ -220,7 +220,7 @@ fn trigger_label(p: &Picker) -> String {
     )
 }
 
-fn item_row(p: &Picker) -> Node {
+fn item_row(p: &Picker, item_icon: Option<&str>) -> Node {
     let selected = format!("({} === pickItem.id)", p.value);
     let mut row = vec![m("button")
         .class("picker-item")
@@ -229,7 +229,10 @@ fn item_row(p: &Picker) -> Node {
         .kids(vec![
             m("span")
                 .class("picker-tile")
-                .child(Node::icon_dyn("(pickItem.icon || 'cube')")),
+                .child(match item_icon {
+                Some(icon) => Node::icon(icon),
+                None => Node::icon_dyn("(pickItem.icon || 'cube')"),
+            }),
             m("span").class("picker-item-label").text("pickItem.name"),
             m("span")
                 .class("picker-hint")
@@ -259,7 +262,7 @@ fn item_row(p: &Picker) -> Node {
 fn null_row(p: &Picker) -> Node {
     let (label, hint) = p.null.unwrap_or(("None", ""));
     let mut row = m("div")
-        .class("picker-row")
+        .class("picker-row picker-null")
         .show(&format!("!$store.{STORE}.query"))
         .child(
             m("button")
@@ -284,6 +287,10 @@ fn null_row(p: &Picker) -> Node {
 }
 
 pub fn picker(p: &Picker) -> Node {
+    picker_with_item_icon(p, None)
+}
+
+pub fn picker_with_item_icon(p: &Picker, item_icon: Option<&str>) -> Node {
     let is_open = format!("$store.{DD}.open === '{}'", p.key);
 
     let mut menu = vec![
@@ -300,7 +307,7 @@ pub fn picker(p: &Picker) -> Node {
             if p.null.is_some() {
                 rows.push(null_row(p));
             }
-            rows.push(item_row(p));
+            rows.push(item_row(p, item_icon));
             rows.push(
                 m("p")
                     .class("picker-empty")

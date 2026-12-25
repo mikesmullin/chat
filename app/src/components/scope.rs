@@ -28,6 +28,7 @@ pub fn primary_of(section: &str) -> &'static str {
     match section {
         "dashboard" | "metrics" => "metrics",
         "runs" => "runs",
+        "home" => "home",
         "chats" => "chats",
         "blueprint" => "blueprint",
         "workers" => "workers",
@@ -404,7 +405,9 @@ fn go(_this: JsValue, args: js_sys::Array) -> JsValue {
     let home = mjs::store_ref("home");
     js::set_str(&home, "primary", primary_of(&section));
     js::set_str(&s, "section", &section);
-    let path = if !team.is_empty() && !slug.is_empty() {
+    let path = if section == "home" {
+        "/home".to_string()
+    } else if !team.is_empty() && !slug.is_empty() {
         // Scoped permalink: /team/:team/activity/:activity/<resource>.
         format!("/team/{}/activity/{}/{}", enc(&team), enc(&slug), enc(resource_of(&section)))
     } else if section == "chats" {
@@ -593,6 +596,10 @@ pub fn apply_uri(uri: &str, navigated: bool) {
     }
     js::set_bool(&mjs::store_ref(STORE), "groupView", false);
     match parts.as_slice() {
+        ["home"] => {
+            call("home", "setPrimary", &["home"]);
+            js::set_str(&mjs::store_ref(STORE), "section", "home");
+        }
         ["runs", "job", id] => call("jobs", "openRun", &[id]),
         ["runs"] => call("home", "setPrimary", &["runs"]),
         ["sessions", session, "edit"] => {

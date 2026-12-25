@@ -21,6 +21,11 @@ pub fn register(rt: &mut Runtime) {
         d.tree(home::shell());
         d.finish()
     });
+    rt.route("/home", "Home", |_params| {
+        let mut d = Def::new().named("route /home");
+        d.tree(home::shell());
+        d.finish()
+    });
     rt.route("/sessions", "Sessions", |_params| {
         let mut d = Def::new().named("route /sessions");
         d.tree(home::shell());
