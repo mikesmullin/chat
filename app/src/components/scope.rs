@@ -397,6 +397,17 @@ fn resource_of(section: &str) -> &str {
     }
 }
 
+fn focus_home_composer() {
+    let callback = wasm_bindgen::closure::Closure::once_into_js(move || {
+        let document = js::get(&js::global(), "document");
+        let input = js::call(&document, "querySelector", &[JsValue::from_str("#home .home-composer .draft-ta")]);
+        if !js::is_missing(&input) {
+            js::call(&input, "focus", &[]);
+        }
+    });
+    js::call(&js::global(), "requestAnimationFrame", &[callback]);
+}
+
 fn go(_this: JsValue, args: js_sys::Array) -> JsValue {
     let section = js::arg_str(&args, 0);
     let s = mjs::store_ref(STORE);
@@ -479,6 +490,9 @@ fn go(_this: JsValue, args: js_sys::Array) -> JsValue {
             js::set_str(&j, "jobPath", "");
             js::set_str(&j, "jobError", "");
         }
+    }
+    if section == "home" {
+        focus_home_composer();
     }
     mjs::redraw();
     JsValue::UNDEFINED
