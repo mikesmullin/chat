@@ -720,6 +720,32 @@ fn toggle_section(_this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn toggle_nav_group(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let key = js::arg_str(&args, 0);
+    let field = match key.as_str() {
+        "inference" => "navInferenceOpen",
+        "version-control" => "navVersionControlOpen",
+        "automation" => "navAutomationOpen",
+        "factory" => "navFactoryOpen",
+        "global" => "navGlobalOpen",
+        _ => return JsValue::UNDEFINED,
+    };
+    let s = mjs::store_ref(STORE);
+    let open = !js::get_bool(&s, field);
+    js::set_bool(&s, field, open);
+    let storage = js::get(&js::global(), "localStorage");
+    js::call(
+        &storage,
+        "setItem",
+        &[
+            JsValue::from_str(&format!("chat.nav.{key}")),
+            JsValue::from_str(if open { "true" } else { "false" }),
+        ],
+    );
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn set_primary(_this: JsValue, args: js_sys::Array) -> JsValue {
     let s = mjs::store_ref(STORE);
     js::set_str(&s, "primary", &js::arg_str(&args, 0));
@@ -737,9 +763,15 @@ pub fn register() {
         .str("dragSide", "")
         .bool("projectsOpen", section_open("projects"))
         .bool("agentsOpen", section_open("agents"))
+        .bool("navInferenceOpen", saved_bool("chat.nav.inference", true))
+        .bool("navVersionControlOpen", saved_bool("chat.nav.version-control", true))
+        .bool("navAutomationOpen", saved_bool("chat.nav.automation", true))
+        .bool("navFactoryOpen", saved_bool("chat.nav.factory", true))
+        .bool("navGlobalOpen", saved_bool("chat.nav.global", true))
         .method("toggleAside", toggle_aside)
         .method("toggleRail", toggle_rail)
         .method("toggleSection", toggle_section)
+        .method("toggleNavGroup", toggle_nav_group)
         .method("setPrimary", set_primary)
         .method("syncEvents", crate::events::sync_view)
         .method("gutterDown", gutter_down)
