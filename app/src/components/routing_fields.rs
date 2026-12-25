@@ -217,7 +217,6 @@ fn load_options(_this: JsValue, _args: js_sys::Array) -> JsValue {
         format!("/api/agents?kind=all&{q}")
     };
     rustex1_kit::api::get(&agents_url, None, move |v| {
-        let s = mjs::store_ref(STORE);
         let out = js_sys::Array::new();
         let meta = js::obj();
         for a in js_sys::Array::from(&js::get(&v, "agents")).iter() {
@@ -387,13 +386,6 @@ fn combo_close_if(_this: JsValue, args: js_sys::Array) -> JsValue {
 fn reload_live_roster() {
     if mjs::has_store("live") {
         js::call(&mjs::store_ref("live"), "reloadRoster", &[]);
-    }
-}
-
-fn ctx_store(ctx: &str) -> (JsValue, &'static str) {
-    match ctx {
-        "gp" | "gl" => (mjs::store_ref("groupDraft"), ""),
-        _ => (mjs::store_ref("sessionDraft"), ""),
     }
 }
 

@@ -2076,12 +2076,15 @@ fn record_height(id: &str, kind: &str, height: f64) {
     if id.is_empty() {
         return;
     }
+    if !height.is_finite() || height < 4.0 || kind.is_empty() {
+        ROW_HEIGHTS.with(|h| {
+            h.borrow_mut().remove(id);
+        });
+        return;
+    }
     ROW_HEIGHTS.with(|h| {
         h.borrow_mut().insert(id.to_string(), height);
     });
-    if height < 4.0 || kind.is_empty() {
-        return;
-    }
     KIND_AVG.with(|m| {
         let mut m = m.borrow_mut();
         let entry = m.entry(kind.to_string()).or_insert((0.0, 0));
@@ -2095,8 +2098,8 @@ fn record_height(id: &str, kind: &str, height: f64) {
 
 fn height_of(id: &str, kind: &str) -> f64 {
     match ROW_HEIGHTS.with(|h| h.borrow().get(id).copied()) {
-        Some(h) => h,
-        None => row_estimate(kind),
+        Some(h) if h.is_finite() && h >= 4.0 => h,
+        _ => row_estimate(kind),
     }
 }
 
@@ -2429,10 +2432,11 @@ fn paint_spacers(el: &JsValue) {
     spacer(el, 1);
 }
 
-fn set_window(s: &JsValue, rows: &[Row], el: &JsValue, win: &VirtWindow) {
+fn set_window(s: &JsValue, rows: &[Row], el: &JsValue, win: &VirtWindow, force: bool) {
+    let data_changed = !window_anchored(s, rows);
     let changed = VIRT.with(|v| {
         let mut v = v.borrow_mut();
-        let changed = v.start != win.start || v.end != win.end || (v.start == 0 && v.end == 0);
+        let changed = force || data_changed || v.start != win.start || v.end != win.end || (v.start == 0 && v.end == 0);
         v.start = win.start;
         v.end = win.end;
         v.pad_top = win.pad_top;
@@ -2453,13 +2457,14 @@ fn set_window(s: &JsValue, rows: &[Row], el: &JsValue, win: &VirtWindow) {
 
 fn settle_window(el: &JsValue) {
     let el = el.clone();
-    let held = if native_anchoring() { None } else { top_visible_row(&el).and_then(|(id, _)| content_offset(&el, &id).map(|at| (id, at))) };
+    let held = top_visible_row(&el).and_then(|(id, _)| content_offset(&el, &id).map(|at| (id, at)));
     let boot = rustex1_kit::lifecycle::token();
     let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
         if !rustex1_kit::lifecycle::am_current_token(&boot) {
             return;
         }
         paint_spacers(&el);
+        measure_rows(&el);
         if js::get_bool(&mjs::store_ref(STORE), "stickBottom") {
             follow_bottom(&el);
             return;
@@ -2473,20 +2478,8 @@ fn settle_window(el: &JsValue) {
     js::call(&js_sys::global(), "requestAnimationFrame", &[cb]);
 }
 
-fn native_anchoring() -> bool {
-    thread_local! {
-        static NATIVE: bool = js::call(
-            &js::get(&js::global(), "CSS"),
-            "supports",
-            &[JsValue::from_str("overflow-anchor"), JsValue::from_str("auto")],
-        )
-        .is_truthy();
-    }
-    NATIVE.with(|n| *n)
-}
-
-fn sync_anchoring(el: &JsValue, stick: bool) {
-    js::set_str(&js::get(el, "style"), "overflowAnchor", if stick { "none" } else { "auto" });
+fn sync_anchoring(el: &JsValue) {
+    js::set_str(&js::get(el, "style"), "overflowAnchor", "none");
 }
 
 fn clear_window(s: &JsValue, el: &JsValue) {
@@ -2519,7 +2512,12 @@ fn window_anchored(s: &JsValue, rows: &[Row]) -> bool {
     if end == start {
         return rows.is_empty();
     }
-    js::get_str(&win.get(0), "id") == rows[start].id
+    for i in start..end {
+        if js::get_str(&win.get((i - start) as u32), "id") != rows[i].id.as_str() {
+            return false;
+        }
+    }
+    true
 }
 
 fn top_visible_row(el: &JsValue) -> Option<(String, f64)> {
@@ -2528,6 +2526,7 @@ fn top_visible_row(el: &JsValue) -> Option<(String, f64)> {
         return None;
     }
     let base = js::get_num(&js::call(el, "getBoundingClientRect", &[]), "top");
+    let client = js::get_num(el, "clientHeight");
     let count = js::get_num(&rows, "length") as u32;
     let mut best: Option<(String, f64)> = None;
     for i in 0..count {
@@ -2535,8 +2534,10 @@ fn top_visible_row(el: &JsValue) -> Option<(String, f64)> {
         if js::is_missing(&row) {
             continue;
         }
-        let y = js::get_num(&js::call(&row, "getBoundingClientRect", &[]), "top") - base;
-        if y < -1.0 {
+        let rect = js::call(&row, "getBoundingClientRect", &[]);
+        let y = js::get_num(&rect, "top") - base;
+        let height = js::get_num(&rect, "height");
+        if height <= 0.0 || y + height <= 0.0 || y >= client {
             continue;
         }
         let id = js::call(&row, "getAttribute", &[JsValue::from_str("data-mid")])
@@ -2597,7 +2598,7 @@ fn virt_update(el: &JsValue) {
 
     let s = mjs::store_ref(STORE);
     let stick = js::get_bool(&s, "stickBottom");
-    sync_anchoring(el, stick);
+    sync_anchoring(el);
     let dirty = VIRT.with(|v| std::mem::take(&mut v.borrow_mut().dirty));
     if !dirty && !stick && covered(el) {
         return;
@@ -2655,7 +2656,7 @@ fn virt_update(el: &JsValue) {
     let target = if stick { f64::MAX / 4.0 } else { model_scroll(el, &rows).unwrap_or(top) };
     let probe = virt_window(&rows, target, client);
     let repaged = probe.start != start || probe.end != end;
-    set_window(&s, &rows, el, &probe);
+    set_window(&s, &rows, el, &probe, dirty);
 
     let passes = VIRT.with(|v| {
         let mut v = v.borrow_mut();

@@ -265,35 +265,6 @@ fn section(st: &str, key: &str, icon: &str, label: &str, body: Vec<Node>) -> Nod
     ])
 }
 
-fn field_input(rows: usize, placeholder: &str, model: &str, on_input: Option<&str>) -> Node {
-    let input = if rows == 0 {
-        m("input")
-            .attr("type", "text")
-            .attr("placeholder", placeholder)
-            .model(model)
-    } else {
-        m("textarea")
-            .attr("rows", &rows.to_string())
-            .attr("placeholder", placeholder)
-            .model(model)
-    };
-    match on_input {
-        Some(expr) => input.on("input", expr),
-        None => input,
-    }
-}
-
-fn field(label: &str, hint: &str, model: &str, placeholder: &str, rows: usize) -> Node {
-    let mut head = vec![m("span").child(lit(label))];
-    if !hint.is_empty() {
-        head.push(m("span").class("hint").child(lit(hint)));
-    }
-    m("div").class("ae-field").kids(vec![
-        m("label").class("ae-label").kids(head),
-        field_input(rows, placeholder, model, None),
-    ])
-}
-
 fn auto_field(label: &str, hint: &str, model: &str, placeholder: &str, max_rows: u32, font: &str) -> Node {
     let mut head = vec![m("span").child(lit(label))];
     if !hint.is_empty() {
@@ -503,7 +474,6 @@ pub fn agent_editor() -> Node {
 }
 
 pub fn settings_panel() -> Node {
-    let st = "$store.settings";
     m("div")
         .class("agent-editor settings-panel")
         .init("$store.ident.loadPerimeter()")

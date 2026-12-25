@@ -252,12 +252,6 @@ fn dep_list(v: &JsValue) -> js_sys::Array {
     js_sys::Array::from(v)
 }
 
-fn dep_fallbacks(dep: &JsValue) -> String {
-    let rows = dep_list(&js::get(dep, "fallback"));
-    let list: Vec<String> = rows.iter().filter_map(|r| r.as_string()).collect();
-    list.join(", ")
-}
-
 fn dep_fallback_array(dep: &JsValue) -> js_sys::Array {
     let out = js_sys::Array::new();
     let fb = js::get(dep, "fallback");
@@ -1028,7 +1022,7 @@ fn to_draft(a: &JsValue) -> JsValue {
             .map(|v| (v as i64).to_string())
             .unwrap_or_default(),
     );
-    let mut deps = js_sys::Array::from(&draft_deps(a));
+    let deps = js_sys::Array::from(&draft_deps(a));
     if deps.length() == 0 {
         let primary = js::get_str(a, "model");
         if !primary.trim().is_empty() {

@@ -248,7 +248,7 @@ pub fn start(root: &Path, team: &str, slug: &str) -> Result<Value, ApiError> {
 /// blueprint cycle.
 pub fn cycle(root: &Path, team: &str, slug: &str, id: &str) -> Result<Value, ApiError> {
     let (problem, solution) = crate::db::with(root, |c| -> Result<(String, String), ApiError> {
-        let factory_id = super::store::factory_id(c, team, slug).ok_or_else(|| {
+        super::store::factory_id(c, team, slug).ok_or_else(|| {
             ApiError::not_found("factory_not_found", format!("factory '{slug}' not found"))
         })?;
         let row = super::suggestions::get(c, id)

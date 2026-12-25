@@ -109,7 +109,7 @@ pub const CSS: &str = r#"
 :is(#sb, #home) .ae-reasoning .dropdown-btn.ae-mini-dd:hover { border-color: var(--gray-dim); }
 "#;
 
-fn reasoning(st: &str) -> Node {
+fn reasoning(_st: &str) -> Node {
     let selected = |v: &str| format!("$store.agents.draft.reasoning === '{v}'");
     m("div")
         .class("dropdown ae-reasoning")

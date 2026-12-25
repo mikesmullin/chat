@@ -374,26 +374,6 @@ pub fn project(st: &str) -> Node {
     })
 }
 
-pub fn repo(st: &str, draft: &str) -> Node {
-    picker(&Picker {
-        key: "repo",
-        icon: "folder",
-        extra: "dd-repo",
-        search: "Search repos…",
-        items: &format!("{st}.repos"),
-        value: &format!("{draft}.worktreeRepoId"),
-        null: Some(("No repo", "no worktree")),
-        null_icon: "folder",
-        on_pick: &format!("{draft}.pickRepo({{}})"),
-        on_edit: "",
-        actions: &[Action {
-            icon: "folder-open",
-            label: "Open from folder",
-            run: &format!("{st}.createTarget('repo')"),
-        }],
-    })
-}
-
 pub fn worktree(st: &str) -> Node {
     picker(&Picker {
         key: "worktree",

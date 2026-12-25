@@ -4,7 +4,7 @@ use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::mjs::Def;
 use rustex1_kit::{js, mjs};
 
-use crate::components::{form_toolbar, page, picker, presence, validation_info};
+use crate::components::{form_toolbar, page, picker, validation_info};
 use crate::css;
 
 const STORE: &str = "sessionDraft";
@@ -142,33 +142,6 @@ pub(crate) fn routing_modes(draft: &str) -> Node {
         mode(draft, "lead", "Lead", "ph-megaphone", &on("lead"), ""),
     ])
 }
-fn participants() -> Node {
-
-    m("div").class("se-participants").kids(vec![
-        m("label").class("ae-label").kids(vec![
-            m("span").child(lit("Participants")),
-            m("span").class("hint").child(lit("seated, then unseated — they keep their messages")),
-        ]),
-        presence::cluster(ST, &format!("{ST}.seats"), 0.0, false, false),
-        m("div").class("se-invite").kids(vec![
-            m("div").class("se-invite-field").kids(vec![
-                Node::icon("magnifying-glass"),
-                m("input")
-                    .attr("type", "text")
-                    .attr("placeholder", "@name")
-                    .attr("spellcheck", "false")
-                    .model(&format!("{ST}.inviteHandle"))
-                    .on("keydown.enter", &format!("{ST}.invite()")),
-            ]),
-            m("button")
-                .class("ae-btn primary")
-                .attr("type", "button")
-                .on("click", &format!("{ST}.invite()"))
-                .kids(vec![Node::icon("user-plus"), m("span").child(lit("Invite"))]),
-        ]),
-    ])
-}
-
 fn project_block(st: &str) -> Node {
     m("div").class("ae-field se-project").kids(vec![
         m("label").class("ae-label").child(m("span").child(lit("Project"))),

@@ -90,7 +90,7 @@ fn grow(_this: JsValue, args: js_sys::Array) -> JsValue {
 /// `font` is an optional font-family override (e.g. `var(--mono, monospace)`);
 /// empty leaves the component's default sans face.
 pub fn auto_textarea(model: &str, placeholder: &str, max_rows: u32, font: &str) -> Node {
-    let mut ta = m("textarea")
+    let ta = m("textarea")
         .class("auto-ta")
         .attr("rows", "1")
         .attr("placeholder", placeholder)
