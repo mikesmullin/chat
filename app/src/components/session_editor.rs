@@ -452,7 +452,7 @@ fn delete(_this: JsValue, _args: js_sys::Array) -> JsValue {
     js::set_bool(&s, "confirmDelete", false);
     js::call(&live, "deleteSession", &[JsValue::from_str(&id)]);
     js::set_bool(&s, "open", false);
-    mjs::redraw();
+    js::call(&mjs::store_ref("scope"), "go", &[JsValue::from_str("chats")]);
     JsValue::UNDEFINED
 }
 
