@@ -1,4 +1,4 @@
-use rustex1_kit::h::{m, Node};
+use rustex1_kit::h::{lit, m, Node};
 use rustex1_kit::js;
 use wasm_bindgen::JsValue;
 
@@ -67,6 +67,23 @@ pub const CSS: &str = r#"
   border-radius: 0 0 2px 2px;
 }
 :is(#sb, #home) .turn-row .name-tag { align-self: flex-start; margin-top: 4px; }
+
+:is(#sb, #home) .byline-reply {
+  display: inline-flex; align-items: center; gap: 4px;
+  border: 0; background: transparent; cursor: pointer;
+  font: inherit; font-size: 11px; line-height: 18px;
+  color: var(--gray-dim); padding: 0 4px; border-radius: 6px;
+}
+:is(#sb, #home) .byline-reply i { font-size: 12px; line-height: 18px; }
+:is(#sb, #home) .byline-reply:hover {
+  color: var(--agent-accent, var(--accent));
+  background: var(--panel-2);
+}
+:is(#sb, #home) .byline-reply:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+:is(#sb, #home) .byline-reply.is-target { color: var(--agent-accent, var(--accent)); }
+:is(#sb, #home) .turn-row > .byline-reply { flex: 0 0 auto; align-self: flex-start; margin-top: 1px; }
 
 :is(#sb, #home) .turn-row .bubble-assistant > div > :first-child { margin-top: 0; }
 :is(#sb, #home) .turn-row .bubble-assistant > div > :last-child { margin-bottom: 0; }
@@ -415,12 +432,31 @@ pub fn build_rows(
             }
         }
     }
-    // Only the newest assistant reply in the transcript is a valid Reply target:
-    // a direct reply is always appended to the end of the thread.
-    let last_assistant = items.iter().rposition(|r| js::get_str(r, "kind") == "assistant");
+    const REPLYABLE: [&str; 3] = ["assistant", "error", "system"];
+    let reply_target = items.len().checked_sub(1).filter(|&i| {
+        REPLYABLE.contains(&js::get_str(&items[i], "kind").as_str())
+    });
+    let last_handle = items
+        .iter()
+        .rev()
+        .filter(|r| js::get_str(r, "kind") != "user")
+        .find_map(|r| {
+            let h = js::get_str(r, "handle");
+            if h.is_empty() { None } else { Some(h) }
+        })
+        .unwrap_or_default();
     for (idx, row) in items.iter().enumerate() {
-        if js::get_str(row, "kind") == "assistant" {
-            js::set_bool(row, "replyHidden", Some(idx) != last_assistant);
+        let kind = js::get_str(row, "kind");
+        let is_target = reply_target == Some(idx);
+        match kind.as_str() {
+            "assistant" => js::set_bool(row, "replyHidden", !is_target),
+            "error" | "system" => {
+                js::set_bool(row, "replyTarget", is_target);
+                if is_target && js::get_str(row, "handle").is_empty() {
+                    js::set_str(row, "handle", &last_handle);
+                }
+            }
+            _ => {}
         }
     }
     let mut out = Vec::with_capacity(items.len());
@@ -643,6 +679,24 @@ pub(crate) fn stream_edges(this: JsValue, args: js_sys::Array) -> JsValue {
     JsValue::from_str(&format!("{}{}", if preceding { "" } else { " turn-first" }, if last { " turn-last" } else { "" }))
 }
 
+pub fn reply_button(st: &str, v: &str, show: &str) -> Node {
+    m("button")
+        .class("byline-reply")
+        .show(show)
+        .attr("type", "button")
+        .attr("title", "Enter direct reply — messages go to this agent only until you exit")
+        .attr("aria-label", "Reply to this agent")
+        .bind(
+            "class",
+            &format!("('byline-reply' + ({v}.handle && {v}.handle === {st}.replyTo && {v}.eventId && {v}.eventId === {st}.replyToEvent ? ' is-target' : ''))"),
+        )
+        .on("click", &format!("{st}.startReply({v}.handle, {v}.eventId)"))
+        .kids(vec![
+            Node::icon("arrow-elbow-left"),
+            m("span").child(lit("Reply")),
+        ])
+}
+
 pub fn row(st: &str, v: &str, parts: Vec<Node>) -> Node {
     m("div")
         .class("turn-row")
@@ -655,6 +709,7 @@ pub fn row(st: &str, v: &str, parts: Vec<Node>) -> Node {
                 .class("msg-block")
                 .bind("class", &format!("(({v}.kind === 'user' ? 'msg-user' : '') + (($store.ident.loaded && {v}.from && {v}.from !== $store.ident.name) ? ' msg-from-other' : '') + ({v}.directReply ? ' msg-direct-reply' : ''))"))
                 .kids(parts),
+            reply_button(st, v, &format!("{v}.replyTarget")),
         ])
 }
 
