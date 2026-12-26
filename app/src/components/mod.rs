@@ -23,6 +23,7 @@ pub mod metrics_tally;
 pub mod metrics_timeline;
 pub mod metrics_session_card;
 pub mod metrics_network;
+pub mod metrics_tool_perf;
 pub mod metrics_samples;
 pub mod global_metrics_page;
 pub mod session_metrics_page;
@@ -222,6 +223,7 @@ pub fn register() {
     metrics_timeline::register();
     metrics_session_card::register();
     metrics_network::register();
+    metrics_tool_perf::register();
     global_metrics_page::register();
     session_metrics_page::register();
     cycle_metrics_page::register();

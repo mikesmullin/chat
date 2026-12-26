@@ -7,7 +7,7 @@ use rustex1_kit::{js, mjs};
 use crate::api;
 use crate::components::{
     metrics_donut, metrics_heatmap, metrics_session_card, metrics_shared, metrics_stack,
-    metrics_tally, metrics_usage, page, samples,
+    metrics_tally, metrics_tool_perf, metrics_usage, page, samples,
 };
 use crate::css;
 
@@ -127,6 +127,70 @@ fn mc_hover_stack(_this: JsValue, args: js_sys::Array) -> JsValue {
     metrics_shared::hover_map(STORE, "hoverStack", &args)
 }
 
+fn gm_perf_kind(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "perfKind", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn gm_perf_lens(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let lens = js::arg_str(&args, 0);
+    let cur = js::get_str(&s, "perfLens");
+    let next = if lens == "all" {
+        "all".to_string()
+    } else if cur == lens {
+        "all".to_string()
+    } else {
+        lens
+    };
+    js::set_str(&s, "perfLens", &next);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn gm_perf_pick_attn(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::arg_str(&args, 0);
+    if name.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let cur = js::get_str(&s, "perfFnQuery");
+    let next = if cur == name { String::new() } else { name };
+    js::set_str(&s, "perfFnQuery", &next);
+    js::set_str(&s, "perfCallQuery", &next);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn gm_perf_pick_fn(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    let name = js::arg_str(&args, 0);
+    if name.is_empty() {
+        return JsValue::UNDEFINED;
+    }
+    let cur = js::get_str(&s, "perfCallQuery");
+    let next = if cur == name { String::new() } else { name };
+    js::set_str(&s, "perfCallQuery", &next);
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn gm_perf_fn_query(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "perfFnQuery", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
+fn gm_perf_call_query(_this: JsValue, args: js_sys::Array) -> JsValue {
+    let s = mjs::store_ref(STORE);
+    js::set_str(&s, "perfCallQuery", &js::arg_str(&args, 0));
+    mjs::redraw();
+    JsValue::UNDEFINED
+}
+
 fn mc_toggle(_this: JsValue, args: js_sys::Array) -> JsValue {
     metrics_shared::toggle_card(STORE, &args)
 }
@@ -237,6 +301,7 @@ pub fn parts(st: &str, v: &str) -> Vec<Node> {
             metrics_tally::card(st, "tally-tools", &format!("{v}.tallies.tools")),
             metrics_tally::card(st, "tally-commands", &format!("{v}.tallies.commands")),
         ]),
+        metrics_tool_perf::card(st, "tool-perf", v),
         m("div").class("mc-card").bind("class", &metrics_shared::collapsed(st, "sessions")).kids(vec![
             m("div").class("gm-list-head mc-card-head").kids(vec![
                 m("span").class("gm-list-title mc-card-title").on("click", &metrics_shared::toggle(st, "sessions")).child(lit("Sessions")),
@@ -303,6 +368,10 @@ pub fn register() {
         .str("day", "")
         .str("hoverDay", "")
         .str("hoverHeat", "")
+        .str("perfKind", "tools")
+        .str("perfLens", "all")
+        .str("perfFnQuery", "")
+        .str("perfCallQuery", "")
         .val("hoverSeg", &js::obj().into())
         .val("hoverStack", &js::obj().into())
         .val("mcCollapsed", &js::obj().into())
@@ -318,6 +387,12 @@ pub fn register() {
         .method("gmHeat", gm_heat)
         .method("mcHoverSeg", mc_hover_seg)
         .method("mcHoverStack", mc_hover_stack)
+        .method("gmPerfKind", gm_perf_kind)
+        .method("gmPerfLens", gm_perf_lens)
+        .method("gmPerfPickAttn", gm_perf_pick_attn)
+        .method("gmPerfPickFn", gm_perf_pick_fn)
+        .method("gmPerfFnQuery", gm_perf_fn_query)
+        .method("gmPerfCallQuery", gm_perf_call_query)
         .method("mcToggle", mc_toggle);
     mjs::store(STORE, &d.finish());
 }

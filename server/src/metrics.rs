@@ -148,6 +148,7 @@ struct Node {
     ttft: f64,
     gen_ms: f64,
     model: String,
+    ok: Option<bool>,
 }
 
 impl Node {
@@ -201,7 +202,7 @@ fn load_nodes(c: &Connection, ids: &[String]) -> HashMap<String, Vec<Node>> {
                 COALESCE(content, ''), COALESCE(ts, created_at), COALESCE(duration_ms, 0),
                 COALESCE(payload, '{}'), COALESCE(gen_prompt_tokens, 0),
                 COALESCE(gen_completion_tokens, 0), COALESCE(gen_ttft_ms, 0),
-                COALESCE(gen_duration_ms, 0)
+                COALESCE(gen_duration_ms, 0), ok
          FROM nodes WHERE conversation_id IN (SELECT value FROM json_each(?1))
          ORDER BY conversation_id, seq",
         [&list],
@@ -223,6 +224,10 @@ fn load_nodes(c: &Connection, ids: &[String]) -> HashMap<String, Vec<Node>> {
                     ttft: r.get(11)?,
                     gen_ms: r.get(12)?,
                     model: String::new(),
+                    ok: match r.get::<_, Option<i64>>(13)? {
+                        Some(v) => Some(v != 0),
+                        None => None,
+                    },
                 },
             ))
         },
@@ -1089,6 +1094,248 @@ pub fn session(root: &Path, id: &str, selected_step: Option<i64>) -> Result<Valu
     })?
 }
 
+#[derive(Default)]
+struct ToolPerf {
+    calls: u64,
+    failures: u64,
+    total_ms: f64,
+    failed_ms: f64,
+    slow_ms: f64,
+    slow_failures: u64,
+    failed_slow: u64,
+    slowest_ms: f64,
+    slow_count: u64,
+    last_ts: i64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_perf(
+    map: &mut BTreeMap<String, ToolPerf>,
+    calls: &mut Vec<(i64, Value)>,
+    name: &str,
+    at_ts: i64,
+    dur_ms: f64,
+    has_result: bool,
+    ok: bool,
+    input: &str,
+    output: &str,
+    conv: &Conv,
+) {
+    if name.is_empty() {
+        return;
+    }
+    let entry = map.entry(name.to_string()).or_default();
+    entry.calls += 1;
+    entry.total_ms += dur_ms;
+    if !ok {
+        entry.failures += 1;
+        entry.failed_ms += dur_ms;
+    }
+    if dur_ms >= 10_000.0 {
+        entry.slow_count += 1;
+        entry.slow_ms += dur_ms;
+        if !ok {
+            entry.slow_failures += 1;
+        }
+        if !ok {
+            entry.failed_slow += 1;
+        }
+    }
+    if dur_ms > entry.slowest_ms {
+        entry.slowest_ms = dur_ms;
+    }
+    entry.last_ts = entry.last_ts.max(at_ts);
+    let rec = json!({
+        "ts": at_ts,
+        "key": format!("call-{}-{}", at_ts, calls.len()),
+        "at": iso_from_ms(at_ts),
+        "atLabel": short_when(at_ts),
+        "name": name,
+        "sessionId": conv.id,
+        "sessionShort": conv.id.chars().take(6).collect::<String>(),
+        "sessionTitle": if conv.title.is_empty() { "Untitled session" } else { &conv.title },
+        "durationMs": dur_ms,
+        "durationDisplay": if has_result { duration(dur_ms) } else { "—".into() },
+        "status": if ok { "ok" } else { "error" },
+        "input": clip(input, 1800),
+        "output": clip(output, 1800),
+    });
+    calls.push((at_ts, rec));
+}
+
+fn perf_section(
+    map: &BTreeMap<String, ToolPerf>,
+    calls_in: Vec<(i64, Value)>,
+    noun: &str,
+    threshold: f64,
+) -> Value {
+    let mut rows: Vec<(&String, &ToolPerf)> = map.iter().collect();
+    rows.sort_by(|a, b| {
+        b.1.calls
+            .cmp(&a.1.calls)
+            .then_with(|| b.1.total_ms.total_cmp(&a.1.total_ms))
+    });
+    let total_calls: u64 = map.values().map(|p| p.calls).sum();
+    let total_failures: u64 = map.values().map(|p| p.failures).sum();
+    let total_ms: f64 = map.values().map(|p| p.total_ms).sum();
+    let total_slow: u64 = map.values().map(|p| p.slow_count).sum();
+    let make_summary = |calls: u64,
+                        unique: usize,
+                        failures: u64,
+                        slow: u64,
+                        total_ms: f64,
+                        slow_ms: f64,
+                        slow_failures: u64| {
+        let avg = if calls > 0 { total_ms / calls as f64 } else { 0.0 };
+        let rate = if calls > 0 {
+            pct(failures as f64 / calls as f64 * 100.0)
+        } else {
+            "—".to_string()
+        };
+        json!({
+            "totalCalls": calls,
+            "totalCallsDisplay": commas_u(calls),
+            "unique": unique,
+            "uniqueDisplay": commas_u(unique as u64),
+            "failures": failures,
+            "failuresDisplay": commas_u(failures),
+            "failureRate": rate,
+            "totalMs": total_ms,
+            "totalDisplay": duration(total_ms),
+            "avgMs": avg,
+            "avgDisplay": duration(avg),
+            "slowCount": slow,
+            "slowDisplay": commas_u(slow),
+            "slowThreshold": threshold,
+            "slowMs": slow_ms,
+            "slowFailures": slow_failures,
+        })
+    };
+    let fail_calls = total_failures;
+    let fail_unique = map.values().filter(|p| p.failures > 0).count();
+    let fail_ms: f64 = map.values().map(|p| p.failed_ms).sum();
+    let fail_slow: u64 = map.values().map(|p| p.failed_slow).sum();
+    let slow_calls = total_slow;
+    let slow_unique = map.values().filter(|p| p.slow_count > 0).count();
+    let slow_ms: f64 = map.values().map(|p| p.slow_ms).sum();
+    let slow_failures: u64 = map.values().map(|p| p.slow_failures).sum();
+    let functions: Vec<Value> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, (name, p))| {
+            let avg = if p.calls > 0 { p.total_ms / p.calls as f64 } else { 0.0 };
+            json!({
+                "key": format!("fn-{i}"),
+                "label": name,
+                "slot": (i % 8).to_string(),
+                "calls": p.calls,
+                "callsDisplay": commas_u(p.calls),
+                "failures": p.failures,
+                "failuresDisplay": commas_u(p.failures),
+                "failureRate": if p.calls > 0 { pct(p.failures as f64 / p.calls as f64 * 100.0) } else { "—".into() },
+                "totalMs": p.total_ms,
+                "totalDisplay": duration(p.total_ms),
+                "avgMs": avg,
+                "avgDisplay": duration(avg),
+                "slowestMs": p.slowest_ms,
+                "slowestDisplay": duration(p.slowest_ms),
+                "slowCount": p.slow_count,
+                "slowDisplay": commas_u(p.slow_count),
+                "last": iso_from_ms(p.last_ts),
+                "lastDisplay": short_when(p.last_ts),
+            })
+        })
+        .collect();
+
+    let most_failed = rows
+        .iter()
+        .filter(|(_, p)| p.failures > 0)
+        .max_by(|a, b| {
+            a.1.failures
+                .cmp(&b.1.failures)
+                .then_with(|| a.1.calls.cmp(&b.1.calls))
+        })
+        .map(|(name, p)| {
+            json!({
+                "name": name,
+                "value": format!("{} failures", commas_u(p.failures)),
+                "sub": format!("{} · {} calls", if p.calls > 0 { pct(p.failures as f64 / p.calls as f64 * 100.0) } else { "—".into() }, commas_u(p.calls)),
+            })
+        })
+        .unwrap_or(Value::Null);
+    let most_repeated = rows.first().map(|(name, p)| {
+        json!({
+            "name": name,
+            "value": format!("{} calls", commas_u(p.calls)),
+            "sub": format!("{} total", duration(p.total_ms)),
+        })
+    }).unwrap_or(Value::Null);
+
+    let mut calls_sorted = calls_in;
+    calls_sorted.sort_by(|a, b| b.0.cmp(&a.0));
+    let slowest = calls_sorted
+        .iter()
+        .max_by(|a, b| {
+            a.1["durationMs"].as_f64().unwrap_or(0.0).total_cmp(&b.1["durationMs"].as_f64().unwrap_or(0.0))
+        })
+        .map(|(_, c)| {
+            json!({
+                "name": c["name"],
+                "value": c["durationDisplay"],
+                "sub": format!(
+                    "{} · {}",
+                    c["status"].as_str().unwrap_or(""),
+                    c["atLabel"].as_str().unwrap_or("")
+                ),
+                "detail": clip(c["input"].as_str().unwrap_or(""), 160),
+            })
+        })
+        .unwrap_or(Value::Null);
+    let calls: Vec<Value> = calls_sorted.into_iter().take(300).map(|(_, c)| {
+        let mut obj = c;
+        if let Some(o) = obj.as_object_mut() { o.remove("ts"); }
+        obj
+    }).collect();
+
+    let mut summary = make_summary(
+        total_calls,
+        map.len(),
+        total_failures,
+        total_slow,
+        total_ms,
+        slow_ms,
+        slow_failures,
+    );
+    summary["noun"] = json!(noun);
+    let mut lenses = serde_json::Map::new();
+    lenses.insert(
+        "all".into(),
+        make_summary(total_calls, map.len(), total_failures, total_slow, total_ms, slow_ms, slow_failures),
+    );
+    lenses.insert(
+        "failures".into(),
+        make_summary(fail_calls, fail_unique, fail_calls, fail_slow, fail_ms, 0.0, 0),
+    );
+    lenses.insert(
+        "slow".into(),
+        make_summary(slow_calls, slow_unique, slow_failures, slow_calls, slow_ms, slow_ms, slow_failures),
+    );
+    summary["lenses"] = Value::Object(lenses);
+
+    json!({
+        "noun": noun,
+        "summary": summary,
+        "attention": {
+            "slowest": slowest,
+            "mostFailed": most_failed,
+            "mostRepeated": most_repeated,
+            "mostBackgrounded": Value::Null,
+        },
+        "functions": functions,
+        "calls": calls,
+    })
+}
+
 #[derive(Clone)]
 struct Conv {
     id: String,
@@ -1225,6 +1472,10 @@ pub fn global(root: &Path, range: &str, query: &str, group: &str, sort: &str, da
         let mut cat_sum: BTreeMap<&'static str, u64> = CATS.iter().map(|(k, _, _)| (*k, 0u64)).collect();
         let mut day_tokens: BTreeMap<String, (u64, f64, HashSet<String>)> = BTreeMap::new();
         let mut tool_map: BTreeMap<String, (u64, i64)> = BTreeMap::new();
+        let mut perf_map: BTreeMap<String, ToolPerf> = BTreeMap::new();
+        let mut cmd_perf_map: BTreeMap<String, ToolPerf> = BTreeMap::new();
+        let mut tool_calls_log: Vec<(i64, Value)> = Vec::new();
+        let mut cmd_calls_log: Vec<(i64, Value)> = Vec::new();
         let mut cmd_map: BTreeMap<String, (u64, i64)> = BTreeMap::new();
         let mut skill_map: BTreeMap<String, (u64, i64)> = BTreeMap::new();
 
@@ -1265,6 +1516,27 @@ pub fn global(root: &Path, range: &str, query: &str, group: &str, sort: &str, da
                 e.1 += s.cost;
                 e.2.insert(conv.id.clone());
             }
+            let mut results: HashMap<String, (bool, f64, i64, String)> = HashMap::new();
+            for r in &a.nodes {
+                if r.kind != "tool_result" {
+                    continue;
+                }
+                if let Some(id) = r.payload.get("tool_call_id").and_then(Value::as_str) {
+                    let explicit = r
+                        .ok
+                        .or_else(|| r.payload.get("ok").and_then(Value::as_bool))
+                        .or_else(|| r.payload.get("ok").and_then(Value::as_i64).map(|v| v != 0));
+                    let denied = r.payload.get("denied").and_then(Value::as_bool).unwrap_or(false);
+                    let ok = !(explicit == Some(false) || denied);
+                    let text = r
+                        .payload
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .unwrap_or_else(|| r.text());
+                    results.insert(id.to_string(), (ok, r.duration_ms.max(0.0), r.ts, text));
+                }
+            }
             for n in &a.nodes {
                 if n.kind != "tool_call" || n.ts < from_ms || n.ts > end_ms {
                     continue;
@@ -1278,14 +1550,69 @@ pub fn global(root: &Path, range: &str, query: &str, group: &str, sort: &str, da
                     n.tool_name.clone()
                 };
                 if !name.is_empty() {
-                    let e = tool_map.entry(name).or_insert((0, n.ts));
+                    let e = tool_map.entry(name.clone()).or_insert((0, n.ts));
                     e.0 += 1;
                     e.1 = e.1.max(n.ts);
-                }
-                if let Some(cmd) = command_name_of(n) {
-                    let e = cmd_map.entry(cmd).or_insert((0, n.ts));
-                    e.0 += 1;
-                    e.1 = e.1.max(n.ts);
+                    let call_id = n.payload.get("id").and_then(Value::as_str).unwrap_or("");
+                    let res = results.get(call_id);
+                    let (ok, dur, output) = if let Some((ok, d, rt, txt)) = res {
+                        let dur = if *d > 0.0 {
+                            *d
+                        } else if *rt > n.ts {
+                            (*rt - n.ts) as f64
+                        } else {
+                            0.0
+                        };
+                        (*ok, dur, txt.clone())
+                    } else {
+                        (true, 0.0, String::new())
+                    };
+                    let input = n
+                        .payload
+                        .get("args")
+                        .map(|a| serde_json::to_string(a).unwrap_or_default())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| n.text());
+                    record_perf(
+                        &mut perf_map,
+                        &mut tool_calls_log,
+                        &name,
+                        n.ts,
+                        dur,
+                        res.is_some(),
+                        ok,
+                        &input,
+                        &output,
+                        conv,
+                    );
+                    if let Some(cmd) = command_name_of(n) {
+                        let e = cmd_map.entry(cmd.clone()).or_insert((0, n.ts));
+                        e.0 += 1;
+                        e.1 = e.1.max(n.ts);
+                        let cmd_input = n
+                            .payload
+                            .get("args")
+                            .and_then(|a| {
+                                a.get("command")
+                                    .or_else(|| a.get("cmd"))
+                                    .or_else(|| a.get("code"))
+                            })
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| input.clone());
+                        record_perf(
+                            &mut cmd_perf_map,
+                            &mut cmd_calls_log,
+                            &cmd,
+                            n.ts,
+                            dur,
+                            res.is_some(),
+                            ok,
+                            &cmd_input,
+                            &output,
+                            conv,
+                        );
+                    }
                 }
                 if let Some(skill) = skill_name_of(n) {
                     let e = skill_map.entry(skill).or_insert((0, n.ts));
@@ -1459,6 +1786,9 @@ pub fn global(root: &Path, range: &str, query: &str, group: &str, sort: &str, da
             ],
         });
 
+        let tool_perf = perf_section(&perf_map, tool_calls_log, "tools", 10_000.0);
+        let command_perf = perf_section(&cmd_perf_map, cmd_calls_log, "programs", 10_000.0);
+
         let kpi = json!({
             "sessions": cards.len(),
             "sessionsDisplay": commas_u(cards.len() as u64),
@@ -1513,6 +1843,8 @@ pub fn global(root: &Path, range: &str, query: &str, group: &str, sort: &str, da
                 "commands": {"title": "Command Executions", "sub": "Programs the agent leaned on", "rows": tally_json(&cmd_map, 18)},
                 "skills": {"title": "Skill Loads", "sub": "Skills injected or loaded", "rows": tally_json(&skill_map, 12)},
             },
+            "toolPerf": tool_perf,
+            "commandPerf": command_perf,
             "groups": groups,
             "sessions": cards,
             "query": query,

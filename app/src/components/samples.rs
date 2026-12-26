@@ -2833,6 +2833,10 @@ pub fn register() {
         .str("smCategory", "")
         .str("hoverDay", "")
         .str("hoverHeat", "")
+        .str("perfKind", "tools")
+        .str("perfLens", "all")
+        .str("perfFnQuery", "")
+        .str("perfCallQuery", "")
         .val("hoverSeg", &js::obj().into())
         .val("hoverStack", &js::obj().into())
         .val("mcCollapsed", &js::obj().into())
@@ -2925,6 +2929,37 @@ pub fn register() {
         .method("cmOpenCycle", inert)
         .method("mcHoverSeg", |_, a| crate::components::metrics_shared::hover_seg(STORE, &a))
         .method("mcHoverStack", |_, a| crate::components::metrics_shared::hover_map(STORE, "hoverStack", &a))
+        .method("gmPerfKind", |_, a| { js::set_str(&mjs::store_ref(STORE), "perfKind", &js::arg_str(&a, 0)); mjs::redraw(); JsValue::UNDEFINED })
+        .method("gmPerfLens", |_, a| {
+            let s = mjs::store_ref(STORE);
+            let lens = js::arg_str(&a, 0);
+            let cur = js::get_str(&s, "perfLens");
+            let next = if lens == "all" { "all".to_string() } else if cur == lens { "all".to_string() } else { lens };
+            js::set_str(&s, "perfLens", &next);
+            mjs::redraw();
+            JsValue::UNDEFINED
+        })
+        .method("gmPerfPickAttn", |_, a| {
+            let s = mjs::store_ref(STORE);
+            let name = js::arg_str(&a, 0);
+            if name.is_empty() { return JsValue::UNDEFINED; }
+            let next = if js::get_str(&s, "perfFnQuery") == name { String::new() } else { name };
+            js::set_str(&s, "perfFnQuery", &next);
+            js::set_str(&s, "perfCallQuery", &next);
+            mjs::redraw();
+            JsValue::UNDEFINED
+        })
+        .method("gmPerfPickFn", |_, a| {
+            let s = mjs::store_ref(STORE);
+            let name = js::arg_str(&a, 0);
+            if name.is_empty() { return JsValue::UNDEFINED; }
+            let next = if js::get_str(&s, "perfCallQuery") == name { String::new() } else { name };
+            js::set_str(&s, "perfCallQuery", &next);
+            mjs::redraw();
+            JsValue::UNDEFINED
+        })
+        .method("gmPerfFnQuery", |_, a| { js::set_str(&mjs::store_ref(STORE), "perfFnQuery", &js::arg_str(&a, 0)); mjs::redraw(); JsValue::UNDEFINED })
+        .method("gmPerfCallQuery", |_, a| { js::set_str(&mjs::store_ref(STORE), "perfCallQuery", &js::arg_str(&a, 0)); mjs::redraw(); JsValue::UNDEFINED })
         .method("mcToggle", |_, a| crate::components::metrics_shared::toggle_card(STORE, &a))
         .method("openSuite", suite_open_sample)
         .method("closeSuite", suite_close_sample)
