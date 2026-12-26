@@ -365,6 +365,7 @@ fn home_composer() -> Node {
             "$store.live",
             vec![project],
             "Tell me what you'd like to build…",
+            true,
         ))
 }
 

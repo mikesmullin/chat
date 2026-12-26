@@ -409,10 +409,44 @@ pub fn metrics(st: &str) -> Node {
 }
 
 pub fn panel(st: &str) -> Node {
-    panel_with_extra(st, Vec::new(), "Message… (Enter send, Shift+Enter newline)")
+    panel_with_extra(st, Vec::new(), "Message… (Enter send, Shift+Enter newline)", false)
 }
 
-pub fn panel_with_extra(st: &str, extra: Vec<Node>, placeholder: &str) -> Node {
+pub fn panel_with_extra(st: &str, extra: Vec<Node>, placeholder: &str, new_chat: bool) -> Node {
+    let box_class = if new_chat {
+        "''".to_string()
+    } else {
+        format!("({st}.replyTo ? 'reply-attached' : '')")
+    };
+    let send_show = if new_chat {
+        "true".to_string()
+    } else {
+        format!("!{st}.waiting")
+    };
+    let send_disabled = if new_chat {
+        format!("!{st}.draft.trim()")
+    } else {
+        format!("{st}.treeOpen || !{st}.draft.trim()")
+    };
+    let enter = if new_chat {
+        format!("($event.shiftKey || ($event.preventDefault(), {st}.send()))")
+    } else {
+        format!("{st}.treeOpen ? ($event.preventDefault(), {st}.treeChooseSelected()) : ($event.shiftKey || ($event.preventDefault(), {st}.send()))")
+    };
+    let mut textarea = m("textarea")
+        .class("draft-ta")
+        .model(&format!("{st}.draft"))
+        .on("input", &format!("{st}.draftInput($event)"))
+        .attr("placeholder", placeholder)
+        .on("keydown.enter", &enter);
+    if !new_chat {
+        textarea = textarea
+            .on("click", &format!("{st}.markSessionRead({st}.activeId)"))
+            .on("keydown", &format!("$event.key !== 'Escape' && {st}.treeResetEscape()"))
+            .on("keydown.escape", &format!("({st}.waiting ? {st}.stop() : {st}.treeEscape($event))"))
+            .on("keydown.up", &format!("{st}.treeOpen ? ($event.preventDefault(), {st}.treeMove(-1)) : (!$event.shiftKey && !$event.ctrlKey && !$event.altKey && !$event.metaKey && $el.selectionStart === $el.selectionEnd && !$el.value.slice(0, $el.selectionStart).includes('\\n') && {st}.historyMove(-1, $event))"))
+            .on("keydown.down", &format!("{st}.treeOpen ? ($event.preventDefault(), {st}.treeMove(1)) : (!$event.shiftKey && !$event.ctrlKey && !$event.altKey && !$event.metaKey && $el.selectionStart === $el.selectionEnd && !$el.value.slice($el.selectionEnd).includes('\\n') && {st}.historyMove(1, $event))"));
+    }
     m("footer").class("composer composer-flat").child(
         m("div").class("composer-inner").kids(vec![
             m("div")
@@ -458,19 +492,9 @@ pub fn panel_with_extra(st: &str, extra: Vec<Node>, placeholder: &str) -> Node {
                 ]),
             m("div")
                 .class("composer-box")
-                .bind("class", &format!("({st}.replyTo ? 'reply-attached' : '')"))
+                .bind("class", &box_class)
                 .kids(vec![
-                m("textarea")
-                    .class("draft-ta")
-                    .model(&format!("{st}.draft"))
-                    .on("input", &format!("{st}.draftInput($event)"))
-                    .attr("placeholder", placeholder)
-                    .on("click", &format!("{st}.markSessionRead({st}.activeId)"))
-                    .on("keydown", &format!("$event.key !== 'Escape' && {st}.treeResetEscape()"))
-                    .on("keydown.enter", &format!("{st}.treeOpen ? ($event.preventDefault(), {st}.treeChooseSelected()) : ($event.shiftKey || ($event.preventDefault(), {st}.send()))"))
-                    .on("keydown.escape", &format!("({st}.waiting ? {st}.stop() : {st}.treeEscape($event))"))
-                    .on("keydown.up", &format!("{st}.treeOpen ? ($event.preventDefault(), {st}.treeMove(-1)) : (!$event.shiftKey && !$event.ctrlKey && !$event.altKey && !$event.metaKey && $el.selectionStart === $el.selectionEnd && !$el.value.slice(0, $el.selectionStart).includes('\\n') && {st}.historyMove(-1, $event))"))
-                    .on("keydown.down", &format!("{st}.treeOpen ? ($event.preventDefault(), {st}.treeMove(1)) : (!$event.shiftKey && !$event.ctrlKey && !$event.altKey && !$event.metaKey && $el.selectionStart === $el.selectionEnd && !$el.value.slice($el.selectionEnd).includes('\\n') && {st}.historyMove(1, $event))")),
+                textarea,
                 m("div").class("composer-attach-chip").show(&format!("{st}.image")).kids(vec![
                     m("img")
                         .bind("src", &format!("{st}.image"))
@@ -482,40 +506,49 @@ pub fn panel_with_extra(st: &str, extra: Vec<Node>, placeholder: &str) -> Node {
                         .on("click", &format!("{st}.dropImage()"))
                         .child(Node::icon("x")),
                 ]),
-                m("div").class("composer-row").kids(extra).kids(vec![
-                    m("button")
-                        .class("composer-attach")
-                        .attr("type", "button")
-                        .attr("title", "Attach an image")
-                        .attr("aria-label", "Attach an image")
-                        .on("click", &format!("{st}.pickImage()"))
-                        .child(Node::icon("image-square")),
-                    m("input")
-                        .class("composer-image-input")
-                        .attr("type", "file")
-                        .attr("accept", "image/png,image/jpeg,image/gif,image/webp")
-                        .attr("style", "display:none")
-                        .on("change", &format!("{st}.imageChosen($event)")),
-                    m("button")
-                        .class("btn-stop")
-                        .attr("type", "button")
-                        .show(&format!("{st}.waiting"))
-                        .on("click", &format!("{st}.stop()"))
-                        .bind("disabled", &format!("{st}.stopping"))
-                        .bind(
-                            "title",
-                            &format!("({st}.stopping ? 'Stopping…' : 'Stop')"),
-                        )
-                        .child(Node::icon("stop")),
-                    m("button")
-                        .class("btn-primary")
-                        .attr("type", "button")
-                        .show(&format!("!{st}.waiting"))
-                        .bind("disabled", &format!("{st}.treeOpen || !{st}.draft.trim()"))
-                        .on("click", &format!("{st}.send()"))
-                        .attr("title", "Send")
-                        .child(Node::icon("arrow-up")),
-                ]),
+                m("div").class("composer-row").kids(extra).kids({
+                    let mut row: Vec<Node> = vec![
+                        m("button")
+                            .class("composer-attach")
+                            .attr("type", "button")
+                            .attr("title", "Attach an image")
+                            .attr("aria-label", "Attach an image")
+                            .on("click", &format!("{st}.pickImage()"))
+                            .child(Node::icon("image-square")),
+                        m("input")
+                            .class("composer-image-input")
+                            .attr("type", "file")
+                            .attr("accept", "image/png,image/jpeg,image/gif,image/webp")
+                            .attr("style", "display:none")
+                            .on("change", &format!("{st}.imageChosen($event)")),
+                    ];
+                    if !new_chat {
+                        row.push(
+                            m("button")
+                                .class("btn-stop")
+                                .attr("type", "button")
+                                .show(&format!("{st}.waiting"))
+                                .on("click", &format!("{st}.stop()"))
+                                .bind("disabled", &format!("{st}.stopping"))
+                                .bind(
+                                    "title",
+                                    &format!("({st}.stopping ? 'Stopping…' : 'Stop')"),
+                                )
+                                .child(Node::icon("stop")),
+                        );
+                    }
+                    row.push(
+                        m("button")
+                            .class("btn-primary")
+                            .attr("type", "button")
+                            .show(&send_show)
+                            .bind("disabled", &send_disabled)
+                            .on("click", &format!("{st}.send()"))
+                            .attr("title", "Send")
+                            .child(Node::icon("arrow-up")),
+                    );
+                    row
+                }),
             ]),
         ]),
     )
