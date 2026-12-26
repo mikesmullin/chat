@@ -60,6 +60,7 @@ pub mod card;
 pub mod fold_card;
 pub mod form_toolbar;
 pub mod hint_text;
+pub mod highlight;
 pub mod input_prompt;
 pub mod history_tree;
 pub mod identity_switcher;
@@ -266,6 +267,7 @@ pub fn register() {
     hint_text::register();
     history_tree::register();
     identity_switcher::register();
+    highlight::register();
     lightbox::register();
     live::register();
     markdown::register();
