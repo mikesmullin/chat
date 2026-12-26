@@ -3233,6 +3233,7 @@ pub fn register() {
         .method("closeTab", close_tab)
         .method("newSession", inert)
         .method("newSessionProject", inert)
+        .method("copySession", inert)
         .method("refresh", inert)
         .method("toggleCard", toggle_card)
         .method("accentOf", accent_of)

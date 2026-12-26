@@ -339,6 +339,100 @@ fn open_session_metrics(_this: JsValue, _args: js_sys::Array) -> JsValue {
     JsValue::UNDEFINED
 }
 
+fn copy_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
+    let live = mjs::store_ref(STORE);
+    let rows = js_sys::Array::from(&js::get(&live, "messages"));
+    let id = js::get_str(&live, "activeId");
+    let highlights = if id.is_empty() {
+        Vec::new()
+    } else {
+        crate::helpers::ls_str_list(&format!("chat.hi.{id}"))
+            .map(|arr| js_sys::Array::from(&arr).iter().filter_map(|v| v.as_string()).collect())
+            .unwrap_or_default()
+    };
+    let markdown = session_markdown(&rows, &highlights);
+    write_clipboard(&markdown);
+    JsValue::UNDEFINED
+}
+
+fn collapse_question(text: &str) -> String {
+    text.trim()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn with_highlights(text: &str, highlights: &[String]) -> String {
+    if highlights.is_empty() {
+        return text.trim().to_string();
+    }
+    let blocks: Vec<&str> = text.trim().split("\n\n").collect();
+    let mut out: Vec<String> = Vec::new();
+    for block in blocks {
+        let quoted: Vec<String> = highlights
+            .iter()
+            .map(|h| h.trim())
+            .filter(|h| !h.is_empty() && block.contains(h))
+            .map(|h| format!("> {h}"))
+            .collect();
+        if quoted.is_empty() {
+            out.push(block.to_string());
+        } else {
+            out.push(format!("{}\n\n{}", quoted.join("\n"), block));
+        }
+    }
+    out.join("\n\n")
+}
+
+fn session_markdown(rows: &js_sys::Array, highlights: &[String]) -> String {
+    let mut turns: Vec<String> = Vec::new();
+    let mut parts: Vec<String> = Vec::new();
+    let flush = |turns: &mut Vec<String>, parts: &mut Vec<String>| {
+        if !parts.is_empty() {
+            turns.push(parts.join("\n\n"));
+            parts.clear();
+        }
+    };
+    for row in rows.iter() {
+        let kind = js::get_str(&row, "kind");
+        let text = js::get_str(&row, "text");
+        if kind == "user" {
+            flush(&mut turns, &mut parts);
+            let q = collapse_question(&text);
+            if !q.is_empty() {
+                parts.push(format!("> User: {q}"));
+            }
+        } else if kind == "assistant" {
+            let answer = with_highlights(&text, highlights);
+            if !answer.is_empty() {
+                parts.push(answer);
+            }
+        }
+    }
+    flush(&mut turns, &mut parts);
+    turns.join("\n\n---\n\n")
+}
+
+fn write_clipboard(text: &str) {
+    let nav = js::get(&js::global(), "navigator");
+    let clip = js::get(&nav, "clipboard");
+    if !js::is_missing(&clip) && js::get(&clip, "writeText").is_function() {
+        js::call(&clip, "writeText", &[JsValue::from_str(text)]);
+        return;
+    }
+    let doc = js::document();
+    let ta = js::call(&doc, "createElement", &[JsValue::from_str("textarea")]);
+    js::set_str(&ta, "value", text);
+    js::set_str(&ta, "style", "position:fixed;opacity:0");
+    let body = js::get(&doc, "body");
+    js::call(&body, "appendChild", &[ta.clone()]);
+    js::call(&ta, "select", &[]);
+    js::call(&doc, "execCommand", &[JsValue::from_str("copy")]);
+    js::call(&ta, "remove", &[]);
+}
+
 fn judge_session(_this: JsValue, _args: js_sys::Array) -> JsValue {
     let live = mjs::store_ref(STORE);
     let id = js::get_str(&live, "activeId");
@@ -1677,6 +1771,7 @@ pub fn register() {
         .method("openSessionRow", open_session_row)
         .method("editSession", edit_session)
         .method("judgeSession", judge_session)
+        .method("copySession", copy_session)
         .method("sessionMetrics", open_session_metrics)
         .method("chatRows", chat_rows)
         .method("openAgent", open_agent)

@@ -85,6 +85,7 @@ pub fn roster(st: &str) -> Node {
             vec![
                 action_menu::item("'session-actions'", "New Chat", "", &format!("{st}.newSession()")),
                 action_menu::item("'session-actions'", "Edit Session", "", &format!("{st}.editSession()")),
+                action_menu::item("'session-actions'", "Copy to Clipboard", "", &format!("{st}.copySession()")),
                 action_menu::item("'session-actions'", "Session Metrics", "", &format!("{st}.sessionMetrics()")),
                 action_menu::item(
                     "'session-actions'",
