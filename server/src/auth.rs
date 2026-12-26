@@ -359,7 +359,13 @@ impl Gate for GateImpl {
                     status: 200,
                     headers: vec![],
                     content_type: "text/html; charset=utf-8",
-                    body: LOGIN_FORM.as_bytes().to_vec(),
+                    body: LOGIN_FORM
+                        .replace("<!--FORM_HIDDEN-->", "")
+                        .replace(
+                            r#"<div id="sso-wrap" style="display:grid;gap:12px;width:min(320px,86vw)">"#,
+                            r#"<div id="sso-wrap" style="display:none">"#,
+                        )
+                        .into_bytes(),
                 })
             }
             ("POST", "/login", false) => return login(req, peer),
