@@ -406,6 +406,9 @@ app/src/
   element's geometry and behavior.
 - **No real names in committed files.** Placeholders are **Bob** and **Alice**
   (DBs may keep real names; git may not; cover ALL-CAPS variants too).
+  Exception: `Mike Smullin` and `mike@smullindesign.com` (this address only)
+  are public knowledge, not PII. Do not scrub them, and never replace them with
+  a placeholder in `LICENSE` or other attribution.
 - Do not commit code comments or unit tests in this repo (temporary by policy).
 - **Create/edit forms have no Close button** — toolbar holds Save (and Delete
   when editing). Leave via page nav / browser back / toggling the item.
