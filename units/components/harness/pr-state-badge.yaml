@@ -1,0 +1,22 @@
+component: pr-state-badge
+group: Status
+doc: The state of a pull request, in a line of text.
+source: harness/app/src/components/pr_state_badge.rs
+props:
+  state: {type: enum, options: [open, review, approved, merged, rejected], default: open}
+template: |
+  <span class="pr-badge st-{state}" title={state}><i class="ph ph-{ {open: 'git-pull-request', review: 'eye', approved: 'seal-check', merged: 'git-merge', rejected: 'prohibit'}[state] }"/><span>{state}</span></span>
+css: |
+  .pr-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .02em; border: 1px solid transparent; white-space: nowrap; }
+  .pr-badge .ph { font-size: 11px; line-height: 1; }
+  .st-open { background: color-mix(in srgb, var(--pastel-green, #22c55e) 15%, transparent); color: var(--pastel-green, #22c55e); border-color: color-mix(in srgb, var(--pastel-green, #22c55e) 35%, transparent); }
+  .st-review { background: color-mix(in srgb, var(--mjs-yellow) 15%, transparent); color: var(--mjs-yellow); border-color: color-mix(in srgb, var(--mjs-yellow) 35%, transparent); }
+  .st-approved { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+  .st-merged { background: color-mix(in srgb, var(--pastel-purple, #a78bfa) 18%, transparent); color: var(--pastel-purple, #a78bfa); border-color: color-mix(in srgb, var(--pastel-purple, #a78bfa) 40%, transparent); }
+  .st-rejected { background: color-mix(in srgb, var(--danger, #d9534f) 12%, transparent); color: var(--danger, #d9534f); border-color: color-mix(in srgb, var(--danger, #d9534f) 32%, transparent); }
+states:
+  - {name: Open, props: {state: open}}
+  - {name: In review, props: {state: review}}
+  - {name: Approved, props: {state: approved}}
+  - {name: Merged, props: {state: merged}}
+  - {name: Rejected, props: {state: rejected}}

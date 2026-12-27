@@ -1,0 +1,30 @@
+component: pr-state-pill
+group: Status
+doc: Where a pull request stands.
+source: harness/app/src/components/pr_state_pill.rs
+props:
+  state: {type: enum, options: [open, review, approved, merged, rejected], default: open}
+derive:
+  icon: "{open: 'git-pull-request', review: 'eye', approved: 'seal-check', merged: 'git-branch', rejected: 'prohibit'}[state] ?? 'question'"
+  label: "{open: 'Open', review: 'In review', approved: 'Approved', merged: 'Merged', rejected: 'Rejected'}[state] ?? state"
+template: |
+  <span class="pr-pill p-{state}"><i class="ph ph-{icon}"/><span>{label}</span></span>
+css: |
+  .pr-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 14px; border-radius: 999px;
+    font-size: 13px; font-weight: 700; letter-spacing: .01em;
+    color: #fff; white-space: nowrap;
+  }
+  .pr-pill .ph { font-size: 14px; line-height: 1; }
+  .pr-pill.p-open { background: #166534; }
+  .pr-pill.p-review { background: var(--mjs-yellow); color: #201a05; }
+  .pr-pill.p-approved { background: var(--accent); }
+  .pr-pill.p-merged { background: #6d28d9; }
+  .pr-pill.p-rejected { background: var(--danger, #d9534f); }
+states:
+  - {name: Open, props: {state: open}}
+  - {name: In review, props: {state: review}}
+  - {name: Approved, props: {state: approved}}
+  - {name: Merged, props: {state: merged}}
+  - {name: Rejected, props: {state: rejected}}

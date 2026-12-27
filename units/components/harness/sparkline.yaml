@@ -1,0 +1,46 @@
+component: sparkline
+group: Metrics
+doc: A trend in one line, without axes.
+source: harness/app/src/components/sparkline.rs
+width: 300px
+props:
+  title: {type: str, required: true}
+  sub: {type: str}
+  values: {type: list, required: true, doc: Numbers. A null is a gap.}
+  max: {type: num, doc: "The top of the scale, when lines are compared. The scale then starts at 0."}
+  slot: {type: num, default: 0, doc: Which colour of the charts, 0 to 5.}
+  footer: {type: str}
+derive:
+  at: "filter(range(len(values)), i => values[i] != null)"
+  nums: "map(at, i => values[i])"
+  span: "at[len(at) - 1] - at[0]"
+  lo: "max == null ? min(nums) : 0"
+  hi: "max ?? max(nums)"
+  points: "map(at, i => fixed(span == 0 ? 50 : (i - at[0]) / span * 100, 2) + ' ' + fixed(hi > lo ? 28 - (values[i] - lo) / (hi - lo) * 26 : 15, 2))"
+  path: "len(points) == 1 ? 'M' + points[0] + ' L50.50 ' + split(points[0], ' ')[1] : len(points) ? 'M' + join(points, ' L') : ''"
+template: |
+  <div class="vp">
+    <div class="vp-titles"><span class="vp-title"><span>{title}</span></span><span :if="sub" class="vp-sub">{sub}</span></div>
+    <svg class="spark viz-c{slot}" viewBox="0 0 100 30" preserveAspectRatio="none"><path d={path}/></svg>
+    <span :if="footer" class="vp-sub">{footer}</span>
+  </div>
+css: |
+  .vp {
+    min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: color-mix(in srgb, var(--bg) 55%, var(--panel));
+  }
+  .vp-titles { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .vp-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .vp-sub { font-size: 11.5px; color: var(--gray-dim); }
+  .spark { display: block; width: 100%; height: 44px; overflow: visible; }
+  .spark path {
+    fill: none; stroke: var(--c); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+states:
+  - {name: Rising, props: {title: Runs per day, sub: last 14 days, values: [3, 4, 4, 6, 5, 8, 7, 9, 12, 11, 14, 13, 17, 19], footer: 132 runs}}
+  - {name: Second colour, props: {title: Failures, values: [5, 2, 6, 1, 0, 3, 1, 1], slot: 3}}
+  - {name: Fixed scale, props: {title: Success rate, values: [82, 88, 91, 90, 95], max: 100, slot: 1}}
+  - {name: One value, props: {title: First day, values: [4], slot: 2}}
+  - {name: Empty, props: {title: No data yet, values: []}}

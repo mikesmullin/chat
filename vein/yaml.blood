@@ -1,0 +1,49 @@
+/// YAML into a [[Val]]. Every unit file goes through here.
+namespace vein
+
+@derive(Eq, Show)
+pub struct BadYaml { pub why: str }
+
+pub fn Heap.yaml(mut h: Heap, src: str) -> Val fails { BadYaml } {
+    let doc = yaml.Doc.parse(src) catch { e => fail BadYaml { why: "line ${e.line}, column ${e.col}: ${e.msg}" } }
+    let .Some(root) = doc.root_id() else { return Val.Null }
+    h.from_node(doc, root, 0)?
+}
+
+priv fn Heap.from_node(mut h: Heap, doc: yaml.Doc, id: yaml.NodeId, depth: u64) -> Val fails { BadYaml } {
+    if depth > 60 { fail BadYaml { why: "nested deeper than 60" } }
+    match doc.kind(id) {
+        .Doc => match doc.first_child(id) { .Some(k) => h.from_node(doc, k, depth + 1)?, .None => Val.Null },
+        .Alias => match doc.resolve(id) { .Some(k) => h.from_node(doc, k, depth + 1)?, .None => fail BadYaml { why: "an alias names no anchor" } },
+        .Scalar => {
+            let text = doc.as_str(id) ?? ""
+            if doc.scalar_style(id) is .Plain { h.plain(text) } else { h.str(text) }
+        },
+        .Seq | .Map => {
+            let items: Vec<Val> = []
+            let at = doc.first_child(id)
+            while at is .Some(k) {
+                // A key is always text, so `on:` and `1:` mean what they say.
+                if doc.kind(id) == .Map && items.len() % 2 == 0 { let name = doc.as_str(k) ?? ""; items.push(h.str(name)) }
+                else { items.push(h.from_node(doc, k, depth + 1)?) }
+                at = doc.next_child(id, k)
+            }
+            if doc.kind(id) == .Map { h.obj(items) } else { h.list(items) }
+        },
+    }
+}
+
+priv fn Heap.plain(mut h: Heap, s: str) -> Val {
+    match s {
+        "" | "~" | "null" => return Val.Null,
+        "true" => return Val.Bool(true),
+        "false" => return Val.Bool(false),
+        _ => {},
+    }
+    let b: [u8] = s
+    // A number as JSON writes it. A version or a date stays text.
+    if (b[0] >= '0' && b[0] <= '9') || (b[0] == '-' && b.len() > 1) {
+        if (try h.parse(b)).ok() is .Some(v) && v is .Num(_) { return v }
+    }
+    h.str(s)
+}

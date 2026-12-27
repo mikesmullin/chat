@@ -1,0 +1,16 @@
+table: repos
+group: Version control
+doc: A git repository that the factory works on.
+source: harness/server/src/db.rs, 0001_vcs
+columns:
+  id: {type: text, pk: true, doc: A short slug.}
+  name: {type: text, not_null: true, unique: true, doc: The name that people see.}
+  path: {type: text, not_null: true, doc: Where the checkout is on disk.}
+  description: {type: text, not_null: true, default: "", doc: One line about it.}
+  default_branch: {type: text, not_null: true, default: main, doc: What a pull request goes to.}
+  settings: {type: json, not_null: true, default: "{}", doc: Overrides of the factory settings.}
+  created_at: {type: time, not_null: true, doc: "ISO 8601, in UTC."}
+  updated_at: {type: time, not_null: true, doc: "ISO 8601, in UTC."}
+seed:
+  - {id: atlas, name: Atlas, path: /srv/repos/atlas, description: The map service, created_at: "2026-12-20T09:00:00Z", updated_at: "2026-12-20T09:00:00Z"}
+  - {id: lantern, name: Lantern, path: /srv/repos/lantern, description: Alerts and paging, created_at: "2026-12-20T09:00:00Z", updated_at: "2026-12-20T09:00:00Z"}

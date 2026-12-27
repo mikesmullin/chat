@@ -1,0 +1,3 @@
+.build/
+data/
+web/public/vein.wasm

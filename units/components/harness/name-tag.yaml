@@ -1,0 +1,33 @@
+component: name-tag
+group: Status
+doc: Who said it, in their colour. With `link` it is a button.
+source: harness/app/src/components/name_tag.rs
+props:
+  name: {type: str, required: true}
+  icon: {type: icon, default: robot}
+  accent: {type: str, default: "#a78bfa", doc: The colour of the agent.}
+  when: {type: str, doc: "How long ago, such as `5m`."}
+  link: {type: bool}
+emits:
+  open: "{name}"
+on:
+  open: "emit open {name: name}"
+template: |
+  <span>
+    <button :if="link" type="button" class="name-tag" style="--agent-accent: {accent}" @click="open"><span class="name-tag-who"><i class="ph ph-{icon}"/><span>{name}</span></span></button>
+    <span :else class="name-tag" style="--agent-accent: {accent}" title={name}>
+      <span class="name-tag-who"><i class="ph ph-{icon}"/><span>{name}</span></span>
+      <span :if="when" class="name-tag-when">· {when}</span>
+    </span>
+  </span>
+css: |
+  .name-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; line-height: 18px; color: var(--agent-accent, #a78bfa); }
+  .name-tag-who { display: inline-flex; align-items: center; gap: 5px; }
+  .name-tag i { font-size: 13px; line-height: 18px; }
+  .name-tag-when { color: var(--gray-dim); }
+  button.name-tag { background: transparent; border: 0; padding: 0; font-family: inherit; text-align: left; cursor: pointer; }
+  button.name-tag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+states:
+  - {name: Agent, props: {name: planner, when: 5m ago}}
+  - {name: Person, props: {name: you, icon: user, accent: "#7dcfc1", when: just now}}
+  - {name: Link, props: {name: reviewer, icon: seal-check, accent: "#f0b8ce", link: true}}

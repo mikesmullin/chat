@@ -1,0 +1,36 @@
+api: factory
+base: /api/factory
+doc: Jobs and their runs.
+errors:
+  job_missing: {status: 404, message: There is no job with this id., fix: "Read the ids from GET /api/factory/jobs."}
+routes:
+  jobs:
+    get: /jobs
+    doc: Every job, with its last run.
+    tool: true
+    sql: |
+      SELECT j.id, j.name, j.description, j.cron, j.enabled, r.state AS last_state, r.created_at AS last_at
+      FROM jobs j LEFT JOIN runs r ON r.id = (SELECT max(id) FROM runs WHERE job_id = j.id)
+      ORDER BY j.name
+    out: [{id: int, name: str, description: str, cron: str, enabled: bool, last_state: str, last_at: str}]
+  enable:
+    patch: /jobs/{id}
+    doc: Turns the triggers of a job on or off.
+    tool: true
+    in:
+      id: {type: int, doc: The id of the job., example: 2}
+      enabled: {type: bool, required: true, example: true}
+    sql: UPDATE jobs SET enabled = :enabled WHERE id = :id RETURNING *
+    one: true
+    none: job_missing
+    out: jobs
+    touches: [data]
+  runs:
+    get: /jobs/{id}/runs
+    doc: The runs of a job, the newest first.
+    tool: true
+    in:
+      id: {type: int, doc: The id of the job., example: 1}
+      limit: {type: int, min: 1, max: 100, default: 20}
+    sql: SELECT * FROM runs WHERE job_id = :id ORDER BY number DESC LIMIT :limit
+    out: [runs]

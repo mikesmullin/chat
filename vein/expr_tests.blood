@@ -1,0 +1,54 @@
+namespace vein
+
+priv fn calc(src: str, data: str) -> str fails { BadCode, BadJson } {
+    let h = Heap.new()
+    let c = Code.new()
+    let s = Scope.new()
+    let d = h.parse(data)?
+    for i in 0..d.len() { let k = h.text_of(h.key_at(d, i)); s.add(c.sym(k), h.val_at(d, i)) }
+    let e = c.read(mut h, src)?
+    let v = c.run(mut h, mut s, e)
+    h.json_str(v)
+}
+
+test "expressions" {
+    let cases: Vec<(str, str)> = [
+        ("1 + 2 * 3", "7"), ("(1 + 2) * 3", "9"), ("10 - 2 - 3", "5"), ("-n + 1", "-4"), ("7 % 4", "3"), ("1 / 0", "0"),
+        ("'a' + 1", "\"a1\""), ("n > 3 && 'yes'", "\"yes\""), ("nope.deep.er", "null"), ("nope ?? 'x'", "\"x\""),
+        ("n == 5 ? 'five' : 'other'", "\"five\""), ("xs[1]", "2"), ("o.k", "\"v\""), ("o['k']", "\"v\""), ("len(xs)", "3"),
+        ("map(xs, x => x * 2)", "[2,4,6]"), ("filter(xs, x => x > 1)", "[2,3]"), ("sum(xs)", "6"), ("join(xs, '-')", "\"1-2-3\""),
+        ("sort(xs, x => -x)", "[3,2,1]"), ("{a: 1, 'b c': [n]}", "{\"a\":1,\"b c\":[5]}"), ("fixed(3.14159, 2)", "\"3.14\""),
+        ("slice('héllo', 0, 2)", "\"hé\""), ("some(xs, x => x == 2)", "true"), ("get({a: 1}, 'b', 9)", "9"), ("bytes(1536)", "\"1.5 KB\""),
+        ("ms(190000)", "\"3m 10s\""), ("plural(1, 'run') + ', ' + plural(2, 'run')", "\"1 run, 2 runs\""), ("!xs", "false"), ("max(xs)", "3"), ("hash('Bob')", "275502"), ("hash('ajcs-bot-with-a-long-name')", "2567157340"), ("json({a: [1], b: {}}, 2)", "\"{\\n  \\\"a\\\": [\\n    1\\n  ],\\n  \\\"b\\\": {}\\n}\""),
+        ("put({a: 1}, 'b', 2)", "{\"a\":1,\"b\":2}"), ("uniq([1, 2, 1])", "[1,2]"), ("flat([[1], [2, 3], 4])", "[1,2,3,4]"),
+    ]
+    for (src, want) in cases {
+        let got = calc(src, r#"{"n":5,"xs":[1,2,3],"o":{"k":"v"}}"#)?
+        assert "$src = $got" == "$src = $want"
+    }
+}
+
+test "text with holes" {
+    let h = Heap.new()
+    let c = Code.new()
+    let s = Scope.new()
+    s.add(c.sym("n"), Val.Num(3.0))
+    let e = c.read_text(mut h, "a {n} b {n + 1}{'}'}")?
+    let v = c.run(mut h, mut s, e)
+    assert h.text_of(v) == "a 3 b 4}"
+    let one = c.read_text(mut h, "{n}")?
+    assert c.run(mut h, mut s, one) is .Num(_)
+}
+
+priv fn refused(src: str) -> bool {
+    let h = Heap.new()
+    let c = Code.new()
+    (try c.read(mut h, src)).is_err()
+}
+
+test "mistakes have a place and a reason" {
+    assert refused("1 +")
+    assert refused("fetch('x')")
+    assert refused("window.")
+    assert refused("a b")
+}

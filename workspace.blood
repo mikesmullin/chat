@@ -1,0 +1,10 @@
+Workspace {
+    members: ["vein", "web", "server"]
+    toolchain: "0.0.24"
+    grants: [
+        Grant { via: ["hyper", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["hyper", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["hyper", "tls"], caps: [.Fs] }
+        Grant { via: ["hyper", "http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

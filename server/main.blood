@@ -1,0 +1,137 @@
+/// The server: one binary that turns a folder of units into an app.
+namespace harness
+
+@derive(hyper.Api)
+@hyper.api(title: "Harness", version: "0.1.0", description: "Every operation is defined by a unit in units/api.")
+pub shareable service Engine {
+    /// The components, the pages and the calls, for the browser.
+    @hyper.get(path: "/_vein/bundle")
+    fn bundle() -> http.Response
+    /// Says when units or data change.
+    @hyper.get(path: "/_vein/live", stream: true)
+    fn live(mut c: hyper.Ctx) -> http.Response
+}
+
+pub layer EngineLive(dir: str): Engine needs { std.sys.Fs } {
+    fn bundle() -> http.Response { http.Response.text(200, bundle_text(dir)).with_content_type("application/json").with_header("Cache-Control", "no-store") }
+    fn live(mut c: hyper.Ctx) -> http.Response {
+        c.subscribe("vein")
+        hyper.events(mut c, [hyper.Event { data: "{}", event: "hello" }])
+    }
+}
+
+priv fn bundle_text(dir: str) -> str needs { std.sys.Fs } { bundle(World.load(dir)) }
+
+/// The routes of the units, as a plugin. They are in OpenAPI and are MCP tools like every other operation.
+pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.SseHub } {
+    let first: u32 = hyper.route_id("harness.units", 0)
+
+    fn spec() -> hyper.Spec {
+        let s = hyper.App.spec()
+        for i in 0..w.routes.len() { if w.routes[i].starts() { s.endpoints.push(w.routes[i].endpoint(w.heap, first + i.to_u32(), w.tables, mut s.defs)) } }
+        s
+    }
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        hyper.App.routes(mut b)?
+        for i in 0..w.routes.len() {
+            let r = w.routes[i]
+            if !r.starts() { continue }
+            let bodiless = r.method is .Get | .Delete
+            b.add(r.method, r.path, first + i.to_u32(), http.RoutePolicy { body_plan: if bodiless { .Worker { max_bytes: .Some(0) } } else { .Worker {} } })?
+        }
+    }
+    fn handle(mut c: hyper.Ctx) -> http.Response {
+        let id = c.route()
+        // The pages are single-page, so any path gets the HTML. A wrong path of the API must not.
+        if id == http.NO_ROUTE && c.path().starts_with("/api/") { return hyper.problem(404, "route_missing", "There is no such route.", "GET /openapi.json lists them.") }
+        if id == http.NO_ROUTE || id < first || (id - first).to_u64() >= w.routes.len() { return hyper.App.handle(mut c) }
+        let r = w.routes[(id - first).to_u64()]
+        if !(c.method() is .Get | .Head) && is_foreign(c) { return hyper.problem(403, "other_site", "Another site sent this request.", "Send it from the page of this server.") }
+        match (try answer(w, r, c)) {
+            .Ok(text) => {
+                for t in r.touches { let _ = hyper.publish("vein", hyper.Event { data: "{\"topic\":\"$t\"}", event: "data" }) }
+                http.Response.text(r.status, text).with_content_type("application/json").with_header("Cache-Control", "no-store")
+            },
+            .Err(stop) => match stop {
+                .Bad { issues } => hyper.invalid(issues.clone()),
+                .Refused { code } => match r.failures.find({ f => f.code == code }) {
+                    .Some(f) => hyper.problem(f.status, f.code, f.message, f.fix),
+                    .None => hyper.problem(500, code, "The unit does not describe this error."),
+                },
+                .Broken { why } => { std.sys.Stdio.eprintln("${r.id()}: $why"); hyper.problem(500, "broken", "The server could not do this. Its log says why.") },
+            },
+        }
+    }
+    ..
+}
+
+/// A route with a mistake stays out of the server, and the page says what is wrong with it.
+pub fn Route.starts(r: Route) -> bool { !r.issues.any({ i => i.level == .Error }) }
+
+/// Whether a page of another site sent the request. A browser says so by itself, and a program sends no such header.
+priv fn is_foreign(c: hyper.Ctx) -> bool { match c.header("Sec-Fetch-Site") { .Some(s) => s != "same-origin" && s != "none", .None => false } }
+
+priv fn answer(w: World, r: Route, c: hyper.Ctx) -> str needs { Data, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Stop } {
+    let h = r.heap.clone()
+    let args = r.inputs_of(c, mut h)?
+    args.push(("now", vein.Val.Num((std.sys.Clock.wall().ns / 1_000_000).to_f64())))
+    args.push(("new_id", h.str(std.text.to_hex(std.sys.Random.bytes(8) ?? []))))
+    let code = r.code.clone()
+    let scope = vein.Scope.new()
+    for (n, v) in args { scope.add(code.sym(n), v) }
+    for rule in r.rules { let v = code.run(mut h, mut scope, rule.cond); if h.truthy(v) { fail Stop.Refused { code: rule.code.clone() } } }
+    for (n, e) in r.set { let v = code.run(mut h, mut scope, e); scope.add(code.sym(n), v); args.push((n.clone(), v)) }
+    let out = if r.run.is_empty() { r.statements(mut h, args)? } else { w.call(r.run, mut h, args)? }
+    h.json_str(out)
+}
+
+priv fn look(dir: str) -> (u64, u64, u64) needs { std.sys.Fs } {
+    let all = unit_files(dir)
+    (stamp(all.filter { p => is_server_unit(p) }), stamp(all.filter { p => !is_server_unit(p) }), stamp(["web/public/vein.wasm", "web/public/host.js", "web/public/index.html", "web/public/theme.css"]))
+}
+
+/// Looks at the files, and tells the browsers. A change of a table or an API needs a new process, and the supervisor starts one.
+priv fn watch(dir: str) needs { std.sys.Fs, std.sys.Process, http.SseHub, std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    let was = look(dir)
+    loop {
+        std.tasks.sleep(std.time.millis(120))?
+        let now = look(dir)
+        if now.0 != was.0 { std.sys.Process.exit(RESTART) }
+        if now.1 != was.1 { let _ = hyper.publish("vein", hyper.Event { data: "{}", event: "units" }) }
+        if now.2 != was.2 { let _ = hyper.publish("vein", hyper.Event { data: "{}", event: "page" }) }
+        was = now
+    }
+}
+
+/// The exit code that asks the supervisor for a new process.
+const RESTART: u8 = 75
+
+const UNITS: str = "units"
+const DATABASE: str = "data/app.db"
+/// Not 3040, which is the port of the Rust app.
+const PORT: u16 = 3041
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, hyper.BadConfig, DbError } {
+    let port = std.num.parse_u64((try std.os.env("HARNESS_PORT")).ok() ?? "") ?? PORT.to_u64()
+    let database = (try std.os.env("HARNESS_DATA")).ok() ?? DATABASE
+    let .Some(options) = hyper.supervise(hyper.Serve { port: port.to_u16() })? else { return }
+    let w = World.load(UNITS)
+    std.sys.Fs.make_dir_all("data")?
+    provide { std.tasks.PoolTasks, SqliteData(database), http.SseHub.Memory(http.SseHubConfig {}), hyper.Source.None } {
+        for line in migrate(w.heap, w.tables) catch { e => { std.sys.Stdio.eprintln("harness: the database does not take the schema: ${e.why()}"); fail e } } { std.sys.Stdio.eprintln("migrated $line") }
+        check_sql(mut w.routes)
+        for r in w.routes { for i in r.issues { std.sys.Stdio.eprintln("${r.file} ${r.name} ${i.at}: ${i.why}") } }
+        for t in w.tables { for i in t.issues { if i.level == .Error { std.sys.Stdio.eprintln("${t.file} ${i.at}: ${i.why}") } } }
+        provide {
+            // Units is outside of the files, so it can refuse a wrong path of the API before the files answer with the page.
+            EngineLive(UNITS), Engine.App, hyper.static_files.Plugin(hyper.static_files.Config { root: "web/public", fallback: "index.html" }), Units(w), hyper.openapi.Serve(hyper.openapi.Options { docs_path: "" }), hyper.mcp.Mcp(hyper.mcp.Options {}),
+        } {
+            std.sys.Stdio.eprintln("http://127.0.0.1:$port/storybook  /db  /api  /openapi.json  /mcp")
+            scope {
+                let eyes = fork { watch(UNITS)? }
+                defer std.tasks.Task.cancel(move eyes)
+                hyper.run_live(options)?
+            }
+        }
+    }
+}

@@ -1,0 +1,58 @@
+component: pr-thread
+group: Session
+doc: What was said about a pull request, in order. It is made of name tags. The rail at the left of the original is not in this port.
+source: harness/app/src/components/pr_thread.rs
+width: 560px
+props:
+  author: {type: str, required: true}
+  description: {type: str}
+  reviews: {type: list, default: [], doc: "Each one is {id, reviewer, decision, comment, when}."}
+  merged_by: {type: str}
+  source_branch: {type: str, default: ""}
+  target_branch: {type: str, default: main}
+emits:
+  open: "{name}"
+derive:
+  icons: "{comment: 'chat-circle-text', approve: 'check', request_changes: 'pencil-simple', reject: 'x'}"
+  verbs: "{comment: 'commented', approve: 'approved these changes', request_changes: 'requested changes', reject: 'rejected these changes'}"
+  tones: "{comment: '', approve: 'ok', request_changes: 'warn', reject: 'danger'}"
+on:
+  open: "emit open {name: event.name}"
+template: |
+  <div class="pr-thread">
+    <div :if="description" class="prt-col"><div class="prt-cc"><div class="prt-body">{description}</div></div><NameTag name={author} when="opened it"/></div>
+    <div :for="rv in reviews" :key="rv.id">
+      <div :if="rv.comment" class="prt-cc cc-{tones[rv.decision]}">
+        <div class="prt-head"><NameTag name={rv.reviewer} icon="seal-check" accent="#f0b8ce" link={true} @open="open"/><span class="prt-verb prt-verb-{tones[rv.decision]}"><i class="ph ph-{icons[rv.decision]}"/><span>{verbs[rv.decision]}</span></span><span>{rv.when}</span></div>
+        <div class="prt-body">{rv.comment}</div>
+      </div>
+      <div :else class="prt-line"><NameTag name={rv.reviewer} icon="seal-check" accent="#f0b8ce" link={true} @open="open"/><span class="prt-verb prt-verb-{tones[rv.decision]}"><i class="ph ph-{icons[rv.decision]}"/><span>{verbs[rv.decision]}</span></span><span>{rv.when}</span></div>
+    </div>
+    <div :if="merged_by" class="prt-line"><NameTag name={merged_by}/><span>merged branch</span><code><i class="ph ph-git-branch"/><span>{source_branch}</span></code><span>into</span><code><i class="ph ph-git-branch"/><span>{target_branch}</span></code></div>
+  </div>
+css: |
+  .pr-thread { display: flex; flex-direction: column; gap: 12px; }
+  .prt-cc { min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); padding: 6px 10px; }
+  .prt-cc.cc-ok { border-color: color-mix(in srgb, var(--pastel-green, #22c55e) 45%, transparent); }
+  .prt-cc.cc-warn { border-color: color-mix(in srgb, var(--mjs-yellow) 45%, transparent); }
+  .prt-cc.cc-danger { border-color: color-mix(in srgb, var(--danger, #d9534f) 45%, transparent); }
+  .prt-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; color: var(--gray-dim); }
+  .prt-body { margin-top: 5px; font-size: 12px; color: var(--fg); }
+  .prt-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-height: 18px; font-size: 11.5px; color: var(--gray-dim); }
+  .prt-verb { display: inline-flex; align-items: center; gap: 4px; }
+  .prt-verb i { font-size: 11px; line-height: 1; }
+  .prt-line code { display: inline-flex; align-items: center; gap: 4px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px; padding: 0 6px; }
+  .prt-verb-ok { color: var(--pastel-green, #22c55e); }
+  .prt-verb-warn { color: var(--mjs-yellow); }
+  .prt-verb-danger { color: var(--danger, #d9534f); }
+states:
+  - name: Merged
+    props:
+      author: planner
+      description: The tiles are the same for everyone, so keep them for a day.
+      reviews: [{id: 1, reviewer: reviewer, decision: request_changes, comment: The cache key has to have the style in it., when: 2h ago}, {id: 2, reviewer: reviewer, decision: approve, when: 1h ago}]
+      merged_by: planner
+      source_branch: tiles-cache
+  - {name: Rejected, props: {author: builder, description: Remove the old projection., reviews: [{id: 3, reviewer: reviewer, decision: reject, comment: Two customers still use it., when: 5m ago}]}}
+  - {name: Only a comment, props: {author: builder, reviews: [{id: 4, reviewer: you, decision: comment, comment: Why ten minutes?, when: just now}]}}
+  - {name: Quiet, note: "No description, and nobody said anything.", props: {author: builder}}

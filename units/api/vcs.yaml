@@ -1,0 +1,91 @@
+api: vcs
+base: /api/vcs
+doc: Repositories and their pull requests.
+errors:
+  pr_missing: {status: 404, message: There is no pull request with this id., fix: "Read the ids from GET /api/vcs/prs."}
+routes:
+  repos:
+    get: /repos
+    doc: Every repository, with how many pull requests are open.
+    tool: true
+    sql: |
+      SELECT r.id, r.name, r.description, r.default_branch,
+             (SELECT count(*) FROM prs p WHERE p.repo_id = r.id AND p.state NOT IN ('merged', 'rejected')) AS open_prs
+      FROM repos r ORDER BY r.name
+    out: [{id: str, name: str, description: str, default_branch: str, open_prs: int}]
+  prs:
+    get: /prs
+    doc: Pull requests, the newest first.
+    tool: true
+    in:
+      repo: {type: str, doc: Only of this repository., example: atlas}
+      state: {type: enum, options: [open, review, approved, merged, rejected], doc: Only in this state.}
+      limit: {type: int, min: 1, max: 200, default: 50, doc: How many at most.}
+    sql: |
+      SELECT * FROM prs
+      WHERE (:repo IS NULL OR repo_id = :repo) AND (:state IS NULL OR state = :state)
+      ORDER BY id DESC LIMIT :limit
+    out: [prs]
+  pr:
+    get: /prs/{id}
+    doc: One pull request.
+    tool: true
+    in:
+      id: {type: int, doc: The id of the pull request., example: 2}
+    sql: SELECT * FROM prs WHERE id = :id
+    one: true
+    none: pr_missing
+    out: prs
+  open:
+    post: /prs
+    doc: Opens a pull request. It gets the next number of its repository.
+    tool: true
+    status: 201
+    in:
+      repo_id: {type: str, required: true, doc: Where it goes., example: atlas}
+      title: {type: str, required: true, min: 3, max: 200, doc: One line that says what it does., example: Show the scale of the map}
+      source_branch: {type: str, required: true, min: 1, doc: The branch with the change., example: map-scale}
+      target_branch: {type: str, default: main, doc: The branch that gets it.}
+      description: {type: str, default: "", doc: Markdown.}
+      author: {type: str, doc: Who opens it.}
+    check:
+      - {if: source_branch == target_branch, error: same_branch}
+    sql: |
+      INSERT INTO prs (repo_id, number, source_branch, target_branch, title, description, author, created_at, updated_at)
+      SELECT :repo_id, coalesce(max(number), 0) + 1, :source_branch, :target_branch, :title, :description, :author,
+             strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+      FROM prs WHERE repo_id = :repo_id
+      RETURNING *
+    one: true
+    foreign: repo_missing
+    errors:
+      same_branch: {status: 409, message: A branch cannot go into itself., fix: Name another source branch.}
+      repo_missing: {status: 404, message: There is no repository with this id., fix: "Read the ids from GET /api/vcs/repos."}
+    out: prs
+    touches: [data]
+  review:
+    post: /prs/{id}/reviews
+    doc: Reviews a pull request. An approval or a rejection also moves the pull request.
+    tool: true
+    status: 201
+    in:
+      id: {type: int, doc: The id of the pull request., example: 5}
+      reviewer: {type: str, required: true, min: 1, example: reviewer}
+      decision: {type: enum, options: [comment, approve, request_changes, reject], required: true, example: approve}
+      comment: {type: str, default: "", doc: Markdown.}
+    check:
+      - {if: "decision != 'approve' && comment == ''", error: comment_needed}
+    set:
+      state: "{approve: 'approved', reject: 'rejected', request_changes: 'review', comment: null}[decision]"
+    sql:
+      - |
+        UPDATE prs SET state = coalesce(:state, state), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = :id
+      - |
+        INSERT INTO reviews (pr_id, reviewer, decision, comment, created_at)
+        VALUES (:id, :reviewer, :decision, :comment, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) RETURNING *
+    one: true
+    foreign: pr_missing
+    errors:
+      comment_needed: {status: 422, message: Only an approval can go without a comment., fix: Say why in `comment`.}
+    out: reviews
+    touches: [data]

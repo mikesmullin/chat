@@ -1,0 +1,60 @@
+namespace harness
+
+priv fn table(mut h: vein.Heap, src: str) -> Table fails { vein.BadYaml } { let v = h.yaml(src)?; read_table(h, v, "t.yaml") }
+
+const TEAM: str = "table: team\ndoc: x\ncolumns:\n  id: {type: int, pk: true, doc: x}\n  name: {type: text, not_null: true, doc: x}\nseed:\n  - {id: 1, name: Ann}\n"
+
+test "a table changes with its unit, and only adds by itself" {
+    let dir = ".build/test-schema"
+    provide { std.sys.SystemFs, std.sys.Clock.Live } {
+    let _ = (try std.sys.Fs.remove_tree(dir)).ok()
+    std.sys.Fs.make_dir_all(dir)?
+    provide { SqliteData("$dir/app.db") } {
+        let h = vein.Heap.new()
+        let one: Vec<Table> = [table(mut h, TEAM)?]
+        assert migrate(h, one)?.len() == 1
+        assert drift(one)? == []
+        assert rows_of("SELECT name FROM team", [])?.items.len() == 1
+
+        // One more column comes by itself, and the rows stay.
+        let two: Vec<Table> = [table(mut h, TEAM.replace("seed:", "  colour: {type: text, default: red, doc: x}\nseed:"))?]
+        assert migrate(h, two)?.len() == 1
+        let rows = rows_of("SELECT colour FROM team", [])?
+        assert rows.items.len() == 1 && cell(rows.items[0][0]) == "red"
+
+        // Without it again, the column stays until a person drops it.
+        assert migrate(h, one)? == []
+        let gaps = drift(one)?
+        assert gaps.len() == 1 && !gaps[0].safe && gaps[0].sql.contains("DROP COLUMN")
+
+        // Another type is a difference too.
+        let other: Vec<Table> = [table(mut h, TEAM.replace("name: {type: text", "name: {type: int"))?]
+        assert drift(other)?.any({ d => d.what.contains("name") && !d.safe })
+    }
+    }
+}
+
+test "a route says what is wrong with it" {
+    let cases: Vec<(str, str)> = [
+        ("get: /a\n    sql: SELECT :b", "is no input"),
+        ("get: '/a/{id}'\n    sql: SELECT 1", "does not say what it is"),
+        ("get: /a", "needs `sql` or `run`"),
+        ("get: /a\n    run: rm.all", "the host has no function"),
+        ("get: /a\n    sql: SELECT 1\n    none: gone", "is not in `errors`"),
+        ("get: /a\n    in: {b: {type: strr}}\n    sql: SELECT 1", "is no type"),
+        ("sql: SELECT 1", "needs get, post"),
+    ]
+    for (src, want) in cases {
+        let h = vein.Heap.new()
+        let unit = h.yaml("api: x\nbase: /api/x\nroutes:\n  one:\n    doc: x\n    $src")?
+        let routes = read_api(h, unit, "x.yaml")
+        assert routes.len() == 1
+        assert routes[0].issues.any({ i => i.why.contains(want.replace("`", "`")) })
+    }
+}
+
+test "a parameter is a parameter, and not a cast or a text" {
+    let (text, names) = named_params("SELECT ':no', a FROM t WHERE x = :one AND y = :two OR x = :one")
+    assert names == ["one", "two", "one"]
+    assert text.contains("':no'") && !text.contains(":one")
+}

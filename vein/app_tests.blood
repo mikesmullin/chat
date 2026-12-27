@@ -1,0 +1,197 @@
+namespace vein
+
+const BUNDLE: str = r#"{"rev":"1","units":[
+ {"component":"tick","props":{"label":{"type":"str"},"on":{"type":"bool"}},"emits":["flip"],"state":{"count":0},"on":{"hit":"set count = count + 1; emit flip {to: !on, count: count}"},
+  "template":"<button class=\"tick {on ? 'is-on' : ''}\" @click=\"hit\">{label} {count}</button>","css":".tick { color: red }","states":[{"name":"On","props":{"on":true}},{"name":"Off"}]},
+ {"component":"box","props":{"title":{"type":"str"}},"template":"<div class=\"box\"><h2>{title}</h2><slot/></div>","states":[{"name":"A"}]},
+ {"page":"home","state":{"rows":[{"id":"a","on":true},{"id":"b","on":false},{"id":"c","on":false}],"last":"","got":null,"q":""},
+  "on":{"flip(id)":"set rows = map(rows, r => r.id == id ? merge(r, {on: event.to}) : r); set last = id","back":"set rows = reverse(rows)","drop":"set rows = filter(rows, r => r.id != 'b')","ask":"call things_get {id: 'a b', q: 1, note: 'x'} -> got","type":"set q = event.value"},
+  "template":"<main><Box title=\"{plural(len(rows), 'row')}\"><Tick :for=\"r in rows\" :key=\"r.id\" label={r.id} on={r.on} @flip=\"flip(r.id)\"/></Box><p :if=\"last\">last {last}</p><p :else>none</p><b @click=\"back\">b</b><i @click=\"drop\">d</i><u @click=\"ask\">{got.loading ? 'wait' : got.data.name ?? '-'}</u></main>"}
+],"ops":{"things_get":{"method":"GET","path":"/api/things/{id}","in":{"id":"path","q":"query","note":"body"}}}}"#
+
+priv fn start() -> App fails { BadJson } {
+    let a = App.new()
+    a.load(BUNDLE)?
+    a.open("home")
+    a.draw()
+    a.rt.out.clear()
+    a
+}
+
+priv fn page(a: App) -> str {
+    let out = std.bytes.Bytes.new()
+    a.rt.old.html(mut out)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// The number of the first DOM node with the tag, after `skip` others.
+priv fn dom(a: App, tag: str, skip: u64 = 0) -> u32 {
+    let n: u64 = 0
+    for x in a.rt.old.nodes { if same(a.rt.old.of(x.tag), tag) { if n == skip { return x.dom }; n += 1 } }
+    0
+}
+
+test "units have no issues" {
+    let a = start()?
+    for u in a.lib.units { assert "${u.name} ${u.issues}" == "${u.name} []" }
+}
+
+test "a page draws" {
+    let a = start()?
+    let html = page(a)
+    assert html.contains("<h2 class=\"s-box\">3 rows</h2>")
+    assert html.contains("class=\"tick is-on s-tick\"")
+    assert html.contains(">none</p>")
+    assert html.contains("data-c=\"box\"")
+}
+
+test "an event changes one text and one class" {
+    let a = start()?
+    assert a.event(dom(a, "button", 1), "click", "{}")
+    a.draw()
+    let html = page(a)
+    assert html.contains(">b 1</button>")
+    assert html.contains("last b</p>")
+    // One text, one class, the text of `last`, and `none` out.
+    assert a.rt.out.len() < 220
+}
+
+test "state follows its row, not its place" {
+    let a = start()?
+    let _ = a.event(dom(a, "button", 0), "click", "{}")
+    a.draw()
+    let first = dom(a, "button", 0)
+    let _ = a.event(dom(a, "b"), "click", "{}")
+    a.draw()
+    assert dom(a, "button", 2) == first
+    assert page(a).contains(">a 1</button></div>")
+    let _ = a.event(dom(a, "i"), "click", "{}")
+    a.draw()
+    assert page(a).contains("2 rows")
+}
+
+test "a call becomes a request, and the answer a state" {
+    let a = start()?
+    let _ = a.event(dom(a, "u"), "click", "{}")
+    assert a.rt.cmds[0].contains("/api/things/a%20b?q=1")
+    assert a.rt.cmds[0].contains("note")
+    a.draw()
+    assert page(a).contains(">wait</u>")
+    a.answer("got", 200, "{\"name\":\"N\"}")
+    a.draw()
+    assert page(a).contains(">N</u>")
+}
+
+test "new units keep the state" {
+    let a = start()?
+    let _ = a.event(dom(a, "button", 1), "click", "{}")
+    a.draw()
+    a.load(BUNDLE.replace("<h2>", "<h3>").replace("</h2>", "</h3>"))?
+    a.draw()
+    let html = page(a)
+    assert html.contains("<h3") && html.contains(">b 1</button>")
+}
+
+test "ten thousand events do not fill the memory" {
+    let a = start()?
+    for _ in 0..10_000 { let _ = a.event(dom(a, "button", 1), "click", "{}"); a.draw(); a.rt.out.clear() }
+    assert page(a).contains(">b 10000</button>")
+    assert a.rt.heap.size() < 12_000_000
+}
+
+/// A DOM as small as it can be. It does what `web/host.js` does with the operations.
+struct Model { tag: Vec<str>, text: Vec<str>, attrs: Vec<Vec<(str, str)>>, kids: Vec<Vec<u32>> }
+
+priv fn Model.at(mut m: Model, id: u32) -> u64 {
+    while m.tag.len() <= id.to_u64() { m.tag.push(""); m.text.push(""); m.attrs.push([]); m.kids.push([]) }
+    id.to_u64()
+}
+
+priv fn u32_at(b: [u8], mut i: u64) -> u32 {
+    let n = b[i].to_u32() | (b[i + 1].to_u32() << 8) | (b[i + 2].to_u32() << 16) | (b[i + 3].to_u32() << 24)
+    i += 4
+    n
+}
+priv fn text_at(b: [u8], mut i: u64) -> str { let n = u32_at(b, mut i).to_u64(); i += n; std.text.from_utf8_lossy(b[i - n..i]) }
+
+priv fn Model.unlink(mut m: Model, id: u32) { for i in 0..m.kids.len() { m.kids[i] = m.kids[i].filter { k => k != id } } }
+
+priv fn Model.apply(mut m: Model, b: [u8]) {
+    let i: u64 = 0
+    while i < b.len() {
+        let op = b[i]
+        i += 1
+        let id = u32_at(b, mut i)
+        let at = m.at(id)
+        if op == OP_CREATE { i += 1; m.tag[at] = text_at(b, mut i); m.text[at] = ""; m.attrs[at] = []; m.kids[at] = [] }
+        else if op == OP_TEXT { m.tag[at] = ""; m.text[at] = text_at(b, mut i); m.kids[at] = [] }
+        else if op == OP_SET_TEXT { m.text[at] = text_at(b, mut i) }
+        else if op == OP_ATTR { let n = text_at(b, mut i); let v = text_at(b, mut i); m.attrs[at] = m.attrs[at].filter { a => a.0 != n }; m.attrs[at].push((n, v)) }
+        else if op == OP_NO_ATTR { let n = text_at(b, mut i); m.attrs[at] = m.attrs[at].filter { a => a.0 != n } }
+        else if op == OP_INSERT {
+            let kid = u32_at(b, mut i)
+            let before = u32_at(b, mut i)
+            m.unlink(kid)
+            let out: Vec<u32> = []
+            for k in m.kids[at] { if k == before { out.push(kid) }; out.push(k) }
+            if before == 0 { out.push(kid) }
+            m.kids[at] = out
+        }
+        else if op == OP_REMOVE { m.unlink(id) }
+        else { assert op == 0 }
+    }
+}
+
+priv fn Model.show(m: Model, id: u32, mut out: str) {
+    let i = id.to_u64()
+    if m.tag[i].is_empty() && id != 0 { out.push(m.text[i]); return }
+    let attrs = [a.clone() for a in m.attrs[i]]
+    attrs.sort_by { a, b => a.0.cmp(b.0) }
+    out.push("<${m.tag[i]}")
+    for (n, v) in attrs { out.push(" $n=$v") }
+    out.push(">")
+    for k in m.kids[i] { m.show(k, mut out) }
+    out.push("</>")
+}
+
+priv fn show_frame(f: Frame, at: u32, mut out: str) {
+    let n = f.nodes[at.to_u64()]
+    if n.tag.len == 0 && at != 0 { out.push(std.text.from_utf8_lossy(f.of(n.text))); return }
+    let attrs: Vec<(str, str)> = []
+    for i in 0..n.attrs.len.to_u64() { let a = f.attrs[n.attrs.off.to_u64() + i]; attrs.push((std.text.from_utf8_lossy(f.of(a.name)), std.text.from_utf8_lossy(f.of(a.val)))) }
+    attrs.sort_by { a, b => a.0.cmp(b.0) }
+    out.push("<${std.text.from_utf8_lossy(f.of(n.tag))}")
+    for (n, v) in attrs { out.push(" $n=$v") }
+    out.push(">")
+    let k = n.first
+    while k != 0 { show_frame(f, k, mut out); k = f.nodes[k.to_u64()].next }
+    out.push("</>")
+}
+
+test "the patches build exactly the frame, from any order to any other" (seed: u64, mut random: std.Tape) {
+    let a = App.new()
+    a.load(BUNDLE)?
+    a.open("home")
+    let m = Model { tag: [], text: [], attrs: [], kids: [] }
+    let _ = m.at(0)
+    for _ in 0..6 {
+        a.draw()
+        m.apply(a.rt.out.view_of())
+        a.rt.out.clear()
+        let (want, got) = ("", "")
+        show_frame(a.rt.old, 0, mut want)
+        m.show(0, mut got)
+        assert want == got
+        // A new list: some rows stay, some go, some are new, in any order.
+        let ids: Vec<u64> = []
+        for _ in 0..random.pick(8) { let id = random.pick(10); if !ids.contains(id) { ids.push(id) } }
+        let rows = "["
+        for i in 0..ids.len() { if i > 0 { rows.push(",") }; rows.push("{\"id\":\"${ids[i]}\",\"on\":${if random.pick(2) == 0 { "true" } else { "false" }}}") }
+        rows.push("]")
+        let v = a.rt.heap.parse(rows)?
+        a.rt.insts[0].state[0] = v
+        let last = a.rt.heap.str(if random.pick(2) == 0 { "" } else { "z" })
+        a.rt.insts[0].state[1] = last
+        a.rt.dirty = true
+    }
+}

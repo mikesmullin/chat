@@ -1,0 +1,56 @@
+component: switch
+group: Controls
+doc: A toggle with an optional label and glyph. The parent keeps the value, and the switch only asks for a change.
+source: harness/app/src/components/switch.rs
+props:
+  checked: {type: bool, doc: Whether it is on.}
+  label: {type: str, doc: The text beside the track.}
+  glyph: {type: icon, doc: A Phosphor icon before the label.}
+emits:
+  change: "{checked}, the value that the user asks for."
+on:
+  toggle: "emit change {checked: !checked}"
+template: |
+  <button type="button" class="sw {checked ? '' : 'is-off'}" @click="toggle">
+    <span class="sw-track">
+      <span class="sw-knob"><i class="{checked ? 'ph ph-fill ph-check-fat sw-icon' : 'ph ph-bold ph-x sw-icon'}"/></span>
+    </span>
+    <span :if="label || glyph" class="sw-label">
+      <i :if="glyph" class="ph ph-{glyph} sw-glyph"/>
+      <span :if="label">{label}</span>
+    </span>
+  </button>
+css: |
+  .sw {
+    appearance: none; border: 0; background: transparent; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 8px; padding: 0;
+    align-self: flex-start;
+  }
+  .sw-track {
+    position: relative; width: 32px; height: 17px;
+    border-radius: 999px; background: #00ad0d;
+    transition: background 140ms ease;
+  }
+  .sw-knob {
+    position: absolute; top: 50%; margin-top: -8px;
+    left: 15px;
+    width: 16px; height: 16px; border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 2px rgba(0,0,0,.3);
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: left 160ms cubic-bezier(.2,.8,.2,1);
+  }
+  .sw-icon { font-size: 10px; color: #00ad0d; }
+  .sw-label {
+    display: inline-flex; align-items: center; gap: 5px;
+    font: 500 12px/1 var(--sans); color: var(--text);
+  }
+  .sw-glyph { color: #fff; font-size: 13px; line-height: 1; }
+  .sw.is-off .sw-track { background: #ef4444; }
+  .sw.is-off .sw-knob { left: 1px; }
+  .sw.is-off .sw-icon { color: #b91c1c; }
+  .sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 999px; }
+states:
+  - {name: "On", props: {checked: true, label: Automation active}}
+  - {name: "Off", props: {checked: false, label: Catch up missed runs at startup}}
+  - {name: With glyph, props: {checked: true, label: Notify, glyph: bell}}
+  - {name: Bare, props: {checked: true}, note: "In a table row, where the column says what it is."}

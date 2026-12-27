@@ -1,0 +1,23 @@
+table: runs
+group: Automation
+doc: One time that a job ran.
+source: harness/server/src/db.rs, 0002_jobs
+columns:
+  id: {type: int, pk: true, doc: The number inside the database.}
+  job_id: {type: int, not_null: true, ref: jobs.id, on_delete: cascade, doc: What ran.}
+  number: {type: int, not_null: true, doc: It counts in each job.}
+  trigger_source: {type: text, not_null: true, options: [manual, webhook, cron, agent, trigger], doc: What started it.}
+  state: {type: text, not_null: true, default: queued, options: [queued, running, blocked, posting, stopping, success, failure, aborted], doc: Where it stands.}
+  error: {type: text, doc: Why it failed.}
+  pr_id: {type: int, ref: prs.id, on_delete: "null", doc: "The pull request that it works on, if any."}
+  created_at: {type: time, not_null: true, doc: "ISO 8601, in UTC."}
+  started_at: {type: time, doc: When the first stage began.}
+  ended_at: {type: time, doc: When the last stage ended.}
+indexes:
+  runs_by_number: {on: [job_id, number], unique: true}
+  runs_by_state: [state, id desc]
+  runs_by_pr: [pr_id]
+seed:
+  - {id: 1, job_id: 1, number: 1, trigger_source: cron, state: success, pr_id: 1, created_at: "2026-12-21T02:00:00Z", started_at: "2026-12-21T02:00:03Z", ended_at: "2026-12-21T02:06:41Z"}
+  - {id: 2, job_id: 1, number: 2, trigger_source: cron, state: failure, error: the report stage ran out of time, created_at: "2026-12-22T02:00:00Z", started_at: "2026-12-22T02:00:02Z", ended_at: "2026-12-22T02:30:02Z"}
+  - {id: 3, job_id: 3, number: 1, trigger_source: manual, state: running, created_at: "2026-12-24T14:02:00Z", started_at: "2026-12-24T14:02:01Z"}

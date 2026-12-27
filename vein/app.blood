@@ -1,0 +1,590 @@
+/// A running app: the loaded units, the instances with their state, and the two frames.
+/// Nobody asks for a redraw. An event changes state, the state makes the app dirty, and the host draws once in the next frame.
+namespace vein
+
+pub struct Inst {
+    pub id: u64
+    pub unit: u64
+    pub parent: u64
+    pub props: Vec<Val> = []
+    pub state: Vec<Val> = []
+    pub heard: Vec<Heard> = []
+    /// What fills the `<slot/>`: the node of the parent whose children it is, and the names that were in scope there.
+    pub slot_unit: u64 = 0
+    pub slot_node: u32 = NONE
+    pub slot_inst: u64 = 0
+    pub slot_from: u64 = 0
+    pub slot_to: u64 = 0
+    pub in_canvas: bool = false
+    pub node: u32 = 0
+}
+
+@derive(Copy)
+priv struct Fired { inst: u64, handler: u32, args: Val, event: Val }
+
+/// The part that changes. It is apart from [[Lib]], so a template can be read while the frame is written.
+pub struct Rt {
+    pub heap: Heap
+    pub scope: Scope
+    pub insts: Vec<Inst>
+    /// The state of the last frame, by instance.
+    pub kept: Map<u64, Vec<Val>>
+    pub frame: Frame
+    pub old: Frame
+    pub ids: Ids
+    pub out: std.bytes.Bytes
+    /// Instances that wait for their root element.
+    pub roots: Vec<u64>
+    pub canvas: bool
+    pub marked: u64
+    pub now: f64
+    pub units: Val
+    pub tree: Val
+    pub route: Val
+    pub ops: Val
+    pub dirty: bool
+    pub cmds: Vec<str>
+    pub queue: Vec<Fired>
+    /// Where the constants of the units end. What is above can be thrown away.
+    pub perm: (u64, u64)
+    pub live: u64
+    pub by_dom: Vec<u32>
+}
+
+pub struct App { pub lib: Lib, pub rt: Rt, pub page: str, pub rev: str }
+
+pub fn Rt.new() -> Rt {
+    Rt {
+        heap: Heap.new(), scope: Scope.new(), insts: [], kept: Map.new(), frame: Frame.new(), old: Frame.new(), ids: Ids.new(), out: std.bytes.Bytes.new(),
+        roots: [], canvas: false, marked: 0, now: 0.0, units: Val.Null, tree: Val.Null, route: Val.Null, ops: Val.Null, dirty: true, cmds: [], queue: [],
+        perm: (0, 0), live: 0, by_dom: [],
+    }
+}
+
+pub fn App.new() -> App { App { lib: Lib.new(), rt: Rt.new(), page: "", rev: "" } }
+
+pub fn hex(id: u64) -> str { std.text.fmt_hex_u64(id, 1) }
+
+// ── Loading ─────────────────────────────────────────────────────────────────────────────────────
+
+/// Loads `{rev, units: [..], ops: {..}}`. A second call swaps the units, and every instance keeps its state.
+pub fn App.load(mut a: App, json: [u8]) fails { BadJson } {
+    let heap = Heap.new()
+    let bundle = heap.parse(json)?
+    let lib = Lib.new()
+    for n in PAGE_NAMES { let _ = lib.code.sym(n) }
+    let units = heap.field(bundle, "units")
+    for i in 0..units.len() { lib.add(mut heap, heap.at(units, i)) }
+    lib.check(heap)
+
+    // The state goes over by name, so a new state in a unit starts at its first value and the others stay.
+    let kept: Map<u64, Vec<Val>> = Map.new()
+    for inst in a.rt.insts {
+        let was = a.lib.units[inst.unit]
+        let .Some(at) = lib.find(was.name) else { continue }
+        let state: Vec<Val> = []
+        for (sym, ex) in lib.units[at].state {
+            let name = lib.code.syms[sym.to_u64()].clone()
+            let v = lib.code.run(mut heap, mut a.rt.scope, ex)
+            for i in 0..was.state.len() {
+                if a.lib.code.syms[was.state[i].0.to_u64()] == name && i < inst.state.len() { v = a.rt.heap.copy_into(inst.state[i], mut heap) }
+            }
+            state.push(v)
+        }
+        kept.insert(inst.id, state)
+    }
+    a.rt.kept = move kept
+    a.rt.route = a.rt.heap.copy_into(a.rt.route, mut heap)
+    a.rt.units = units
+    a.rt.ops = heap.field(bundle, "ops")
+    a.rt.tree = Val.Null
+    a.rev = heap.field_str(bundle, "rev")
+    a.rt.perm = (heap.text.len(), heap.cells.len())
+    a.rt.live = heap.size()
+    a.rt.heap = move heap
+    a.rt.insts.clear()
+    a.lib = move lib
+    a.rt.dirty = true
+}
+
+/// Throws away what no instance holds.
+priv fn Rt.compact(mut rt: Rt) {
+    if rt.heap.size() < rt.live * 2 + 4_000_000 { return }
+    let to = Heap.new()
+    let kept: Map<u64, Vec<Val>> = Map.new()
+    for id in rt.kept.keys_view() {
+        let state: Vec<Val> = []
+        for v in rt.kept.get_cloned(id) ?? [] { state.push(rt.heap.copy_into(v, mut to)) }
+        kept.insert(id, state)
+    }
+    let route = rt.heap.copy_into(rt.route, mut to)
+    let tree = rt.heap.copy_into(rt.tree, mut to)
+    rt.heap.text.truncate(rt.perm.0)
+    rt.heap.cells.truncate(rt.perm.1)
+    let back: Map<u64, Vec<Val>> = Map.new()
+    for id in kept.keys_view() {
+        let state: Vec<Val> = []
+        for v in kept.get_cloned(id) ?? [] { state.push(to.copy_into(v, mut rt.heap)) }
+        back.insert(id, state)
+    }
+    rt.kept = move back
+    rt.route = to.copy_into(route, mut rt.heap)
+    rt.tree = to.copy_into(tree, mut rt.heap)
+    rt.live = rt.heap.size()
+}
+
+// ── Drawing ─────────────────────────────────────────────────────────────────────────────────────
+
+pub fn App.open(mut a: App, page: str) {
+    if a.page != page { a.page = page.clone(); a.rt.kept = Map.new(); a.rt.insts.clear(); a.rt.marked = 0 }
+    a.rt.dirty = true
+}
+
+/// Draws the page into a new frame, and writes the patch to `rt.out`.
+pub fn App.draw(mut a: App) {
+    if !a.rt.dirty { return }
+    a.rt.dirty = false
+    let .Some(unit) = a.lib.find(a.page) else { return }
+    // `$tree` is what the frame before drew. When this frame draws another one, it draws once more.
+    for _ in 0..2 {
+        for inst in a.rt.insts { a.rt.kept.insert(inst.id, inst.state.clone()) }
+        a.rt.insts.clear()
+        a.rt.compact()
+        a.rt.frame.clear()
+        a.rt.scope.binds.clear()
+        a.rt.scope.floor = 0
+        a.rt.insts.push(Inst { id: 1, unit, parent: std.u64.MAX })
+        a.rt.mount(a.lib, 0, [], 0)
+        let tree = a.rt.tree_of(a.lib)
+        if a.rt.heap.eq(tree, a.rt.tree) { break }
+        a.rt.tree = tree
+    }
+    let kept: Map<u64, Vec<Val>> = Map.new()
+    a.rt.kept = move kept
+    patch(a.rt.old, mut a.rt.frame, mut a.rt.ids, mut a.rt.out)
+    std.mem.swap(mut a.rt.old, mut a.rt.frame)
+    a.rt.by_dom.clear()
+    for _ in 0..a.rt.ids.next.to_u64() { a.rt.by_dom.push(0) }
+    for i in 0..a.rt.old.nodes.len() { a.rt.by_dom[a.rt.old.nodes[i].dom.to_u64()] = i.to_u32() }
+}
+
+/// The instances inside of a canvas, in the order of the page.
+priv fn Rt.tree_of(mut rt: Rt, lib: Lib) -> Val {
+    let rows: Vec<Val> = []
+    let depth: Vec<u64> = []
+    let keys: Vec<Val> = [rt.heap.str("id"), rt.heap.str("name"), rt.heap.str("depth"), rt.heap.str("parent"), rt.heap.str("root"), rt.heap.str("props")]
+    let top: Vec<u64> = []
+    for i in 0..rt.insts.len() {
+        let (id, unit, parent, inside) = (rt.insts[i].id, rt.insts[i].unit, rt.insts[i].parent, rt.insts[i].in_canvas)
+        let d: u64 = if inside && parent != std.u64.MAX && rt.insts[parent].in_canvas { depth[parent] + 1 } else { 0 }
+        depth.push(d)
+        top.push(if d > 0 { top[parent] } else { id })
+        if !inside { continue }
+        let given: Vec<Val> = []
+        for k in 0..rt.insts[i].props.len() { given.push(rt.heap.str(lib.units[unit].props[k].name)); given.push(rt.insts[i].props[k]) }
+        let row: Vec<Val> = [keys[5], rt.heap.obj(given), keys[0], rt.heap.str(hex(id)), keys[1], rt.heap.str(lib.units[unit].name), keys[2], Val.of_u64(d), keys[3], if d > 0 { rt.heap.str(hex(rt.insts[parent].id)) } else { Val.Null }, keys[4], rt.heap.str(hex(top[i]))]
+        rows.push(rt.heap.obj(row))
+    }
+    rt.heap.list(rows)
+}
+
+/// Draws the instance `at` below the node `parent`. `props` are its props in the order of the unit.
+priv fn Rt.mount(mut rt: Rt, lib: Lib, at: u64, move props: Vec<Val>, parent: u32) {
+    let (id, unit) = (rt.insts[at].id, rt.insts[at].unit)
+    let u = lib.units[unit]
+    let fresh = rt.scope.binds.len()
+    let floor = rt.scope.floor
+    for i in 0..u.props.len() { rt.scope.add(u.props[i].sym, props[i]) }
+    rt.scope.floor = fresh
+    if u.kind == .Page {
+        for (name, v) in [(PAGE_NAMES[0], rt.units), (PAGE_NAMES[1], rt.tree), (PAGE_NAMES[2], rt.route)] { rt.scope.add(lib.code.by_name.lookup(name) ?? 0, v) }
+    }
+    rt.scope.add(lib.now, Val.Num(rt.now))
+    let state = rt.kept.get_cloned(id) ?? []
+    let old = state.len() == u.state.len()
+    if !old { state = [] }
+    for i in 0..u.state.len() {
+        let (sym, ex) = u.state[i]
+        let v = if old { state[i] } else { lib.code.run(mut rt.heap, mut rt.scope, ex) }
+        if !old { state.push(v) }
+        rt.scope.add(sym, v)
+    }
+    for (sym, ex) in u.derive { let v = lib.code.run(mut rt.heap, mut rt.scope, ex); rt.scope.add(sym, v) }
+    rt.insts[at].props = move props
+    rt.insts[at].state = move state
+    if !old && u.kind == .Page { let start = u.on.find_index({ x => x.name == "load" }); if start is .Some(i) { rt.queue.push(Fired { inst: at, handler: i.to_u32(), args: Val.Null, event: Val.Null }) } }
+    if u.kind == .Component { rt.roots.push(at) }
+    if u.ok() { rt.nodes(lib, unit, at, u.roots, parent, id) } else { rt.broken(u, parent, id) }
+    rt.roots.clear()
+    rt.scope.binds.truncate(fresh)
+    rt.scope.floor = floor
+}
+
+/// A unit that breaks the contract draws what is wrong with it, and nothing else on the page suffers.
+priv fn Rt.broken(mut rt: Rt, u: Unit, parent: u32, key: u64) {
+    let at = rt.element("div", key, parent, false)
+    let from = rt.frame.attrs.len().to_u32()
+    rt.attr("class", "vein-broken")
+    rt.frame.nodes[at.to_u64()].attrs = Cut { off: from, len: rt.frame.attrs.len().to_u32() - from }
+    let text = "${u.name}: "
+    for i in u.issues { if i.level == .Error { text.push("${i.at}: ${i.why}. ") } }
+    let none = Cut { off: 0, len: 0 }
+    let cut = rt.frame.cut(text)
+    let _ = rt.frame.add(VNode { tag: none, text: cut, key: 1, parent: at })
+}
+
+priv fn Rt.element(mut rt: Rt, tag: str, key: u64, parent: u32, svg: bool) -> u32 {
+    let cut = rt.frame.cut(tag)
+    rt.frame.add(VNode { tag: cut, text: Cut { off: 0, len: 0 }, key, parent, svg })
+}
+
+priv fn Rt.attr(mut rt: Rt, name: str, val: str) {
+    let n = rt.frame.cut(name)
+    let v = rt.frame.cut(val)
+    rt.frame.attrs.push(VAttr { name: n, val: v })
+}
+
+priv fn Rt.nodes(mut rt: Rt, lib: Lib, unit: u64, inst: u64, kids: Vec<u32>, parent: u32, path: u64) {
+    let taken = false
+    for at in kids {
+        let n = lib.units[unit].nodes[at.to_u64()]
+        if n.is_else && taken { continue }
+        if n.each != NONE {
+            let xs = lib.code.run(mut rt.heap, mut rt.scope, n.each)
+            for i in 0..xs.len() {
+                let depth = rt.scope.binds.len()
+                rt.scope.add(n.each_sym, if xs is .Obj { .. } { rt.heap.key_at(xs, i) } else { rt.heap.at(xs, i) })
+                if n.each_at != NONE { rt.scope.add(n.each_at, Val.of_u64(i)) }
+                let k = lib.code.run(mut rt.heap, mut rt.scope, n.key)
+                let here = hash_mix(hash_mix(path, at.to_u64() + 1), key_of(rt.heap, k))
+                if n.cond == NONE || rt.yes(lib, n.cond) { rt.node(lib, unit, inst, at, parent, here) }
+                rt.scope.binds.truncate(depth)
+            }
+            continue
+        }
+        if n.cond != NONE {
+            taken = rt.yes(lib, n.cond)
+            if !taken { continue }
+        }
+        rt.node(lib, unit, inst, at, parent, hash_mix(path, at.to_u64() + 1))
+    }
+}
+
+priv fn Rt.yes(mut rt: Rt, lib: Lib, ex: u32) -> bool { let v = lib.code.run(mut rt.heap, mut rt.scope, ex); rt.heap.truthy(v) }
+
+priv fn key_of(h: Heap, v: Val) -> u64 {
+    match v { .Num(n) => hash_mix(7, if n >= 0.0 && n < 9.0e15 { n.to_u64() } else { hash_bytes(3, "$n") }), .Str { .. } => hash_bytes(1, h.raw(v)), _ => hash_bytes(2, h.json_str(v)) }
+}
+
+priv fn Rt.node(mut rt: Rt, lib: Lib, unit: u64, inst: u64, at: u32, parent: u32, here: u64) {
+    let n = lib.units[unit].nodes[at.to_u64()]
+    match n.kind {
+        .Text => {
+            let v = lib.code.run(mut rt.heap, mut rt.scope, n.text)
+            let off = rt.frame.text.len()
+            rt.heap.show(v, mut rt.frame.text)
+            let _ = rt.frame.add(VNode { tag: Cut { off: 0, len: 0 }, text: Cut { off: off.to_u32(), len: (rt.frame.text.len() - off).to_u32() }, key: here, parent })
+        },
+        .Elem => {
+            let el = rt.element(n.tag, here, parent, n.svg)
+            let from = rt.frame.attrs.len()
+            rt.attrs(lib, unit, n)
+            if n.canvas { rt.attr("data-canvas", "") }
+            rt.frame.nodes[el.to_u64()].attrs = Cut { off: from.to_u32(), len: (rt.frame.attrs.len() - from).to_u32() }
+            let on = rt.frame.on.len()
+            for i in 0..n.on.len() { let x = rt.hear(lib, unit, inst, at, i); rt.frame.on.push(x) }
+            rt.frame.nodes[el.to_u64()].on = Cut { off: on.to_u32(), len: (rt.frame.on.len() - on).to_u32() }
+            let outer = rt.canvas
+            if n.canvas { rt.canvas = true }
+            rt.nodes(lib, unit, inst, n.kids, el, here)
+            rt.canvas = outer
+        },
+        .Slot => {
+            let (su, sn, si, from, to) = (rt.insts[inst].slot_unit, rt.insts[inst].slot_node, rt.insts[inst].slot_inst, rt.insts[inst].slot_from, rt.insts[inst].slot_to)
+            if sn == NONE { return }
+            // The content belongs to the parent, so it sees the names of the parent.
+            let floor = rt.scope.floor
+            let top = rt.scope.binds.len()
+            for i in from..to { let b = rt.scope.binds[i]; rt.scope.binds.push(b) }
+            rt.scope.floor = top
+            rt.nodes(lib, su, si, lib.units[su].nodes[sn.to_u64()].kids, parent, here)
+            rt.scope.binds.truncate(top)
+            rt.scope.floor = floor
+        },
+        .Comp | .Dynamic => {
+            let name = if n.kind == .Comp { n.tag.clone() } else { let v = lib.code.run(mut rt.heap, mut rt.scope, n.text); rt.heap.text_of(v) }
+            let .Some(child) = lib.find(name) else { return }
+            if rt.insts.len() > 20_000 || lib.units[child].kind == .Page { return }
+            let c = lib.units[child]
+            let more = if n.more == NONE { Val.Null } else { lib.code.run(mut rt.heap, mut rt.scope, n.more) }
+            let props: Vec<Val> = []
+            for p in c.props {
+                let v = p.default
+                if more is .Obj { .. } && rt.heap.has(more, p.name) { v = rt.heap.field(more, p.name) }
+                for (name, ex) in n.attrs { if name == p.name { v = lib.code.run(mut rt.heap, mut rt.scope, ex) } }
+                props.push(v)
+            }
+            let heard: Vec<Heard> = []
+            for i in 0..n.on.len() { heard.push(rt.hear(lib, unit, inst, at, i)) }
+            let from = rt.scope.floor
+            let to = rt.scope.binds.len()
+            rt.insts.push(Inst {
+                id: here, unit: child, parent: inst, heard, in_canvas: rt.canvas,
+                slot_unit: unit, slot_node: if n.kids.is_empty() { NONE } else { at }, slot_inst: inst, slot_from: from, slot_to: to,
+            })
+            rt.mount(lib, rt.insts.len() - 1, move props, parent)
+        },
+    }
+}
+
+priv fn Rt.hear(mut rt: Rt, lib: Lib, unit: u64, inst: u64, node: u32, at: u64) -> Heard {
+    let x = lib.units[unit].nodes[node.to_u64()].on[at]
+    let args: Vec<Val> = []
+    for e in x.args { args.push(lib.code.run(mut rt.heap, mut rt.scope, e)) }
+    let list = if args.is_empty() { Val.Null } else { rt.heap.list(args) }
+    Heard { unit: unit.to_u32(), node, at: at.to_u32(), inst: inst.to_u32(), args: list }
+}
+
+priv fn Rt.attrs(mut rt: Rt, lib: Lib, unit: u64, n: TNode) {
+    let scope = lib.units[unit].name.clone()
+    let styled = false
+    for (name, ex) in n.attrs {
+        let v = lib.code.run(mut rt.heap, mut rt.scope, ex)
+        if v is .Null || (v is .Bool(b) && !b) { continue }
+        let cut = rt.frame.cut(name)
+        let off = rt.frame.text.len()
+        if !(v is .Bool(_)) { rt.heap.show(v, mut rt.frame.text) }
+        if name == "class" { rt.frame.text.push_str(" s-$scope"); styled = true }
+        let val = Cut { off: off.to_u32(), len: (rt.frame.text.len() - off).to_u32() }
+        // A link from data must not run code.
+        if (name == "href" || name == "src") && std.text.ascii_lower_str(std.text.from_utf8_lossy(rt.frame.of(val)).trim()).starts_with("javascript:") { continue }
+        rt.frame.attrs.push(VAttr { name: cut, val })
+    }
+    if !styled { rt.attr("class", "s-$scope") }
+    if rt.roots.is_empty() { return }
+    let names: Vec<str> = []
+    let ids: Vec<str> = []
+    let marked = false
+    for i in rt.roots {
+        names.push(lib.units[rt.insts[i].unit].name.clone())
+        ids.push(hex(rt.insts[i].id))
+        if rt.marked != 0 && rt.insts[i].id == rt.marked { marked = true }
+    }
+    rt.roots.clear()
+    rt.attr("data-c", std.text.join(names, " "))
+    rt.attr("data-i", std.text.join(ids, " "))
+    if marked { rt.attr("data-mark", "") }
+}
+
+// ── Events ──────────────────────────────────────────────────────────────────────────────────────
+
+/// An event at a DOM node. It goes up to the first node that listens, and stops there.
+pub fn App.event(mut a: App, dom: u32, name: str, payload: [u8]) -> bool {
+    let at = a.rt.by_dom.get_cloned(dom.to_u64()) ?? 0
+    let event = a.rt.heap.parse(payload) ?? Val.Null
+    while at != 0 {
+        let n = a.rt.old.nodes[at.to_u64()]
+        for i in 0..n.on.len.to_u64() {
+            let x = a.rt.old.on[n.on.off.to_u64() + i]
+            let l = a.lib.units[x.unit.to_u64()].nodes[x.node.to_u64()].on[x.at.to_u64()]
+            if l.event == name {
+                a.rt.queue.push(Fired { inst: x.inst.to_u64(), handler: l.handler, args: x.args, event })
+                a.settle()
+                return true
+            }
+        }
+        at = n.parent
+    }
+    false
+}
+
+/// Makes the app dirty when an instance on the page shows `$now`.
+pub fn App.tick(mut a: App) -> bool {
+    let shows = a.rt.insts.any({ i => a.lib.units[i.unit].timed })
+    if shows { a.rt.dirty = true }
+    shows
+}
+
+/// Runs a handler of the page, such as `load` or `live`.
+pub fn App.tell(mut a: App, handler: str, payload: [u8]) {
+    if a.rt.insts.is_empty() { return }
+    let event = a.rt.heap.parse(payload) ?? Val.Null
+    let found = a.lib.units[a.rt.insts[0].unit].on.find_index({ x => x.name == handler })
+    if found is .Some(i) { a.rt.queue.push(Fired { inst: 0, handler: i.to_u32(), args: Val.Null, event }); a.settle() }
+}
+
+/// Runs what is in the queue. An `emit` only goes up, so this ends.
+pub fn App.settle(mut a: App) {
+    let i: u64 = 0
+    while i < a.rt.queue.len() {
+        let (inst, handler, args, event) = (a.rt.queue[i].inst, a.rt.queue[i].handler, a.rt.queue[i].args, a.rt.queue[i].event)
+        if inst < a.rt.insts.len() { a.rt.fire(a.lib, inst, handler, args, event) }
+        i += 1
+    }
+    a.rt.queue.clear()
+}
+
+priv fn Rt.fire(mut rt: Rt, lib: Lib, inst: u64, handler: u32, args: Val, event: Val) {
+    let unit = rt.insts[inst].unit
+    let u = lib.units[unit]
+    let x = u.on[handler.to_u64()]
+    let floor = rt.scope.floor
+    let top = rt.scope.binds.len()
+    for i in 0..u.props.len() { let v = rt.insts[inst].props[i]; rt.scope.add(u.props[i].sym, v) }
+    rt.scope.floor = top
+    if u.kind == .Page {
+        for (name, v) in [(PAGE_NAMES[0], rt.units), (PAGE_NAMES[1], rt.tree), (PAGE_NAMES[2], rt.route)] { rt.scope.add(lib.code.by_name.lookup(name) ?? 0, v) }
+    }
+    rt.scope.add(lib.now, Val.Num(rt.now))
+    for i in 0..u.state.len() { let v = rt.insts[inst].state[i]; rt.scope.add(u.state[i].0, v) }
+    for (sym, ex) in u.derive { let v = lib.code.run(mut rt.heap, mut rt.scope, ex); rt.scope.add(sym, v) }
+    for i in 0..x.params.len() { let v = rt.heap.at(args, i); rt.scope.add(x.params[i], v) }
+    rt.scope.add(lib.event, event)
+    for s in x.body {
+        if s.guard != NONE && !rt.yes(lib, s.guard) { continue }
+        let v = if s.with == NONE { Val.Null } else { lib.code.run(mut rt.heap, mut rt.scope, s.with) }
+        match s.what {
+            .Set => {
+                let which = u.state.find_index({ e => e.0 == s.sym }) ?? continue
+                let to = if s.path.is_empty() { v } else { rt.replaced(lib, rt.insts[inst].state[which], s.path, 0, v) }
+                rt.insts[inst].state[which] = to
+                rt.scope.put(s.sym, to)
+                rt.dirty = true
+            },
+            .Emit => rt.raise(lib, inst, s.name, v),
+            .Call => {
+                let which = u.state.find_index({ e => e.0 == s.sym }) ?? continue
+                // The page can show that it waits, and keeps the old answer while it does.
+                let was = rt.insts[inst].state[which]
+                let k = rt.heap.str("loading")
+                let to = rt.heap.with(if was is .Obj { .. } { was } else { rt.heap.obj([]) }, k, Val.Bool(true))
+                rt.insts[inst].state[which] = to
+                rt.scope.put(s.sym, to)
+                rt.dirty = true
+                let op = if s.path.is_empty() { s.name.clone() } else { let n = lib.code.run(mut rt.heap, mut rt.scope, s.path[0]); rt.heap.text_of(n) }
+                rt.request(op, v, lib.code.syms[s.sym.to_u64()])
+            },
+            .Copy => { let t = rt.shown(v); rt.command("copy", "text", t) },
+            .Go => { let t = rt.shown(v); rt.command("go", "to", t) },
+            .Reveal => { let t = rt.shown(v); rt.command("reveal", "id", t) },
+            .Mark => {
+                let t = rt.shown(v)
+                let id: u64 = 0
+                for i in rt.insts { if hex(i.id) == t { id = i.id } }
+                rt.marked = id
+                rt.dirty = true
+            },
+        }
+    }
+    rt.scope.binds.truncate(top)
+    rt.scope.floor = floor
+}
+
+priv fn Rt.shown(rt: Rt, v: Val) -> str {
+    let out = std.bytes.Bytes.new()
+    rt.heap.show(v, mut out)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+priv fn Rt.command(mut rt: Rt, verb: str, key: str, text: str) {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"do\":\"$verb\",\"$key\":")
+    push_quoted(mut out, text)
+    out.push_str("}")
+    rt.cmds.push(std.bytes.Bytes.into_str_lossy(move out))
+}
+
+priv fn Rt.replaced(mut rt: Rt, lib: Lib, was: Val, path: Vec<u32>, i: u64, to: Val) -> Val {
+    if i >= path.len() { return to }
+    let k = lib.code.run(mut rt.heap, mut rt.scope, path[i])
+    let inner = rt.heap.get(was, rt.heap.raw(k))
+    let v = rt.replaced(lib, inner, path, i + 1, to)
+    rt.heap.with(was, k, v)
+}
+
+/// Gives an event of a component to its parent. `@any` hears all of them.
+priv fn Rt.raise(mut rt: Rt, lib: Lib, inst: u64, name: str, v: Val) {
+    let list = rt.insts[inst].heard.clone()
+    for x in list {
+        let l = lib.units[x.unit.to_u64()].nodes[x.node.to_u64()].on[x.at.to_u64()]
+        if l.event == name { rt.queue.push(Fired { inst: x.inst.to_u64(), handler: l.handler, args: x.args, event: v }) }
+        else if l.event == "any" {
+            let row: Vec<Val> = [rt.heap.str("name"), rt.heap.str(name), rt.heap.str("value"), v]
+            let event = rt.heap.obj(row)
+            rt.queue.push(Fired { inst: x.inst.to_u64(), handler: l.handler, args: x.args, event })
+        }
+    }
+}
+
+// ── Calls ───────────────────────────────────────────────────────────────────────────────────────
+
+priv fn push_url(mut out: std.bytes.Bytes, s: [u8]) {
+    for b in s {
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~' { out.push_byte(b) }
+        else { out.push_byte('%'); out.push_hex(b.to_u64(), 2, .Upper) }
+    }
+}
+
+/// Turns a call into a request. The API units say which argument goes in the path, the query or the body.
+priv fn Rt.request(mut rt: Rt, op: str, args: Val, into: str) {
+    let spec = rt.heap.field(rt.ops, op)
+    let path = rt.heap.field_str(spec, "path")
+    let url = std.bytes.Bytes.new()
+    let b: [u8] = path
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '{' {
+            let end = i
+            while end < b.len() && b[end] != '}' { end += 1 }
+            let v = rt.heap.get(args, b[i + 1..end])
+            push_url(mut url, rt.shown(v))
+            i = end + 1
+        } else { url.push_byte(b[i]); i += 1 }
+    }
+    let ins = rt.heap.field(spec, "in")
+    let mark: u8 = '?'
+    let body: Vec<Val> = []
+    for k in 0..args.len() {
+        let key = rt.heap.key_at(args, k)
+        let v = rt.heap.val_at(args, k)
+        let place = rt.heap.text_of(rt.heap.get(ins, rt.heap.raw(key)))
+        if place == "query" {
+            if v is .Null || (v is .Str { len, .. } && len == 0) { continue }
+            url.push_byte(mark)
+            mark = '&'
+            push_url(mut url, rt.heap.raw(key))
+            url.push_byte('=')
+            push_url(mut url, rt.shown(v))
+        } else if place == "body" { body.push(key); body.push(v) }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"do\":\"call\",\"into\":")
+    push_quoted(mut out, into)
+    out.push_str(",\"method\":")
+    push_quoted(mut out, rt.heap.field_str(spec, "method"))
+    out.push_str(",\"url\":")
+    push_quoted(mut out, if path.is_empty() { "/unknown-operation/$op" } else { std.bytes.Bytes.into_str_lossy(move url) })
+    if !body.is_empty() {
+        let o = rt.heap.obj(body)
+        out.push_str(",\"body\":")
+        push_quoted(mut out, rt.heap.json_str(o))
+    }
+    out.push_str("}")
+    rt.cmds.push(std.bytes.Bytes.into_str_lossy(move out))
+}
+
+/// The answer of a call. The page finds `{ok, status, data}` in the state it named, and its handler `<state>_done` runs.
+pub fn App.answer(mut a: App, into: str, status: u32, body: [u8]) {
+    if a.rt.insts.is_empty() { return }
+    let u = a.lib.units[a.rt.insts[0].unit]
+    let .Some(sym) = a.lib.code.by_name.lookup(into) else { return }
+    let which = u.state.find_index({ e => e.0 == sym }) ?? return
+    let data = match (try a.rt.heap.parse(body)) { .Ok(v) => v, .Err(_) => { let t = std.text.from_utf8_lossy(body); a.rt.heap.str(t) } }
+    let row: Vec<Val> = [
+        a.rt.heap.str("ok"), Val.Bool(status >= 200 && status < 300), a.rt.heap.str("status"), Val.of_u64(status.to_u64()),
+        a.rt.heap.str("data"), data, a.rt.heap.str("loading"), Val.Bool(false),
+    ]
+    a.rt.insts[0].state[which] = a.rt.heap.obj(row)
+    a.rt.dirty = true
+    a.tell("${into}_done", "null")
+}

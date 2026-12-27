@@ -1,0 +1,23 @@
+component: pr-avatar
+group: Status
+doc: A round picture from a name. The same name always has the same colours.
+source: harness/app/src/components/pr_avatar.rs
+props:
+  name: {type: str, required: true}
+  size: {type: num, default: 20, doc: In pixels.}
+derive:
+  bot: "starts(name, 'agent:') || ends(name, '-bot')"
+  hue: "hash(name) % 360"
+  short: "find(split(replace(replace(replace(replace(replace(name, 'agent:', ''), '/', ':'), '_', ':'), '-', ':'), '.', ':'), ':'), p => p != '') ?? (name || '?')"
+template: |
+  <span class="pr-av {bot ? 'av-bot' : ''}" title={name} style="--s:{size}px;--c1:hsl({hue} 62% 42%);--c2:hsl({hue + 40} 62% 32%)"><i :if="bot" class="ph ph-robot"/><span :else>{upper(slice(short, 0, 2))}</span></span>
+css: |
+  .pr-av { display: inline-flex; align-items: center; justify-content: center; width: var(--s, 20px); height: var(--s, 20px); border-radius: 50%; flex: 0 0 auto; font-size: calc(var(--s, 20px) * .42); font-weight: 700; color: #fff; background: linear-gradient(135deg, var(--c1, var(--accent)), var(--c2, var(--accent))); overflow: hidden; user-select: none; }
+  .pr-av.av-bot { background: var(--panel-2); color: var(--gray); border: 1px solid var(--border); }
+  .pr-av .ph { font-size: calc(var(--s, 20px) * .55); }
+states:
+  - {name: Person, props: {name: Bob}}
+  - {name: Large, props: {name: Alice, size: 28}}
+  - {name: Bot, props: {name: ajcs-bot}}
+  - {name: Two parts, props: {name: mary.jones, size: 28}}
+  - {name: No name, props: {name: ""}}

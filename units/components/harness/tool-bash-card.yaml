@@ -1,0 +1,104 @@
+component: tool-bash-card
+group: Session
+doc: A command that an agent ran. A click goes from one line to a part of the output to all of it.
+source: harness/app/src/components/tool_bash_card.rs, tool_call_card.rs, fold_card.rs
+width: 520px
+props:
+  command: {type: str, required: true}
+  output: {type: str}
+  status: {type: enum, options: [running, ok, failed], default: ok}
+  level: {type: enum, options: [collapsed, partial, expanded], default: collapsed, doc: How much it shows at first. Then the card keeps its own level.}
+  took: {type: num, doc: Milliseconds.}
+  started: {type: num, doc: "Milliseconds since 1970, for the clock of a command that runs."}
+  timeout: {type: num, default: 180, doc: Seconds.}
+emits:
+  level: "{level}, after a click."
+state:
+  own: null
+derive:
+  lvl: "own ?? level"
+  running: "status == 'running'"
+  failed: "status == 'failed'"
+  lines: "output ? split(output, '\n') : []"
+  head: "join(slice(lines, 0, 5), '\n')"
+  more: "max(len(lines) - 5, 0)"
+  simple: "len(command) <= 100 && !contains(command, '\n')"
+  next: "lvl == 'collapsed' ? (simple && more == 0 ? 'expanded' : 'partial') : lvl == 'partial' ? 'expanded' : 'collapsed'"
+on:
+  step: |
+    set own = next
+    emit level {level: own}
+template: |
+  <div class="fold-card fold-lv is-{lvl} {failed ? 'is-failed' : ''}" title="Click to expand or collapse" @click="step">
+    <div class="fold-head">
+      <i class="ph ph-terminal-window"/>
+      <span class="fold-label {running ? 'shimmer' : ''}"><span>{running || failed ? 'Running ' : 'Ran '}</span><span class="fold-subject">{join(split(command, '\n'), ' ')}</span></span>
+      <span :if="failed" class="fold-note tool-status is-failed">failed</span>
+    </div>
+    <div :if="lvl != 'collapsed'" class="tool-body">
+      <div class="tool-facts">
+        <span>Timeout {timeout}s</span>
+        <span :if="running && started" class="tool-fact"><span>Elapsed</span><span>{ms(floor(($now - started) / 1000) * 1000)}</span></span>
+        <span :if="!running && took" class="tool-fact"><span>Took</span><span>{ms(took)}</span></span>
+      </div>
+      <div :if="lvl == 'expanded'" class="tool-sec">
+        <div class="tool-sec-head"><span class="tool-sec-label">call</span><span class="tool-fn">bash</span></div>
+        <pre class="fold-body fold-pre">{command}</pre>
+      </div>
+      <div :if="lvl == 'partial' && head" class="tool-sec">
+        <pre class="fold-body {failed ? 'tool-error' : 'fold-pre'}">{head}</pre>
+        <div :if="more > 0" class="fold-more">... ({more} more lines, click to expand)</div>
+      </div>
+      <div :if="lvl == 'expanded' && output" class="tool-sec">
+        <span class="tool-sec-label">result</span>
+        <pre class="fold-body {failed ? 'tool-error' : 'fold-pre'}">{output}</pre>
+      </div>
+    </div>
+  </div>
+css: |
+  .fold-card {
+    width: 100%; margin: 4px 0 8px; padding: 2px 0 2px 12px; border: 0;
+    border-left: 2px solid color-mix(in srgb, var(--agent-accent, #a78bfa) 75%, transparent);
+    background: transparent; cursor: pointer; color: var(--mjs-gray); --lh: 18px;
+  }
+  .fold-card.is-failed { --agent-accent: #d9534f; }
+  .fold-head {
+    display: flex; align-items: center; gap: 6px; min-width: 0;
+    height: var(--lh); line-height: var(--lh); overflow: hidden;
+    font-size: 13px; font-weight: 400; color: var(--mjs-gray);
+  }
+  .is-failed .fold-head { color: #e8908c; }
+  .fold-label { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .fold-subject { font-weight: 700; }
+  .fold-note { font-weight: 400; opacity: .75; flex: 0 0 auto; }
+  .tool-status.is-failed { color: #e8908c; }
+  .fold-card.is-collapsed { display: flex; align-items: baseline; min-width: 0; margin: 2px 0; padding: 0; border: 0; height: var(--lh); overflow: hidden; }
+  .fold-card.is-collapsed .fold-head { flex: 1 1 auto; }
+  .fold-body { font-size: 13px; line-height: 1.5; word-break: break-word; }
+  .fold-pre { margin: 0; white-space: pre-wrap; font-family: var(--mono, monospace); font-size: 13px; }
+  .is-partial .fold-pre { max-height: calc(var(--lh) * 5); overflow: hidden; line-height: var(--lh); white-space: pre; text-overflow: ellipsis; }
+  .fold-more { font-size: 11px; opacity: .75; }
+  .tool-body { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+  .tool-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; opacity: .85; font-variant-numeric: tabular-nums; }
+  .is-partial .tool-facts { height: var(--lh); line-height: var(--lh); overflow: hidden; }
+  .tool-fact { display: inline-flex; gap: .3em; }
+  .tool-sec { display: flex; flex-direction: column; gap: 2px; }
+  .tool-sec + .tool-sec { border-top: 1px dashed color-mix(in srgb, var(--agent-accent, #a78bfa) 25%, transparent); padding-top: 6px; }
+  .tool-sec-head { display: flex; align-items: baseline; gap: 6px; }
+  .tool-fn { font-size: 11px; font-weight: 700; }
+  .tool-sec-label { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+  .tool-error { margin: 0; font-family: var(--mjs-sans); font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  .is-partial .tool-error { max-height: calc(var(--lh) * 5); overflow: hidden; line-height: var(--lh); }
+  .shimmer {
+    background: linear-gradient(90deg, var(--mjs-gray) 0%, var(--mjs-gray) 35%, #f2f4f8 50%, var(--mjs-gray) 65%, var(--mjs-gray) 100%);
+    background-size: 200% 100%; -webkit-background-clip: text; background-clip: text;
+    color: transparent; -webkit-text-fill-color: transparent; animation: fold-shimmer 2.2s linear infinite;
+  }
+  @keyframes fold-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @media (prefers-reduced-motion: reduce) { .shimmer { animation: none; background: none; color: inherit; -webkit-text-fill-color: currentColor; } }
+states:
+  - {name: Collapsed, props: {command: cargo test --workspace, output: "ok", took: 48210}}
+  - {name: Partial, props: {level: partial, command: ls -la app/src/components, took: 120, output: "agents_menu.rs\nask_card.rs\ncard.rs\nchart_panel.rs\ncomposer.rs\nfold_card.rs\nmeter_bar.rs\nname_tag.rs"}}
+  - {name: Expanded, props: {level: expanded, command: "git status --short\ngit log --oneline -1", took: 1900, output: " M vein/app.blood\n4f2c1aa Draw once in each frame"}}
+  - {name: Running, props: {level: partial, status: running, command: blood build harness.main, started: 1798345000000}}
+  - {name: Failed, props: {level: partial, status: failed, command: cargo build --release, took: 3400, output: "error[E0382]: borrow of moved value: `row`"}}

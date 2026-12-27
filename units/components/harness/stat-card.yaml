@@ -1,0 +1,43 @@
+component: stat-card
+group: Metrics
+doc: One number, how it changed, and what it is compared with.
+source: harness/app/src/components/stat_card.rs
+width: 240px
+props:
+  label: {type: str, required: true}
+  value: {type: str, required: true}
+  help: {type: str, doc: Shows a question mark with this text on hover.}
+  delta: {type: obj, doc: "{text, vs, up, good}. An increase can be bad, so the arrow and the colour are apart."}
+  sub: {type: str}
+template: |
+  <div class="vp">
+    <span class="vp-title"><span>{label}</span><i :if="help" class="ph ph-question vp-help" title={help} aria-label={help}/></span>
+    <span class="kpi-value" title={value}>{value}</span>
+    <span :if="delta" class="kpi-delta">
+      <span class="kpi-change {delta.good ? 'good' : 'bad'}"><i class="ph ph-arrow-{delta.up ? 'up' : 'down'}"/><span>{delta.text}</span></span>
+      <span>{delta.vs}</span>
+    </span>
+    <span :if="sub" class="vp-sub">{sub}</span>
+  </div>
+css: |
+  .vp {
+    min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 14px 16px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: color-mix(in srgb, var(--bg) 55%, var(--panel));
+  }
+  .vp-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .vp-sub { font-size: 11.5px; color: var(--gray-dim); }
+  .vp-help { font-size: 13px; color: var(--gray-dim); cursor: help; }
+  .kpi-value {
+    font-size: 25px; line-height: 1.2; font-weight: 700; color: var(--text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .kpi-delta { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--gray-dim); }
+  .kpi-change { display: inline-flex; align-items: center; gap: 2px; }
+  .kpi-change.good { color: var(--ok); }
+  .kpi-change.bad { color: var(--err); }
+states:
+  - {name: Better, props: {label: Merged PRs, value: "128", help: Pull requests that reached main., delta: {text: 12%, vs: vs last week, up: true, good: true}}}
+  - {name: Worse, props: {label: Median run, value: 4m 12s, delta: {text: 38s, vs: vs last week, up: true, good: false}}}
+  - {name: Plain, props: {label: Open asks, value: "3", sub: oldest is 2 days old}}
+  - {name: Too long, props: {label: Longest session, value: "1,204,882,117 tokens in one session"}}

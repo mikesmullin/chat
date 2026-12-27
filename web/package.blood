@@ -1,0 +1,8 @@
+/// The engine as a wasm module. It imports nothing: it reads bytes and writes the patch, and `host.js` applies it.
+Package {
+    name: "vein.web"
+    entry: "vein.web.root"
+    caps: []
+    ffi: Ffi { symbols: ["vein_*"] }
+    deps: [Dep { name: "vein" }]
+}

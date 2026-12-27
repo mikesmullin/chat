@@ -1,0 +1,52 @@
+component: meter-bar
+group: Metrics
+doc: How many of the suggestions were approved, rejected, or still wait.
+source: harness/app/src/components/meter_bar.rs
+width: 380px
+props:
+  approved: {type: num, default: 0}
+  rejected: {type: num, default: 0}
+  review: {type: num, default: 0}
+derive:
+  total: "approved + rejected + review"
+template: |
+  <div class="vp">
+    <div class="mb-head">
+      <span class="mb-big">{round(approved / total * 100)}%</span>
+      <span class="mb-label">{approved} of {total} suggestions approved</span>
+    </div>
+    <div class="mb-track">
+      <div class="mb-seg ok" style="width:{round(approved / total * 100)}%"/>
+      <div class="mb-seg no" style="width:{round(rejected / total * 100)}%"/>
+      <div class="mb-seg wait" style="width:{round(review / total * 100)}%"/>
+    </div>
+    <div class="mb-legend">
+      <span class="mb-key"><span class="mb-swatch ok"/><span>approved {approved}</span></span>
+      <span class="mb-key"><span class="mb-swatch no"/><span>rejected {rejected}</span></span>
+      <span class="mb-key"><span class="mb-swatch wait"/><span>in review {review}</span></span>
+    </div>
+  </div>
+css: |
+  .vp {
+    min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: color-mix(in srgb, var(--bg) 55%, var(--panel));
+  }
+  .mb-head { display: flex; align-items: baseline; gap: 10px; }
+  .mb-big { font-size: 25px; line-height: 1.2; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .mb-label { font-size: 11.5px; color: var(--gray-dim); }
+  .mb-track { display: flex; height: 8px; width: 100%; overflow: hidden; border-radius: 999px; background: var(--panel-2); }
+  .mb-seg { height: 100%; }
+  .mb-seg.ok { background: var(--ok); }
+  .mb-seg.no { background: var(--err); }
+  .mb-seg.wait { background: color-mix(in srgb, var(--gray-dim) 55%, transparent); }
+  .mb-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+  .mb-key { display: inline-flex; align-items: center; gap: 6px; }
+  .mb-swatch { width: 8px; height: 8px; border-radius: 999px; }
+  .mb-swatch.ok { background: var(--ok); }
+  .mb-swatch.no { background: var(--err); }
+  .mb-swatch.wait { background: color-mix(in srgb, var(--gray-dim) 55%, transparent); }
+states:
+  - {name: Mixed, props: {approved: 18, rejected: 5, review: 7}}
+  - {name: All approved, props: {approved: 12}}
+  - {name: Nothing yet, props: {}, note: A division by zero is 0 in the expressions of a unit.}

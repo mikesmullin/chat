@@ -1,0 +1,6 @@
+/// The pure engine: values, expressions, templates, vdom. It has no capabilities, so nothing in it can do IO.
+Package {
+    name: "vein"
+    caps: []
+    deps: [Dep { name: "yaml", source: .Blood }]
+}

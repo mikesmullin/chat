@@ -1,0 +1,33 @@
+namespace vein
+
+test "json goes in and comes out" {
+    let h = Heap.new()
+    let src = r#"{"a":[1,2.5,-3],"b":"x\n\"y\"","c":null,"d":true,"e":{}}"#
+    let v = h.parse(src)?
+    assert h.json_str(v) == src
+    assert h.at(h.field(v, "a"), 1).num() == 2.5
+    assert h.field_str(v, "b") == "x\n\"y\""
+    assert h.field(v, "nope") is .Null
+}
+
+test "with replaces one member" {
+    let h = Heap.new()
+    let v = h.parse(r#"{"a":1,"b":2}"#)?
+    let k = h.str("a")
+    let w = h.with(v, k, Val.Bool(true))
+    assert h.json_str(w) == r#"{"a":true,"b":2}"#
+    assert h.json_str(v) == r#"{"a":1,"b":2}"#
+}
+
+test "bad json is refused" {
+    let h = Heap.new()
+    for bad in ["", "{", "[1,]", "{a:1}", "1 2", "tru"] { assert (try h.parse(bad)).is_err() }
+}
+
+test "a copy is independent of its heap" {
+    let h = Heap.new()
+    let v = h.parse(r#"[{"k":"v"},"é"]"#)?
+    let to = Heap.new()
+    let w = h.copy_into(v, mut to)
+    assert to.json_str(w) == h.json_str(v)
+}
