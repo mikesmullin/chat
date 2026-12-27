@@ -1,0 +1,32 @@
+component: thought-group-card
+group: Inference
+doc: Thoughts that came after each other, with how long they took together.
+source: harness/app/src/components/thought_group_card.rs
+width: 520px
+props:
+  rows: {type: list, required: true, doc: "The thoughts, each {id, text, took, running, level}."}
+  running: {type: bool}
+  started: {type: num, doc: "Milliseconds since 1970, for the clock of a group that runs."}
+  took: {type: num, doc: Milliseconds.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+emits:
+  level: "{level}, after a click on the group."
+  act: "{id, name, value}, what one of its cards says."
+derive:
+  clock: "{start: running ? started : null, now: now, text: took == null ? '' : (max(took, 0) < 60000 ? floor(max(took, 0) / 1000) + 's' : max(took, 0) < 3600000 ? floor(max(took, 0) / 60000) + 'm' : max(took, 0) < 86400000 ? floor(max(took, 0) / 3600000) + 'h' : floor(max(took, 0) / 86400000) + 'd')}"
+on:
+  level: "emit level {level: event.level}"
+  level_of(id): "emit act {id: id, name: 'level', value: {level: event.level}}"
+template: |
+  <GroupCard icon="brain" heading={running ? 'Thinking for' : 'Thought for'} clock={clock} running={running} count={len(rows)} level={level} advanced={advanced} nested={nested} @level="level">
+    <GroupItem :for="r in rows" :key="r.id"><ReasoningCard text={r.text ?? ''} took={r.took} running={r.running} level={r.level} advanced={advanced} @level="level_of(r.id)"/></GroupItem>
+  </GroupCard>
+states:
+  - {name: Collapsed, props: {took: 12400, level: collapsed, rows: [{id: a, text: The key needs the style in it., took: 8200}, {id: b, text: Then I measure., took: 4200}]}}
+  - {name: Expanded, props: {took: 12400, level: expanded, rows: [{id: a, text: The key needs the style in it., took: 8200}, {id: b, text: Then I measure., took: 4200}]}}
+  - {name: Partial, note: Five of six., props: {took: 72400, level: partial, rows: [{id: a, text: One., took: 8200}, {id: b, text: Two., took: 4200}, {id: c, text: Three., took: 4200}, {id: d, text: Four., took: 4200}, {id: e, text: Five., took: 4200}, {id: f, text: Six., took: 4200}]}}
+  - {name: Running, props: {running: true, advanced: true, started: 1798120907600, now: 1798120920000, rows: [{id: a, text: The key needs the style in it., took: 8200}, {id: b, text: Then I, running: true}]}}
+  - {name: In another group, props: {took: 12400, nested: true, rows: [{id: a, text: The key needs the style in it., took: 8200}, {id: b, text: Then I measure., took: 4200}]}}

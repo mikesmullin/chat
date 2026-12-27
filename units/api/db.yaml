@@ -1,5 +1,6 @@
 api: db
 base: /api/db
+needs: admin
 doc: What /db shows. These are functions of the host, because the schema and the tables are not known to a statement.
 routes:
   schema:

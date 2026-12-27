@@ -1,0 +1,69 @@
+component: settings-panel
+group: Global
+doc: The settings of the instance. An admin puts the shields up or down, and bans an address.
+source: harness/app/src/components/agent_editor.rs
+width: 420px
+props:
+  admin: {type: bool, default: true, doc: Without it there is only the title.}
+  shields: {type: enum, options: [up, down], default: up}
+  bans: {type: list, default: [], doc: Texts.}
+  ip: {type: str, default: "", doc: "What is in the input. The parent keeps it, and empties it after a ban."}
+  error: {type: str}
+  ban_error: {type: str}
+emits:
+  shields: "{shields}, what they have to become."
+  ip: "{ip}, with each key."
+  ban: "{ip}"
+  unban: "{ip}"
+on:
+  shields: "emit shields {shields: shields == 'down' ? 'up' : 'down'}"
+  type: "emit ip {ip: event.value}"
+  ban: "emit ban {ip: ip}"
+  unban(x): "emit unban {ip: x}"
+template: |
+  <div class="agent-editor settings-panel">
+    <PageTitle label="Settings" icon="gear"/>
+    <ValidationInfo message={error}/>
+    <Field :if="admin" label="Shields" hint="up: strangers are firewalled · down: invite by name">
+      <div class="shields" title="Toggle shields"><Switch checked={shields != 'down'} label={shields == 'down' ? 'Down' : 'Up'} glyph={shields == 'down' ? 'shield' : 'shield-check'} @change="shields"/></div>
+    </Field>
+    <div :if="admin" class="ae-field">
+      <div class="ae-bans-head"><span class="ae-bans-title">Ban list</span><span class="ae-bans-hint">IPs blocked from reaching this instance</span></div>
+      <div class="ae-ban-add"><input type="text" placeholder="IP address" value={ip} @input="type"/><button class="ae-ban-btn" type="button" @click="ban">Ban</button></div>
+      <p :if="ban_error" class="ae-ban-error">{ban_error}</p>
+      <div :for="x in bans" :key="x" class="ae-bans"><span class="ae-device-ip">{x}</span><button class="ae-device-del" type="button" title="Unban" @click="unban(x)"><i class="ph ph-trash"/></button></div>
+      <p :if="len(bans) == 0" class="ae-bans-empty">No banned IPs.</p>
+    </div>
+  </div>
+css: |
+  .agent-editor { display: flex; flex-direction: column; gap: 14px; font-size: 12px; line-height: normal; color: var(--gray); }
+  .shields { display: flex; flex-direction: column; }
+  .ae-field { display: flex; flex-direction: column; gap: 5px; }
+  .ae-bans-head { display: flex; flex-direction: column; gap: 1px; }
+  .ae-bans-title { font-size: 12px; font-weight: 700; color: var(--fg); line-height: 1.4; }
+  .ae-bans-hint { font-size: 10px; color: var(--gray-dim); opacity: .7; }
+  .ae-ban-add { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+  .ae-ban-add input {
+    flex: 1 1 auto; min-width: 0; width: 100%; min-height: 30px; background: var(--panel-2); color: var(--fg); border: 1px solid transparent; border-radius: 8px;
+    padding: 6px 9px; font: 400 12px/1.5 var(--mono); transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .ae-ban-add input:focus { outline: none; border-color: var(--gray-dim); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .ae-ban-add input::placeholder { color: var(--gray-dim); opacity: 1; }
+  .ae-ban-btn { flex: none; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--gray); font: inherit; font-size: 11.5px; cursor: pointer; }
+  .ae-ban-btn:hover { color: var(--fg); border-color: var(--accent); }
+  .ae-bans { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 6px; }
+  .ae-device-ip { font: 400 11px/1.6 var(--mono); color: var(--gray-dim); overflow-wrap: anywhere; }
+  .ae-device-del {
+    border: 0; background: transparent; color: var(--gray-dim); cursor: pointer; padding: 2px; border-radius: 6px; font-size: 12px; line-height: 1;
+    opacity: 0; pointer-events: none; transition: opacity 100ms ease;
+  }
+  .ae-bans:hover .ae-device-del, .ae-device-del:focus-visible { opacity: 1; pointer-events: auto; }
+  .ae-device-del:hover { color: var(--danger, #f87171); background: var(--panel-2); }
+  .ae-ban-error, .ae-bans-empty { margin: 4px 0 0; font-size: 11.5px; color: var(--gray-dim); }
+  .ae-ban-error { color: var(--danger, #d9534f); }
+states:
+  - {name: Shields up, props: {bans: [192.0.2.7, "2001:db8::44"]}}
+  - {name: Shields down, props: {shields: down}}
+  - {name: Bad address, props: {ip: 192.0.2, ban_error: that is not an IP address}}
+  - {name: Error, props: {error: the instance does not answer}}
+  - {name: Not an admin, props: {admin: false}}

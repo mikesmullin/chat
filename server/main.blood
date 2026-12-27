@@ -23,7 +23,7 @@ pub layer EngineLive(dir: str): Engine needs { std.sys.Fs } {
 priv fn bundle_text(dir: str) -> str needs { std.sys.Fs } { bundle(World.load(dir)) }
 
 /// The routes of the units, as a plugin. They are in OpenAPI and are MCP tools like every other operation.
-pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.SseHub } {
+pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.SseHub } {
     let first: u32 = hyper.route_id("harness.units", 0)
 
     fn spec() -> hyper.Spec {
@@ -37,7 +37,7 @@ pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sy
             let r = w.routes[i]
             if !r.starts() { continue }
             let bodiless = r.method is .Get | .Delete
-            b.add(r.method, r.path, first + i.to_u32(), http.RoutePolicy { body_plan: if bodiless { .Worker { max_bytes: .Some(0) } } else { .Worker {} } })?
+            b.add(r.method, r.path, first + i.to_u32(), http.RoutePolicy { body_plan: if bodiless { .Worker { max_bytes: .Some(0) } } else { .Worker { max_bytes: .Some(r.max_body) } } })?
         }
     }
     fn handle(mut c: hyper.Ctx) -> http.Response {
@@ -48,13 +48,15 @@ pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sy
         let r = w.routes[(id - first).to_u64()]
         if !(c.method() is .Get | .Head) && is_foreign(c) { return hyper.problem(403, "other_site", "Another site sent this request.", "Send it from the page of this server.") }
         match (try answer(w, r, c)) {
-            .Ok(text) => {
+            .Ok(a) => {
+                if r.file_out { return file_answer(a) }
                 for t in r.touches { let _ = hyper.publish("vein", hyper.Event { data: "{\"topic\":\"$t\"}", event: "data" }) }
-                http.Response.text(r.status, text).with_content_type("application/json").with_header("Cache-Control", "no-store")
+                let out = http.Response.text(r.status, a.text).with_content_type("application/json").with_header("Cache-Control", "no-store")
+                if r.cookie.is_empty() { out } else { out.with_header("Set-Cookie", cookie_line(a.cookie)) }
             },
             .Err(stop) => match stop {
                 .Bad { issues } => hyper.invalid(issues.clone()),
-                .Refused { code } => match r.failures.find({ f => f.code == code }) {
+                .Refused { code } => match r.failure(code) {
                     .Some(f) => hyper.problem(f.status, f.code, f.message, f.fix),
                     .None => hyper.problem(500, code, "The unit does not describe this error."),
                 },
@@ -71,18 +73,37 @@ pub fn Route.starts(r: Route) -> bool { !r.issues.any({ i => i.level == .Error }
 /// Whether a page of another site sent the request. A browser says so by itself, and a program sends no such header.
 priv fn is_foreign(c: hyper.Ctx) -> bool { match c.header("Sec-Fetch-Site") { .Some(s) => s != "same-origin" && s != "none", .None => false } }
 
-priv fn answer(w: World, r: Route, c: hyper.Ctx) -> str needs { Data, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Stop } {
+/// The body of an answer. For a file `text` is its path and `mime` is its type.
+priv struct Answer { text: str, cookie: str = "", mime: str = "" }
+
+/// A picture is shown, and everything else that a browser could run is only downloaded. The sandbox stops the scripts of an SVG.
+priv fn file_answer(a: Answer) -> http.Response needs { std.sys.Fs } {
+    let .Ok(data) = (try std.sys.Fs.read(a.text)) else { return hyper.problem(404, "file_missing", "This file is not there any more.", "") }
+    let out = http.Response.bytes(200, move data).with_content_type(a.mime).with_header("Cache-Control", "private, max-age=3600").with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:")
+    if a.mime == "application/octet-stream" { out.with_header("Content-Disposition", "attachment") } else { out }
+}
+
+priv fn answer(w: World, r: Route, c: hyper.Ctx) -> Answer needs { Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { Stop } {
     let h = r.heap.clone()
+    // A sign-in and a sign-out work with an old token too. Everything else needs one that is good, or none.
+    let who = if r.cookie.is_empty() { actor_of(c)? } else { actor_of(c) catch { Stop.Refused { .. } => Actor {}, e => fail e } }
+    who.may(r.needs)?
     let args = r.inputs_of(c, mut h)?
     args.push(("now", vein.Val.Num((std.sys.Clock.wall().ns / 1_000_000).to_f64())))
     args.push(("new_id", h.str(std.text.to_hex(std.sys.Random.bytes(8) ?? []))))
+    for (n, v) in [("me", vein.Val.Num(who.id.to_f64())), ("me_name", h.str(who.name)), ("me_handle", h.str(handle_of(who.name))), ("admin", vein.Val.Bool(who.admin)), ("device", vein.Val.Num(who.device.to_f64()))] { args.push((n.clone(), v)) }
+    let token = vein.Val.Null
+    if r.token is .Some(mark) { for (n, v) in token_new(mut h, mark)? { if n == "token" { token = v } else { args.push((n.clone(), v)) } } }
     let code = r.code.clone()
     let scope = vein.Scope.new()
     for (n, v) in args { scope.add(code.sym(n), v) }
     for rule in r.rules { let v = code.run(mut h, mut scope, rule.cond); if h.truthy(v) { fail Stop.Refused { code: rule.code.clone() } } }
     for (n, e) in r.set { let v = code.run(mut h, mut scope, e); scope.add(code.sym(n), v); args.push((n.clone(), v)) }
-    let out = if r.run.is_empty() { r.statements(mut h, args)? } else { w.call(r.run, mut h, args)? }
-    h.json_str(out)
+    let out = if r.run.is_empty() { r.statements(mut h, args)? } else { r.guarded(h, args)?; w.call(r.run, mut h, args)? }
+    // A browser gets its token in a cookie that no script can read, so it is not in the answer.
+    if r.token is .Some(_) && r.cookie.is_empty() { let k = h.str("token"); out = h.with(out, k, token) }
+    if r.file_out { return Answer { text: h.field_str(out, "path"), mime: h.field_str(out, "type") } }
+    Answer { text: h.json_str(out), cookie: if r.cookie == "set" { h.text_of(token) } else { "" } }
 }
 
 priv fn look(dir: str) -> (u64, u64, u64) needs { std.sys.Fs } {
@@ -114,10 +135,14 @@ const PORT: u16 = 3041
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, hyper.BadConfig, DbError } {
     let port = std.num.parse_u64((try std.os.env("HARNESS_PORT")).ok() ?? "") ?? PORT.to_u64()
     let database = (try std.os.env("HARNESS_DATA")).ok() ?? DATABASE
-    let .Some(options) = hyper.supervise(hyper.Serve { port: port.to_u16() })? else { return }
+    let .Some(options) = hyper.supervise(hyper.Serve { port: port.to_u16(), max_body: MAX_BODY })? else { return }
     let w = World.load(UNITS)
+    if (try std.os.env("HARNESS_FILES")).ok() is .Some(dir) { w.files = dir }
+    std.sys.Fs.make_dir_all(w.files)?
     std.sys.Fs.make_dir_all("data")?
     provide { std.tasks.PoolTasks, SqliteData(database), http.SseHub.Memory(http.SseHubConfig {}), hyper.Source.None } {
+        // Without this line, one wrong character in a unit takes all its routes away, and nobody knows why.
+        for (path, why) in w.broken { std.sys.Stdio.eprintln("$path: $why") }
         for line in migrate(w.heap, w.tables) catch { e => { std.sys.Stdio.eprintln("harness: the database does not take the schema: ${e.why()}"); fail e } } { std.sys.Stdio.eprintln("migrated $line") }
         check_sql(mut w.routes)
         for r in w.routes { for i in r.issues { std.sys.Stdio.eprintln("${r.file} ${r.name} ${i.at}: ${i.why}") } }

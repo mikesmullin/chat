@@ -1,0 +1,70 @@
+component: input-prompt
+group: Jobs
+doc: A run waits for an answer. The answers that it expects are buttons, and any other one can be typed.
+source: harness/app/src/components/input_prompt.rs
+width: 640px
+props:
+  question: {type: str, required: true, doc: "What the run asks. A tail such as `Expect: yes or no.` becomes the buttons."}
+  answer: {type: str, default: "", doc: What is in the input. The parent keeps it.}
+  busy: {type: bool, doc: The answer is on its way.}
+emits:
+  change: "{answer}, after a click on a choice and with each key."
+  submit: "{answer}"
+derive:
+  text: "split(question, ' Expect:')[0]"
+  tail: "contains(question, 'Expect:') ? trim(join(slice(split(question, 'Expect:'), 1), 'Expect:')) : ''"
+  dots: "find(range(len(tail) + 1), i => slice(tail, len(tail) - i - 1, len(tail) - i) != '.') ?? 0"
+  options: "uniq(filter(map(split(slice(tail, 0, len(tail) - dots), ' or '), o => trim(o)), o => o != ''))"
+  ready: "trim(answer) != '' && !busy"
+on:
+  pick(o): "emit change {answer: o}"
+  type: "emit change {answer: event.value}"
+  submit: "when ready: emit submit {answer: trim(answer)}"
+  key: "when event.key == 'Enter' && ready: emit submit {answer: trim(answer)}"
+template: |
+  <div class="input-prompt ask-card">
+    <div class="ask-head"><i class="ph ph-pause-circle"/><span>Waiting on you</span></div>
+    <div class="ask-q">
+      <div class="ask-text">{text}</div>
+      <button :for="o, i in options" :key="o" type="button" class="ask-opt {answer == o ? 'is-picked' : ''}" @click="pick(o)"><span class="ask-n" aria-hidden="true">{i + 1}</span><span class="ask-label">{o}</span></button>
+      <input class="ask-other" type="text" placeholder="Type your answer" aria-label="Your answer" value={answer} @input="type" @keydown="key"/>
+    </div>
+    <div class="ask-foot">
+      <span class="ask-hint">The run is blocked until this question is answered.</span>
+      <button type="button" class="ask-submit" disabled={!ready} @click="submit">{busy ? 'Submitting…' : 'Submit answer'}</button>
+    </div>
+  </div>
+css: |
+  .ask-card { border: 1px solid color-mix(in srgb, var(--pastel-amber, #f5d8a6) 45%, var(--border)); border-radius: 12px; background: var(--panel); overflow: hidden; line-height: normal; }
+  .ask-head {
+    display: flex; align-items: center; gap: 6px; padding: 8px 14px; background: var(--panel-2); color: var(--pastel-amber, #f5d8a6);
+    font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  }
+  .ask-head .ph { color: var(--pastel-amber, #f5d8a6); font-size: 14px; }
+  .ask-q { padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ask-text { padding: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text, #f1f3f6); }
+  .ask-opt {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px;
+    background: transparent; color: var(--text, #f1f3f6); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  }
+  .ask-opt:hover:not(:disabled) { background: var(--panel-2); color: #fff; }
+  .ask-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .ask-opt.is-picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: #fff; }
+  .ask-n { flex: none; width: 20px; height: 20px; border-radius: 5px; border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--gray-dim); }
+  .ask-opt.is-picked .ask-n { border-color: var(--accent); color: var(--accent); }
+  .ask-label { flex: 1 1 auto; min-width: 0; }
+  .ask-other {
+    display: block; width: 100%; min-width: 0; min-height: 30px; margin: 8px 0 0; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text, #f1f3f6); font: inherit; font-size: 13px; transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .ask-other::placeholder { color: var(--gray-dim); opacity: 1; }
+  .ask-other:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .ask-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 8px 14px; border-top: 1px solid var(--border); }
+  .ask-hint { margin-right: auto; font-size: 11.5px; color: var(--gray-dim); }
+  .ask-submit { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg, #111); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .ask-submit:disabled { background: var(--panel-2); border-color: var(--border); color: var(--gray-dim); cursor: default; }
+states:
+  - {name: Choices, props: {question: "The migration drops a column that lantern still reads. Go on? Expect: approve or reject or wait."}}
+  - {name: Picked, props: {answer: approve, question: "The migration drops a column that lantern still reads. Go on? Expect: approve or reject or wait."}}
+  - {name: Free text, props: {question: "Which branch has the tiles that you want?"}}
+  - {name: On its way, props: {busy: true, answer: tiles-cache, question: "Which branch has the tiles that you want?"}}

@@ -1,0 +1,19 @@
+component: form-toolbar
+group: Controls
+doc: The row of buttons above a form. The buttons are a list, or FormTools between its tags.
+source: harness/app/src/components/form_toolbar.rs
+width: 420px
+props:
+  tools: {type: list, default: [], doc: "Each one is `{id, title, icon, label, variant, confirm, saved, disabled}`. The words mean the same as in FormTool."}
+emits:
+  press: "{id} of the tool."
+on:
+  press(id): "emit press {id: id}"
+template: |
+  <PageToolbar>
+    <FormTool :for="t in tools" :key="t.id" title={t.title ?? t.label ?? ''} icon={t.icon} label={t.label ?? ''} variant={t.variant ?? 'plain'} confirm={t.confirm ?? false} saved={t.saved ?? false} disabled={t.disabled ?? false} @press="press(t.id)"/>
+    <slot/>
+  </PageToolbar>
+states:
+  - {name: Save and delete, props: {tools: [{id: save, title: Save, icon: floppy-disk, variant: primary}, {id: delete, title: Delete, icon: trash, variant: danger}]}}
+  - {name: After a save, props: {tools: [{id: save, title: Save, icon: floppy-disk, variant: primary, saved: true}, {id: new, label: New Group, icon: plus}, {id: delete, title: "Really delete group?", icon: trash, variant: danger, confirm: true}]}}

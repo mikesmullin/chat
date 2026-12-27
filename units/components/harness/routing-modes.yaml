@@ -1,0 +1,28 @@
+component: routing-modes
+group: Inference
+doc: Who answers in a session or in a group of sessions. It is a part of their forms.
+source: harness/app/src/components/session_editor.rs
+width: 360px
+props:
+  value: {type: enum, options: [everyone, lead], default: everyone}
+emits:
+  pick: "{value}"
+on:
+  pick(v): "emit pick {value: v}"
+template: |
+  <div class="ae-modes">
+    <button type="button" class="ae-mode {value == 'everyone' ? 'is-on' : ''}" @click="pick('everyone')"><i class="ph ph-chats-circle"/><span>Everyone</span></button>
+    <button type="button" class="ae-mode {value == 'lead' ? 'is-on' : ''}" @click="pick('lead')"><i class="ph ph-megaphone"/><span>Lead</span></button>
+  </div>
+css: |
+  .ae-modes { display: flex; gap: 4px; }
+  .ae-mode {
+    flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid transparent; border-radius: 7px;
+    background: var(--panel-2); color: var(--gray-dim); padding: 6px 4px; cursor: pointer; font: inherit; font-size: 11px; line-height: 18px;
+  }
+  .ae-mode:hover { color: var(--fg); }
+  .ae-mode.is-on { color: var(--mode-accent, var(--accent)); border-color: currentColor; }
+  .ae-mode i { line-height: 18px; }
+states:
+  - {name: Everyone, props: {}}
+  - {name: Lead, props: {value: lead}}

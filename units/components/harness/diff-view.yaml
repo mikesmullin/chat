@@ -1,0 +1,105 @@
+component: diff-view
+group: Version control
+doc: A unified diff, one box for each file with its counts and its lines.
+source: harness/app/src/components/diff_view.rs
+width: 680px
+props:
+  diff: {type: str, default: "", doc: The text that git diff gives. The component splits it into files and lines.}
+derive:
+  plain: "replace(diff ?? '', '\r', '')"
+  chunks: "split('\n' + (ends(plain, '\n') ? slice(plain, 0, len(plain) - 1) : plain), '\ndiff --git ')"
+  lead: "split(slice(chunks[0], 1), '\n')"
+  lead_at: "index(lead, l => trim(l) != '')"
+  raw: "(lead_at >= 0 ? [{path: '(unknown)', lines: slice(lead, lead_at)}] : []) + map(map(slice(chunks, 1), c => split(c, '\n')), c => {path: starts(c[0], 'a/') && contains(c[0], ' b/') ? split(slice(c[0], 2), ' b/')[1] : c[0], lines: slice(c, 1)})"
+  metas: "['+++', '---', 'index ', 'new file mode', 'deleted file mode', 'old mode', 'new mode', 'similarity index', 'rename from', 'rename to', 'copy from', 'copy to', 'Binary files']"
+  files: "map(raw, f => {path: f.path, lines: map(f.lines, l => starts(l, '@@') ? {cls: 'd-hunk', sign: '', text: l} : some(metas, m => starts(l, m)) ? {cls: 'd-meta', sign: '', text: l} : starts(l, '+') ? {cls: 'd-add', sign: '+', text: slice(l, 1)} : starts(l, '-') ? {cls: 'd-del', sign: '−', text: slice(l, 1)} : {cls: 'd-ctx', sign: '', text: starts(l, ' ') ? slice(l, 1) : l})})"
+template: |
+  <div class="diff-view">
+    <p :if="len(files) == 0" class="diff-empty"><i class="ph ph-file-magnifying-glass"/><span></span> Empty diff — source has no commits beyond target.</p>
+    <section :for="f in files" :key="f.path" class="diff-file">
+      <header class="diff-file-head">
+        <i class="ph ph-file-text"/>
+        <code class="diff-path">{f.path}</code>
+        <span class="diff-stats"><span class="d-add-count">+{len(filter(f.lines, l => l.cls == 'd-add'))}</span><span class="d-del-count">−{len(filter(f.lines, l => l.cls == 'd-del'))}</span></span>
+      </header>
+      <div class="diff-body">
+        <div :for="line, i in f.lines" :key="i" class="d-line {line.cls}"><span class="d-sign">{line.sign}</span><code class="d-text">{line.text}</code></div>
+      </div>
+    </section>
+  </div>
+css: |
+  .diff-view { display: flex; flex-direction: column; gap: 10px; }
+  .diff-empty {
+    margin: 0; padding: 10px 12px; border-radius: 8px;
+    border: 1px dashed var(--border); color: var(--gray-dim); font-size: 11.5px;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .diff-file {
+    border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+    background: var(--panel);
+  }
+  .diff-file-head {
+    display: flex; align-items: center; gap: 7px;
+    padding: 6px 10px; background: var(--panel-2);
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px; color: var(--gray-dim); min-width: 0;
+  }
+  .diff-path {
+    flex: 1 1 auto; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--fg); font-size: 11.5px;
+  }
+  .diff-stats { display: inline-flex; gap: 7px; flex: 0 0 auto; }
+  .d-add-count { color: var(--pastel-green, #22c55e); }
+  .d-del-count { color: var(--danger, #d9534f); }
+  .diff-body {
+    overflow-x: auto;
+    font-family: var(--mjs-mono, ui-monospace, monospace); font-size: 11px; line-height: 1.55;
+  }
+  .d-line { display: flex; gap: 8px; padding: 0 10px; white-space: pre; }
+  .d-line.d-add { background: color-mix(in srgb, var(--pastel-green, #22c55e) 12%, transparent); }
+  .d-line.d-del { background: color-mix(in srgb, var(--danger, #d9534f) 11%, transparent); }
+  .d-line.d-hunk { background: var(--panel-2); color: var(--accent-soft); }
+  .d-line.d-meta { color: var(--gray-dim); font-style: italic; }
+  .d-sign { width: 10px; flex: 0 0 auto; color: var(--gray-dim); user-select: none; }
+  .d-line.d-add .d-sign { color: var(--pastel-green, #22c55e); }
+  .d-line.d-del .d-sign { color: var(--danger, #d9534f); }
+states:
+  - name: Two files
+    props:
+      diff: |
+        diff --git a/tiles/cache.js b/tiles/cache.js
+        index 111612e..87b90b7 100644
+        --- a/tiles/cache.js
+        +++ b/tiles/cache.js
+        @@ -18,6 +18,8 @@
+         const store = new Map()
+        +const DAY = 24 * 60 * 60 * 1000
+        +const keyOf = (z, x, y, style) => [z, x, y, style].join('/')
+        -const keyOf = (z, x, y) => [z, x, y].join('/')
+         export function read(key) {
+        diff --git a/README.md b/README.md
+        index 4dd30d1..9c22ee4 100644
+        --- a/README.md
+        +++ b/README.md
+        @@ -1,3 +1,7 @@
+         # atlas
+        +
+        +## Tiles
+        +
+        +Tiles stay in the cache for a **day**.
+        -Tiles are drawn on each request.
+         The map of everything.
+  - name: New file with a long path
+    props:
+      diff: |
+        diff --git a/services/lantern/internal/handlers/notifications/templates/weekly_summary_for_the_whole_team.html b/services/lantern/internal/handlers/notifications/templates/weekly_summary_for_the_whole_team.html
+        new file mode 100644
+        index 0000000..87b90b7
+        --- /dev/null
+        +++ b/services/lantern/internal/handlers/notifications/templates/weekly_summary_for_the_whole_team.html
+        @@ -0,0 +1,2 @@
+        +<p>A line that is much longer than the box it is in, so the body of the file scrolls to the side and the head stays where it is.</p>
+        +<p>The end.</p>
+  - {name: Without a head, note: "Lines before the first file belong to an unknown one.", props: {diff: "@@ -1 +1 @@\n-old\n+new"}}
+  - {name: Empty, props: {diff: ""}}

@@ -1,0 +1,29 @@
+component: blueprint-stage-icon
+group: Factory
+doc: The mark of a stage. Every stage has its own colour of the rainbow, by its place in the sorted list, and a start or an end is grey.
+source: harness/app/src/components/blueprint_graph.rs, blueprint_model.rs, color_field.rs
+props:
+  path: {type: str, required: true, doc: "The path of the stage, such as `delivery/spec`."}
+  nodes: {type: list, default: [], doc: "All stages of the blueprint, each {path, id, reserved}. The colour depends on all of them."}
+derive:
+  reserved: "find(nodes, n => (n.path ? n.path : n.id) == path).reserved"
+  kind: "reverse(split(path, '/'))[0]"
+  icon: "reserved && kind == 'start' ? 'chat' : reserved && kind == 'end' ? 'check-circle' : 'cube'"
+  stages: "sort(uniq(map(filter(nodes, n => !n.reserved), n => n.path ? n.path : n.id)))"
+  t: "max(index(stages, s => s == path), 0) / max(len(stages), 1)"
+  far: "abs(t - 0.5)"
+  hue: "(360 * t + 20) * 3.141592653589793 / 180"
+  light: "0.8 - 0.9 * far"
+  amp: "(1.5 - 1.5 * far) * light * (1 - light)"
+  rgb: "map([-0.14861 * cos(hue) + 1.78277 * sin(hue), -0.29227 * cos(hue) - 0.90649 * sin(hue), 1.97294 * cos(hue)], v => round(min(max(light + amp * v, 0), 1) * 255))"
+  color: "reserved ? 'var(--gray-dim)' : 'rgb(' + join(rgb, ', ') + ')'"
+template: |
+  <span class="bp-stage-icon" aria-hidden="true" style="color: {color}"><i class="ph ph-{icon}"/></span>
+css: |
+  .bp-stage-icon { display: inline-flex; flex: none; font-size: 14px; line-height: 1; }
+states:
+  - {name: First stage, props: {path: triage, nodes: [{path: triage}, {path: build}, {path: review}]}}
+  - {name: Second stage, props: {path: build, nodes: [{path: triage}, {path: build}, {path: review}]}}
+  - {name: Third stage, props: {path: review, nodes: [{path: triage}, {path: build}, {path: review}]}}
+  - {name: Start, props: {path: delivery/start, nodes: [{path: delivery/start, reserved: true}]}}
+  - {name: End, props: {path: delivery/end, nodes: [{path: delivery/end, reserved: true}]}}

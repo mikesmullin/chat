@@ -1,0 +1,97 @@
+component: automations-table
+group: Automation
+doc: The automations of a factory, or only the ones with a schedule. Each row says what starts it, where its run begins and when it last ran.
+source: harness/app/src/components/automations_table.rs
+width: 820px
+props:
+  kind: {type: enum, options: [automations, crons], default: automations, doc: What the list holds. It changes the words.}
+  items: {type: list, required: true, doc: "Each one is {name, displayName, stage, worker, triggerDetail, triggerLabels: [text], enabled, lastRunIso}."}
+  status: {type: str, doc: What came of the last run that was started here.}
+  run: {type: str, doc: The number of that run. Then there is a button to open it.}
+  busy: {type: bool, doc: A run is being started.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  new: "{}"
+  edit: "{name}"
+  run: "{name}, to start it now."
+  toggle: "{name, enabled}, the value that the user asks for."
+  open_run: "{run}"
+derive:
+  crons: "kind == 'crons'"
+on:
+  new: "emit new {}"
+  edit(name): "emit edit {name: name}"
+  run(name): "emit run {name: name}"
+  toggle(name): "emit toggle {name: name, enabled: event.checked}"
+  open_run: "emit open_run {run: run}"
+template: |
+  <div class="auto-table">
+    <PageTitle label={crons ? 'Crons' : 'Automations'} icon={crons ? 'clock' : 'arrows-clockwise'}><PageAction label={crons ? 'New cron' : 'New automation'} icon="plus" variant="primary" @press="new"/></PageTitle>
+    <div :if="status" class="auto-status"><span>{status}</span><button :if="run" type="button" class="auto-btn" @click="open_run">Open run</button></div>
+    <div class="auto-section">
+      <div :for="a in items" :key="a.name">
+        <div class="auto-row">
+          <button type="button" class="auto-name" title="edit this automation" @click="edit(a.name)">{a.displayName ? a.displayName : a.name}</button>
+          <span :if="a.displayName && a.displayName != a.name" class="auto-meta">{a.name}</span>
+          <div class="auto-triggers" title={a.triggerDetail}><span :for="t in a.triggerLabels ?? []" :key="t" class="auto-chip is-trigger">{t}</span></div>
+          <span :if="a.stage || a.worker" class="auto-chip" title="where a run of this automation starts">{a.stage ? 'stage ' + a.stage : 'worker ' + a.worker}</span>
+          <span :if="a.lastRunIso" class="auto-last"><Reltime at={a.lastRunIso} title={a.lastRunIso} now={now}/></span>
+          <button type="button" class="auto-run" title="Run now" aria-label="Run now" disabled={busy} @click="run(a.name)"><i class="ph ph-play"/></button>
+          <div class="auto-switch"><Switch checked={a.enabled ?? false} @change="toggle(a.name)"/></div>
+        </div>
+      </div>
+      <p :if="!len(items)" class="auto-empty">{crons ? 'No crons yet.' : 'No automations yet.'}</p>
+    </div>
+  </div>
+css: |
+  .auto-table { display: flex; flex-direction: column; gap: 12px; }
+  .auto-section { display: flex; flex-direction: column; gap: 2px; }
+  .auto-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 5px 12px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--gray); font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .auto-btn:hover { color: var(--fg); border-color: var(--accent); }
+  .auto-status {
+    display: flex; align-items: center; gap: 8px; padding: 0 0 6px;
+    font-size: 11.5px; color: var(--gray);
+  }
+  .auto-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 7px 8px; border-radius: 8px; font-size: 12.5px; color: var(--fg);
+  }
+  .auto-row:hover { background: var(--panel-2); }
+  .auto-name {
+    padding: 0; border: 0; background: transparent; color: var(--fg);
+    font: inherit; font-weight: 700; cursor: pointer;
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .auto-name:hover { color: var(--accent); }
+  .auto-meta { color: var(--gray-dim); font-size: 11px; }
+  .auto-chip {
+    font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--gray); white-space: nowrap;
+  }
+  .auto-triggers {
+    display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0;
+  }
+  .auto-chip.is-trigger {
+    color: var(--fg); border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  }
+  .auto-last { font-size: 11px; color: var(--gray-dim); white-space: nowrap; }
+  .auto-run {
+    margin-left: auto; display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 7px;
+    background: var(--panel-2); color: var(--gray); cursor: pointer;
+  }
+  .auto-run:hover { color: var(--accent); border-color: var(--accent); }
+  .auto-run[disabled] { opacity: .5; cursor: default; }
+  .auto-switch { display: flex; align-items: center; }
+  .auto-empty { font-size: 12px; color: var(--gray-dim); padding: 0; }
+states:
+  - {name: "Automations", props: {"items":[{"id":"ci-failure","name":"ci-failure","displayName":"CI failure intake","stage":"build","worker":"","triggerDetail":"Webhook: ci-builds","triggerLabels":["Webhook: ci-builds"],"enabled":true,"lastRunIso":"2026-12-24T13:37:00Z"},{"id":"issue-intake","name":"issue-intake","displayName":"Labelled issue intake","worker":"planner","triggerDetail":"github: issue_labeled","triggerLabels":["github: issue_labeled","Webhook: issues"],"enabled":true,"lastRunIso":"2026-12-24T13:02:00Z"},{"id":"nightly-sweep","name":"nightly-sweep","displayName":"","triggerLabels":[],"enabled":false}],"now":1798120920000}}
+  - {name: "After a run", props: {"items":[{"id":"ci-failure","name":"ci-failure","displayName":"CI failure intake","stage":"build","worker":"","triggerDetail":"Webhook: ci-builds","triggerLabels":["Webhook: ci-builds"],"enabled":true,"lastRunIso":"2026-12-24T13:37:00Z"}],"status":"Started run 42","run":"42","now":1798120920000}}
+  - {name: "Busy", props: {"items":[{"id":"ci-failure","name":"ci-failure","displayName":"CI failure intake","stage":"build","worker":"","triggerDetail":"Webhook: ci-builds","triggerLabels":["Webhook: ci-builds"],"enabled":true,"lastRunIso":"2026-12-24T13:37:00Z"},{"id":"issue-intake","name":"issue-intake","displayName":"Labelled issue intake","worker":"planner","triggerDetail":"github: issue_labeled","triggerLabels":["github: issue_labeled","Webhook: issues"],"enabled":true,"lastRunIso":"2026-12-24T13:02:00Z"}],"busy":true,"status":"Starting…","now":1798120920000}}
+  - {name: "Crons", props: {"kind":"crons","items":[{"name":"weekly-recap","displayName":"Weekly recap","worker":"planner","triggerDetail":"Schedule: 0 8 * * MON","triggerLabels":["Schedule: 0 8 * * MON"],"enabled":true,"lastRunIso":"2026-12-21T08:00:00Z"}],"now":1798120920000}}
+  - {name: "None", props: {"items":[],"now":1798120920000}}
+  - {name: "No crons", props: {"kind":"crons","items":[],"now":1798120920000}}

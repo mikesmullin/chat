@@ -1,0 +1,19 @@
+table: worktrees
+group: Version control
+doc: "A checkout of a branch, for one session."
+source: harness, conversations.db
+columns:
+  id: {type: text, pk: true, doc: The id of the worktree.}
+  repo_id: {type: text, not_null: true, doc: The repository.}
+  branch: {type: text, not_null: true, doc: The branch.}
+  path: {type: text, not_null: true, doc: Where it is on disk.}
+  session_id: {type: text, not_null: true, default: "", doc: The chat session.}
+  branch_pattern: {type: text, not_null: true, default: "", doc: How the branch was named.}
+  path_pattern: {type: text, not_null: true, default: "", doc: How the folder was named.}
+  sandbox_id: {type: text, not_null: true, default: "", doc: The sandbox it is mounted in.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+indexes:
+  idx_worktrees_repo: [repo_id, branch]
+  idx_worktrees_session: [session_id]
+seed:
+  - {id: wt-1, repo_id: atlas, branch: zoom-limits, path: "/srv/worktrees/zoom-limits", session_id: s-zoom, created_at: "2026-12-21T08:00:00Z"}

@@ -1,0 +1,112 @@
+component: merge-panel
+group: Version control
+doc: Whether a pull request can be merged, and what it waits for. After the merge it offers to remove the branch and its worktree.
+source: harness/app/src/components/merge_panel.rs, vcs.rs
+width: 440px
+props:
+  status: {type: obj, required: true, doc: "{state, approvals, min_approvals, approved, mergeable, out_of_date, conflicted_files, merge_commit}. `mergeable` is clean, conflict or empty."}
+  checks: {type: list, default: [], doc: "The runs for this pull request, each {run_id, label, state}."}
+  cleaned: {type: bool, doc: The branch or the worktree is gone already.}
+emits:
+  merge: "{}"
+  cleanup: "{}, to delete the source branch and its worktree."
+  open_run: "{run_id}"
+derive:
+  over: "status.state == 'merged' || status.state == 'rejected'"
+  checks_ok: "every(checks, c => c.state == 'success' || c.state == 'aborted')"
+  checks_pending: "some(checks, c => c.state != 'success' && c.state != 'aborted' && c.state != 'failure')"
+  ready: "!over && status.approved == true && status.mergeable == 'clean' && checks_ok"
+  count: "(status.approvals ?? 0) + ' of ' + (status.min_approvals ?? 1) + ' approvals'"
+  reason: "over ? status.state : !status.approved ? count : checks_pending ? 'checks still running' : !checks_ok ? 'checks failed' : status.mergeable == 'conflict' ? 'conflicts with the target branch' : !status.mergeable ? 'mergeability unknown' : ''"
+  band: "status.state == 'merged' ? {tone: 'done', icon: 'git-merge', title: 'Merged'} : status.state == 'rejected' ? {tone: 'bad', icon: 'prohibit', title: 'Rejected'} : ready ? {tone: 'ready', icon: 'seal-check', title: 'Ready to merge'} : {tone: 'wait', icon: 'hourglass', title: 'Waiting before merge'}"
+  can_clean: "status.state == 'merged' && !cleaned"
+on:
+  merge: "emit merge {}"
+  cleanup: "emit cleanup {}"
+  run(id): "emit open_run {run_id: id}"
+template: |
+  <div class="merge-panel">
+    <div class="mp-band mp-{band.tone}">
+      <span class="mp-ico"><i class="ph ph-{band.icon}"/></span>
+      <div class="mp-band-main"><span class="mp-band-title">{band.title}</span><span class="mp-band-sub">{count}{status.approved ? '' : ' · ' + (reason || 'reviews open')}</span></div>
+    </div>
+    <div class="mp-rows">
+      <div :for="c in checks" :key="c.run_id" class="mp-row"><span class="mp-row-ico"><i class="ph ph-path"/></span><span>{c.label}</span><JobRunChip state={c.state}/><button type="button" class="mp-ghost" title="open the run" @click="run(c.run_id)">open</button></div>
+      <div :if="status.out_of_date" class="mp-row mp-row-warn"><span class="mp-row-ico"><i class="ph ph-arrow-counter-clockwise"/></span><span>the target branch has new commits — merge main into this branch before merging</span></div>
+      <div :for="f in status.conflicted_files ?? []" :key="f" class="mp-row mp-row-bad"><span class="mp-row-ico"><i class="ph ph-warning"/></span><span>conflict in</span><code>{f}</code></div>
+      <div :if="status.merge_commit" class="mp-row"><span class="mp-row-ico mp-row-ok"><i class="ph ph-git-commit"/></span><span>merged as</span><code>{slice(status.merge_commit, 0, 10)}</code></div>
+    </div>
+    <div :if="!over || can_clean" class="mp-foot">
+      <button :if="!over" type="button" class="mp-merge" disabled={!ready} @click="merge"><i class="ph ph-git-merge"/><span>Merge pull request</span></button>
+      <button :if="can_clean" type="button" class="mp-action" title="delete the source branch and reap its worktree" @click="cleanup"><i class="ph ph-trash"/><span>Delete Worktree</span></button>
+    </div>
+  </div>
+css: |
+  .merge-panel {
+    border: 1px solid var(--border); border-radius: 12px;
+    background: var(--panel-2); overflow: hidden;
+  }
+  .mp-band {
+    display: flex; align-items: flex-start; gap: 8px;
+    padding: 10px 12px; border-bottom: 1px solid var(--border);
+  }
+  .mp-band .mp-ico {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; border-radius: 50%; flex: 0 0 auto;
+  }
+  .mp-band.mp-ready .mp-ico { background: color-mix(in srgb, var(--pastel-green, #22c55e) 20%, transparent); color: var(--pastel-green, #22c55e); }
+  .mp-band.mp-wait .mp-ico { background: color-mix(in srgb, var(--mjs-yellow) 18%, transparent); color: var(--mjs-yellow); }
+  .mp-band.mp-bad .mp-ico { background: color-mix(in srgb, var(--danger, #d9534f) 15%, transparent); color: var(--danger, #d9534f); }
+  .mp-band.mp-done .mp-ico { background: color-mix(in srgb, var(--pastel-purple, #a78bfa) 22%, transparent); color: var(--pastel-purple, #a78bfa); }
+  .mp-band-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .mp-band-title { font-size: 12.5px; font-weight: 700; color: var(--fg); }
+  .mp-band-sub { font-size: 11px; color: var(--gray-dim); }
+  .mp-rows { display: flex; flex-direction: column; }
+  .mp-row {
+    display: flex; align-items: center; gap: 7px;
+    padding: 6px 12px; border-top: 1px solid var(--border);
+    font-size: 11.5px; color: var(--gray);
+  }
+  .mp-row:first-child { border-top: 0; }
+  .mp-row .mp-row-ico { color: var(--gray-dim); flex: 0 0 auto; }
+  .mp-row.mp-row-ok .mp-row-ico { color: var(--pastel-green, #22c55e); }
+  .mp-row.mp-row-warn .mp-row-ico { color: var(--mjs-yellow); }
+  .mp-row.mp-row-bad .mp-row-ico { color: var(--danger, #d9534f); }
+  .mp-row code {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 5px;
+    padding: 0 5px; font-size: 10.5px;
+  }
+  .mp-foot {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 12px; border-top: 1px solid var(--border);
+  }
+  .mp-merge,
+  .mp-action {
+    margin-left: auto;
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 0; border-radius: 8px; padding: 7px 15px;
+    color: #fff; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer;
+    transition: background-color .13s, opacity .13s;
+  }
+  .mp-merge:disabled { opacity: .45; cursor: default; }
+  .mp-merge { background: #166534; }
+  .mp-merge:hover:not(:disabled) { background: #1a7a3e; }
+  .mp-action { background: #7a4a05; }
+  .mp-action:hover { background: #8f5706; }
+  .mp-merge:focus-visible,
+  .mp-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .mp-ghost {
+    display: inline-flex; align-items: center; gap: 5px;
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 5px 11px; background: var(--panel); color: var(--gray);
+    font: inherit; font-size: 11.5px; cursor: pointer;
+  }
+  .mp-ghost:hover { color: var(--fg); border-color: var(--accent); }
+states:
+  - {name: Ready, props: {status: {state: approved, approvals: 1, min_approvals: 1, approved: true, mergeable: clean}, checks: [{run_id: 12, label: "atlas:verify#3", state: success}]}}
+  - {name: Waits for a review, props: {status: {state: open, approvals: 0, min_approvals: 1, approved: false, mergeable: clean}}}
+  - {name: Checks, props: {status: {state: approved, approvals: 2, min_approvals: 2, approved: true, mergeable: clean}, checks: [{run_id: 12, label: "atlas:verify#3", state: running}, {run_id: 11, label: "atlas:lint#8", state: failure}, {run_id: 10, label: "atlas:docs#2", state: queued}]}}
+  - {name: Conflicts, props: {status: {state: approved, approvals: 1, min_approvals: 1, approved: true, mergeable: conflict, out_of_date: true, conflicted_files: [tiles/cache.js, README.md]}}}
+  - {name: Merged, props: {status: {state: merged, approvals: 1, min_approvals: 1, approved: true, merge_commit: 9f2c41ab77de0011}, cleaned: false}}
+  - {name: Merged and cleaned up, props: {status: {state: merged, approvals: 1, min_approvals: 1, approved: true, merge_commit: 9f2c41ab77de0011}, cleaned: true}}
+  - {name: Rejected, props: {status: {state: rejected, approvals: 0, min_approvals: 1, approved: false}}}

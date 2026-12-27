@@ -1,0 +1,29 @@
+component: perf-badge
+group: Global
+doc: How often the page was drawn, and how many draws were left out.
+source: harness/app/src/components/perf_badge.rs
+props:
+  drawn: {type: num, doc: Without it the page does not know.}
+  dropped: {type: num, default: 0}
+template: |
+  <span class="perf-badge" role="status" aria-live="off" title="draw calls"><i class="ph ph-paint-bucket"/><span class="perf-read">{drawn == null ? 'n/a' : dropped > 0 ? drawn + ' · ' + dropped + ' dropped' : drawn}</span></span>
+css: |
+  .perf-badge {
+    flex: 0 0 auto;
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 30px; padding: 0 9px;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 11px;
+    letter-spacing: .02em;
+    white-space: nowrap;
+    cursor: default;
+    user-select: none;
+  }
+  .perf-badge .ph { font-size: 13px; line-height: 1; }
+  .perf-badge .perf-read { font-variant-numeric: tabular-nums; color: var(--mjs-yellow); }
+states:
+  - {name: Drawn, props: {drawn: 128}}
+  - {name: With dropped draws, props: {drawn: 1204, dropped: 36}}
+  - {name: Unknown, props: {}}

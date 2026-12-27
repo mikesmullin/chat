@@ -1,0 +1,32 @@
+component: auto-textarea
+group: Controls
+doc: A text area that starts with one line and grows with its text. After the most lines it scrolls.
+source: harness/app/src/components/auto_textarea.rs
+width: 420px
+props:
+  value: {type: str, default: ""}
+  placeholder: {type: str, default: ""}
+  max_rows: {type: num, default: 4}
+  mono: {type: bool, doc: The font of code.}
+  label: {type: str, doc: What a screen reader says. Without it, that is the placeholder.}
+emits:
+  change: "{value}, with each key."
+on:
+  type: "emit change {value: event.value}"
+template: |
+  <div class="auto-ta-wrap" style="--auto-ta-font: {mono ? 'var(--mono)' : 'var(--sans)'}; --auto-ta-max: {max(max_rows, 1) * 18 + 16}px"><textarea class="auto-ta" rows="1" data-grow="" placeholder={placeholder} value={value} aria-label="{label || placeholder}" @input="type"></textarea></div>
+css: |
+  .auto-ta-wrap { width: 100%; }
+  textarea.auto-ta {
+    width: 100%; background: var(--panel-2); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px;
+    font-size: 12px; font-family: var(--auto-ta-font, var(--sans)); line-height: 1.5; resize: vertical; overflow-y: auto;
+    min-width: 0; min-height: 0; max-height: var(--auto-ta-max); display: block; transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  textarea.auto-ta:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  textarea.auto-ta::placeholder { color: var(--gray-dim); opacity: 1; }
+  .ae-field textarea.auto-ta { border-color: transparent; }
+  .ae-field textarea.auto-ta:focus { border-color: var(--gray-dim); }
+states:
+  - {name: Empty, props: {placeholder: Type and hit Enter…}}
+  - {name: Three lines, props: {value: "Read the notes first.\nThen write the test.\nThen the code."}}
+  - {name: Too many lines, note: It scrolls after four., props: {mono: true, value: "one\ntwo\nthree\nfour\nfive\nsix"}}

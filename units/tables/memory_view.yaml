@@ -1,0 +1,9 @@
+table: memory_view
+group: Sessions
+doc: The summaries that the model sees at the moment.
+source: harness, conversations.db
+columns:
+  conversation_id: {type: text, pk: true, ref: conversation.id, on_delete: cascade, doc: The session it belongs to.}
+  parts: {type: json, not_null: true, doc: "Which summaries, as JSON."}
+  end_count: {type: int, not_null: true, doc: How many events they cover.}
+  updated_at: {type: time, not_null: true, doc: When it last changed.}

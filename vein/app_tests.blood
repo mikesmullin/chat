@@ -192,6 +192,6 @@ test "the patches build exactly the frame, from any order to any other" (seed: u
         a.rt.insts[0].state[0] = v
         let last = a.rt.heap.str(if random.pick(2) == 0 { "" } else { "z" })
         a.rt.insts[0].state[1] = last
-        a.rt.dirty = true
+        a.rt.touch(0)
     }
 }

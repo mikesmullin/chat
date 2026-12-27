@@ -1,0 +1,37 @@
+component: field
+group: Controls
+doc: A field of a form, with its label above and its hint below. It holds any control, or it brings its own input.
+source: harness/app/src/components/field.rs
+width: 360px
+props:
+  label: {type: str, required: true}
+  required: {type: bool, doc: It shows a star.}
+  hint: {type: str, doc: It is below the control.}
+  wide: {type: bool, doc: It takes two columns of a grid.}
+  control: {type: enum, options: [slot, text, number, area], default: slot, doc: "`slot` is what the parent puts inside. The others are an input of its own."}
+  value: {type: any, default: "", doc: The text of its own input.}
+  placeholder: {type: str, default: ""}
+  rows: {type: num, default: 3, doc: The lines of an area.}
+emits:
+  change: "{value}, from its own input."
+  submit: "{value}, after Enter in its own input."
+on:
+  change: "emit change {value: event.value}"
+  submit: "emit submit {value: event.value}"
+template: |
+  <div class="ae-field {wide ? 'wide' : ''}">
+    <label class="ae-label"><span>{label}</span><em :if="required" class="req">*</em><span :if="hint" class="hint">{hint}</span></label>
+    <TextInput :if="control == 'text' || control == 'number'" kind={control} label={label} value={value} placeholder={placeholder} @change="change" @submit="submit"/>
+    <TextArea :else :if="control == 'area'" label={label} value={value} placeholder={placeholder} rows={rows} @change="change" @submit="submit"/>
+    <slot/>
+  </div>
+css: |
+  .ae-field { display: flex; flex-direction: column; gap: 5px; }
+  .ae-label { font-size: 11px; color: var(--gray-dim); line-height: 16px; display: contents; }
+  .ae-label .hint { order: 1; display: block; margin-top: 2px; color: var(--gray-dim); opacity: .7; font-size: 10px; }
+states:
+  - {name: Text, props: {label: Name, control: text, hint: absolute path, placeholder: acme-corp}}
+  - {name: Required, props: {label: Name, control: text, required: true, value: atlas}}
+  - {name: Number, props: {label: Memory budget, control: number, value: 4096, hint: bytes before a thread is summarised}}
+  - {name: Area, props: {label: Prompt, control: area, placeholder: "What should the agent do each time?", hint: submitted on every run}}
+  - {name: Slot, note: The parent puts the control inside. Here it is empty., props: {label: Agent, wide: true, hint: seated before the prompt runs}}

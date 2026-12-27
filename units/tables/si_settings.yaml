@@ -1,0 +1,8 @@
+table: si_settings
+group: Factory
+doc: Who looks for improvements in a factory.
+source: harness, conversations.db
+columns:
+  factory_id: {type: text, pk: true, doc: The factory.}
+  agent: {type: text, not_null: true, default: "", doc: The agent that does it.}
+  updated_at: {type: time, not_null: true, doc: When it last changed.}

@@ -1,0 +1,66 @@
+component: action-menu
+group: Controls
+doc: A button that opens a short list of actions. It closes after a pick, and with a click anywhere else.
+source: harness/app/src/components/action_menu.rs
+width: 330px
+height: 150px
+props:
+  items: {type: list, required: true, doc: "Each one is {name, label, hint}. With {tag: {icon, accent}} the label is a name tag, and {note} is a line that nobody can click."}
+  align: {type: enum, options: [right, left], default: right, doc: Which edge of the trigger the list starts from.}
+  icon: {type: icon, doc: "Draws a plain trigger. Leave it out, and put a trigger of your own in the slot."}
+  title: {type: str, default: Actions, doc: The label of the plain trigger.}
+  open: {type: bool, doc: Whether it is open at first. Then the menu keeps this itself.}
+emits:
+  pick: "{name}, the name of the item, or its label when it has none."
+state:
+  own: null
+derive:
+  shown: "own ?? open"
+on:
+  toggle: "set own = !shown"
+  close: "when shown: set own = false"
+  pick(x): |
+    set own = false
+    emit pick {name: x.name ?? x.label}
+template: |
+  <div class="am {align} {shown ? 'open' : ''}" @outside="close">
+    <span class="am-trigger" @click="toggle"><button :if="icon" type="button" class="am-btn" title={title} aria-label={title} aria-expanded="{shown ? 'true' : 'false'}"><i class="ph ph-{icon}"/></button><slot/></span>
+    <div :if="shown" class="am-menu">
+      <div :for="x, i in items" :key="x.name ?? i" class="am-slot">
+        <div :if="x.note" class="am-note">{x.note}</div>
+        <button :else type="button" class="am-item" @click="pick(x)">
+          <NameTag :if="x.tag" name={x.label} icon={x.tag.icon ?? 'robot'} accent={x.tag.accent ?? '#a78bfa'}/>
+          <span :else>{x.label}</span>
+          <small :if="x.hint">{x.hint}</small>
+        </button>
+      </div>
+    </div>
+  </div>
+css: |
+  .am { position: relative; display: inline-flex; }
+  .am-trigger, .am-slot { display: contents; }
+  .am-menu {
+    position: absolute; top: calc(100% + 4px); right: 0; z-index: 40; min-width: 210px; max-width: 320px; padding: 4px;
+    display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel-2); box-shadow: 0 10px 28px rgba(0, 0, 0, .55);
+  }
+  .am.left .am-menu { right: auto; left: 0; }
+  .am-item {
+    display: flex; flex-direction: column; gap: 1px; padding: 6px 9px; border: 0; border-radius: 7px;
+    background: transparent; color: var(--text); font: 400 12px/1.4 var(--sans); text-align: left; cursor: pointer;
+  }
+  .am-item:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .am-item small { color: var(--gray-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  .am-note { padding: 6px 9px; color: var(--gray-dim); font: 400 12px/1.4 var(--sans); }
+  .am-btn {
+    width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; color: var(--muted); cursor: pointer; font-size: 16px;
+  }
+  .am-btn:hover { color: var(--text); background: var(--panel-2); }
+states:
+  - {name: Closed, props: {icon: dots-three-vertical, align: left, items: [{name: edit, label: Edit Session}]}}
+  - {name: Open to the left, note: "In the app the trigger is at the right edge of its row, and the list stays inside.", props: {icon: dots-three-vertical, align: right, open: true, items: [{name: worker, label: View worker run, hint: the judged subject}, {name: again, label: Re-judge, hint: run this judge against the worker run again}]}}
+  - {name: Open to the right, props: {icon: dots-three-vertical, align: left, open: true, items: [{name: edit, label: Edit Session}, {name: judge, label: Judge Session, hint: run the judges that apply to this session}]}}
+  - {name: Name tags, props: {icon: plus, title: Add worker, align: left, open: true, items: [{name: builder, label: builder, tag: {icon: hammer, accent: "#7dcfc1"}}, {name: reviewer, label: reviewer, tag: {icon: seal-check, accent: "#f0b8ce"}}]}}
+  - {name: Nothing to pick, props: {icon: plus, title: Add worker, align: left, open: true, items: [{note: Every worker is already listed.}]}}

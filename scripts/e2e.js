@@ -26,27 +26,35 @@ const fill = async ({ selector, value }) => {
   await page.fill({ selector: '[data-tap]', value })
   await js('const e = document.querySelector("[data-tap]"); if (e) e.removeAttribute("data-tap")')
 }
-const tab = (name) => js('[...document.querySelectorAll("[role=tab]")].find(e => e.textContent === ' + JSON.stringify(name) + ').click()')
+const tab = async (name) => {
+  const code = 'const e = [...document.querySelectorAll("[role=tab]")].find(e => e.textContent === ' + JSON.stringify(name) + '); if (e) e.click(); return !!e'
+  for (let i = 0; i < 100; i++) { if (await js(code)) return; await page.wait(20) }
+  throw new Error('there is no tab ' + name)
+}
 const open = async (path) => {
   await page.goto(at + path)
   await js('window.__clip = ""; window.__same = true; Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.__clip = t } } })')
 }
 
 // ── /storybook
-await open('/storybook')
-await until('every state is on the canvas, and nothing is broken', 'const b = await (await fetch("/_vein/bundle")).json(); const n = b.units.filter(u => u.component).reduce((a, u) => a + u.states.length, 0); const f = document.querySelectorAll("figure").length; return f === n && !document.querySelector(".vein-broken") || [f, n]')
+await open('/storybook?group=Controls')
 await until('no unit breaks the contract', 'const b = await (await fetch("/_vein/bundle")).json(); const x = b.units.flatMap(u => u.issues); return x.length === 0 || x')
-await until('the tree is the DOM: the same instances below each state', 'const rows = [...document.querySelectorAll(".tree .row")].map(r => parseInt(r.style.paddingLeft)); const tree = []; for (const p of rows) { if (p === 22) tree.push(0); else if (p > 22) tree[tree.length - 1]++ } const dom = [...document.querySelectorAll("figure")].map(f => new Set([...f.querySelectorAll(".stage [data-i]")].flatMap(e => e.dataset.i.split(" "))).size - 1); return JSON.stringify(tree) === JSON.stringify(dom) && dom.some(n => n > 0) || [tree, dom]')
-await tab('Session')
-await until('the group is there', 'return !!document.querySelector("figure .pr-thread")')
-await tap('figure .pr-thread button.name-tag')
+// One group at a time: this browser needs half a minute for all of them at once.
+for (const group of await js('const b = await (await fetch("/_vein/bundle")).json(); return [...new Set(b.units.filter(u => u.component).map(u => u.group))]')) {
+  await tab(group)
+  await until(group + ': every state is on the canvas, and nothing is broken', 'const b = await (await fetch("/_vein/bundle")).json(); const n = b.units.filter(u => u.component && u.group === ' + JSON.stringify(group) + ').reduce((a, u) => a + u.states.length, 0); const f = document.querySelectorAll("figure").length; return f === n && !document.querySelector(".vein-broken") || [f, n, document.querySelector(".vein-broken")?.textContent]', 25000)
+  await until(group + ': the tree is the DOM, with the same instances below each state', 'const all = [...document.querySelectorAll(".tree .row")]; const rows = all.map(r => parseInt(r.style.paddingLeft)); const tree = []; rows.forEach((p, i) => { if (p === 22) tree.push(0); else if (p > 22 && all[i].querySelector(".note")?.textContent !== "draws nothing") tree[tree.length - 1]++ }); const dom = [...document.querySelectorAll("figure")].map(f => new Set([...f.querySelectorAll(".stage [data-i]")].flatMap(e => e.dataset.i.split(" "))).size).map(n => Math.max(0, n - 1)); const i = tree.findIndex((n, i) => n !== dom[i]); return tree.length === dom.length && i < 0 || [i, tree[i], dom[i], document.querySelectorAll("figure")[i]?.closest("article")?.querySelector("h3")?.textContent]', 15000)
+}
+await open('/storybook?find=pr-thread')
+await until('a link opens one component', 'return !!document.querySelector("figure .pr-thread")')
+await tap('figure .pr-thread .name-tag')
 await until('a click selects the innermost component', text('.inspect h4') + 'const w = document.querySelector(".inspect .where").textContent; return t === "name-tag" && w === "pr-thread / Merged / name-tag" || [t, w]')
 await until('it is marked on the canvas and in the tree', 'const m = document.querySelectorAll("[data-mark]"); return m.length === 1 && !!m[0].closest(".pr-thread") && document.querySelectorAll(".row.on").length === 1 || m.length')
 await tap('.inspect .cite')
 await until('cite [1] is in the clipboard', 'return /^\\[1\\] component .name-tag. in units\\/components\\/harness\\/name-tag\\.yaml/.test(window.__clip) || window.__clip')
 await until('its selector finds the element', 'const s = window.__clip.match(/selector: (.*)/)[1]; const e = document.querySelector(s); return !!e && !!e.closest(".pr-thread") || s')
-await tab('Controls')
-await until('a group is a canvas page of its own', 'return document.querySelectorAll("figure").length === 4 && document.querySelectorAll("figure .sw").length === 4')
+await fill({ selector: '.find', value: 'switch' })
+await until('the search leaves what fits', 'return document.querySelectorAll("figure .sw").length >= 4 && !document.querySelector("figure .pr-thread")')
 await tap('figure .sw')
 await until('a switch flips, and says so', 'return document.querySelectorAll("figure.on .sw.is-off").length === 1')
 await tap('.inspect .cite')
@@ -69,7 +77,7 @@ const before = await js('return document.querySelector(".editor textarea").value
 undo = 'await fetch("/api/studio/source", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ file: "units/components/harness/switch.yaml", text: ' + JSON.stringify(before) + ' }) })'
 await fill({ selector: '.editor textarea', value: before.replace('Catch up missed runs at startup', 'Hot from the editor') })
 await tap('.editor .save')
-await until('a saved unit is on the canvas, without a reload', 'return document.querySelector(".canvas").textContent.includes("Hot from the editor") && window.__same === true && document.querySelector("[role=tab].on").textContent === "Controls"')
+await until('a saved unit is on the canvas, without a reload', 'return document.querySelector(".canvas").textContent.includes("Hot from the editor") && window.__same === true && document.querySelector(".find").value === "switch"')
 await js(undo)
 undo = ''
 await until('and back', 'return !document.querySelector(".canvas").textContent.includes("Hot from the editor")')
@@ -78,7 +86,7 @@ await until('ctrl + wheel zooms the canvas', 'const c = document.querySelector("
 
 // ── /db
 await open('/db')
-await until('every table is on the diagram, with its references', 'const c = document.querySelectorAll(".card").length, p = document.querySelectorAll(".board path").length; return c === 6 && p === 5 || [c, p]')
+await until('every table is on the diagram, with its references', 'const c = document.querySelectorAll(".card").length, p = document.querySelectorAll(".board path").length; const t = (await (await fetch("/api/db/schema")).json()).tables; const r = t.flatMap(x => x.columns).filter(x => x.ref).length; return c === t.length && p === r && c > 50 || [c, t.length, p, r]', 15000)
 await until('the database is what the units say', text('aside.right') + 'return t.includes("The database is what the units say") || t')
 await js('[...document.querySelectorAll(".card")].find(c => c.querySelector("b").textContent === "prs").querySelectorAll(".col")[1].click()')
 await until('a column shows its contract', text('aside.right h4') + 'return t === "prs.repo_id" && document.querySelector("dl").textContent.includes("repos.id") || t')

@@ -1,0 +1,85 @@
+api: workspace
+base: /api/workspace
+doc: "Folders on this computer, and what an activity has on its disk: sandboxes and MCP servers."
+needs: user
+errors:
+  bad_root: {status: 422, message: "The folder has to be an absolute path without `:`, `,` and `..`."}
+  bad_scope: {status: 422, message: This is no team or no activity.}
+  bad_name: {status: 422, message: The name is empty.}
+routes:
+  folder:
+    get: /folder
+    doc: "Whether a folder is there, and whether it is a git repository."
+    needs: admin
+    in:
+      path: {type: str, required: true, max: 1000, example: /tmp}
+    run: sessions.folder
+    out: {exists: bool, git: bool}
+  folder_make:
+    post: /folder
+    doc: Makes a folder and those above it.
+    needs: admin
+    in:
+      path: {type: str, required: true, max: 1000, example: /tmp/harness-example}
+    run: sessions.folder_make
+    out: {exists: bool, git: bool}
+  folder_git:
+    post: /folder/git
+    doc: Makes a folder a git repository when it is none yet.
+    needs: admin
+    in:
+      path: {type: str, required: true, max: 1000, example: /tmp/harness-example}
+    run: sessions.folder_git
+    out: {exists: bool, git: bool}
+  sandboxes:
+    get: /sandboxes
+    doc: The sandboxes that an activity defines.
+    in:
+      team: {type: str, required: true, example: platform}
+      activity: {type: str, required: true, example: maps}
+    run: sessions.sandboxes
+    out: [{name: str, image: str}]
+  mcp:
+    get: /mcp
+    doc: The MCP servers that an activity uses.
+    in:
+      team: {type: str, required: true, example: platform}
+      activity: {type: str, required: true, example: maps}
+    run: sessions.mcp
+    out: {enabled: json}
+  mcp_set:
+    put: /mcp
+    doc: Lets an activity use an MCP server, or stops that.
+    needs: mcp.manage
+    in:
+      team: {type: str, required: true, example: platform}
+      activity: {type: str, required: true, example: maps}
+      name: {type: str, required: true, min: 1, max: 100, example: search}
+      enabled: {type: bool, required: true, example: true}
+    run: sessions.mcp_set
+    out: {enabled: json}
+    touches: [workspace]
+  icons:
+    get: /icons
+    doc: The names of every icon that the app can show.
+    run: sessions.icons
+    out: [str]
+  settings:
+    get: /settings
+    doc: The settings of the whole app, as texts by key.
+    sql: SELECT key, value FROM chat_state WHERE key IN ('user__full_name', 'vcs__merge_name', 'vcs__merge_email') ORDER BY key
+    out: [{key: str, value: str}]
+  setting:
+    put: /settings/{key}
+    doc: Changes one setting. An empty text removes it.
+    needs: admin
+    in:
+      key: {type: enum, options: [user__full_name, vcs__merge_name, vcs__merge_email], example: user__full_name}
+      value: {type: str, required: true, max: 500, example: Ann Lee}
+    sql:
+      - DELETE FROM chat_state WHERE key = :key
+      - INSERT INTO chat_state (key, value) SELECT :key, trim(:value) WHERE trim(:value) <> ''
+      - SELECT :key AS key, (SELECT value FROM chat_state WHERE key = :key) AS value
+    one: true
+    out: {key: str, value: str}
+    touches: [workspace]

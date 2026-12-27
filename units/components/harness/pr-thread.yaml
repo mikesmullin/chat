@@ -1,58 +1,93 @@
 component: pr-thread
-group: Session
-doc: What was said about a pull request, in order. It is made of name tags. The rail at the left of the original is not in this port.
+group: Version control
+doc: What was said about a pull request, in order, with a rail that joins what one author said in a row. At the end are the merge and what was cleaned up.
 source: harness/app/src/components/pr_thread.rs
 width: 560px
 props:
-  author: {type: str, required: true}
-  description: {type: str}
-  reviews: {type: list, default: [], doc: "Each one is {id, reviewer, decision, comment, when}."}
-  merged_by: {type: str}
-  source_branch: {type: str, default: ""}
-  target_branch: {type: str, default: main}
-emits:
-  open: "{name}"
+  pr: {type: obj, required: true, doc: "{author, author_name, description, state, source_branch, target_branch, merge_commit, merged_by, created_at, updated_at, reviews: [{id, reviewer, decision, comment, created_at}], events: [{id, kind, actor, detail, created_at}]}"}
+  agents: {type: obj, default: {}, doc: "How each name looks, as {planner: {icon, accent}}. A person has the icon user and #aaaaaa. Any other name is a robot in violet."}
 derive:
-  icons: "{comment: 'chat-circle-text', approve: 'check', request_changes: 'pencil-simple', reject: 'x'}"
-  verbs: "{comment: 'commented', approve: 'approved these changes', request_changes: 'requested changes', reject: 'rejected these changes'}"
-  tones: "{comment: '', approve: 'ok', request_changes: 'warn', reject: 'danger'}"
-on:
-  open: "emit open {name: event.name}"
+  author: "pr.author_name || pr.author || ''"
+  merged: "pr.state == 'merged' && pr.merge_commit"
+  said: "(trim(pr.description ?? '') ? [{key: 'desc', kind: 'desc', by: author}] : []) + map(pr.reviews ?? [], r => {key: 'review' + r.id, kind: r.comment ? 'review' : 'thin', by: r.reviewer, at: r.created_at, row: r}) + (merged ? [{key: 'merge', kind: 'merge', by: pr.merged_by, at: pr.updated_at}] : []) + map(pr.events ?? [], e => {key: 'ev' + e.id, kind: 'event', by: e.actor, at: e.created_at, row: e})"
+  starts_turn: "map(range(len(said)), i => i == 0 || said[i - 1].by != said[i].by)"
+  ends_turn: "map(range(len(said)), i => i + 1 == len(said) || said[i + 1].by != said[i].by)"
+  verdicts: "{comment: {icon: 'chat-circle-text', verb: 'commented', tone: ''}, approve: {icon: 'check', verb: 'approved these changes', tone: 'ok'}, request_changes: {icon: 'pencil-simple', verb: 'requested changes', tone: 'warn'}, reject: {icon: 'x', verb: 'rejected these changes', tone: 'danger'}}"
+  deeds: "{worktree_removed: {icon: 'git-fork', verb: 'deleted worktree'}, branch_deleted: {icon: 'git-branch', verb: 'deleted branch'}, cleaned: {icon: 'broom', verb: 'cleaned up'}}"
 template: |
   <div class="pr-thread">
-    <div :if="description" class="prt-col"><div class="prt-cc"><div class="prt-body">{description}</div></div><NameTag name={author} when="opened it"/></div>
-    <div :for="rv in reviews" :key="rv.id">
-      <div :if="rv.comment" class="prt-cc cc-{tones[rv.decision]}">
-        <div class="prt-head"><NameTag name={rv.reviewer} icon="seal-check" accent="#f0b8ce" link={true} @open="open"/><span class="prt-verb prt-verb-{tones[rv.decision]}"><i class="ph ph-{icons[rv.decision]}"/><span>{verbs[rv.decision]}</span></span><span>{rv.when}</span></div>
-        <div class="prt-body">{rv.comment}</div>
+    <div :for="s, i in said" :key="s.key" class="prt-item" style="--agent-accent: {agents[s.by].accent ?? '#a78bfa'}">
+      <Rail first={starts_turn[i]} last={ends_turn[i]}/>
+      <div :if="s.kind == 'desc'" class="prt-col">
+        <div class="prt-cc"><div class="prt-body"><rich of={md(pr.description)}/></div></div>
+        <div :if="author" class="prt-by"><NameTag name={author} icon={agents[author].icon ?? 'robot'} accent={agents[author].accent ?? '#a78bfa'} when={pr.created_at ? ago(pr.created_at, $now) : null} at={pr.created_at}/></div>
       </div>
-      <div :else class="prt-line"><NameTag name={rv.reviewer} icon="seal-check" accent="#f0b8ce" link={true} @open="open"/><span class="prt-verb prt-verb-{tones[rv.decision]}"><i class="ph ph-{icons[rv.decision]}"/><span>{verbs[rv.decision]}</span></span><span>{rv.when}</span></div>
+      <div :else :if="s.kind == 'review'" class="prt-col">
+        <div class="prt-cc cc-{verdicts[s.row.decision].tone}">
+          <div class="prt-head">
+            <NameTag name={s.by} icon={agents[s.by].icon ?? 'robot'} accent={agents[s.by].accent ?? '#a78bfa'}/>
+            <span class="prt-verb prt-verb-{verdicts[s.row.decision].tone}"><i class="ph ph-{verdicts[s.row.decision].icon ?? 'chat-circle-text'}"/><span>{verdicts[s.row.decision].verb ?? s.row.decision}</span></span>
+            <Reltime at={s.at}/>
+          </div>
+          <div class="prt-body">{s.row.comment}</div>
+        </div>
+      </div>
+      <div :else class="prt-line">
+        <NameTag name={s.by} icon={agents[s.by].icon ?? 'robot'} accent={agents[s.by].accent ?? '#a78bfa'}/>
+        <span :if="s.kind == 'thin'" class="prt-verb prt-verb-{verdicts[s.row.decision].tone}"><i class="ph ph-{verdicts[s.row.decision].icon ?? 'chat-circle-text'}"/><span>{verdicts[s.row.decision].verb ?? s.row.decision}</span></span>
+        <span :if="s.kind == 'merge'">merged branch</span>
+        <code :if="s.kind == 'merge'"><i class="ph ph-git-branch"/><span>{pr.source_branch}</span></code>
+        <span :if="s.kind == 'merge'">into</span>
+        <code :if="s.kind == 'merge'"><i class="ph ph-git-branch"/><span>{pr.target_branch}</span></code>
+        <span :if="s.kind == 'event'">{deeds[s.row.kind].verb ?? s.row.kind}</span>
+        <code :if="s.kind == 'event' && s.row.detail"><i class="ph ph-{deeds[s.row.kind].icon ?? 'info'}"/><span>{s.row.detail}</span></code>
+        <Reltime at={s.at}/>
+      </div>
     </div>
-    <div :if="merged_by" class="prt-line"><NameTag name={merged_by}/><span>merged branch</span><code><i class="ph ph-git-branch"/><span>{source_branch}</span></code><span>into</span><code><i class="ph ph-git-branch"/><span>{target_branch}</span></code></div>
   </div>
 css: |
   .pr-thread { display: flex; flex-direction: column; gap: 12px; }
-  .prt-cc { min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); padding: 6px 10px; }
+  .prt-item {
+    display: flex; align-items: stretch; gap: 8px;
+    --dot-center: 10px;
+    --turn-gap: 12px;
+  }
+  .prt-col { flex: 1 1 auto; min-width: 0; align-self: flex-start; }
+  .prt-by { margin-top: 4px; }
+  .prt-cc {
+    flex: 1 1 auto; min-width: 0;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2);
+    padding: 0 10px;
+  }
   .prt-cc.cc-ok { border-color: color-mix(in srgb, var(--pastel-green, #22c55e) 45%, transparent); }
   .prt-cc.cc-warn { border-color: color-mix(in srgb, var(--mjs-yellow) 45%, transparent); }
   .prt-cc.cc-danger { border-color: color-mix(in srgb, var(--danger, #d9534f) 45%, transparent); }
-  .prt-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; color: var(--gray-dim); }
+  .prt-head {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    font-size: 11px; color: var(--gray-dim);
+  }
   .prt-body { margin-top: 5px; font-size: 12px; color: var(--fg); }
-  .prt-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-height: 18px; font-size: 11.5px; color: var(--gray-dim); }
+  .prt-line {
+    display: flex; align-items: center; align-self: flex-start; gap: 7px; flex-wrap: wrap;
+    min-height: 18px;
+    font-size: 11.5px; color: var(--gray-dim);
+  }
   .prt-verb { display: inline-flex; align-items: center; gap: 4px; }
   .prt-verb i { font-size: 11px; line-height: 1; }
-  .prt-line code { display: inline-flex; align-items: center; gap: 4px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px; padding: 0 6px; }
+  .prt-line code {
+    display: inline-flex; align-items: center; gap: 4px;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px;
+    padding: 0 6px;
+  }
+  .prt-line code i { font-size: 11px; line-height: 1; color: var(--gray-dim); }
   .prt-verb-ok { color: var(--pastel-green, #22c55e); }
   .prt-verb-warn { color: var(--mjs-yellow); }
   .prt-verb-danger { color: var(--danger, #d9534f); }
 states:
   - name: Merged
     props:
-      author: planner
-      description: The tiles are the same for everyone, so keep them for a day.
-      reviews: [{id: 1, reviewer: reviewer, decision: request_changes, comment: The cache key has to have the style in it., when: 2h ago}, {id: 2, reviewer: reviewer, decision: approve, when: 1h ago}]
-      merged_by: planner
-      source_branch: tiles-cache
-  - {name: Rejected, props: {author: builder, description: Remove the old projection., reviews: [{id: 3, reviewer: reviewer, decision: reject, comment: Two customers still use it., when: 5m ago}]}}
-  - {name: Only a comment, props: {author: builder, reviews: [{id: 4, reviewer: you, decision: comment, comment: Why ten minutes?, when: just now}]}}
-  - {name: Quiet, note: "No description, and nobody said anything.", props: {author: builder}}
+      pr: {id: 1, repo_id: atlas, number: 7, title: Keep the tiles for a day, author: planner, state: merged, source_branch: tiles-cache, target_branch: main, merge_commit: 9f2c41ab77de0011, merged_by: ann, created_at: "2026-12-24T09:04:00Z", updated_at: "2026-12-24T12:31:00Z", description: "The tiles are the same for everyone, so keep them for a **day**.\n\n- the key has the style in it\n- a demo is attached", reviews: [{id: 11, reviewer: reviewer, decision: request_changes, comment: The cache key has to have the style in it., created_at: "2026-12-24T10:12:00Z"}, {id: 12, reviewer: reviewer, decision: approve, created_at: "2026-12-24T11:13:00Z"}, {id: 13, reviewer: ann, decision: comment, comment: Nice. The dark map is right too., created_at: "2026-12-24T12:20:00Z"}], events: [{id: 31, kind: worktree_removed, actor: ann, detail: wde0aca0eda856ce, created_at: "2026-12-24T12:40:00Z"}, {id: 32, kind: branch_deleted, actor: ann, detail: tiles-cache, created_at: "2026-12-24T12:40:01Z"}]}
+      agents: {planner: {icon: compass, accent: "#f5d8a6"}, builder: {icon: hammer, accent: "#7dcfc1"}, reviewer: {icon: seal-check, accent: "#f0b8ce"}, ann: {icon: user, accent: "#aaaaaa"}, ben: {icon: user, accent: "#aaaaaa"}}
+  - {name: Rejected, props: {agents: {builder: {icon: hammer, accent: "#7dcfc1"}}, pr: {author: builder, state: rejected, description: Remove the old projection., created_at: "2026-12-26T09:00:00Z", reviews: [{id: 3, reviewer: ben, decision: reject, comment: Two customers still use it., created_at: "2026-12-26T09:30:00Z"}, {id: 4, reviewer: ben, decision: comment, created_at: "2026-12-26T09:31:00Z"}]}}}
+  - {name: Another kind of event, note: A word that it does not know is shown as it is., props: {pr: {author: builder, state: open, reviews: [], events: [{id: 5, kind: cleaned, actor: builder, created_at: "2026-12-26T09:00:00Z"}, {id: 6, kind: reopened, actor: ann, detail: by hand, created_at: "2026-12-26T10:00:00Z"}]}}}
+  - {name: Quiet, note: "No description, and nobody said anything.", props: {pr: {author: builder, state: open}}}

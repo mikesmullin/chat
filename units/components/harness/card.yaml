@@ -1,0 +1,145 @@
+component: card
+group: Inference
+doc: |
+  The card that every other card of a transcript is made of: a head with an icon, a label and a summary, and what is inside of it below.
+  It is the only one that keeps a level. A click goes from collapsed to partial to expanded and back, or without a partial level only between two.
+source: harness/app/src/components/card.rs, fold_card.rs, group_card.rs
+width: 520px
+props:
+  icon: {type: icon, default: wrench}
+  heading: {type: any, doc: "The label. It is text, or {is, …}: the name of a component and its props."}
+  subject: {type: str, doc: "What the label is about, in bold behind it."}
+  clock: {type: obj, doc: "How long, behind the label: {start, text, now}, where start is for something that runs."}
+  summary: {type: any, doc: "One line that only the collapsed card shows. Text, or {is, …}."}
+  digest: {type: bool, doc: The summary goes on where the label ends.}
+  note: {type: str, doc: A quiet word behind the label.}
+  note_failed: {type: bool, doc: The note says that it failed.}
+  trail: {type: obj, doc: "The last part of the head: {is, …}, the name of a component and its props."}
+  shimmer: {type: bool, doc: The label shines while the work goes on.}
+  level: {type: enum, options: [collapsed, partial, expanded], doc: "The level that somebody chose before. After a click the card keeps its own."}
+  default: {type: enum, options: [collapsed, partial, expanded], default: collapsed, doc: The level when nobody chose one.}
+  has_partial: {type: bool, default: true}
+  two_state: {type: bool, doc: "This one is too short for a partial level."}
+  whole: {type: bool, doc: "The partial level already shows everything, so a click closes it."}
+  running: {type: bool}
+  advanced: {type: bool, doc: "The advanced mode of the app. What runs is then partial."}
+  nested: {type: bool, doc: "It is in another group, so it is open when that group is."}
+  failed: {type: bool}
+  pending: {type: bool, doc: It waits for an answer of a person.}
+  head_only: {type: bool, doc: "Only the head takes the click, because there are buttons below it."}
+  leveled: {type: bool, default: true, doc: "Without it the collapsed card shows its content in one line, in the colour of the agent."}
+  group: {type: bool, doc: It holds other cards.}
+  look: {type: enum, options: [plain, quiet, error, reasoning, approval, ask, label, bare], default: plain, doc: "Bare has no head and no style, only the levels."}
+emits:
+  level: "{level}, after a click."
+state:
+  own: null
+derive:
+  lvl: "own ?? level ?? (advanced && running ? 'partial' : nested ? 'expanded' : default)"
+  two: "!has_partial || two_state"
+  next: "two ? (lvl == 'collapsed' ? 'expanded' : 'collapsed') : lvl == 'collapsed' ? 'partial' : lvl == 'partial' && !whole ? 'expanded' : 'collapsed'"
+  base: "look == 'bare' ? 'card-bare' : group ? 'group-card' : leveled ? 'fold-card fold-lv' : 'fold-card'"
+  hint: "'Click to expand or collapse'"
+on:
+  step: |
+    set own = next
+    emit level {level: own}
+  step_all: |
+    when !head_only: set own = next
+    when !head_only: emit level {level: own}
+template: |
+  <div class="{base} look-{look} is-{lvl}{running ? ' is-running' : ''}{failed ? ' is-failed' : ''}{pending ? ' is-pending' : ''}{head_only ? ' fold-interactive' : ''}" title={group || head_only ? null : hint} @click="step_all">
+    <div :if="look != 'bare'" class="{group ? 'group-head' : 'fold-head'}" title={group || head_only ? hint : null} @click="step">
+      <i class="ph ph-{icon}"/>
+      <span class="fold-label {shimmer ? 'shimmer' : ''}"><component :if="heading.is" :is={heading.is} :props={heading}/><span :else>{heading}{subject || clock ? ' ' : ''}</span><span :if="subject" class="fold-subject">{subject}</span><CardClock :if="clock && clock.start" start={clock.start} now={clock.now}/><span :else :if="clock">{clock.text}</span></span>
+      <span :if="summary && lvl == 'collapsed'" class="card-summary {digest ? 'is-digest' : ''}"><component :if="summary.is" :is={summary.is} :props={summary}/><span :else>{summary}</span></span>
+      <span :if="note" class="fold-note {note_failed ? 'is-failed' : ''}">{note}</span>
+      <component :if="trail" :is={trail.is} :props={trail}/>
+    </div>
+    <div :if="leveled && !group && look != 'bare' && lvl != 'collapsed'" class="card-body"><slot/></div>
+    <slot :if="!leveled || look == 'bare' || (group && lvl != 'collapsed')"/>
+  </div>
+css: |
+  .card-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-weight: 400; }
+  .card-summary.is-digest { margin-left: -6px; opacity: .85; }
+  .look-approval.fold-card { border-color: color-mix(in srgb, #fb923c 38%, transparent); background: var(--panel-2); color: var(--muted); }
+
+  .fold-card {
+    width: 100%; margin: 4px 0 8px; padding: 2px 0 2px 12px; border-radius: 0; border: 0;
+    border-left: 2px solid color-mix(in srgb, var(--agent-accent, #a78bfa) 75%, transparent);
+    background: transparent; line-height: normal;
+    color: color-mix(in srgb, var(--agent-accent, #a78bfa) 55%, #ffffff);
+    cursor: pointer;
+  }
+  .fold-head {
+    display: flex; align-items: center; gap: 6px; margin-bottom: 6px;
+    font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+    color: color-mix(in srgb, var(--agent-accent, #a78bfa) 72%, #ffffff);
+  }
+  .fold-note { font-weight: 400; text-transform: none; letter-spacing: 0; opacity: .75; flex: 0 0 auto; }
+  .fold-note.is-failed { color: #e8908c; }
+  .fold-subject { font-weight: 700; }
+  .look-error.fold-card { border-left: 2px solid rgba(217, 83, 79, .8); }
+  .look-error .fold-head { color: #e8908c; }
+
+  .fold-card.is-collapsed { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 2px 0; padding: 0; background: transparent; border: 0; border-radius: 0; }
+  .fold-card.is-collapsed .fold-head { flex: 0 0 auto; margin-bottom: 0; min-width: 0; }
+
+  .fold-lv { color: var(--mjs-gray); }
+  .fold-lv .fold-head { color: var(--mjs-gray); text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 13px; }
+  .fold-lv.is-failed { --agent-accent: #d9534f; }
+  .fold-lv.is-failed .fold-head { color: #e8908c; }
+  .fold-lv, .group-card { --lh: 18px; }
+  .fold-lv > .fold-head { height: var(--lh); line-height: var(--lh); margin-bottom: 0; min-width: 0; overflow: hidden; }
+  .fold-lv > .fold-head > .fold-label { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .fold-lv.is-collapsed > .fold-head { flex: 1 1 auto; }
+  .fold-lv.is-collapsed { height: var(--lh); overflow: hidden; }
+  .fold-lv.is-expanded { height: auto; max-height: none; overflow: visible; }
+  .fold-lv.is-partial { overflow: hidden; }
+  .fold-lv.is-partial > .card-body { margin-top: 6px; }
+
+  .fold-card.fold-interactive { cursor: default; }
+  .fold-card.fold-interactive > .fold-head { cursor: pointer; }
+  .look-quiet, .look-quiet .fold-head { color: var(--mjs-gray); }
+  .look-reasoning .card-summary { opacity: .7; }
+  .look-approval.is-pending > .fold-head { color: #fb923c; }
+  .look-ask.is-pending > .fold-head { color: var(--text, #f1f3f6); }
+  .look-label.fold-card:not(.is-collapsed) { border-left: 0; padding: 0; margin: 2px 0; }
+  .look-label.fold-card:not(.is-collapsed) > .fold-head { display: none; }
+
+  .group-card { margin: 2px 0; color: var(--mjs-gray); }
+  .group-head {
+    display: flex; align-items: center; gap: 6px;
+    height: var(--lh); line-height: var(--lh); overflow: hidden;
+    font-size: 13px; font-weight: 400; color: var(--mjs-gray); cursor: pointer;
+  }
+  .group-head .fold-label { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+  @keyframes fold-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  .shimmer {
+    background: linear-gradient(90deg, var(--mjs-gray) 0%, var(--mjs-gray) 35%, #f2f4f8 50%, var(--mjs-gray) 65%, var(--mjs-gray) 100%);
+    background-size: 200% 100%; -webkit-background-clip: text; background-clip: text;
+    color: transparent; -webkit-text-fill-color: transparent; animation: fold-shimmer 2.2s linear infinite;
+  }
+  .group-card:not(.is-collapsed) .group-head .fold-label.shimmer { animation: none; background: none; color: inherit; -webkit-text-fill-color: currentColor; }
+  @media (prefers-reduced-motion: reduce) {
+    .shimmer { animation: none; background: none; color: inherit; -webkit-text-fill-color: currentColor; }
+  }
+states:
+  - {name: Collapsed, props: {icon: terminal-window, heading: Ran, subject: cargo test --workspace, summary: 214 tests passed in 12 suites}}
+  - {name: Summary too long, props: {icon: brain, look: reasoning, heading: Thought for 8s, summary: "The tiles are the same for everyone, so the cache can keep them for a day, and the key needs the style in it because two styles draw the same place in other colours."}}
+  - {name: Partial, props: {icon: terminal-window, heading: Ran, subject: git status, default: partial, whole: true, note: A click closes it}}
+  - {name: Expanded, props: {icon: terminal-window, heading: Ran, subject: git status, level: expanded, two_state: true}}
+  - {name: Running, props: {icon: terminal-window, heading: Running, subject: blood build harness.main, running: true, shimmer: true, advanced: true}}
+  - {name: Failed, props: {icon: terminal-window, heading: Running, subject: cargo build --release, failed: true, note: failed, note_failed: true}}
+  - {name: Without levels, props: {icon: funnel, heading: Engagement, leveled: false, has_partial: false, note: will reply · addressed by name}}
+  - {name: Error, props: {icon: warning-octagon, heading: Error, look: error, leveled: false, has_partial: false}}
+  - {name: Quiet, props: {icon: scroll, heading: System prompt, look: quiet, leveled: false, has_partial: false}}
+  - {name: Approval, props: {icon: shield-warning, heading: Approval, note: bash, look: approval, pending: true, head_only: true, default: expanded}}
+  - {name: Question, props: {icon: question, heading: planner asks, look: ask, pending: true, head_only: true, has_partial: false, default: expanded}}
+  - {name: Label, props: {icon: tag, heading: Labeled, summary: start, look: label, has_partial: false}}
+  - {name: Group, props: {icon: hammer, heading: Worked for, clock: {text: 2m}, summary: ", thought for 8s, 3 cmds", digest: true, group: true}}
+  - {name: Nested group, props: {icon: stack, heading: "3 cmds, 1 eval", group: true, nested: true}}
+  - {name: Closed by hand, props: {icon: stack, heading: "3 cmds, 1 eval", group: true, nested: true, level: collapsed}}
+  - {name: Left at partial, props: {icon: terminal-window, heading: Ran, subject: ls, level: partial}}
+  - {name: Bare, note: "Nothing to see: it has the levels and no look.", props: {look: bare, has_partial: false}}

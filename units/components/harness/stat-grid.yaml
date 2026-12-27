@@ -1,0 +1,18 @@
+component: stat-grid
+group: Metrics
+doc: Two, three or four numbers beside each other. On a page that measures its width, four of them share a row when there is room, and a narrow page has one in each row.
+source: harness/app/src/components/stat_card.rs
+width: 720px
+props:
+  cards: {type: list, default: [], doc: "Each one is the props of a stat-card: {label, value, help, delta, sub}."}
+template: |
+  <div class="kpi-grid n{len(cards)}"><StatCard :for="c in cards" :key="c.label" :props="c"/></div>
+css: |
+  .kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .kpi-grid.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @container (min-width: 900px) { .kpi-grid.n4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @container (max-width: 480px) { .kpi-grid.n3, .kpi-grid { grid-template-columns: minmax(0, 1fr); } }
+states:
+  - {name: Two, props: {cards: [{label: Total spend, help: All priced spend, value: $12.48, delta: {up: true, good: false, text: 18%, vs: vs previous 30 days}}, {label: Tokens, value: 5.4M, sub: 4.8M in · 612k out}]}}
+  - {name: Three, props: {cards: [{label: PRs opened, value: "34", delta: {up: true, good: true, text: 21%, vs: vs previous 30 days}}, {label: PRs shipped, value: "31", delta: {up: false, good: false, text: 4%, vs: vs previous 30 days}}, {label: Merge rate, value: 91%}]}}
+  - {name: Four, props: {cards: [{label: Judges, value: "4"}, {label: Runs, value: "96"}, {label: Pass rate, value: 82%}, {label: Cost, value: $1.04}]}}

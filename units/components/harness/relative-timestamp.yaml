@@ -1,0 +1,27 @@
+component: relative-timestamp
+group: Global
+doc: A time in the style of a list, where it stands at the end of a row. It counts by itself.
+source: harness/app/src/components/relative_timestamp.rs, web/storybook.css
+props:
+  at: {type: any, doc: The time, as ISO text or in milliseconds.}
+  title: {type: str, doc: What the pointer shows.}
+  suffix: {type: str, doc: "Text behind a time, such as ` ago`."}
+  text: {type: str, doc: A fixed text in place of a time that counts.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+template: |
+  <span class="relative-timestamp"><span :if="text" title={title}>{text}</span><Reltime :else at={at} title={title} suffix={suffix} now={now}/></span>
+css: |
+  .relative-timestamp {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+states:
+  - {name: Now, props: {at: "2026-12-24T14:02:00Z", now: 1798120920000}}
+  - {name: 3 minutes, props: {at: "2026-12-24T13:59:00Z", now: 1798120920000}}
+  - {name: 45 minutes, props: {at: "2026-12-24T13:17:00Z", now: 1798120920000}}
+  - {name: 1 hour, props: {at: "2026-12-24T13:02:00Z", now: 1798120920000, suffix: " ago"}}
+  - {name: Fixed text, props: {text: 45m}}
+  - {name: No time yet, props: {}}

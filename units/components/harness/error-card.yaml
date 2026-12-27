@@ -1,0 +1,17 @@
+component: error-card
+group: Inference
+doc: Something that went wrong in a session. Collapsed, it is one line.
+source: harness/app/src/components/error_card.rs
+width: 520px
+props:
+  text: {type: str, required: true}
+  open: {type: bool}
+emits:
+  toggle: "{open}, after a click."
+on:
+  toggle: "emit toggle {open: event.open}"
+template: |
+  <FoldCard icon="warning-octagon" heading="Error" look="error" open={open} @toggle="toggle"><FoldPre text={text}/></FoldCard>
+states:
+  - {name: Collapsed, props: {text: "Error: dial tcp 127.0.0.1:1237: connection refused"}}
+  - {name: Open, props: {open: true, text: "Error: dial tcp 127.0.0.1:1237: connection refused\n  while the session asked the model\n  after 3 tries"}}

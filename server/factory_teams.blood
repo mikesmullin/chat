@@ -1,0 +1,220 @@
+/// Teams, who is in them, and their activities. teams.yaml decides, and the tables are a copy of it.
+namespace harness
+
+pub struct Mate { pub user: str, pub role: str }
+pub struct TeamDef { pub name: str, pub mates: Vec<Mate> = [], pub activities: Vec<str> = [] }
+
+const TEAMS_FILE: str = "teams.yaml"
+/// Folders of the data folder. A team with such a name would hide one.
+const TAKEN: [str; 9] = ["teams", "bin", "artifacts", "agents", "jobs", "automations", "webhooks", "worktrees", "projects"]
+
+priv fn team_at(mut all: Vec<TeamDef>, name: str) -> u64 {
+    let n = low(name)
+    if all.find_index({ x => x.name == n }) is .Some(i) { return i }
+    all.push(TeamDef { name: n })
+    all.len() - 1
+}
+
+/// One entry: {team or name, activities, members: [{user, role}]}. What comes later wins.
+priv fn take_team(h: vein.Heap, v: vein.Val, fallback: str, mut all: Vec<TeamDef>) {
+    let named = scalar_at(h, v, "team")
+    let name = if !named.is_empty() { named } else { let n = scalar_at(h, v, "name"); if n.is_empty() { fallback.clone() } else { n } }
+    if low(name).is_empty() { return }
+    let at = team_at(mut all, name)
+    for a in words(h, h.field(v, "activities")) { add_activity(mut all[at], a) }
+    let list = h.field(v, "members")
+    for i in 0..list.len() {
+        let m = h.at(list, i)
+        let user = if m is .Obj { .. } { scalar_at(h, m, "user") } else { scalar(h, m) }
+        let role = low(scalar_at(h, m, "role"))
+        if !user.trim().is_empty() { set_mate(mut all[at], user.trim(), if role.is_empty() { "member" } else { role }) }
+    }
+}
+
+priv fn add_activity(mut d: TeamDef, name: str) { let s = low(name); if !s.is_empty() && !d.activities.any({ a => low(a) == s }) { d.activities.push(name.trim().clone()) } }
+priv fn set_mate(mut d: TeamDef, user: str, role: str) {
+    let n = low(user)
+    d.mates = d.mates.filter { m => low(m.user) != n }
+    d.mates.push(Mate { user: user.clone(), role: role.clone() })
+}
+
+/// What the files say. The tables answer as long as there is no file, so the first change writes all of it down.
+pub fn World.teams_now(w: World, mut h: vein.Heap) -> (Vec<TeamDef>, bool) needs { Data, std.sys.Fs } fails { Stop } {
+    let all: Vec<TeamDef> = []
+    // Only a file that lists teams decides. Without one, the people in the tables stay.
+    let told = false
+    // A folder with its own list is an activity of its team.
+    for path in tree("${w.files}/teams") {
+        let p = path.split("/")
+        if p[p.len() - 1] != TEAMS_FILE && p[p.len() - 1] != "repos.yaml" || p.len() > 3 || p.len() < 2 { continue }
+        let at = team_at(mut all, p[0])
+        if p.len() == 3 { add_activity(mut all[at], p[1]) }
+    }
+    let (old, _) = docs_of(mut h, std.sys.Fs.read_text("${w.files}/$TEAMS_FILE") ?? "")
+    for d in old {
+        if h.has(d, "kind") { continue }
+        told = true
+        let list = if d is .List { .. } { d } else { h.field(d, "teams") }
+        for i in 0..list.len() { take_team(h, h.at(list, i), "", mut all) }
+    }
+    for r in resources(mut h, w.files, "Team") {
+        told = true
+        let list = spec(h, r.doc, "teams")
+        for i in 0..list.len() { take_team(h, h.at(list, i), "", mut all) }
+        if list.len() == 0 { let own = h.field(r.doc, "spec"); take_team(h, if own is .Null { r.doc } else { own }, if r.team.is_empty() { scalar(h, meta(h, r.doc, "name")) } else { r.team.clone() }, mut all) }
+    }
+    if told { all.sort_by({ a, b => std.text.cmp(a.name, b.name) }); return (all, true) }
+    for r in ask("SELECT name FROM teams UNION SELECT team_id FROM team_members ORDER BY 1", [])? { let _ = team_at(mut all, cell_str(r[0])) }
+    for r in ask("SELECT team_id, user_id, role FROM team_members ORDER BY created_at, user_id", [])? { let at = team_at(mut all, cell_str(r[0])); set_mate(mut all[at], cell_str(r[1]), cell_str(r[2])) }
+    for r in ask("SELECT t.name, a.name FROM activities a JOIN teams t ON t.id = a.team_id ORDER BY a.id", [])? { let at = team_at(mut all, cell_str(r[0])); add_activity(mut all[at], cell_str(r[1])) }
+    (all, false)
+}
+
+const NOW_ISO: str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+
+/// Copies the teams into the tables, when they are not there like this.
+pub fn teams_sync(mut h: vein.Heap, all: Vec<TeamDef>) needs { Data } fails { Stop } {
+    let (want, have): (Vec<str>, Vec<str>) = ([], [])
+    for d in all {
+        want.push("t ${d.name}")
+        for m in d.mates { want.push("m ${d.name}/${m.user}/${m.role}") }
+        for a in d.activities { want.push("a ${d.name}/${low(a)}") }
+    }
+    for r in ask("SELECT 't ' || name FROM teams UNION ALL SELECT 'm ' || team_id || '/' || user_id || '/' || role FROM team_members UNION ALL SELECT 'a ' || t.name || '/' || a.slug FROM activities a JOIN teams t ON t.id = a.team_id", [])? { have.push(cell_str(r[0])) }
+    want.sort()
+    have.sort()
+    if want == have { return }
+    let names = [d.name.clone() for d in all]
+    let slugs: Vec<str> = []
+    for d in all { for a in d.activities { slugs.push("${d.name}/${low(a)}") } }
+    let (n, s) = (strs(mut h, names), strs(mut h, slugs))
+    let steps: Vec<Step> = [
+        Step { sql: "DELETE FROM team_members" },
+        Step { sql: "DELETE FROM activities WHERE (SELECT t.name FROM teams t WHERE t.id = activities.team_id) || '/' || slug NOT IN (SELECT value FROM json_each(?))", params: [t(h.json_str(s))] },
+        Step { sql: "DELETE FROM teams WHERE name NOT IN (SELECT value FROM json_each(?))", params: [t(h.json_str(n))] },
+    ]
+    for d in all {
+        steps.push(Step { sql: "INSERT OR IGNORE INTO teams (name, created_at) VALUES (?, $NOW_ISO)", params: [t(d.name)] })
+        for m in d.mates { steps.push(Step { sql: "INSERT OR REPLACE INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, $NOW_ISO)", params: [t(d.name), t(m.user), t(m.role)] }) }
+        for a in d.activities { steps.push(Step { sql: "INSERT OR IGNORE INTO activities (team_id, name, slug, created_at) SELECT id, ?, ?, $NOW_ISO FROM teams WHERE name = ?", params: [t(a), t(low(a)), t(d.name)] }) }
+    }
+    let _ = put(steps)?
+}
+
+/// Writes the one file, and takes away the lists of single folders that it replaces. Then the tables get their copy.
+priv fn World.teams_save(w: World, mut h: vein.Heap, all: Vec<TeamDef>) needs { Data, std.sys.Fs } fails { Stop } {
+    let list: Vec<vein.Val> = []
+    for d in all {
+        let mates: Vec<vein.Val> = []
+        for m in d.mates { let f: Vec<(str, vein.Val)> = [("user", h.str(m.user)), ("role", h.str(m.role))]; mates.push(pack(mut h, f)) }
+        let f: Vec<(str, vein.Val)> = [("team", h.str(d.name)), ("activities", strs(mut h, d.activities)), ("members", h.list(mates))]
+        list.push(pack(mut h, f))
+    }
+    let (named, body): (Vec<(str, vein.Val)>, Vec<(str, vein.Val)>) = ([("name", h.str("teams"))], [("teams", h.list(list))])
+    let f: Vec<(str, vein.Val)> = [("apiVersion", h.str("chat/v1")), ("kind", h.str("Team")), ("metadata", pack(mut h, named)), ("spec", pack(mut h, body))]
+    write_yaml(h, "${w.files}/$TEAMS_FILE", pack(mut h, f))?
+    for path in tree("${w.files}/teams") {
+        let p = path.split("/")
+        if p.len() > 3 || p[p.len() - 1] != TEAMS_FILE { continue }
+        // An activity that had only this file is in the new one. Its folder stays.
+        drop_file("${w.files}/teams/$path")?
+    }
+    // A file with another name can say something about a team too, and it still does.
+    let (now, _) = w.teams_now(mut h)?
+    teams_sync(mut h, now)?
+    for d in now {
+        let want = all.find({ x => x.name == d.name })
+        let same = match want { .Some(x) => x.mates.len() == d.mates.len() && x.mates.all({ m => d.mates.any({ o => o.user == m.user && o.role == m.role }) }), .None => false }
+        if !same { fail Stop.Refused { code: "defined_elsewhere" } }
+    }
+}
+
+priv fn mates_val(mut h: vein.Heap, d: TeamDef) -> vein.Val {
+    let out: Vec<vein.Val> = []
+    for m in d.mates { let f: Vec<(str, vein.Val)> = [("user_id", h.str(m.user)), ("role", h.str(m.role))]; out.push(pack(mut h, f)) }
+    h.list(out)
+}
+
+priv fn team_val(mut h: vein.Heap, d: TeamDef, all: vein.Val) -> vein.Val {
+    let (own, acts): (Vec<vein.Val>, Vec<vein.Val>) = ([], [])
+    for i in 0..all.len() { let f = h.at(all, i); if h.field_str(f, "team_id") == d.name { own.push(f) } }
+    for a in d.activities { let f: Vec<(str, vein.Val)> = [("name", h.str(a)), ("slug", h.str(low(a)))]; acts.push(pack(mut h, f)) }
+    let f: Vec<(str, vein.Val)> = [("name", h.str(d.name)), ("activities", h.list(acts)), ("members", mates_val(mut h, d)), ("factories", h.list(own))]
+    pack(mut h, f)
+}
+
+priv fn known_team(all: Vec<TeamDef>, name: str) -> u64 fails { Stop } { let n = low(name); all.find_index({ d => d.name == n }) ?? fail Stop.Refused { code: "team_missing" } }
+
+/// A person that exists, by name or by number. The answer is the name as it is written.
+priv fn person(who: str) -> str needs { Data } fails { Stop } {
+    let rows = ask("SELECT name FROM principal WHERE kind = 'user' AND (name = ? COLLATE NOCASE OR CAST(id AS TEXT) = ?) ORDER BY name = ? COLLATE NOCASE DESC", [t(who.trim()), t(who.trim()), t(who.trim())])?
+    if rows.is_empty() { fail Stop.Refused { code: "person_missing" } }
+    cell_str(rows[0][0])
+}
+
+priv fn new_name(s: str, at: str) -> str fails { Stop } {
+    let n = low(s)
+    if !is_slug(n) { fail wrong_input("body.$at", "A name has letters, digits, dots, dashes and underscores.") }
+    if TAKEN.any({ x => x == n }) { fail Stop.Refused { code: "name_reserved" } }
+    n
+}
+
+pub fn World.factory_teams(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    if name == "factory.teams" {
+        let (all, on_disk) = w.teams_now(mut h)?
+        if on_disk { teams_sync(mut h, all)? }
+        w.factories_sync(mut h)?
+        let every = h.truthy(arg(h, args, "all"))
+        let me = low(arg_str(h, args, "me_name"))
+        // The owner of this computer is in no team, and sees all of them.
+        let owner = h.truthy(arg(h, args, "admin")) && arg(h, args, "device").num() == 0.0 && !all.any({ d => d.mates.any({ m => low(m.user) == me }) })
+        let factories = rows_as(mut h, "SELECT id, team_id, name, slug, description, enabled FROM factories ORDER BY name", [], [("enabled", "bool")])?
+        let out: Vec<vein.Val> = []
+        for d in all {
+            let own = h.truthy(arg(h, args, "admin")) || d.mates.any({ m => low(m.user) == me })
+            // Of a team of others only its name and its activities are for everyone.
+            if owner || (own && (every || d.mates.any({ m => low(m.user) == me }))) { out.push(team_val(mut h, d, factories)) } else if every { out.push(team_val(mut h, TeamDef { name: d.name.clone(), activities: d.activities.clone() }, vein.Val.Null)) }
+        }
+        return h.list(out)
+    }
+    let lock = hold(w.files)?
+    defer let_go(move lock)
+    let (all, _) = w.teams_now(mut h)?
+    match name {
+        "factory.team_create" => {
+            let n = new_name(arg_str(h, args, "name"), "name")?
+            if all.any({ d => d.name == n }) { fail Stop.Refused { code: "team_taken" } }
+            let at = team_at(mut all, n)
+            // The owner of this computer needs no seat. Anyone else leads what they made.
+            if arg(h, args, "device").num() != 0.0 || arg(h, args, "me").num() != 1.0 { set_mate(mut all[at], arg_str(h, args, "me_name"), "admin") }
+            w.teams_save(mut h, all)?
+            team_val(mut h, all[at], vein.Val.Null)
+        },
+        "factory.activity_add" => {
+            let at = known_team(all, arg_str(h, args, "team"))?
+            let given = arg_str(h, args, "name")
+            let _ = new_name(given, "name")?
+            add_activity(mut all[at], given)
+            w.teams_save(mut h, all)?
+            team_val(mut h, all[at], vein.Val.Null)
+        },
+        "factory.member_set" => {
+            let at = known_team(all, arg_str(h, args, "team"))?
+            let user = person(arg_str(h, args, "user"))?
+            set_mate(mut all[at], user, arg_str(h, args, "role"))
+            w.teams_save(mut h, all)?
+            mates_val(mut h, all[at])
+        },
+        "factory.member_remove" => {
+            let at = known_team(all, arg_str(h, args, "team"))?
+            // Someone whose account is gone can still be in the file, so the name is enough.
+            let given = arg_str(h, args, "user")
+            let user = low(person(given) catch { e => if e is .Refused { .. } { given.clone() } else { fail e } })
+            if !all[at].mates.any({ m => low(m.user) == user }) { fail Stop.Refused { code: "member_missing" } }
+            all[at].mates = all[at].mates.filter { m => low(m.user) != user }
+            w.teams_save(mut h, all)?
+            mates_val(mut h, all[at])
+        },
+        _ => fail Stop.Broken { why: "no such host function" },
+    }
+}

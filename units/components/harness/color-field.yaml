@@ -1,0 +1,68 @@
+component: color-field
+group: Controls
+doc: A colour. Drag along the bar to pick one from the rainbow, or click it to type the value.
+source: harness/app/src/components/color_field.rs
+width: 320px
+props:
+  value: {type: str, required: true, doc: "Such as `#a78bfa`."}
+  label: {type: str, doc: Without it there is only the bar.}
+  hint: {type: str}
+  width: {type: str, doc: "The width of the bar, such as `64px`. Without it the bar takes all of the place."}
+emits:
+  change: "{value}, while the pointer drags and with each key."
+state:
+  editing: false
+  drag: false
+  moved: false
+  pos: 50
+derive:
+  nibbles: "map(range(6), i => index(range(16), k => slice('0123456789abcdef', k, k + 1) == slice(lower(value), i + 1, i + 2)))"
+  light: "every(nibbles, n => n >= 0) && (nibbles[0] * 16 + nibbles[1]) * 0.2126 + (nibbles[2] * 16 + nibbles[3]) * 0.7152 + (nibbles[4] * 16 + nibbles[5]) * 0.0722 > 150"
+on:
+  edit: "when event.key == 'Enter': set editing = true"
+  type: "emit change {value: event.value}"
+  key: "when event.key == 'Enter': set editing = false"
+  stop: "set editing = false"
+  hold: |
+    when event.phase == 'start' && every(nibbles, n => n >= 0): set pos = map([map(range(361), i => map([map(map([[i / 360, abs(i / 360 - 0.5)]], p => [(360 * p[0] + 20) * 0.017453292519943295, 0.8 - 0.9 * p[1], (1.5 - 1.5 * p[1]) * (0.8 - 0.9 * p[1]) * (0.2 + 0.9 * p[1])]), q => map([1.78277 * sin(q[0]) - 0.14861 * cos(q[0]), 0 - 0.29227 * cos(q[0]) - 0.90649 * sin(q[0]), 1.97294 * cos(q[0])], c => round(min(max(q[1] + q[2] * c, 0), 1) * 255)))[0]], c => pow(abs(c[0] - nibbles[0] * 16 - nibbles[1]), 2) + pow(abs(c[1] - nibbles[2] * 16 - nibbles[3]), 2) + pow(abs(c[2] - nibbles[4] * 16 - nibbles[5]), 2))[0])], far => map([min(far)], m => index(far, d => d == m))[0])[0] / 3.6
+    when event.phase == 'start': set moved = false
+    when event.phase == 'start': set drag = true
+    when event.phase == 'move' && event.w > 0: set pos = min(max(event.x / event.w * 100, 0), 100)
+    when event.phase == 'move' && event.w > 0: set moved = true
+    when event.phase == 'move' && event.w > 0: emit change {value: '#' + join(map(map(map([[pos / 100, abs(pos / 100 - 0.5)]], p => [(360 * p[0] + 20) * 0.017453292519943295, 0.8 - 0.9 * p[1], (1.5 - 1.5 * p[1]) * (0.8 - 0.9 * p[1]) * (0.2 + 0.9 * p[1])]), q => map([1.78277 * sin(q[0]) - 0.14861 * cos(q[0]), 0 - 0.29227 * cos(q[0]) - 0.90649 * sin(q[0]), 1.97294 * cos(q[0])], c => round(min(max(q[1] + q[2] * c, 0), 1) * 255)))[0], n => slice('0123456789abcdef', floor(n / 16), floor(n / 16) + 1) + slice('0123456789abcdef', n % 16, n % 16 + 1)), '')}
+    when event.phase == 'end': set drag = false
+    when event.phase == 'end': set editing = !moved
+template: |
+  <div class="{label ? 'ae-field' : 'cp-bare'}">
+    <label :if="label" class="ae-label"><span>{label}</span><span :if="hint" class="hint">{hint}</span></label>
+    <div class="cp-wrap {drag ? 'is-drag' : ''}" style="--cp-color: {value}; --cp-pos: {pos}%; --cp-ink: {light ? '#191919' : '#f4f4f5'}; {width ? 'width: ' + width : ''}">
+      <div :if="!editing" class="cp-bar cp-view {drag ? 'is-drag' : ''}" tabindex="0" @keydown="edit" @drag="hold">{value}</div>
+      <input :else class="cp-bar cp-edit {drag ? 'is-drag' : ''}" type="text" spellcheck="false" autocomplete="off" aria-label="{label || 'colour'}" value={value} autofocus="" @input="type" @keydown="key" @focusout="stop" @drag="hold"/>
+    </div>
+  </div>
+css: |
+  .ae-field { display: flex; flex-direction: column; gap: 5px; }
+  .cp-bare { display: contents; }
+  .ae-label { font-size: 11px; color: var(--gray-dim); line-height: 16px; display: contents; }
+  .ae-label .hint { order: 1; display: block; margin-top: 2px; color: var(--gray-dim); opacity: .7; font-size: 10px; }
+  .cp-bar {
+    width: 100%; box-sizing: border-box; height: 34px; background: var(--cp-color, var(--panel-2)); color: var(--cp-ink, var(--gray));
+    border: 1px solid transparent; border-radius: 8px; padding: 7px 9px; font-size: 12px; line-height: 1.5; font-family: var(--mono, monospace); text-align: center;
+    cursor: pointer; touch-action: none;
+  }
+  .cp-edit { cursor: text; min-width: 0; min-height: 30px; }
+  .cp-bar:focus { outline: none; border-color: var(--gray-dim); }
+  .cp-edit:focus { box-shadow: 0 0 0 3px var(--accent-tint); }
+  .cp-view:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .cp-bar.is-drag { color: #191919; cursor: ew-resize; user-select: none; -webkit-user-select: none; }
+  .cp-bar.cp-view { color: transparent; }
+  .cp-wrap.is-drag .cp-bar.cp-view { color: var(--cp-ink); }
+  .cp-wrap { position: relative; }
+  .cp-wrap.is-drag::after { content: ""; position: absolute; top: -2px; bottom: -2px; width: 2px; left: var(--cp-pos, 50%); background: #000; pointer-events: none; }
+  .cp-bar.is-drag { background: linear-gradient(90deg, rgb(110 64 170) 0.0000%, rgb(132 62 176) 2.7778%, rgb(155 61 179) 5.5556%, rgb(178 60 178) 8.3333%, rgb(200 61 172) 11.1111%, rgb(220 63 162) 13.8889%, rgb(238 67 149) 16.6667%, rgb(252 74 134) 19.4444%, rgb(255 83 117) 22.2222%, rgb(255 94 99) 25.0000%, rgb(255 107 83) 27.7778%, rgb(255 123 68) 30.5556%, rgb(255 140 56) 33.3333%, rgb(246 158 49) 36.1111%, rgb(232 176 46) 38.8889%, rgb(217 194 49) 41.6667%, rgb(201 211 58) 44.4444%, rgb(187 226 72) 47.2222%, rgb(175 240 91) 50.0000%, rgb(148 243 87) 52.7778%, rgb(121 246 89) 55.5556%, rgb(96 247 96) 58.3333%, rgb(74 245 108) 61.1111%, rgb(55 241 123) 63.8889%, rgb(40 234 141) 66.6667%, rgb(31 225 159) 69.4444%, rgb(26 213 177) 72.2222%, rgb(26 199 194) 75.0000%, rgb(30 184 208) 77.7778%, rgb(37 167 218) 80.5556%, rgb(47 150 224) 83.3333%, rgb(59 133 225) 86.1111%, rgb(71 117 222) 88.8889%, rgb(84 101 214) 91.6667%, rgb(94 87 203) 94.4444%, rgb(103 75 188) 97.2222%, rgb(110 64 170) 100.0000%); }
+  .ae-ident-row .cp-wrap { flex: 0 0 auto; }
+  .ae-ident-row .cp-bar { height: 30px; padding: 0; font-size: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; }
+states:
+  - {name: Colour, note: Hold the bar to see the rainbow., props: {value: "#a78bfa", label: Accent, hint: the colour of the agent}}
+  - {name: Light, props: {value: "#f5d8a6", label: Accent}}
+  - {name: Only the bar, props: {value: "#7dcfc1", width: 64px}}

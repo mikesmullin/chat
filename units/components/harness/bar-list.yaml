@@ -1,0 +1,46 @@
+component: bar-list
+group: Metrics
+doc: What takes the most, as one bar in each row. The longest bar is the whole width.
+source: harness/app/src/components/bar_list.rs
+width: 420px
+props:
+  title: {type: str, required: true}
+  sub: {type: str}
+  help: {type: str}
+  rows: {type: list, default: [], doc: "Each one is {label, value, frac, slot}. The value is text, frac is 0 to 1, and slot is the colour, 0 to 5 or err."}
+  empty: {type: str, default: Nothing in this range., doc: What it says when there is no row.}
+template: |
+  <ChartPanel title={title} sub={sub} help={help}>
+    <div>
+      <div :for="r in rows" :key="r.label" class="bl-row">
+        <span class="bl-label" title={r.label}>{r.label}</span>
+        <span class="bl-track"><span class="bl-fill viz-c{r.slot}" style="width:{r.frac > 0 ? max(3, r.frac * 100) : 0}%"/></span>
+        <span class="bl-value">{r.value}</span>
+      </div>
+      <p :if="len(rows) == 0" class="vp-empty">{empty}</p>
+    </div>
+  </ChartPanel>
+css: |
+  .bl-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) 60px minmax(64px, auto); gap: 12px;
+    align-items: center; font-size: 12.5px; line-height: 1.9;
+  }
+  .bl-label { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bl-track { height: 6px; border-radius: 999px; overflow: hidden; background: var(--panel-2); }
+  .bl-fill { display: block; height: 100%; border-radius: 999px; background: var(--c); }
+  .bl-value { text-align: right; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+  .vp-empty { margin: 0; font-size: 12px; color: var(--gray-dim); }
+states:
+  - name: Models
+    props:
+      title: Spend by model
+      sub: Top spend by LLM models
+      help: Agent turns and background work
+      rows:
+        - {label: deepseek, value: $12.44, frac: 1, slot: "0"}
+        - {label: qwen4-35b, value: $5.10, frac: 0.41, slot: "1"}
+        - {label: a-model-with-a-name-that-is-longer-than-its-column, value: $2.02, frac: 0.16, slot: "2"}
+        - {label: local, value: $0.04, frac: 0.003, slot: "3"}
+        - {label: Other, value: $0.00, frac: 0, slot: "4"}
+  - {name: Tokens, props: {title: Spend by repository, sub: "No priced spend in this range, so bars show tokens", rows: [{label: atlas, value: 4.1M tok, frac: 1, slot: "0"}, {label: lantern, value: 900k tok, frac: 0.22, slot: err}]}}
+  - {name: Empty, props: {title: Spend by model, sub: Top spend by LLM models}}

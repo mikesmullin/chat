@@ -1,0 +1,140 @@
+api: automations
+base: /api
+doc: "What an activity starts by itself: automations for a job or a chat, crons and webhooks. Each one is a file of its activity."
+needs: user
+errors:
+  not_a_member: {status: 403, message: You are not in this team., fix: Ask an admin of the team.}
+  automation_missing: {status: 404, message: This activity has no such automation., fix: "Read the names from GET /api/automations."}
+  automation_taken: {status: 409, message: The factory of this activity has an automation with this name., fix: Choose another name.}
+  definition_missing: {status: 404, message: This activity has none with this name., fix: Read the names from the list.}
+  defined_elsewhere: {status: 409, message: This definition shares its file with others., fix: Change the file itself.}
+  name_taken: {status: 409, message: Another one has this name already., fix: Choose another name.}
+  bad_scope: {status: 422, message: This team has no such activity., fix: "Read the names from GET /api/teams."}
+  one_target: {status: 422, message: An automation starts either a job or a chat., fix: Send `job` or `project`.}
+  agent_needed: {status: 422, message: A chat needs the agent that begins it., fix: Send `agent`.}
+  trigger_needed: {status: 422, message: An automation needs something that starts it., fix: "Send `cron`, `webhook` or `triggers`."}
+guards:
+  member:
+    must: SELECT 1 WHERE :admin OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = lower(trim(:team)) AND m.user_id = :me_name COLLATE NOCASE)
+    error: not_a_member
+routes:
+  list:
+    get: /automations
+    doc: "The automations of your teams that start a job or a chat. Those of a factory are at the factory."
+    tool: true
+    in:
+      team: {type: str, max: 64, doc: Only of this team., example: platform}
+      activity: {type: str, max: 64, doc: Only of this activity., example: maps}
+    run: factory.act_automations
+    out: [any]
+  save:
+    put: /automations/{team}/{activity}/{name}
+    doc: "Makes an automation or changes one. The times of a schedule are UTC."
+    needs: automation.create
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      activity: {type: str, max: 64, example: maps}
+      name: {type: str, max: 64, example: nightly-review}
+      title: {type: str, max: 200, example: Review every night}
+      job: {type: str, max: 200, doc: The job that it starts., example: nightly}
+      stage: {type: str, max: 200, doc: Only this stage of the job.}
+      project: {type: str, max: 200, doc: "The project of the chat that it starts, in place of a job."}
+      agent: {type: str, max: 200, doc: Who begins the chat.}
+      prompt: {type: str, max: 200000, example: Look at what is open.}
+      cron: {type: str, max: 100, example: "0 3 * * *"}
+      webhook: {type: str, max: 64}
+      triggers: {type: any, doc: "The whole list of {provider, event, …}, in place of cron and webhook."}
+      params: {type: any, doc: An object of names with values.}
+      enabled: {type: bool}
+    run: factory.act_save
+    touches: [automations]
+  enable:
+    patch: /automations/{team}/{activity}/{name}
+    doc: Turns an automation on or off.
+    needs: automation.create
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      activity: {type: str, max: 64, example: maps}
+      name: {type: str, max: 64, example: nightly-review}
+      enabled: {type: bool, required: true, example: true}
+    run: factory.act_enable
+    touches: [automations]
+  remove:
+    delete: /automations/{team}/{activity}/{name}
+    doc: Deletes an automation.
+    needs: automation.create
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      activity: {type: str, max: 64, example: maps}
+      name: {type: str, max: 64, example: nightly-review}
+    run: factory.act_remove
+    out: {name: str}
+    touches: [automations]
+  crons:
+    get: /crons
+    doc: The crons of your teams.
+    tool: true
+    in:
+      team: {type: str, max: 64, doc: Only of this team., example: platform}
+      activity: {type: str, max: 64, doc: Only of this activity., example: maps}
+    run: factory.crons
+    out: [{name: str, team: str, activity: str, description: str, path: str, enabled: bool, cron: str}]
+  cron:
+    get: /crons/{team}/{activity}/{name}
+    doc: One cron with its YAML.
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      activity: {type: str, max: 64, example: maps}
+      name: {type: str, max: 100, example: tidy}
+    run: factory.cron_text
+    out: {name: str, team: str, activity: str, description: str, path: str, enabled: bool, cron: str, text: str}
+  cron_save:
+    put: /crons/{team}/{activity}/{name}
+    doc: "Writes the YAML of a cron. Another `metadata.name` in it gives it a new name."
+    needs: automation.create
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      activity: {type: str, max: 64, example: maps}
+      name: {type: str, max: 100, example: tidy}
+      text: {type: str, required: true, min: 1, max: 200000}
+    run: factory.cron_save
+    out: {name: str, team: str, activity: str, description: str, path: str, enabled: bool, cron: str, text: str}
+    touches: [automations]
+  hooks:
+    get: /webhooks
+    doc: "The webhooks of your teams. Whether one has a secret is here, and the secret is not."
+    tool: true
+    in:
+      team: {type: str, max: 64, doc: Only of this team., example: platform}
+      activity: {type: str, max: 64, doc: Only of this activity., example: maps}
+    run: factory.hooks
+    out: [{name: str, team: str, activity: str, description: str, path: str, enabled: bool, secret_name: str, anonymous: bool}]
+  hook:
+    get: /webhooks/{team}/{activity}/{name}
+    doc: One webhook with its YAML.
+    needs: automation.create
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      activity: {type: str, max: 64, example: maps}
+      name: {type: str, max: 100, example: tiles-done}
+    run: factory.hook_text
+    out: {name: str, team: str, activity: str, description: str, path: str, enabled: bool, secret_name: str, anonymous: bool, text: str}
+  hook_save:
+    put: /webhooks/{team}/{activity}/{name}
+    doc: "Writes the YAML of a webhook. It has the name of a secret, and never a secret."
+    needs: automation.create
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      activity: {type: str, max: 64, example: maps}
+      name: {type: str, max: 100, example: tiles-done}
+      text: {type: str, required: true, min: 1, max: 200000}
+    run: factory.hook_save
+    out: {name: str, team: str, activity: str, description: str, path: str, enabled: bool, secret_name: str, anonymous: bool, text: str}
+    touches: [automations]

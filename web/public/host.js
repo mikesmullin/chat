@@ -29,7 +29,7 @@ const draw = () => { if (!queued) { queued = true; requestAnimationFrame(() => {
 
 /** The patch: see OP_* in vein/frame.blood. */
 function apply(b) {
-  const v = new DataView(b.buffer), todo = []
+  const v = new DataView(b.buffer), todo = [], late = []
   let i = 0
   const num = () => { i += 4; return v.getUint32(i - 4, true) }, text = () => { const n = num(); i += n; return dec.decode(b.subarray(i - n, i)) }
   const put = (id, el) => { el.vein = id; nodes[id] = el }
@@ -40,14 +40,23 @@ function apply(b) {
     if (op === 1) { const svg = b[i++], tag = text(); put(id, svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag)) }
     else if (op === 2) put(id, document.createTextNode(text()))
     else if (op === 3) el.data = text()
-    else if (op === 4) { const k = text(), x = text(); el.setAttribute(k, x); if (k === 'value' && el.value !== x) el.value = x; if (k === 'checked') el.checked = true }
+    else if (op === 4) { const k = text(), x = text(); if (k !== 'autofocus') el.setAttribute(k, x); if (k === 'value' && el.value !== x) el.value = x; if (k === 'checked') el.checked = true; if (k === 'autofocus' || k === 'data-view') late.push([k, el]) }
     else if (op === 5) { const k = text(); el.removeAttribute(k); if (k === 'value') el.value = ''; if (k === 'checked') el.checked = false }
     else if (op === 6) { const kid = nodes[num()], before = num(); el.insertBefore(kid, before ? nodes[before] : null) }
     else if (op === 7) el.remove()
     else if (op === 8) { const k = text(); el?.style.setProperty(k, text()) }
   }
+  for (const el of root.querySelectorAll('[data-grow]')) grow(el)
+  for (const el of root.querySelectorAll('[data-stick]')) if (!el.away) el.scrollTop = el.scrollHeight
+  // On a canvas many components are open at once, and none of them may take the focus. `data-view` keeps a row of a list in sight.
+  for (const [k, el] of late) if (!el.closest('[data-canvas]')) { if (k === 'data-view') el.scrollIntoView({ block: 'nearest' }); else { el.focus({ preventScroll: true }); if (el.dataset.select !== undefined) el.select?.() } }
   for (const t of todo) act[t.do](t)
 }
+/** A `data-grow` text area is as high as its text. Where CSS can do it, theme.css does. */
+const grows = CSS.supports('field-sizing', 'content')
+function grow(el) { if (grows) return; el.style.height = 'auto'; el.style.height = el.scrollHeight + el.offsetHeight - el.clientHeight + 'px' }
+/** A `data-stick` list stays at its end, until the reader scrolls up. */
+root.addEventListener('scroll', e => { const el = e.target; if (el.dataset?.stick !== undefined) el.away = el.scrollHeight - el.scrollTop - el.clientHeight > 40 }, true)
 
 /** What a page can ask for, and nothing else. */
 const act = {
@@ -70,7 +79,7 @@ const act = {
 function old(s) { const t = document.body.appendChild(document.createElement('textarea')); t.value = s; t.select(); document.execCommand('copy'); t.remove() }
 
 const own = el => { while (el && el.vein === undefined) el = el.parentNode; return el }
-const tell = (el, e, kind) => call('vein_event', el.vein, kind, JSON.stringify({ value: e.target.value ?? null, checked: !!e.target.checked, key: e.key ?? null, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, inst: e.target.closest?.('[data-i]')?.dataset.i.split(' ').pop() ?? null }))
+const tell = (el, e, kind, more) => call('vein_event', el.vein, kind, JSON.stringify({ value: e.target.value ?? null, checked: !!e.target.checked, key: e.key ?? null, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, inst: e.target.closest?.('[data-i]')?.dataset.i.split(' ').pop() ?? null, ...more }))
 for (const kind of ['click', 'dblclick', 'input', 'change', 'keydown', 'submit', 'focusin', 'focusout']) root.addEventListener(kind, e => {
   const el = own(e.target); if (!el) return
   if (kind === 'submit') e.preventDefault()
@@ -79,13 +88,42 @@ for (const kind of ['click', 'dblclick', 'input', 'change', 'keydown', 'submit',
   if (stage) { if (tell(el, e, 'pick')) draw(); if (e.target.closest('a[href]')) { e.preventDefault(); return } }
   const link = kind === 'click' && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.target.closest?.('a[href^="/"]')
   if (link && !link.target) { e.preventDefault(); act.go({ to: link.getAttribute('href') }); return }
+  // `data-keys` names the keys that the component takes over, such as Enter in a composer. With shift, Enter is a new line.
+  if (kind === 'keydown' && !e.isComposing && !(e.key === 'Enter' && e.shiftKey) && e.target.closest('[data-keys]')?.dataset.keys.split(' ').includes(e.key)) e.preventDefault()
   const heard = tell(el, e, kind)
   if (heard) { if (kind === 'keydown' && (e.key === 'Enter' || e.key === 's') && (e.ctrlKey || e.metaKey)) e.preventDefault(); draw() }
 })
 
+// A key that no field takes goes to the page, if it has a handler `key`. So Escape works without a focus.
+addEventListener('keydown', e => {
+  if (e.defaultPrevented || e.isComposing || e.target.closest?.('input,textarea,select,[contenteditable]')) return
+  call('vein_tell', 'key', JSON.stringify({ key: e.key, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })); draw()
+})
+
+// The pointer, for elements that ask for it. The place is in the pixels of the element, also on a canvas with a scale.
+const asks = (e, kind) => e.target.closest?.(`[data-on~="${kind}"]`)
+const spot = (el, e) => { const r = el.getBoundingClientRect(), k = el.offsetWidth ? r.width / el.offsetWidth || 1 : 1; return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k, w: r.width / k, h: r.height / k } }
+const point = (el, e, kind, more) => { if (el.isConnected && tell(el, e, kind, { ...spot(el, e), ...more })) draw() }
+let over = [], held = null
+root.addEventListener('pointerover', e => {
+  const now = []
+  for (let el = e.target; el && el !== root; el = el.parentElement) if (/enter|leave/.test(el.dataset?.on)) now.push(el)
+  const was = over; over = now
+  for (const el of was) if (!now.includes(el) && el.dataset.on.includes('leave')) point(el, e, 'leave')
+  for (const el of now) if (!was.includes(el) && el.dataset.on.includes('enter')) point(el, e, 'enter')
+})
+root.addEventListener('pointerleave', e => { for (const el of over) if (el.dataset.on.includes('leave')) point(el, e, 'leave'); over = [] })
+root.addEventListener('pointerdown', e => { const el = e.button === 0 && !e.altKey && asks(e, 'drag'); if (el) { held = { el, x: e.clientX, y: e.clientY, id: e.pointerId }; point(el, e, 'drag', { phase: 'start', dx: 0, dy: 0 }) } })
+addEventListener('pointermove', e => {
+  if (held?.id === e.pointerId) { e.preventDefault(); point(held.el, e, 'drag', { phase: 'move', dx: e.clientX - held.x, dy: e.clientY - held.y }); return }
+  const el = asks(e, 'move'); if (el) point(el, e, 'move')
+})
+for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => { if (held?.id === e.pointerId) { point(held.el, e, 'drag', { phase: 'end', dx: e.clientX - held.x, dy: e.clientY - held.y }); held = null } })
+
 // The canvas: a wheel pans, with ctrl it zooms, and one or two pointers drag and pinch.
 const touch = new Map(), field = e => e.target.closest?.('[data-canvas]'), move = (c, ...a) => { w.vein_canvas(app, c.vein, ...a); draw() }
 root.addEventListener('wheel', e => {
+  const el = asks(e, 'wheel'); if (el && !(e.ctrlKey && field(e))) { e.preventDefault(); point(el, e, 'wheel', { dy: e.deltaY * (e.deltaMode ? 16 : 1) }); return }
   const c = field(e); if (!c) return
   e.preventDefault()
   const r = c.getBoundingClientRect(), k = e.deltaMode ? 16 : 1
@@ -118,7 +156,10 @@ async function load() {
   draw()
 }
 addEventListener('popstate', route)
-await load(); route()
+// The server may be starting again at this moment.
+let up = false
+while (!up) { try { await load(); up = true } catch { await new Promise(r => setTimeout(r, 300)) } }
+route()
 
 let met = false
 const live = new EventSource('/_vein/live')

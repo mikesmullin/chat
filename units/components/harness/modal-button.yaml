@@ -1,0 +1,28 @@
+component: modal-button
+group: Layout
+doc: A button in the row of actions at the bottom of a dialog.
+source: harness/app/src/components/modal.rs
+props:
+  label: {type: str, required: true}
+  primary: {type: bool, doc: The one that does what the dialog is for.}
+  disabled: {type: bool}
+emits:
+  press: It was clicked.
+on:
+  press: emit press
+template: |
+  <button type="button" class="md-btn {primary ? 'primary' : ''}" disabled={disabled} @click="press">{label}</button>
+css: |
+  .md-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--text); font: 500 12px/1.4 var(--sans); cursor: pointer;
+  }
+  .md-btn:hover { border-color: var(--accent); }
+  .md-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .md-btn[disabled] { opacity: .45; cursor: default; border-color: var(--border); }
+  .md-btn.primary[disabled] { background: var(--accent); border-color: var(--accent); }
+states:
+  - {name: Plain, props: {label: Cancel}}
+  - {name: Primary, props: {label: Judge 12 runs, primary: true}}
+  - {name: Disabled, props: {label: Cancel, disabled: true}}
+  - {name: Primary and disabled, props: {label: Starting…, primary: true, disabled: true}}

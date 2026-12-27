@@ -1,0 +1,84 @@
+namespace vein
+
+/// The data as short HTML, to compare it.
+priv fn html(h: Heap, v: Val) -> str {
+    let out = ""
+    for i in 0..v.len() {
+        let x = h.at(v, i)
+        if !(x is .Obj { .. }) { out.push(h.text_of(x)); continue }
+        let t = h.field_str(x, "t")
+        let c = h.field_str(x, "c")
+        out.push("<$t")
+        if !c.is_empty() { out.push(" .$c") }
+        if h.has(x, "h") { out.push(" ${h.field_str(x, "h")}") }
+        out.push(">${html(h, h.field(x, "k"))}</$t>")
+    }
+    out
+}
+
+priv fn md(s: str) -> str { let h = Heap.new(); let v = markdown(mut h, s); html(h, v) }
+
+test "markdown gives the elements that it names" {
+    let cases: Vec<(str, str)> = [
+        ("# One\n\ntwo **b** and *i* and ~~d~~", "<h1>One</h1><p>two <strong>b</strong> and <em>i</em> and <del>d</del></p>"),
+        ("a_b_c and 2 * 3 * 4", "<p>a_b_c and 2 * 3 * 4</p>"),
+        ("***both***", "<p><em><strong>both</strong></em></p>"),
+        ("`a *b*` and `` x`y ``", "<p><code>a *b*</code> and <code>x`y</code></p>"),
+        ("- one\n- two\n  - in\n- three", "<ul><li>one</li><li>two<ul><li>in</li></ul></li><li>three</li></ul>"),
+        ("3. a\n4. b", "<ol><li>a</li><li>b</li></ol>"),
+        ("- [x] done", "<ul><li .md-task><i .ph ph-check-square md-mark></i> done</li></ul>"),
+        ("> q\n> r\n\nout", "<blockquote><p>q\nr</p></blockquote><p>out</p>"),
+        ("```\na < b\n\n# no\n```\nafter", "<pre><code>a < b\n\n# no</code></pre><p>after</p>"),
+        ("```\nnever closed", "<pre><code>never closed</code></pre>"),
+        ("Title\n---\ntext", "<h2>Title</h2><p>text</p>"),
+        ("---", "<hr></hr>"),
+        ("a | b\n--- | --:\n1 | 2", "<div .md-table-wrap><table><thead><tr><th>a</th><th .md-align-right>b</th></tr></thead><tbody><tr><td>1</td><td .md-align-right>2</td></tr></tbody></table></div>"),
+        ("see [the *docs*](https://a.example/x_(y)) now", "<p>see <a https://a.example/x_(y)>the <em>docs</em></a> now</p>"),
+        ("go to https://a.example/b.", "<p>go to <a https://a.example/b>https://a.example/b</a>.</p>"),
+        ("one\\*two\\*", "<p>one*two*</p>"),
+        ("", ""),
+    ]
+    for (src, want) in cases { assert "$src => ${md(src)}" == "$src => $want" }
+}
+
+test "nothing in a text becomes a script" {
+    assert md("<script>alert(1)</script>") == "<p><script>alert(1)</script></p>"
+    assert md("[x](javascript:alert(1))") == "<p>x</p>"
+    assert md("[x](JaVaScRiPt:alert(1))") == "<p>x</p>"
+    assert md("[x](data:text/html,1)") == "<p>x</p>"
+    assert md("![p](https://a.example/p.png)") == "<p><a https://a.example/p.png>p</a></p>"
+    assert !safe_link("//other.example") && safe_link("/db") && !safe_link("vbscript:x")
+}
+
+test "a long or broken text ends" {
+    let deep = ""
+    for _ in 0..400 { deep.push("> - *[") }
+    assert md(deep).len() > 0
+    let stars = ""
+    for _ in 0..2000 { stars.push("**a ") }
+    assert md(stars).len() > 0
+}
+
+test "code is marked and complete" {
+    let h = Heap.new()
+    let kids = code_of(mut h, "const a = \"x\" // hi", "js")
+    let v = h.list(kids)
+    assert html(h, v) == "<span .js-k>const</span> a = <span .js-s>\"x\"</span> <span .js-c>// hi</span>"
+    let more = code_of(mut h, "{\"a\": 1, \"b\": true}", "json")
+    let w = h.list(more)
+    assert html(h, w) == "{<span .js-key>\"a\"</span>: <span .js-n>1</span>, <span .js-key>\"b\"</span>: <span .js-n>true</span>}"
+}
+
+test "times" {
+    assert time_ms("1970-01-01T00:00:00Z") == 0.0
+    assert time_ms("2026-12-24T14:02:00Z") == 1798120920000.0
+    assert time_ms("2026-12-24T14:02:00.250Z") == 1798120920250.0
+    assert time_ms("2026-12-24T16:02:00+02:00") == 1798120920000.0
+    assert time_ms("soon") == -1.0
+    assert date_text(1798120920000.0, "DD MMM YYYY HH:mm:ss", 0.0) == "24 Dec 2026 14:02:00"
+    assert date_text(time_ms("2024-02-29"), "YYYY-MM-DD", 0.0) == "2024-02-29"
+    assert date_text(1798120920000.0, "HH:mm", -480.0) == "06:02"
+    assert ago(0.0, 44_000.0) == "just now" && ago(0.0, 300_000.0) == "5min ago" && ago(0.0, 86_400_000.0) == "1 day ago"
+    assert since(0.0, 7_300_000.0) == "2h" && since(-1.0, 5.0) == "—"
+    assert count_text(9421.0) == "9,421" && count_text(41_000.0) == "41.0k" && count_text(1005.0) == "1,005"
+}

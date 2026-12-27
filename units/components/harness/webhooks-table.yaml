@@ -1,0 +1,80 @@
+component: webhooks-table
+group: Automation
+doc: The webhooks of a factory. A click on a row opens it, and the bin asks once more before it deletes.
+source: harness/app/src/components/webhooks_table.rs
+width: 760px
+props:
+  webhooks: {type: list, required: true, doc: "Each one is {name, authMode, url, boundTo, deliveries, enabled}. `boundTo` names the automations that it starts."}
+  error: {type: str}
+  confirm: {type: str, default: "", doc: The name of the webhook whose bin was pressed once at first.}
+emits:
+  new: "{}"
+  edit: "{name}"
+  toggle: "{name, enabled}, the value that the user asks for."
+  remove: "{name}, from the second click on the bin."
+state:
+  armed: "=confirm"
+on:
+  new: "emit new {}"
+  edit(name): "emit edit {name: name}"
+  keep: ""
+  toggle(name): "emit toggle {name: name, enabled: event.checked}"
+  remove(name): |
+    when armed == name: emit remove {name: name}
+    set armed = armed == name ? '' : name
+template: |
+  <div class="wh">
+    <PageTitle label="Webhooks" icon="webhooks-logo"><PageAction label="New webhook" icon="plus" variant="primary" @press="new"/></PageTitle>
+    <div class="wh-space"/>
+    <p :if="error" class="wh-error">{error}</p>
+    <div :for="w in webhooks" :key="w.name" class="wh-row" title="open webhook" @click="edit(w.name)">
+      <i class="ph ph-webhooks-logo"/>
+      <span class="wh-name">{w.name}</span>
+      <span class="wh-meta">{w.authMode}</span>
+      <span class="wh-url" title={w.url}>{w.url}</span>
+      <span :if="w.boundTo" class="wh-chip" title="automations this webhook triggers">→ {w.boundTo}</span>
+      <div class="wh-tail" @click="keep">
+        <span class="wh-meta">{w.deliveries ?? 0}{w.deliveries == 1 ? ' delivery' : ' deliveries'}</span>
+        <Switch checked={w.enabled ?? false} @change="toggle(w.name)"/>
+        <button type="button" class="wh-btn danger {armed == w.name ? 'is-confirm' : ''}" title={armed == w.name ? 'Really delete?' : 'Delete'} @click="remove(w.name)"><i class="ph ph-trash"/></button>
+      </div>
+    </div>
+    <p :if="!len(webhooks)" class="wh-empty">No webhooks yet.</p>
+  </div>
+css: |
+  .wh-space { height: 4px; }
+  .wh { display: flex; flex-direction: column; gap: 4px; }
+  .wh-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--gray); font: inherit; font-size: 11.5px; cursor: pointer;
+  }
+  .wh-btn:hover { color: var(--fg); border-color: var(--accent); }
+  .wh-btn.danger { color: var(--danger, #d9534f); }
+  .wh-btn.danger.is-confirm {
+    border-color: var(--danger, #d9534f);
+    background: color-mix(in srgb, var(--danger, #d9534f) 14%, var(--panel-2));
+  }
+  .wh-error { margin: 0; font-size: 11.5px; color: var(--danger, #d9534f); }
+  .wh-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 7px 8px; border-radius: 8px; font-size: 12.5px; color: var(--fg); cursor: pointer;
+  }
+  .wh-row:hover { background: var(--panel-2); }
+  .wh-name { font-weight: 700; }
+  .wh-meta { font-size: 11px; color: var(--gray-dim); white-space: nowrap; }
+  .wh-url {
+    font-family: var(--mono, ui-monospace, monospace); font-size: 11px; color: var(--gray);
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .wh-chip {
+    font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--gray); white-space: nowrap;
+  }
+  .wh-tail { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .wh-empty { margin: 0; font-size: 12px; color: var(--gray-dim); padding: 0; }
+states:
+  - {name: "Webhooks", props: {"webhooks":[{"name":"ci-builds","authMode":"token","url":"https://atlas.example/hooks/ci-builds","boundTo":"ci-failure","deliveries":14,"enabled":true},{"name":"issues","authMode":"signature","url":"https://atlas.example/hooks/issues-with-a-long-path-that-does-not-fit-in-the-row-of-the-table","boundTo":"","deliveries":1,"enabled":false}]}}
+  - {name: "Asks before it deletes", props: {"webhooks":[{"name":"ci-builds","authMode":"token","url":"https://atlas.example/hooks/ci-builds","boundTo":"ci-failure","deliveries":14,"enabled":true},{"name":"issues","authMode":"signature","url":"https://atlas.example/hooks/issues-with-a-long-path-that-does-not-fit-in-the-row-of-the-table","boundTo":"","deliveries":1,"enabled":false}],"confirm":"ci-builds"}}
+  - {name: "Error", props: {"webhooks":[{"name":"ci-builds","authMode":"token","url":"https://atlas.example/hooks/ci-builds","boundTo":"ci-failure","deliveries":14,"enabled":true}],"error":"The webhook ci-builds is used by ci-failure."}}
+  - {name: "None", props: {"webhooks":[]}}

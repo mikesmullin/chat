@@ -1,0 +1,17 @@
+table: benchmark_runs
+group: Factory
+doc: One run of a suite of exercises.
+source: harness, conversations.db
+columns:
+  id: {type: text, pk: true, doc: The id of the run.}
+  factory_id: {type: text, not_null: true, doc: The factory.}
+  suite_slug: {type: text, not_null: true, doc: The suite.}
+  state: {type: text, not_null: true, default: "running", options: [running, success, failure, cancelled], doc: How far it is.}
+  configs: {type: json, not_null: true, default: "[]", doc: "What is compared, as JSON."}
+  tasks_count: {type: int, not_null: true, default: 0, doc: How many exercises it has.}
+  summary: {type: text, not_null: true, default: "", doc: What came out.}
+  definition_sha: {type: text, not_null: true, default: "", doc: The hash of the definition that it ran with.}
+  started_at: {type: time, not_null: true, doc: When it started.}
+  finished_at: {type: time, doc: When it ended.}
+seed:
+  - {id: b-1, factory_id: f-maps, suite_slug: small-fixes, state: success, configs: "[]", tasks_count: 2, summary: Both exercises pass., started_at: "2026-12-22T18:00:00Z", finished_at: "2026-12-22T18:20:00Z"}

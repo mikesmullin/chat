@@ -1,0 +1,23 @@
+component: fold-card
+group: Inference
+doc: A card with two levels for what stands between the messages, such as a prompt or an error. Collapsed, it shows its content in one line beside the label.
+source: harness/app/src/components/fold_card.rs
+width: 520px
+props:
+  icon: {type: icon, required: true}
+  heading: {type: str, required: true}
+  note: {type: str}
+  trail: {type: obj, doc: "The last part of the head: {is, …}, the name of a component and its props."}
+  open: {type: bool, doc: "How it starts. Then the card keeps its own level."}
+  look: {type: enum, options: [plain, quiet, error], default: plain}
+emits:
+  toggle: "{open}, after a click."
+on:
+  level: "emit toggle {open: event.level == 'expanded'}"
+template: |
+  <Card icon={icon} heading={heading} note={note} trail={trail} look={look} leveled={false} has_partial={false} default={open ? 'expanded' : 'collapsed'} @level="level"><slot/></Card>
+states:
+  - {name: Collapsed, props: {icon: funnel, heading: Engagement, note: stays quiet · 12%}}
+  - {name: Open, props: {icon: robot, heading: Launched 1 worker, open: true}}
+  - {name: Quiet, props: {icon: scroll, heading: System prompt, look: quiet}}
+  - {name: Error, props: {icon: warning-octagon, heading: Error, look: error, open: true}}

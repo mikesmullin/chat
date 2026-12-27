@@ -1,0 +1,53 @@
+component: tool-count
+group: Inference
+doc: How many calls of each tool there were, such as "2 cmds, 1 eval". A group of cards says it in its head.
+source: harness/app/src/components/tool_call_card.rs, session.rs
+width: max-content
+props:
+  rows: {type: list, required: true, doc: "The calls, each with {kind, name}."}
+  digest: {type: bool, doc: "It goes on where another text ends, so it starts with a comma, and it says how long the agent thought."}
+  thinking: {type: num, default: 0, doc: Milliseconds.}
+  words:
+    type: obj
+    doc: "For each kind or name of a tool: the word for one and for many."
+    default:
+      ask: [ask, asks]
+      approval: [approval, approvals]
+      tool_slack: [speech, speeches]
+      slack__webhook_reply: [speech, speeches]
+      slack__speak: [speech, speeches]
+      scv__slack_speak: [speech, speeches]
+      tool_label: [label, labels]
+      chat__label: [label, labels]
+      tool_bash: [cmd, cmds]
+      bash: [cmd, cmds]
+      term_local__bash: [cmd, cmds]
+      sandbox__bash: [cmd, cmds]
+      tool_codemode: [script, scripts]
+      codemode: [script, scripts]
+      tool_browser_evaluate: [eval, evals]
+      sandbox__browser_evaluate: [eval, evals]
+      tool_browser_open: [browse, browses]
+      sandbox__browser_open: [browse, browses]
+      tool_vcs_open_pr: [PR, PRs]
+      chat__vcs_open_pr: [PR, PRs]
+derive:
+  marks: "map(rows, r => (r.kind ?? '') + ' ' + (r.kind == 'approval' ? '' : r.name ?? ''))"
+  firsts: "filter(range(len(rows)), i => index(marks, k => k == marks[i]) == i)"
+  tools: "map(firsts, i => {n: len(filter(marks, k => k == marks[i])), pair: words[rows[i].kind] ?? words[rows[i].name], tail: slice(split(rows[i].name ?? '', '__'), len(split(rows[i].name ?? '', '__')) - 1)[0]})"
+  short: "map(tools, t => put(t, 'tail', t.tail == 'browser_snapshot' ? 'screenshot' : starts(t.tail, 'browser_') ? slice(t.tail, 8) : t.tail))"
+  nouns: "map(short, t => put(t, 'noun', split(replace(ends(t.tail, '_files') ? slice(t.tail, 0, len(t.tail) - 6) : ends(t.tail, '_file') ? slice(t.tail, 0, len(t.tail) - 5) : t.tail, '_', ' '), ' ')))"
+  lasts: "map(nouns, t => merge(t, {lead: join(map(slice(t.noun, 0, len(t.noun) - 1), w => w + ' '), ''), w: t.noun[len(t.noun) - 1]}))"
+  known: "map(lasts, t => put(t, 'one', !ends(t.w, 's') || some(['ss', 'us', 'is', 'os', 'as'], e => ends(t.w, e)) || t.w == 'lens' || t.w == 'yes'))"
+  single: "map(known, t => put(t, 'sg', len(t.w) <= 2 || t.one ? t.w : ends(t.w, 'ies') && len(t.w) > 3 ? slice(t.w, 0, len(t.w) - 3) + 'y' : some(['ches', 'shes', 'xes', 'zes', 'sses', 'uses', 'ases'], e => ends(t.w, e)) ? slice(t.w, 0, len(t.w) - 2) : slice(t.w, 0, len(t.w) - 1)))"
+  plural_of: "map(single, t => put(t, 'pl', t.w == '' || !t.one ? t.w : some(['ch', 'sh', 's', 'x', 'z'], e => ends(t.w, e)) ? t.w + 'es' : ends(t.w, 'y') && len(t.w) > 1 && !contains('aeiou', slice(t.w, len(t.w) - 2, len(t.w) - 1)) ? slice(t.w, 0, len(t.w) - 1) + 'ies' : t.w + 's'))"
+  list: "join(map(plural_of, t => t.n + ' ' + (t.pair ? t.pair[t.n == 1 ? 0 : 1] : t.lead + (t.n == 1 ? t.sg : t.pl))), ', ')"
+  thought: "thinking >= 1000 ? ', thought for ' + (thinking < 60000 ? floor(thinking / 1000) + 's' : thinking < 3600000 ? floor(thinking / 60000) + 'm' : thinking < 86400000 ? floor(thinking / 3600000) + 'h' : floor(thinking / 86400000) + 'd') : ''"
+template: |
+  <span>{digest ? thought + (list == '' ? '' : ', ' + list) : list}</span>
+states:
+  - {name: Known tools, props: {rows: [{name: slack__speak}, {name: bash}, {name: bash}, {name: sandbox__browser_evaluate}]}}
+  - {name: Other tools, props: {rows: [{name: file_io__read_file}, {name: file_io__read_file}, {name: browser_snapshot}, {name: transit__search_query}, {name: transit__search_query}, {name: browser_status}]}}
+  - {name: With a person, props: {rows: [{kind: ask, name: chat__ask}, {kind: approval, name: bash}, {kind: approval, name: write_file}]}}
+  - {name: Digest, props: {digest: true, thinking: 8200, rows: [{name: bash}, {name: bash}, {name: codemode}]}}
+  - {name: Only thoughts, props: {digest: true, thinking: 65000, rows: []}}

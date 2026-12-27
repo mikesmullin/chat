@@ -1,0 +1,74 @@
+component: user-card
+group: Inference
+doc: A message of a person. Collapsed, it shows its first line. The message of another person is on the left side.
+source: harness/app/src/components/user_card.rs, session.rs
+width: 520px
+props:
+  text: {type: str, required: true}
+  name: {type: str, default: You}
+  note: {type: str, doc: "A word behind the name, such as how the request came in."}
+  other: {type: bool, doc: Another person wrote it.}
+  direct: {type: bool, doc: "It went to one agent only, so it starts open."}
+  when: {type: str, doc: "How long ago, such as `5min ago`."}
+  at: {type: any, doc: The exact time.}
+  automation: {type: str, doc: The automation that sent it.}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+emits:
+  level: "{level}, after a click."
+  fork: "{}, the person wants to change this prompt on a new branch."
+  automation: "{name}"
+derive:
+  more: "max(len(filter(split(text, '\n'), l => trim(l) != '')) - 1, 0)"
+on:
+  level: "emit level {level: event.level}"
+  fork: "emit fork {}"
+  automation: "emit automation {name: automation}"
+template: |
+  <div class="user-card {other ? 'from-other' : ''}">
+    <div class="user-place"><Card look="bare" has_partial={false} default={direct ? 'expanded' : 'collapsed'} level={level} advanced={advanced} nested={nested} @level="level">
+      <div class="bubble-user {other ? 'from-other' : ''} {direct ? 'direct-reply-bubble' : ''}">
+        <div class="user-text"><Markdown text={text}/></div>
+        <div :if="more > 0" class="user-more">{more == 1 ? '1 more line...' : more + ' more lines...'}</div>
+      </div>
+    </Card></div>
+    <div class="byline"><NameTag name={name + (note ? ' ' + note : '')} icon="user" accent="#aaaaaa" when={when} at={at}>
+      <button class="bubble-fork" type="button" title="Edit this prompt on a new branch" aria-label="Edit this prompt on a new branch" @click="fork"><i class="ph ph-git-branch"/></button>
+      <AutomationChip :if="automation" name={automation} @open="automation"/>
+    </NameTag></div>
+  </div>
+css: |
+  .user-card { display: flex; flex-direction: column; align-items: flex-end; width: fit-content; max-width: min(720px, 85%); margin-left: auto; }
+  .user-card.from-other { margin-left: 0; margin-right: auto; align-items: flex-start; }
+  .user-place { align-self: stretch; }
+  .bubble-user {
+    background: var(--mjs-user, var(--accent-tint)); border: 1px solid var(--mjs-user-border, var(--accent));
+    border-radius: 14px 14px 4px 14px; padding: 8px 12px; white-space: pre-wrap; line-height: 1.45; font-size: 13px;
+  }
+  .bubble-user.from-other {
+    background: color-mix(in srgb, #2dd4bf 14%, transparent);
+    border-color: color-mix(in srgb, #2dd4bf 35%, transparent);
+    border-radius: 14px 14px 14px 4px;
+  }
+  .card-bare .bubble-user { cursor: pointer; }
+  .card-bare.is-collapsed .user-text { overflow: hidden; max-height: calc(1.45em * 1); }
+  .user-more { display: none; margin-top: 3px; font-size: 11px; line-height: 1.3; color: var(--gray-dim, var(--mjs-gray)); }
+  .card-bare.is-collapsed .user-more { display: block; }
+  .byline { align-self: flex-start; margin-top: 4px; }
+  .bubble-fork {
+    display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+    border: 0; background: transparent; color: var(--gray-dim); cursor: pointer; padding: 2px; line-height: 16px; font: inherit;
+    opacity: 1; pointer-events: auto; transition: opacity 100ms ease;
+  }
+  .bubble-fork i { font-size: 13px; line-height: 18px; }
+  .bubble-fork:hover { color: var(--accent); }
+  .bubble-fork:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+states:
+  - {name: One line, props: {text: Keep the tiles for a day., when: 5min ago, at: "2026-12-24T14:02:00Z"}}
+  - {name: Collapsed, props: {level: collapsed, when: 5min ago, text: "Keep the tiles for a day.\n\n- the key needs the style\n- measure it before and after"}}
+  - {name: Expanded, props: {level: expanded, when: 5min ago, text: "Keep the tiles for a day.\n\n- the key needs the **style**\n- measure it before and after"}}
+  - {name: Another person, props: {other: true, name: ben, when: just now, text: "Can it be a week?\nNobody looks at old maps."}}
+  - {name: Direct reply, props: {direct: true, when: just now, text: "Only for you.\nDo it now."}}
+  - {name: Automation, props: {name: nightly, note: (by schedule), automation: nightly-sweep, when: 6h ago, text: Look for tiles that nobody uses.}}
+  - {name: Other levels, note: Partial looks like expanded., props: {level: partial, nested: true, advanced: true, text: "Keep the tiles for a day.\nThe key needs the style."}}

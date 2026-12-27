@@ -1,0 +1,19 @@
+table: journal_entries
+group: Jobs
+doc: A line in the log of a run.
+source: harness, conversations.db
+columns:
+  id: {type: int, pk: true, auto: true, doc: The number of the row.}
+  run_id: {type: int, not_null: true, ref: runs.id, on_delete: cascade, doc: The run.}
+  stage_name: {type: text, doc: The stage it is from.}
+  kind: {type: text, not_null: true, options: [stage_start, stage_end, step_start, step_end, qa, artifact, note, error, tool, llm], doc: Which kind it is.}
+  level: {type: text, not_null: true, default: "info", options: [debug, info, warn, error], doc: How important it is.}
+  message: {type: text, not_null: true, default: "", doc: The line.}
+  data: {type: json, not_null: true, default: "{}", doc: "More about it, as JSON."}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+indexes:
+  idx_journal_run: [run_id, id]
+seed:
+  - {id: 1, run_id: 1, stage_name: review, kind: stage_start, message: review, created_at: "2026-12-21T02:01:00Z"}
+  - {id: 2, run_id: 1, stage_name: review, kind: note, message: "2 pull requests were merged", created_at: "2026-12-21T02:03:00Z"}
+  - {id: 3, run_id: 2, stage_name: report, kind: error, level: error, message: no answer for 25 minutes, created_at: "2026-12-22T02:30:00Z"}

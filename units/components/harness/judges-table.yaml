@@ -1,0 +1,52 @@
+component: judges-table
+group: Factory
+doc: The judges of a factory, each with how often it judged and how often the work passed.
+source: harness/app/src/components/judges_table.rs
+width: 760px
+props:
+  judges: {type: list, required: true, doc: "Each one is {slug, name, scopeRef, passingScore, samplingRate, selfImprovement, stats: {judgements, passRate}}. The rates are from 0 to 1."}
+emits:
+  open: "{slug}"
+on:
+  open(slug): "emit open {slug: slug}"
+template: |
+  <div class="sc-table">
+    <PageTitle label="Judges" icon="gavel"><span class="sc-head-count">{len(judges)} configured</span></PageTitle>
+    <div class="sc-rows">
+      <div :for="s in judges" :key="s.slug" class="sc-row">
+        <button type="button" class="sc-name" title="open this judge" @click="open(s.slug)">{s.name}</button>
+        <span class="sc-meta">{plural(s.stats.judgements ?? 0, 'classification')}</span>
+        <span :if="s.scopeRef" class="sc-meta">{s.scopeRef}</span>
+        <span class="sc-chip">pass {s.passingScore}</span>
+        <span class="sc-chip">sample {round(s.samplingRate * 100)}%</span>
+        <span :if="s.selfImprovement" class="sc-chip">self-improve</span>
+        <span class="sc-pct">{s.stats.judgements > 0 ? round(s.stats.passRate * 100) + '% pass' : 'no judgements'}</span>
+      </div>
+      <p :if="!len(judges)" class="sc-empty">No judges in this factory's definition yet.</p>
+    </div>
+  </div>
+css: |
+  .sc-table { display: flex; flex-direction: column; gap: 12px; }
+  .sc-head-count { font-size: 11px; color: var(--gray-dim); }
+  .sc-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px; border-radius: 8px; font-size: 12.5px; color: var(--fg);
+  }
+  .sc-row:hover { background: var(--panel-2); }
+  .sc-name {
+    flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: transparent;
+    color: var(--fg); font: inherit; font-weight: 700; cursor: pointer;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .sc-name:hover { color: var(--accent); }
+  .sc-meta { color: var(--gray-dim); font-size: 11px; }
+  .sc-chip {
+    font-size: 10.5px; padding: 1px 8px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--gray-dim); white-space: nowrap;
+  }
+  .sc-pct { margin-left: auto; font-size: 11px; color: var(--gray-dim); }
+  .sc-empty { font-size: 12px; color: var(--gray-dim); padding: 0; }
+  .sc-rows { display: flex; flex-direction: column; gap: 2px; }
+states:
+  - {name: "Judges", props: {"judges":[{"slug":"pr-quality","name":"pr-quality","scopeRef":"delivery/review","passingScore":0.7,"samplingRate":1,"selfImprovement":true,"stats":{"judgements":12,"passRate":0.86}},{"slug":"spec-adherence","name":"spec-adherence","scopeRef":"","passingScore":0.8,"samplingRate":0.25,"selfImprovement":false,"stats":{"judgements":1,"passRate":1}},{"slug":"tone","name":"tone","scopeRef":"reviewer","passingScore":0.5,"samplingRate":0.1,"stats":{"judgements":0,"passRate":0}}]}}
+  - {name: "None", props: {"judges":[]}}

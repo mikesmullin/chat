@@ -1,0 +1,63 @@
+component: page-nav
+group: Layout
+doc: The list of the pages of the app, in five groups that fold.
+source: harness/app/src/components/page_nav.rs
+width: 300px
+props:
+  active: {type: str, default: "", doc: "The page that is open, such as `chats`. The cycles are `runs` and the queues are `inbox`, and an open pull request, `pr`, counts as `prs`."}
+  open: {type: obj, default: {}, doc: "{inference, version-control, automation, factory, global}. A group is open unless it is false here. The parent remembers it."}
+  narrow: {type: bool, default: false, doc: "Only icons, for a side column that is too small for words."}
+emits:
+  go: "{section}, the page that was clicked."
+  toggle: "{open, group}, the new groups and the one that changed."
+state:
+  groups:
+    - {key: inference, label: Inference, items: [{icon: house, label: Home, go: home}, {icon: chat-circle, label: Chats, go: chats}, {icon: robot, label: Agents, go: agents}, {icon: cube, label: Sandboxes, go: sandboxes}]}
+    - {key: version-control, label: Version Control, items: [{icon: github-logo, label: Repos, go: repos}, {icon: git-fork, label: Worktrees, go: worktrees}, {icon: git-pull-request, label: Pull Requests, go: prs}]}
+    - {key: automation, label: Automation, items: [{icon: tray, label: Queues, go: queues, is: inbox}, {icon: clock, label: Crons, go: crons}, {icon: webhooks-logo, label: Webhooks, go: webhooks}, {icon: briefcase, label: Jobs, go: jobs}]}
+    - {key: factory, label: Factory, items: [{icon: blueprint, label: Blueprint, go: blueprint}, {icon: fan, label: Cycles, go: cycles, is: runs}, {icon: hard-hat, label: Workers, go: workers}, {icon: gavel, label: Judges, go: judges}, {icon: lightbulb-filament, label: Self-Improvement, go: self-improvement}, {icon: flag-checkered, label: Benchmarks, go: benchmarks}, {icon: chart-donut, label: Metrics, go: metrics}]}
+    - {key: global, label: Global, items: [{icon: chart-line, label: Metrics, go: global-metrics}, {icon: plugs, label: MCPs, go: mcps}]}
+derive:
+  at: "active == 'pr' ? 'prs' : active"
+on:
+  go(section): "emit go {section: section}"
+  toggle(key): "emit toggle {open: put(open, key, open[key] == false), group: key}"
+template: |
+  <nav class="page-nav {narrow ? 'narrow' : ''}">
+    <div :for="s in groups" :key="s.key" class="page-nav-part">
+      <button type="button" class="page-nav-group" title={s.label} aria-expanded="{open[s.key] == false ? 'false' : 'true'}" @click="toggle(s.key)"><i class="ph ph-{open[s.key] == false ? 'caret-right' : 'caret-down'}"/><span>{s.label}</span></button>
+      <button :for="p in open[s.key] == false ? [] : s.items" :key="p.go" type="button" class="page-nav-item {at == (p.is ?? p.go) ? 'is-active' : ''}" title={p.label} @click="go(p.go)"><i class="ph ph-{p.icon}"/><span>{p.label}</span></button>
+    </div>
+  </nav>
+css: |
+  .page-nav { display: flex; flex-direction: column; gap: 2px; padding: 0 6px; }
+  .page-nav-part { display: contents; }
+  .page-nav-item {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 7px 8px; border: 0; border-radius: 8px;
+    background: transparent; color: var(--gray-dim);
+    font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .page-nav-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .page-nav-item:hover { background: var(--panel-2); color: var(--fg); }
+  .page-nav-item.is-active { background: var(--panel-2); color: var(--fg); }
+  .page-nav-group {
+    display: flex; align-items: center; gap: 5px; width: 100%;
+    border: 0; background: transparent; cursor: pointer;
+    font: inherit; font-size: 10.5px; color: var(--gray-dim);
+    text-transform: uppercase; letter-spacing: .04em;
+    padding: 10px 8px 3px; text-align: left;
+    white-space: nowrap;
+  }
+  .page-nav-group:hover { color: var(--fg); }
+  .page-nav-group .ph { font-size: 10px; line-height: 1; }
+  .page-nav.narrow { padding: 0 4px; }
+  .page-nav.narrow .page-nav-group { display: none; }
+  .page-nav.narrow .page-nav-item { justify-content: center; gap: 0; padding: 9px 0; font-size: 0; }
+  .page-nav.narrow .page-nav-item > span { display: none; }
+  .page-nav.narrow .page-nav-item .ph { font-size: 17px; }
+states:
+  - {name: Everything, props: {active: runs}}
+  - {name: Folded groups, props: {active: pr, open: {inference: false, automation: false, factory: false}}}
+  - {name: Narrow, props: {active: chats, narrow: true, open: {factory: false}}, note: In the app the column is less than ninety pixels wide.}

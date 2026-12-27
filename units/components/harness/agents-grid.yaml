@@ -1,0 +1,66 @@
+component: agents-grid
+group: Inference
+doc: The agents or the workers of the app, each on a card, below the title of the page and the button to define one.
+source: harness/app/src/components/agents_grid.rs
+width: 700px
+props:
+  agents: {type: list, default: [], doc: "Each one is {name, icon, accentColor, description, model, sandbox, sandboxImage, toolAcl}. `toolAcl` has a key for each tool."}
+  kind: {type: enum, options: [Agent, Worker], default: Agent}
+  selected: {type: str, doc: The name of the agent that is edited.}
+emits:
+  create: "{}, from the button of the title."
+  open: "{name}, from a card."
+on:
+  create: emit create
+  open(name): "emit open {name: name}"
+template: |
+  <div class="agents-page-list">
+    <PageTitle label={kind == 'Worker' ? 'Workers' : 'Agents'} icon={kind == 'Worker' ? 'hard-hat' : 'robot'}>
+      <PageAction label={kind == 'Worker' ? 'New worker' : 'New agent'} icon="plus" variant="primary" tip="Define a new agent" @press="create"/>
+    </PageTitle>
+    <div class="agents-grid">
+      <div :for="a in agents" :key="a.name" class="agent-card {selected == a.name ? 'is-selected' : ''}" style="--agent-accent:{a.accentColor || '#a78bfa'}" @click="open(a.name)">
+        <div class="agent-card-name"><i class="ph ph-{a.icon == 'hard-hats' ? 'hard-hat' : a.icon || 'robot'}"/><span>{a.name}</span></div>
+        <div :if="a.description" class="agent-card-desc">{a.description}</div>
+        <div class="agent-card-meta">
+          <span class="agent-card-chip"><i class="ph ph-brain"/><span>{a.model || 'default'}</span></span>
+          <span :if="a.sandbox" class="agent-card-chip"><i class="ph ph-{a.sandboxImage ? 'shipping-container' : 'cube'}"/><span>{a.sandboxImage || a.sandbox}</span></span>
+        </div>
+        <div class="agent-card-tools"><i class="ph ph-wrench"/><span>{len(keys(a.toolAcl ?? {}))}{len(keys(a.toolAcl ?? {})) == 1 ? ' tool' : ' tools'}</span></div>
+      </div>
+      <p :if="len(agents) == 0" class="agents-grid-empty">{kind == 'Worker' ? 'No workers defined yet.' : 'No agents defined yet.'}</p>
+    </div>
+  </div>
+css: |
+  .agents-page-list { display: flex; flex-direction: column; gap: 12px; min-height: 0; font-size: 16px; line-height: normal; }
+  .agents-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; padding: 0; }
+  .agent-card {
+    display: flex; flex-direction: column; gap: 6px; text-align: left;
+    padding: 12px; border: 1px solid var(--border); border-radius: 12px;
+    background: var(--panel); color: var(--fg); cursor: pointer; font: inherit;
+  }
+  .agent-card:hover { background: var(--panel-2); }
+  .agent-card.is-selected { border-color: var(--accent); }
+  .agent-card-name { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: var(--agent-accent, var(--accent)); }
+  .agent-card-desc { font-size: 11.5px; color: var(--gray-dim); }
+  .agent-card-meta { display: flex; flex-wrap: wrap; gap: 4px; }
+  .agent-card-tools { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--gray); }
+  .agent-card-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--gray); overflow-wrap: anywhere; min-width: 0; }
+  .agents-grid-empty { grid-column: 1 / -1; font-size: 12px; color: var(--gray-dim); }
+states:
+  - name: Agents
+    props:
+      agents:
+        - {name: planner, icon: compass, accentColor: "#c9bde0", description: Writes the plan of a change and splits it., model: "muse:opus", sandbox: lab, sandboxImage: "atlas/dev:3", toolAcl: {files__read: always, files__write: ask, shell__bash: ask}}
+        - {name: builder, icon: hammer, accentColor: "#7dcfc1", description: Writes the code and runs the tests., model: "muse:sonnet", sandbox: lab, toolAcl: {shell__bash: always}}
+        - {name: reviewer, icon: seal-check, accentColor: "#f0b8ce", description: Reads the change and asks for fixes.}
+        - {name: scout}
+  - name: Workers
+    props:
+      kind: Worker
+      selected: builder
+      agents:
+        - {name: planner, icon: hard-hats, description: Writes the plan of a change., model: "muse:opus", toolAcl: {files__read: always, files__write: ask}}
+        - {name: builder, icon: hammer, accentColor: "#7dcfc1", description: Writes the code and runs the tests., toolAcl: {shell__bash: always}}
+  - {name: No agents, props: {agents: []}}
+  - {name: No workers, props: {kind: Worker, agents: []}}

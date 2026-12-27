@@ -1,0 +1,98 @@
+namespace vein
+
+/// Components in components, a slot in a slot, one that shows the time, and one whose root is another component.
+const NEST: str = r#"{"rev":"1","units":[
+ {"component":"leaf","props":{"n":{"type":"any"},"of":{"type":"any"}},"emits":["up"],"state":{"hits":0},"on":{"hit":"set hits = hits + 1","tell":"emit up {n: n}"},"template":"<b class=\"leaf\" @click=\"hit\" @dblclick=\"tell\"><i :if=\"hits\">{hits}</i>{n}<u :if=\"of\">{len(of)}</u></b>","states":[{"name":"A"}]},
+ {"component":"wrap","props":{"n":{"type":"any"}},"emits":["up"],"on":{"pass":"emit up event"},"template":"<Leaf n={n} @up=\"pass\"/>","states":[{"name":"A"}]},
+ {"component":"box","props":{"t":{"type":"str"}},"state":{"open":true},"on":{"flip":"set open = !open"},"template":"<div class=\"box\"><h2 @click=\"flip\">{t}</h2><p :if=\"open\"><slot/></p></div>","states":[{"name":"A"}]},
+ {"component":"frame","props":{"t":{"type":"str"}},"state":{"k":0},"on":{"more":"set k = k + 1"},"template":"<section><em @click=\"more\">{k}</em><Box t={t}><slot/><Leaf n=\"{'own ' + k}\"/></Box></section>","states":[{"name":"A"}]},
+ {"component":"clock","template":"<time>{$now}</time>","states":[{"name":"A"}]},
+ {"component":"timed","props":{"t":{"type":"str"}},"template":"<div><Clock/><Box t={t}><Leaf n={t}/></Box></div>","states":[{"name":"A"}]},
+ {"page":"home","state":{"rows":[1,2,3],"word":"w","seen":""},"on":{"up(r)":"set seen = seen + r","turn":"set rows = reverse(rows)","add":"set rows = rows + [len(rows) + 1]","drop":"set rows = slice(rows, 1)","word":"set word = word + 'x'","pick(id)":"mark id"},
+  "template":"<main><s @click=\"turn\">t</s><s @click=\"add\">a</s><s @click=\"drop\">d</s><s @click=\"word\">w</s><q>{seen}</q><div :canvas><Frame :for=\"r in rows\" :key=\"r\" t=\"{'row ' + r}\"><Wrap n={r} @up=\"up(r)\"/><Box t={word}><Leaf n={word + r} of={rows}/></Box></Frame><Timed t=\"T\"/><Wrap n={word}/></div><a :for=\"t in $tree\" :key=\"t.id\" @click=\"pick(t.id)\">{t.name} {t.depth}</a></main>"}
+],"ops":{}}"#
+
+priv fn shown(a: App) -> str { let out = std.bytes.Bytes.new(); a.rt.old.html(mut out); std.bytes.Bytes.into_str_lossy(move out) }
+
+/// Who holds whom, and which instance hears what.
+priv fn wired(a: App) -> str {
+    let out = ""
+    for i in a.rt.insts { out.push("${i.unit} ${i.parent} ${i.slot_inst} ${i.end} ${i.from.nodes}-${i.to.nodes}"); for x in i.heard { out.push(" ${x.unit}.${x.node}>${x.inst}${a.rt.heap.json_str(x.args)}") }; out.push("\n") }
+    for x in a.rt.old.on { out.push("${x.unit}.${x.node}>${x.inst}${a.rt.heap.json_str(x.args)} ") }
+    out
+}
+
+test "what is taken over is what a whole draw gives" (seed: u64, mut random: std.Tape) {
+    let a = App.new()
+    a.load(NEST)?
+    for u in a.lib.units { assert "${u.name} ${u.issues}" == "${u.name} []" }
+    a.open("home")
+    a.rt.now = 1.0
+    a.draw()
+    a.rt.out.clear()
+    for step in 0..12 {
+        // Any event at any node, a second that goes by, or both at once.
+        for _ in 0..1 + random.pick(2) {
+            let at = random.pick(a.rt.old.nodes.len())
+            let _ = a.event(a.rt.old.nodes[at].dom, if random.pick(4) == 0 { "dblclick" } else { "click" }, "{}")
+        }
+        if random.pick(3) == 0 { a.rt.now += 1.0; let _ = a.tick() }
+        a.draw()
+        a.rt.out.clear()
+        let quick = shown(a)
+        let wires = wired(a)
+        // A whole draw also repairs what is wrong, so most of the time the next event comes without one.
+        if random.pick(3) != 0 { continue }
+        // Without the last frame nothing can be taken over. Then there must be nothing to patch.
+        a.rt.whole = true
+        a.rt.dirty = true
+        a.draw()
+        assert a.rt.copied == 0
+        a.rt.whole = false
+        assert quick == shown(a) && a.rt.out.is_empty()
+        // Events still reach the right instance.
+        assert wires == wired(a)
+        let _ = step
+    }
+}
+
+test "a second that goes by draws only what shows the time" {
+    let a = App.new()
+    a.load(NEST)?
+    a.open("home")
+    a.draw()
+    a.rt.out.clear()
+    let all = a.rt.insts.len()
+    a.rt.now = 5000.0
+    assert a.tick()
+    a.draw()
+    // The page, `timed` and `clock` are drawn, and one text changes.
+    assert a.rt.copied == all - 3
+    assert a.rt.out.len() < 20
+    // A click in one leaf draws that leaf and what holds it.
+    a.rt.out.clear()
+    let leaf = a.rt.insts.find_index({ i => a.lib.units[i.unit].name == "leaf" }) ?? 0
+    let at = a.rt.old.nodes.find_index({ n => same(a.rt.old.of(n.tag), "b") }) ?? 0
+    assert a.event(a.rt.old.nodes[at].dom, "click", "{}")
+    a.draw()
+    assert a.rt.copied > all / 2 && a.rt.insts[leaf].state[0].num() == 1.0
+}
+
+test "a click between new units and the next draw does nothing" {
+    let a = App.new()
+    a.load(NEST)?
+    a.open("home")
+    a.draw()
+    // The first units are gone now, and the template of the page is another one.
+    a.load("{\"rev\":\"2\",\"units\":[{\"page\":\"home\",\"template\":\"<p>x</p>\"}],\"ops\":{}}")?
+    for i in 0..a.rt.old.nodes.len() { assert !a.event(a.rt.old.nodes[i].dom, "click", "{}") }
+    a.draw()
+    assert shown(a).contains(">x</p>")
+}
+
+test "group splits a list in one walk" {
+    let (h, c, s) = (Heap.new(), Code.new(), Scope.new())
+    let e = c.read(mut h, "group([{k: 'b', n: 1}, {k: 'a', n: 2}, {k: 'b', n: 3}], x => x.k)")?
+    let v = c.run(mut h, mut s, e)
+    assert h.json_str(v) == "{\"b\":[{\"k\":\"b\",\"n\":1},{\"k\":\"b\",\"n\":3}],\"a\":[{\"k\":\"a\",\"n\":2}]}"
+}

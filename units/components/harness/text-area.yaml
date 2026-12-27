@@ -1,0 +1,35 @@
+component: text-area
+group: Controls
+doc: Text of many lines. Its parent keeps the text. Inside of a field it takes the look of a form.
+source: harness/app/src/components/text_area.rs
+width: 360px
+props:
+  value: {type: str, default: ""}
+  placeholder: {type: str, default: ""}
+  rows: {type: num, default: 3}
+  label: {type: str, doc: What a screen reader says. Without it, that is the placeholder.}
+emits:
+  change: "{value}, with each key."
+  submit: "{value}, after ctrl and Enter."
+on:
+  type: "emit change {value: event.value}"
+  key: |
+    when event.key == 'Enter' && event.ctrl: emit change {value: event.value}
+    when event.key == 'Enter' && event.ctrl: emit submit {value: event.value}
+template: |
+  <label class="field"><textarea spellcheck="false" rows={rows} value={value} placeholder={placeholder} aria-label="{label || placeholder}" @input="type" @keydown="key"></textarea></label>
+css: |
+  .field { display: grid; gap: 3px; min-width: 0; align-content: start; }
+  textarea {
+    width: 100%; min-width: 0; min-height: 30px; padding: 4px 8px;
+    border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+    font: 12px/1.5 var(--mono); resize: vertical; transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  textarea::placeholder { color: var(--gray-dim); opacity: 1; }
+  .ae-field textarea { color: var(--fg); border: 1px solid transparent; border-radius: 8px; padding: 7px 9px; font-family: var(--sans); min-height: 64px; }
+  .ae-field textarea:focus { border-color: var(--gray-dim); }
+states:
+  - {name: Empty, props: {placeholder: What should be done on schedule…}}
+  - {name: Text, props: {value: "Read the pull requests of atlas.\nWrite one line about each."}}
+  - {name: Eight rows, props: {rows: 8, placeholder: The worker's system prompt.}}

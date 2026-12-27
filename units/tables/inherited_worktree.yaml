@@ -1,0 +1,7 @@
+table: inherited_worktree
+group: Sessions
+doc: The worktree that a session took over from another one.
+source: harness, conversations.db
+columns:
+  session_id: {type: text, pk: true, ref: conversation.id, on_delete: cascade, doc: The chat session.}
+  record: {type: json, not_null: true, doc: "The worktree, as JSON."}

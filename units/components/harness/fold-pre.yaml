@@ -1,0 +1,35 @@
+component: fold-pre
+group: Inference
+doc: Text in a card, such as a command or its output. Its height follows the level of the card around it, and a partial card shows five lines.
+source: harness/app/src/components/fold_card.rs, tool_call_card.rs, tool_codemode_card.rs
+width: 520px
+props:
+  text: {type: str}
+  lang: {type: str, default: "", doc: "The language for the colours, such as json. Without one it has no colours."}
+  font: {type: enum, options: [mono, sans], default: mono}
+  error: {type: bool, doc: "It says why something failed, so it is prose."}
+template: |
+  <pre class="fold-body {error ? 'tool-error' : 'fold-pre'} {font == 'sans' ? 'is-sans' : ''}"><rich of={code(text ?? '', lang)}/></pre>
+css: |
+  .fold-body { font-size: 13px; line-height: 1.5; word-break: break-word; }
+  .fold-pre { margin: 0; white-space: pre-wrap; font-family: var(--mono, monospace); font-size: 12px; max-height: 60vh; overflow: auto; }
+  .look-error .fold-body { color: #e8b4b1; }
+  .fold-card.is-collapsed .fold-body { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: none; }
+  .fold-lv .fold-pre { font-size: 13px; }
+  .fold-pre.is-sans { font-family: var(--mjs-sans); font-size: 13px; }
+  .fold-lv.is-expanded .fold-pre { height: auto; max-height: none; overflow: visible; }
+  .fold-lv.is-partial .fold-pre { max-height: calc(var(--lh) * 5); overflow: hidden; line-height: var(--lh); white-space: pre; text-overflow: ellipsis; }
+  .tool-error { margin: 0; font-family: var(--mjs-sans); font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  .fold-lv.is-partial .tool-error { max-height: calc(var(--lh) * 5); overflow: hidden; line-height: var(--lh); }
+  .js-k { color: #c792ea; }
+  .js-key { color: #82aaff; }
+  .js-s { color: #a5d6a7; }
+  .js-n { color: #f0b072; }
+  .js-c { color: #6e7a8a; font-style: italic; }
+states:
+  - {name: Text, props: {text: "total 12\ndrwxr-xr-x 2 ann ann 4096 Dec 12 05:15 tiles"}}
+  - {name: JSON, props: {lang: json, text: "{\n  \"tile\": \"14/8500/5600\",\n  \"bytes\": 18211,\n  \"cached\": true\n}"}}
+  - {name: JavaScript, props: {lang: js, text: "// one tile, twice\nconst hit = await fetch('/tiles/14/8500/5600')\nreturn { ok: hit.ok, tries: 2 }"}}
+  - {name: Prose, props: {font: sans, text: "You answer about this project from its files, not from memory."}}
+  - {name: Error, props: {error: true, text: "nothing to commit, working tree clean"}}
+  - {name: Empty, props: {}}

@@ -1,0 +1,38 @@
+component: pr-card
+group: Version control
+doc: One pull request in a menu, with its number and its title.
+source: harness/app/src/components/pr_card.rs
+width: 300px
+props:
+  pr: {type: obj, required: true, doc: "{repo_id, number, title}"}
+  selected: {type: bool, doc: The panel shows this pull request.}
+emits:
+  toggle: "{repo_id, number}, the pull request that was clicked."
+on:
+  toggle: "emit toggle {repo_id: pr.repo_id, number: pr.number}"
+template: |
+  <button type="button" class="wt-row {selected ? 'is-selected' : ''}" title={pr.title} @click="toggle"><i class="ph ph-git-pull-request"/><span class="pr-num">#{pr.number}</span><span class="wt-name">{pr.title}</span></button>
+css: |
+  .pr-num { flex: 0 0 auto; color: var(--gray-dim); font-variant-numeric: tabular-nums; }
+  .wt-row {
+    display: flex; align-items: center; gap: 6px;
+    width: calc(100% - 24px); margin-left: 24px; text-align: left;
+    border: 1px solid transparent; border-radius: 7px;
+    background: transparent; color: var(--gray);
+    padding: 4px 8px; cursor: pointer; font: inherit; font-size: 12px; line-height: 18px;
+  }
+  .wt-row:hover { background: var(--panel-2); color: var(--fg); }
+  .wt-row.is-selected {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--fg);
+  }
+  .wt-row i { color: var(--gray-dim); font-size: 13px; }
+  .wt-name {
+    flex: 1 1 auto; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+states:
+  - {name: Closed, props: {pr: {repo_id: atlas, number: 7, title: Keep the tiles for a day}, selected: false}}
+  - {name: Open, props: {pr: {repo_id: atlas, number: 7, title: Keep the tiles for a day}, selected: true}}
+  - {name: Long title, props: {pr: {repo_id: lantern, number: 1204, title: "Send the weekly summary to the whole team, and not only to the person who started it"}}}

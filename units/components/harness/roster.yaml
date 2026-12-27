@@ -1,0 +1,67 @@
+component: roster
+group: Inference
+doc: The row of controls above a session, with who takes part, how full the context is, and a menu.
+source: harness/app/src/components/roster.rs
+width: 560px
+height: 200px
+props:
+  participants: {type: list, default: [], doc: As in Presence.}
+  agents: {type: obj, default: {}, doc: As in Presence.}
+  username: {type: str, default: ""}
+  tokens: {type: num, default: 0, doc: How many tokens the context holds.}
+  window: {type: num, default: 0, doc: How many it can hold. 0 is not known and counts as 128000.}
+  run: {type: bool, default: false, doc: "The session belongs to a run, so it has a timeline and details."}
+  artifacts: {type: bool, default: false, doc: "The session has files to show, so it has details."}
+  timeline: {type: bool, default: false, doc: The timeline is shown.}
+  details: {type: bool, default: false, doc: The details are shown.}
+  notify: {type: bool, default: true}
+  menu: {type: bool, default: false, doc: Whether the menu is open at first.}
+emits:
+  prev: The session before this one.
+  next: The session after this one.
+  timeline: "{timeline}, what it has to become."
+  details: "{details}, what it has to become."
+  notify: "{notify}, what it has to become."
+  agent: "{name}, the agent that was clicked."
+  action: "{name}: new, edit, copy, metrics or judge."
+state:
+  items: [{name: new, label: New Chat}, {name: edit, label: Edit Session}, {name: copy, label: Copy to Clipboard}, {name: metrics, label: Session Metrics}, {name: judge, label: Judge Session}]
+derive:
+  cap: window || 128000
+  used: "tokens >= 1000000 ? replace(fixed(tokens / 1000000, 1), '.0', '') + 'M' : tokens >= 1000 ? replace(fixed(tokens / 1000, 1), '.0', '') + 'K' : str(tokens)"
+  most: "cap >= 1000000 ? replace(fixed(cap / 1000000, 1), '.0', '') + 'M' : cap >= 1000 ? replace(fixed(cap / 1000, 1), '.0', '') + 'K' : str(cap)"
+on:
+  prev: emit prev
+  next: emit next
+  timeline: "emit timeline {timeline: !timeline}"
+  details: "emit details {details: !details}"
+  notify: "emit notify {notify: event.enabled}"
+  agent: "emit agent {name: event.name}"
+  pick: "emit action {name: event.name}"
+template: |
+  <div class="roster">
+    <span class="roster-first"><FormTool title="Previous session" icon="caret-left" @press="prev"/></span>
+    <button :if="run" type="button" class="roster-btn {timeline ? 'is-on' : ''}" title="Toggle timeline" aria-label="Toggle timeline" aria-pressed="{timeline ? 'true' : 'false'}" @click="timeline"><i class="ph ph-chart-bar-horizontal"/></button>
+    <button :if="run || artifacts" type="button" class="roster-btn {details ? 'is-on' : ''}" title="Toggle pinned details" aria-label="Toggle pinned details" aria-pressed="{details ? 'true' : 'false'}" @click="details"><i class="ph ph-paperclip"/></button>
+    <NotificationToggle enabled={notify} @toggle="notify"/>
+    <div class="presence"><Presence participants={participants} agents={agents} username={username} cap={6} clickable @open="agent"/></div>
+    <PieRingGraph color="var(--accent)" fraction={min(1, tokens / max(1, cap))} title="Context {used} of {most}"/>
+    <ActionMenu items={items} align="right" open={menu} @pick="pick"><button type="button" class="roster-btn" title="Session actions" aria-label="Session actions"><i class="ph ph-dots-three-vertical"/></button></ActionMenu>
+    <FormTool title="Next session" icon="caret-right" @press="next"/>
+  </div>
+css: |
+  .roster { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; padding: 6px 10px; font-size: 11px; }
+  .roster-first { display: inline-flex; margin-right: auto; }
+  .roster-btn {
+    width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; color: var(--muted); cursor: pointer; font-size: 16px;
+  }
+  .roster-btn:hover { color: var(--text); background: var(--panel-2); }
+  .roster-btn.is-on { color: var(--accent); background: var(--panel-2); }
+  .presence { display: flex; align-items: center; gap: 8px; }
+states:
+  - {name: Chat, props: {tokens: 1975, window: 200000, participants: [{id: 0, kind: user, handle: user, current: true}, {id: 1, kind: agent, handle: planner, icon: compass, accentColor: "#38bdf8"}, {id: 2, kind: agent, handle: builder, icon: hammer, accentColor: "#be5cff"}]}}
+  - {name: Run, props: {run: true, timeline: true, notify: false, tokens: 96400, participants: [{id: 0, kind: user, handle: user, current: true}, {id: 1, kind: agent, handle: planner, icon: compass, accentColor: "#38bdf8"}, {id: 2, kind: agent, handle: builder, icon: hammer, accentColor: "#be5cff"}, {id: 3, kind: agent, handle: reviewer, icon: seal-check, accentColor: "#de4a91"}, {id: 4, kind: agent, handle: tester, icon: flask}, {id: 5, kind: agent, handle: writer}, {id: 6, kind: agent, handle: scout}]}}
+  - {name: With files, props: {artifacts: true, details: true, tokens: 1250000, window: 1000000}}
+  - {name: Menu, props: {menu: true, participants: [{id: 0, kind: user, handle: user, current: true}]}}

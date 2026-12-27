@@ -1,0 +1,71 @@
+component: share-dialog
+group: Global
+doc: Who can see a session and what they can do in it, with a row to invite somebody.
+source: harness/app/src/components/share_dialog.rs
+width: 420px
+props:
+  name: {type: str, default: "", doc: What is shared.}
+  owner: {type: str, default: "", doc: The name of the person who owns it.}
+  rows: {type: list, default: [], doc: "Everybody else, each {name, preset}. The preset is none, viewer, chatter, operator or editor."}
+  users: {type: list, default: [], doc: "The people to invite, each {name}."}
+  error: {type: str, default: ""}
+emits:
+  grant: "{name, preset}, what somebody can do from now on."
+state:
+  who: ""
+  preset: chatter
+  wrong: ""
+derive:
+  presets: "['viewer', 'chatter', 'operator', 'editor']"
+on:
+  give(name): |
+    set wrong = ''
+    emit grant {name: name, preset: event.value}
+  who: set who = event.value
+  preset: set preset = event.value
+  invite: |
+    set wrong = who == '' ? 'pick someone first' : ''
+    when who != '': emit grant {name: who, preset: preset}
+template: |
+  <div class="share-panel">
+    <div class="share-head"><i class="ph ph-users-three"/><span class="share-title">Share</span><span class="share-name">{name}</span></div>
+    <div class="share-rows">
+      <div class="share-row"><span class="share-who">{owner}</span><span class="share-owner">owner</span></div>
+      <div :for="g in rows" :key="g.name" class="share-row">
+        <span class="share-who">{g.name}</span>
+        <select class="share-role" aria-label="What {g.name} can do" @change="give(g.name)"><option :for="p in ['none'] + presets" :key="p" value={p} selected={p == g.preset}>{p}</option></select>
+      </div>
+    </div>
+    <div class="share-add">
+      <select class="share-role" aria-label="Who to invite" @change="who"><option value="" selected={who == ''}>invite someone…</option><option :for="u in users" :key="u.name" value={u.name} selected={u.name == who}>{u.name}</option></select>
+      <select class="share-role" aria-label="What they can do" @change="preset"><option :for="p in presets" :key="p" value={p} selected={p == preset}>{p}</option></select>
+      <button type="button" class="ae-btn" @click="invite">Share</button>
+    </div>
+    <p class="share-err">{wrong || error}</p>
+  </div>
+css: |
+  .share-panel { display: flex; flex-direction: column; gap: 14px; border-top: 1px solid #363636; margin: 14px 0; padding-top: 14px; }
+  .share-head { display: flex; align-items: center; gap: 8px; }
+  .share-head .ph { color: var(--gray-dim); }
+  .share-title { font: 600 13px/1.4 var(--sans); }
+  .share-name { font: 400 11px/1.5 var(--mono); color: var(--gray-dim); overflow-wrap: anywhere; }
+  .share-rows { display: flex; flex-direction: column; gap: 6px; }
+  .share-row { display: flex; align-items: center; gap: 8px; }
+  .share-who { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px/1.4 var(--sans); }
+  .share-role {
+    padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--panel-2); color: var(--text); font: 400 11px/1.4 var(--sans);
+  }
+  .share-add { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft, var(--line)); }
+  .share-owner { font: 400 11px/1.4 var(--mono); color: var(--gray-dim); }
+  .share-err { color: var(--danger, #f87171); font-size: 11px; min-height: 14px; }
+  .ae-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    border: 0; border-radius: 7px; background: var(--panel-2); color: var(--gray);
+    padding: 6px 11px; cursor: pointer; font: inherit; font-size: 12px; line-height: 18px;
+  }
+  .ae-btn:hover { color: var(--fg); }
+states:
+  - {name: Shared, props: {name: session · map-tiles, owner: ann, rows: [{name: ben, preset: chatter}, {name: guest, preset: none}], users: [{name: ann}, {name: ben}, {name: guest}]}}
+  - {name: Error, props: {name: session · map-tiles, owner: ben, rows: [{name: ann, preset: operator}], users: [{name: ann}, {name: ben}], error: only the owner can share this}}
+  - {name: Nobody else, props: {name: session · map-tiles, owner: ann}}

@@ -1,0 +1,120 @@
+component: job-panel
+group: Jobs
+doc: The file of a job in an editor, with what can be done with it, or the form that adds a job by the path of its file. When it is closed the parent leaves it out.
+source: harness/app/src/components/job_panel.rs
+width: 720px
+props:
+  mode: {type: enum, options: [edit, track], default: edit, doc: "Edit shows a job, and track shows the form for a new one."}
+  job: {type: obj, default: {}, doc: "{name, enabled}"}
+  path: {type: str, default: "", doc: Where the file of the job is.}
+  text: {type: str, default: "", doc: The text in the editor.}
+  saving: {type: bool, default: false}
+  error: {type: str, default: "", doc: "What the server said about the job. It can have several lines."}
+  form_path: {type: str, default: "", doc: The path in the form.}
+  form_error: {type: str, default: ""}
+emits:
+  text: "{text}, while a person types."
+  save: "{name, text}"
+  run: "{name}, start it now."
+  enabled: "{name, enabled}, turn its schedule on or off."
+  remove: "{name}, forget the job."
+  form_path: "{form_path}, while a person types."
+  track: "{path}, add the job of this file."
+on:
+  text: "emit text {text: event.value}"
+  save: "emit save {name: job.name, text: text}"
+  run: "emit run {name: job.name}"
+  enabled: "emit enabled {name: job.name, enabled: !job.enabled}"
+  remove: "emit remove {name: job.name}"
+  form_path: "emit form_path {form_path: event.value}"
+  track: "emit track {path: form_path}"
+template: |
+  <div class="agent-editor job-panel">
+    <PageTitle label={mode == 'track' ? 'Track a Jobfile' : 'Edit job'} icon="briefcase"/>
+    <div :if="mode == 'edit'" class="jobp-actions">
+      <button class="jobp-btn primary" type="button" disabled={saving} @click="save"><i class="ph ph-{saving ? 'circle-notch' : 'floppy-disk'}"/><span>{saving ? 'Saving…' : 'Save'}</span></button>
+      <button class="jobp-btn" type="button" @click="run"><i class="ph ph-play"/><span>Run now</span></button>
+      <button class="jobp-btn" type="button" @click="enabled"><i class="ph ph-{job.enabled ? 'pause' : 'play'}"/><span>{job.enabled ? 'Disable' : 'Enable'}</span></button>
+      <button class="jobp-btn danger" type="button" @click="remove"><i class="ph ph-trash"/><span>Unregister</span></button>
+    </div>
+    <p :if="error" class="jobp-error">{error}</p>
+    <div :if="mode == 'edit'" class="jobp-editor">
+      <span :if="path" class="jobp-path" title={path}>{path}</span>
+      <textarea class="jobp-yaml" spellcheck="false" wrap="off" value={text} @input="text"/>
+    </div>
+    <div :if="mode == 'track'" class="jobp-form">
+      <h3>Track a Jobfile</h3>
+      <input type="text" spellcheck="false" placeholder="/path/to/Jobfile.yaml" value={form_path} @input="form_path"/>
+      <p :if="form_error" class="jobp-error">{form_error}</p>
+      <div class="jobp-actions"><button class="jobp-btn primary" type="button" @click="track"><i class="ph ph-plus"/><span>track it</span></button></div>
+    </div>
+  </div>
+css: |
+  .agent-editor {
+    display: flex; flex-direction: column; gap: 14px;
+    font-size: 12px; color: var(--gray);
+  }
+  .job-panel { display: flex; flex-direction: column; flex-direction: column; gap: 10px; min-height: 0; }
+  .jobp-title {
+    flex: 0 0 auto; font-size: 13px; font-weight: 700; color: var(--fg);
+  }
+  .jobp-path {
+    display: block; min-width: 0; font-family: var(--mono, ui-monospace, monospace);
+    font-size: 10.5px; color: var(--gray-dim);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .jobp-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+  .jobp-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    border: 1px solid var(--border); border-radius: 8px; border-radius: 8px; padding: 5px 11px;
+    background: var(--panel-2); color: var(--gray);
+    font: inherit; font-size: 11.5px; cursor: pointer;
+  }
+  .jobp-btn:hover { color: var(--fg); border-color: var(--accent); }
+  .jobp-btn.primary { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+  .jobp-btn.danger { color: var(--danger, #d9534f); }
+  .jobp-btn[disabled] { opacity: .5; cursor: default; }
+  .jobp-error {
+    margin: 0; font-size: 11.5px; color: var(--danger, #d9534f);
+    border: 1px solid color-mix(in srgb, var(--danger, #d9534f) 30%, transparent);
+    background: color-mix(in srgb, var(--danger, #d9534f) 8%, transparent);
+    border-radius: 8px; padding: 6px 8px; white-space: pre-wrap;
+  }
+  .jobp-editor { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1 1 auto; }
+  .jobp-yaml {
+    width: 100%; box-sizing: border-box; flex: 1 1 auto; min-height: 420px; resize: vertical;
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel-2); color: var(--fg);
+    font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 18px;
+    white-space: pre; tab-size: 2;
+  }
+  .jobp-yaml:focus { outline: none; border-color: var(--accent); }
+  .jobp-form {
+    display: flex; flex-direction: column; gap: 8px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: var(--panel-2); padding: 11px 12px;
+  }
+  .jobp-form h3 { margin: 0; font-size: 12px; font-weight: 700; color: var(--fg); }
+  .jobp-form input {
+    width: 100%; box-sizing: border-box;
+    background: var(--panel); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 9px; font: inherit; font-size: 12px;
+  }
+states:
+  - name: Edit
+    props:
+      job: {name: nightly-review, enabled: true}
+      path: jobs/nightly-review.yaml
+      text: |
+        name: nightly-review
+        cron: "0 2 * * *"
+        stages:
+          - name: review
+            agent: reviewer
+          - name: report
+            agent: planner
+  - {name: Saving, props: {saving: true, job: {name: dependency-update, enabled: false}, text: "stages: [scan"}}
+  - {name: The file has an error, props: {job: {name: dependency-update, enabled: false}, path: jobs/dependency-update.yaml, text: "stages: [scan", error: "the file is not valid\nstages: the list has no end"}}
+  - {name: Add a job, props: {mode: track, form_path: ""}}
+  - {name: The path is wrong, props: {mode: track, form_path: /srv/atlas/Job.yaml, form_error: there is no file at this path}}

@@ -1,0 +1,14 @@
+table: pr_attachments
+group: Version control
+doc: A file of a pull request.
+source: harness, conversations.db
+columns:
+  id: {type: int, pk: true, auto: true, doc: The number of the row.}
+  pr_id: {type: int, not_null: true, ref: prs.id, on_delete: cascade, doc: The pull request.}
+  name: {type: text, not_null: true, doc: The name of the file.}
+  path: {type: text, not_null: true, doc: Where it is on disk.}
+  size: {type: int, not_null: true, default: 0, doc: The size in bytes.}
+  mime: {type: text, not_null: true, default: "", doc: The media type of the file.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+indexes:
+  idx_pr_attachments_pr: [pr_id]

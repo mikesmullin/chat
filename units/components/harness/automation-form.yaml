@@ -1,0 +1,129 @@
+component: automation-form
+group: Automation
+doc: The form of an automation. The parent keeps the draft. A new automation has no `id`, and then there is no bin and nothing to run.
+source: harness/app/src/components/automation_form.rs
+width: 460px
+props:
+  draft: {type: obj, required: true, doc: "{id, name, displayName, enabled, target, stage, worker, cron, webhook, triggerLabels: [text], params: [{key, name, value}], prompt}. `target` is stage or worker."}
+  stages: {type: list, default: [], doc: "The stages of the blueprint, each {id, name, hint}."}
+  workers: {type: list, default: [], doc: "Each one is {id, name, icon, hint}."}
+  webhooks: {type: list, default: [], doc: "Each one is {id, name, icon, hint}."}
+  schedule: {type: str, default: "", doc: "The schedule in words, or what is wrong with it. The server knows it."}
+  next: {type: str, default: "", doc: When it runs next.}
+  payload: {type: str, default: "", doc: The JSON for a run by hand.}
+  status: {type: str, doc: What came of the last run by hand.}
+  error: {type: str}
+  busy: {type: bool, doc: A run is being started.}
+  saved: {type: bool, doc: The save button shows a check for a moment.}
+  confirm: {type: bool, doc: The bin was pressed once at first.}
+emits:
+  draft: "{draft}, all of it, with each change."
+  payload: "{payload}, with each key."
+  save: "{}"
+  run: "{payload}, to run what is saved now."
+  remove: "{}, from the second click on the bin."
+state:
+  armed: "=confirm"
+derive:
+  params: "draft.params ?? []"
+on:
+  set(key): "emit draft {draft: put(draft, key, event.value)}"
+  enable: "emit draft {draft: put(draft, 'enabled', event.checked)}"
+  param(key, field): "emit draft {draft: put(draft, 'params', map(params, p => p.key == key ? put(p, field, event.value) : p))}"
+  drop(key): "emit draft {draft: put(draft, 'params', filter(params, p => p.key != key))}"
+  add: "emit draft {draft: put(draft, 'params', params + [{key: 'new-' + find(range(1000), i => !some(params, p => p.key == 'new-' + i)), name: '', value: ''}])}"
+  payload: "emit payload {payload: event.value}"
+  save: "emit save {}"
+  run: "emit run {payload: payload}"
+  remove: |
+    when armed: emit remove {}
+    set armed = !armed
+template: |
+  <div class="automation-form">
+    <FormToolbar>
+      <FormTool title="Save" icon="floppy-disk" variant="primary" saved={saved} @press="save"/>
+      <FormTool :if="draft.id" title={armed ? 'Really delete?' : 'Delete'} icon="trash" variant="danger" confirm={armed} @press="remove"/>
+    </FormToolbar>
+    <PageTitle label={draft.id ? 'Edit automation' : 'New automation'} icon="lightning" under_toolbar={true}><Switch checked={draft.enabled ?? false} label={draft.enabled ? 'enabled' : 'disabled'} @change="enable"/></PageTitle>
+    <p :if="error" class="af-error">{error}</p>
+    <div class="af-field"><div class="af-label">name (its folder under automations/)</div><TextInput label="name" value={draft.name} placeholder="nightly-sweep" @change="set('name')"/></div>
+    <div class="af-field"><div class="af-label">display name</div><TextInput label="display name" value={draft.displayName} placeholder="Nightly sweep" @change="set('displayName')"/></div>
+    <div class="af-field">
+      <div class="af-label">starts at</div>
+      <div class="af-field">
+        <RadioInput label="starts at" value={draft.target ?? 'stage'} options={['stage', 'worker']} @change="set('target')"/>
+        <Picker :if="(draft.target ?? 'stage') == 'stage'" icon="tree-structure" search="Search blueprint stages…" items={stages} value={draft.stage} none={{name: 'Start of blueprint', hint: 'begin at the start node', icon: 'play'}} @pick="set('stage')"/>
+        <Picker :else icon="robot" search="Search workers…" items={workers} value={draft.worker} none={{name: 'Default worker', hint: "the factory's foreman", icon: 'robot'}} @pick="set('worker')"/>
+      </div>
+    </div>
+    <CronField label="Schedule" value={draft.cron ?? ''} description={schedule} next={next} @change="set('cron')"/>
+    <div class="af-field"><div class="af-label">webhook</div><Picker icon="webhooks-logo" search="Search webhooks…" items={webhooks} value={draft.webhook} none={{name: 'No webhook', hint: 'not fired by a delivery', icon: 'prohibit'}} @pick="set('webhook')"/></div>
+    <div :if="len(draft.triggerLabels ?? []) > 0" class="af-field"><div class="af-label">current triggers</div><div class="af-chips"><span :for="t in draft.triggerLabels" :key="t" class="af-chip">{t}</span></div></div>
+    <div class="af-field">
+      <div class="af-label">{'params (literal or ${payload.a.b})'}</div>
+      <div class="af-field">
+        <div :for="p in params" :key="p.key" class="af-param">
+          <span class="af-param-name"><TextInput label="name of the param" value={p.name} placeholder="NAME" @change="param(p.key, 'name')"/></span>
+          <span class="af-param-value"><TextInput label="value of the param" value={p.value} placeholder={'value or ${payload.branch}'} @change="param(p.key, 'value')"/></span>
+          <button type="button" class="af-icon-btn" title="remove this param" @click="drop(p.key)"><i class="ph ph-x"/></button>
+        </div>
+        <button type="button" class="af-add" @click="add"><i class="ph ph-plus"/><span>Add param</span></button>
+      </div>
+    </div>
+    <div class="af-field"><div class="af-label">prompt</div><TextArea label="prompt" value={draft.prompt ?? ''} placeholder="What the run should do." rows={4} @change="set('prompt')"/></div>
+    <div :if="draft.id" class="af-sim">
+      <div class="af-sim-head">Run now</div>
+      <div class="af-sim-note">{'Fire the saved automation now. The payload is optional JSON, read by ${payload.…} params.'}</div>
+      <div class="af-field"><div class="af-label">event payload</div><TextArea label="event payload" value={payload} placeholder="JSON, e.g. the body a webhook would deliver" rows={3} @change="payload"/></div>
+      <button type="button" class="af-sim-btn" disabled={busy} @click="run"><i class="ph ph-play"/><span>Run now</span></button>
+      <p :if="status" class="af-sim-status">{status}</p>
+    </div>
+  </div>
+css: |
+  .automation-form { display: flex; flex-direction: column; gap: 10px; }
+  .af-field { display: flex; flex-direction: column; gap: 4px; }
+  .af-label { font-size: 11px; color: var(--gray-dim); }
+  .af-error { margin: 0; font-size: 11.5px; color: var(--danger, #d9534f); }
+  .af-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .af-chip {
+    font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--gray);
+  }
+  .af-param { display: flex; align-items: center; gap: 6px; }
+  .af-param-name { flex: 0 0 34%; min-width: 0; }
+  .af-param-value { flex: 1 1 0; min-width: 0; }
+  .af-icon-btn {
+    flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: 7px;
+    background: var(--panel-2); color: var(--gray); cursor: pointer;
+  }
+  .af-icon-btn:hover { color: var(--danger, #d9534f); border-color: currentColor; }
+  .af-add {
+    align-self: flex-start; display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 10px; border: 1px dashed var(--border); border-radius: 8px;
+    background: transparent; color: var(--gray); font: inherit; font-size: 11.5px; cursor: pointer;
+  }
+  .af-add:hover { color: var(--fg); border-color: var(--accent); }
+  .af-sim {
+    display: flex; flex-direction: column; gap: 8px;
+    margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border);
+  }
+  .af-sim-head {
+    font-size: 11px; font-weight: 700; color: var(--gray-dim);
+    text-transform: uppercase; letter-spacing: .04em;
+  }
+  .af-sim-note { font-size: 11px; line-height: 1.4; color: var(--gray-dim); }
+  .af-sim-btn {
+    align-self: flex-start; display: inline-flex; align-items: center; gap: 5px;
+    padding: 6px 12px; border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+    background: var(--panel-2); color: var(--accent); font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .af-sim-btn:hover { background: var(--accent-glow); }
+  .af-sim-btn[disabled] { opacity: .5; cursor: default; }
+  .af-sim-status { margin: 0; font-size: 11px; color: var(--gray); }
+states:
+  - {name: "New", props: {"draft":{"enabled":true,"target":"stage","params":[]},"stages":[{"id":"plan","name":"Plan","hint":"planner"},{"id":"delivery/build","name":"Build","hint":"builder"},{"id":"delivery/review","name":"Review","hint":"reviewer"}],"workers":[{"id":"planner","name":"planner","icon":"compass"},{"id":"builder","name":"builder","icon":"hammer"}],"webhooks":[{"id":"ci-builds","name":"ci-builds","icon":"webhooks-logo","hint":"token"}]}}
+  - {name: "Webhook to a stage", props: {"draft":{"id":"ci-failure","name":"ci-failure","displayName":"CI failure intake","enabled":true,"target":"stage","stage":"delivery/build","webhook":"ci-builds","triggerLabels":["Webhook: ci-builds"],"params":[{"key":"BRANCH","name":"BRANCH","value":"${payload.branch}"}],"prompt":"Take the event through the blueprint."},"stages":[{"id":"plan","name":"Plan","hint":"planner"},{"id":"delivery/build","name":"Build","hint":"builder"},{"id":"delivery/review","name":"Review","hint":"reviewer"}],"workers":[{"id":"planner","name":"planner","icon":"compass"},{"id":"builder","name":"builder","icon":"hammer"}],"webhooks":[{"id":"ci-builds","name":"ci-builds","icon":"webhooks-logo","hint":"token"}],"payload":"{\"branch\": \"tile-cache\"}","status":"Started run 42"}}
+  - {name: "Schedule for a worker", props: {"draft":{"id":"weekly-recap","name":"weekly-recap","displayName":"Weekly recap","enabled":false,"target":"worker","worker":"planner","cron":"0 8 * * MON","triggerLabels":["Schedule: 0 8 * * MON"],"params":[],"prompt":"Write what atlas and lantern shipped this week."},"stages":[{"id":"plan","name":"Plan","hint":"planner"},{"id":"delivery/build","name":"Build","hint":"builder"},{"id":"delivery/review","name":"Review","hint":"reviewer"}],"workers":[{"id":"planner","name":"planner","icon":"compass"},{"id":"builder","name":"builder","icon":"hammer"}],"webhooks":[{"id":"ci-builds","name":"ci-builds","icon":"webhooks-logo","hint":"token"}],"schedule":"At 08:00 AM, only on Monday","next":"Next at 2026-12-28 08:00:00","confirm":true,"busy":true}}
+  - {name: "Error", props: {"draft":{"name":"Nightly Sweep","enabled":true,"target":"worker","cron":"0 9","params":[]},"stages":[{"id":"plan","name":"Plan","hint":"planner"},{"id":"delivery/build","name":"Build","hint":"builder"},{"id":"delivery/review","name":"Review","hint":"reviewer"}],"workers":[{"id":"planner","name":"planner","icon":"compass"},{"id":"builder","name":"builder","icon":"hammer"}],"webhooks":[{"id":"ci-builds","name":"ci-builds","icon":"webhooks-logo","hint":"token"}],"schedule":"expected 5 fields: m h d M W","error":"The name may only have small letters, digits and dashes.","saved":true}}

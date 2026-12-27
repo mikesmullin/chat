@@ -1,0 +1,25 @@
+component: ui-tooltip
+group: Controls
+doc: A word that shows a small text above it when the pointer or the focus is on it.
+source: harness/app/src/components/ui_tooltip.rs
+props:
+  text: {type: str, default: "", doc: What appears above it.}
+  label: {type: str, default: ""}
+template: |
+  <span class="ui-tip" tabindex="0"><span>{label}</span><span class="ui-tip-body">{text}</span></span>
+css: |
+  .ui-tip { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+  .ui-tip .ui-tip-body {
+    position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+    padding: 4px 9px; border-radius: 7px;
+    background: var(--panel-2); color: var(--fg);
+    border: 1px solid var(--border);
+    font-size: 11px; line-height: 1.4; white-space: nowrap;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+    opacity: 0; pointer-events: none; transition: opacity .12s;
+    z-index: 60;
+  }
+  .ui-tip:hover .ui-tip-body, .ui-tip:focus-within .ui-tip-body { opacity: 1; }
+states:
+  - {name: Word, props: {text: the absolute start time of the run, label: hover me}, note: Point at it to see the text.}
+  - {name: Chip, props: {text: merged as 734c042, label: chip}}

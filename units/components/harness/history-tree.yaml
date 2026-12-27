@@ -1,0 +1,54 @@
+component: history-tree
+group: Inference
+doc: The whole history of a session as a tree, to go back to a point of it. The parent makes the rows from the tree and keeps which one is marked.
+source: harness/app/src/components/history_tree.rs
+width: 520px
+props:
+  rows: {type: list, default: [], doc: "The nodes from the top to the bottom, each {id, prefix, kind, tone, text, current}. The prefix is the drawn branch, such as `│  ├─ `, and the tone is user, assistant or other."}
+  index: {type: num, default: 0, doc: The marked row.}
+  loading: {type: bool, default: false}
+emits:
+  select: "{index}, from the pointer or from the arrow keys."
+  choose: "{id}, the node to go back to."
+  close: Escape was pressed.
+on:
+  select(i): "emit select {index: i}"
+  choose(id): "emit choose {id: id}"
+  key: |
+    when event.key == 'ArrowUp' && len(rows): emit select {index: max(0, index - 1)}
+    when event.key == 'ArrowDown' && len(rows): emit select {index: min(len(rows) - 1, index + 1)}
+    when event.key == 'Escape': emit close
+template: |
+  <div class="history-tree" role="listbox" aria-label="Conversation history tree" data-keys="ArrowUp ArrowDown Escape" @keydown="key">
+    <div :if="loading" class="history-tree-status">Loading history…</div>
+    <div :if="!loading && !len(rows)" class="history-tree-status">No history yet.</div>
+    <button :for="n, i in rows" :key="n.id" type="button" role="option" class="history-tree-row is-{n.tone} {i == index ? 'is-selected' : ''}" aria-selected="{i == index ? 'true' : 'false'}" @enter="select(i)" @click="choose(n.id)"><span class="history-tree-prefix">{n.prefix}</span><span class="history-tree-kind">{n.kind + ': '}</span><span class="history-tree-text">{n.text}</span><span :if="n.current" class="history-tree-current">●</span></button>
+  </div>
+css: |
+  .history-tree { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px; font: 12px/1.5 var(--mono, monospace); }
+  .history-tree-row {
+    display: flex; align-items: baseline; width: 100%; min-width: 0; padding: 2px 5px; border: 0; border-radius: 4px;
+    background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer;
+  }
+  .history-tree-row:hover, .history-tree-row.is-selected { background: var(--accent-tint); }
+  .history-tree-row.is-user { color: var(--accent-soft); }
+  .history-tree-row.is-assistant { color: var(--pastel-teal); }
+  .history-tree-prefix { white-space: pre; color: var(--gray-dim); flex: 0 0 auto; }
+  .history-tree-kind { white-space: pre; color: inherit; flex: 0 0 auto; }
+  .history-tree-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .history-tree-current { color: var(--accent); padding-left: 6px; flex: 0 0 auto; }
+  .history-tree-status { color: var(--gray-dim); padding: 8px 5px; }
+states:
+  - name: A fork
+    props:
+      index: 4
+      rows:
+        - {id: zero, prefix: "• ", kind: system, tone: other, text: Session started}
+        - {id: one, prefix: "• ", kind: user, tone: user, text: Hi}
+        - {id: two, prefix: "• ", kind: assistant, tone: assistant, text: How can I help?}
+        - {id: three, prefix: "├─ ", kind: user, tone: user, text: What is the status of the map tiles?}
+        - {id: four, prefix: "│  • ", kind: assistant, tone: assistant, text: Here is the current status., current: true}
+        - {id: five, prefix: "└─ ", kind: user, tone: user, text: "Show me another approach, and say which files would change and which of them have a test already."}
+        - {id: six, prefix: "   • ", kind: assistant, tone: assistant, text: Here is another approach.}
+  - {name: Loading, props: {loading: true}}
+  - {name: Empty, props: {}}

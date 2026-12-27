@@ -1,0 +1,103 @@
+component: prs-menu
+group: Version control
+doc: The pull requests of every repository, in groups that fold. A row of filters chooses which states are in the list.
+source: harness/app/src/components/prs_menu.rs, vcs.rs
+width: 300px
+props:
+  repos: {type: list, default: [], doc: "Each one is {id, name}."}
+  prs: {type: list, default: [], doc: "Each one is {id, repo_id, number, title, state}."}
+  states: {type: list, default: [open, review, approved], doc: The states that are in the list.}
+  filters_open: {type: bool, doc: The row of filters is there.}
+  groups: {type: obj, default: {}, doc: "Which groups are open, as {atlas: false}. One that is not in it is open."}
+  selected: {type: any, doc: The id of the pull request in the panel.}
+  can_create: {type: bool, default: true, doc: This person may open a pull request.}
+emits:
+  states: "{states}"
+  filters_open: "{filters_open}"
+  groups: "{groups}"
+  toggle: "{id, repo_id, number}, the pull request that was clicked."
+  create: The plus was clicked.
+derive:
+  all: "['open', 'review', 'approved', 'merged', 'rejected']"
+  every_one: "every(all, s => contains(states, s))"
+  shown: "map(repos, r => {id: r.id, name: r.name, open: groups[r.id] != false, prs: filter(prs, p => p.repo_id == r.id && contains(states, p.state))})"
+on:
+  filters: "emit filters_open {filters_open: !filters_open}"
+  every_state: "emit states {states: every_one ? [] : all}"
+  state(s): "emit states {states: contains(states, s) ? filter(states, x => x != s) : states + [s]}"
+  group(id, open): "emit groups {groups: put(groups, id, !open)}"
+  toggle(p): "emit toggle {id: p.id, repo_id: p.repo_id, number: p.number}"
+  create: emit create
+template: |
+  <div class="prs-menu">
+    <PageTitle label="Pull Requests" icon="git-pull-request">
+      <div class="prs-filter {filters_open ? 'is-open' : ''}"><button type="button" class="rail-add" title="Filter pull requests" aria-label="Filter pull requests" @click="filters"><i class="ph ph-funnel"/></button></div>
+      <PageAction :if="can_create" icon="plus" tip="Open PR" @press="create"/>
+    </PageTitle>
+    <div :if="filters_open" class="filter-pills">
+      <button type="button" class="filter-pill {every_one ? 'on' : ''}" @click="every_state">all</button>
+      <button :for="s in all" :key="s" type="button" class="filter-pill {contains(states, s) ? 'on' : ''}" @click="state(s)">{s}</button>
+    </div>
+    <div class="wt-list">
+      <div :for="r in shown" :key="r.id">
+        <div :if="len(r.prs)" class="ptree-row {r.open ? 'is-open' : ''}" title={r.name} @click="group(r.id, r.open)"><i class="ph ph-caret-right ptree-caret"/><i class="ph ph-github-logo ptree-icon"/><span class="ptree-name">{r.name}</span></div>
+        <div :if="r.open" class="wt-rows"><PrCard :for="p in r.prs" :key="p.id" pr={p} selected={selected == p.id} @toggle="toggle(p)"/></div>
+      </div>
+      <p :if="len(prs) == 0" class="wt-empty">No pull requests yet.</p>
+    </div>
+  </div>
+css: |
+  .prs-menu { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .prs-filter { position: relative; display: inline-flex; flex: 0 0 auto; }
+  .prs-filter.is-open .rail-add { background: var(--panel-2); color: var(--accent); }
+  .filter-pills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .filter-pill {
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 2px 10px; background: transparent; color: var(--gray);
+    font-size: 11px; cursor: pointer;
+  }
+  .filter-pill:hover { color: var(--fg); }
+  .filter-pill.on {
+    color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .rail-add {
+    width: 22px; height: 22px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 6px;
+    background: transparent; color: var(--gray-dim);
+    cursor: pointer; font: inherit; line-height: 1;
+  }
+  .rail-add:hover { color: var(--accent); background: var(--panel-2); }
+  .wt-list { display: flex; flex-direction: column; gap: 1px; }
+  .wt-empty { margin: 0; padding: 10px 0; color: var(--gray-dim); font-size: 11px; }
+  .ptree-row {
+    display: flex; align-items: center; gap: 6px;
+    min-width: 0;
+    padding: 4px 6px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    color: var(--gray);
+    font-size: 12px;
+    line-height: 18px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .ptree-row:hover { background: var(--panel-2); color: var(--fg); }
+  .ptree-caret {
+    flex: 0 0 auto;
+    width: 12px;
+    font-size: 10px;
+    color: var(--gray-dim);
+    transition: transform .13s;
+  }
+  .ptree-row.is-open .ptree-caret { transform: rotate(90deg); }
+  .ptree-icon { flex: 0 0 auto; font-size: 13px; color: var(--gray-dim); }
+  .ptree-name {
+    flex: 0 1 auto; min-width: 0; margin-right: auto;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+states:
+  - {name: List, props: {filters_open: false, can_create: true, selected: 2, repos: [{id: atlas, name: atlas}, {id: lantern, name: lantern}], prs: [{id: 1, repo_id: atlas, number: 7, title: Keep the tiles for a day, state: open}, {id: 2, repo_id: atlas, number: 8, title: Show the scale of the map, state: review}, {id: 3, repo_id: lantern, number: 12, title: "Send the weekly summary to the whole team, and not only to one person", state: approved}, {id: 4, repo_id: lantern, number: 11, title: Old one, state: merged}]}}
+  - {name: Filters and a closed group, props: {filters_open: true, states: [open, review, approved, merged, rejected], groups: {lantern: false}, repos: [{id: atlas, name: atlas}, {id: lantern, name: lantern}], prs: [{id: 1, repo_id: atlas, number: 7, title: Keep the tiles for a day, state: rejected}, {id: 3, repo_id: lantern, number: 12, title: Send the summary, state: approved}]}}
+  - {name: Empty, note: This person may not open one., props: {can_create: false, repos: [{id: atlas, name: atlas}]}}

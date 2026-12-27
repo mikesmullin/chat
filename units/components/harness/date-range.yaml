@@ -1,0 +1,73 @@
+component: date-range
+group: Controls
+doc: A start and an end date from a calendar. The first click is one day, and the second one makes the range. No day after today can be picked.
+source: harness/app/src/components/date_range.rs
+width: 320px
+props:
+  from: {type: str, default: "", doc: "The first day, such as `2026-12-01`."}
+  to: {type: str, default: "", doc: The last day.}
+  today: {type: str, required: true, doc: The page gives it. It is also the last day that can be picked.}
+emits:
+  change: "{from, to}, after each click on a day or on a preset."
+state:
+  view: ""
+  anchor: ""
+derive:
+  now: "time(today)"
+  seen: "time(view != '' ? view + '-01' : to != '' ? to : today)"
+  first: "seen - (num(date(seen, 'DD')) - 1) * 86400000"
+  start: "first - (floor(first / 86400000) + 4) % 7 * 86400000"
+  month: "date(first, 'YYYY-MM')"
+  names: "['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']"
+  days: "map(range(42), i => date(start + i * 86400000, 'YYYY-MM-DD'))"
+  summary: "from == '' || to == '' ? 'Pick a start and an end date' : date(time(from), 'MMM') + ' ' + num(date(time(from), 'DD')) + (from == to ? '' : ' – ' + date(time(to), 'MMM') + ' ' + num(date(time(to), 'DD'))) + ', ' + date(time(to), 'YYYY')"
+on:
+  back: "set view = date(first - 86400000, 'YYYY-MM')"
+  next: "set view = date(first + 31 * 86400000, 'YYYY-MM')"
+  preset(n): |
+    set view = ''
+    set anchor = ''
+    emit change {from: date(now - (n - 1) * 86400000, 'YYYY-MM-DD'), to: today}
+  pick(day): |
+    when anchor == '': emit change {from: day, to: day}
+    when anchor != '': emit change {from: anchor <= day ? anchor : day, to: anchor <= day ? day : anchor}
+    set anchor = anchor == '' ? day : ''
+template: |
+  <div class="dr">
+    <div class="dr-presets"><button :for="n in [7, 30, 90]" :key="n" type="button" class="dr-preset" @click="preset(n)">Last {n} days</button></div>
+    <div class="dr-head">
+      <button type="button" class="dr-nav" aria-label="Previous month" @click="back"><i class="ph ph-caret-left"/></button>
+      <span class="dr-title">{names[num(date(first, 'MM')) - 1]} {date(first, 'YYYY')}</span>
+      <button type="button" class="dr-nav" aria-label="Next month" @click="next"><i class="ph ph-caret-right"/></button>
+    </div>
+    <div class="dr-week"><span :for="w, i in ['S', 'M', 'T', 'W', 'T', 'F', 'S']" :key="i">{w}</span></div>
+    <div class="dr-grid"><button :for="d in days" :key="d" type="button" class="dr-day {starts(d, month) ? '' : 'out'} {d == from ? 'start' : ''} {d == to ? 'end' : ''} {from != '' && d > from && d < to ? 'mid' : ''} {d == today ? 'today' : ''} {d > today ? 'off' : ''}" disabled={d > today} aria-label={d} @click="pick(d)">{num(slice(d, 8))}</button></div>
+    <span class="dr-summary">{summary}</span>
+  </div>
+css: |
+  .dr { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .dr-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .dr-preset { padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font: 400 11.5px/1.4 var(--sans); cursor: pointer; }
+  .dr-preset:hover { color: var(--text); border-color: var(--accent); }
+  .dr-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .dr-title { font: 600 13px/1.4 var(--sans); color: var(--text); }
+  .dr-nav { border: 0; border-radius: 6px; padding: 4px 6px; background: transparent; color: var(--muted); cursor: pointer; }
+  .dr-nav:hover { background: var(--panel-2); color: var(--text); }
+  .dr-week, .dr-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .dr-week span { text-align: center; font: 400 11px/2 var(--sans); color: var(--gray-dim); }
+  .dr-day { position: relative; height: 32px; padding: 1px 6px; border: 0; background: transparent; color: var(--text); font: 400 12.5px/1 var(--sans); cursor: pointer; font-variant-numeric: tabular-nums; }
+  .dr-day.out { color: var(--gray-dim); }
+  .dr-day.today::after { content: ''; position: absolute; left: 50%; bottom: 4px; width: 4px; height: 4px; margin-left: -2px; border-radius: 999px; background: var(--accent); }
+  .dr-day.mid, .dr-day.start, .dr-day.end { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .dr-day.start { border-radius: 8px 0 0 8px; }
+  .dr-day.end { border-radius: 0 8px 8px 0; }
+  .dr-day.start.end { border-radius: 8px; }
+  .dr-day.start, .dr-day.end { background: var(--accent); color: #fff; }
+  .dr-day.off { color: var(--gray-dim); opacity: .35; cursor: default; }
+  .dr-day:not(.off):not(.start):not(.end):hover { background: var(--panel-2); border-radius: 8px; }
+  .dr-summary { font: 400 12px/1.4 var(--sans); color: var(--muted); }
+states:
+  - {name: Nothing picked, props: {today: "2026-12-24"}}
+  - {name: Range, props: {from: "2026-12-15", to: "2026-12-22", today: "2026-12-24"}}
+  - {name: One day, props: {from: "2026-12-24", to: "2026-12-24", today: "2026-12-24"}}
+  - {name: Over the new year, props: {from: "2025-12-28", to: "2026-01-06", today: "2026-12-24"}}

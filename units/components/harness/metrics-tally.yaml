@@ -1,0 +1,42 @@
+component: metrics-tally
+group: Metrics
+doc: How often each thing was used and when it was last. It is a card that folds.
+source: harness/app/src/components/metrics_tally.rs
+width: 300px
+props:
+  title: {type: str, required: true}
+  sub: {type: str, default: ""}
+  rows: {type: list, default: [], doc: "Each one is {key, label, slot, countDisplay, lastDisplay}. The slot is the colour, 0 to 7."}
+template: |
+  <MetricsShared title={title} sub={sub}>
+    <div class="mt-tally">
+      <div :for="r in rows" :key="r.key" class="mt-row">
+        <span class="mt-name"><span class="mc-swatch mc-c{r.slot || 0}"/><span title={r.label}>{r.label}</span></span>
+        <span class="mt-count">{r.countDisplay}</span>
+        <span class="mt-last">{r.lastDisplay}</span>
+      </div>
+      <p :if="len(rows) == 0" class="mc-empty">No activity in this range.</p>
+    </div>
+  </MetricsShared>
+css: |
+  .mc-c0 { --c: #3b82f6; } .mc-c1 { --c: #00a888; } .mc-c2 { --c: #d28e05; } .mc-c3 { --c: #e24d8b; }
+  .mc-c4 { --c: #338ced; } .mc-c5 { --c: #7c7ef8; } .mc-c6 { --c: #e76624; } .mc-c7 { --c: #14b8a6; }
+  .mt-tally { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .mt-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; font-size: 12px; padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+  .mt-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); }
+  .mt-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mt-count { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mt-last { color: var(--gray-dim); font-size: 10.5px; white-space: nowrap; }
+  .mc-swatch { width: 8px; height: 8px; border-radius: 999px; background: var(--c); flex: 0 0 auto; }
+  .mc-empty { margin: 0; font-size: 12px; color: var(--gray-dim); }
+states:
+  - name: Tools
+    props:
+      title: Tool Calls
+      sub: What ran, how often, and how recently
+      rows:
+        - {key: t0, label: bash, countDisplay: 29k, lastDisplay: "Dec 25 15:20", slot: "0"}
+        - {key: t1, label: grep, countDisplay: 6.3k, lastDisplay: "Dec 25 15:18", slot: "1"}
+        - {key: t2, label: a_tool_with_a_name_that_is_too_long_for_its_row, countDisplay: "412", lastDisplay: "Dec 24 09:02", slot: "2"}
+        - {key: t3, label: vcs_pr, countDisplay: "58", lastDisplay: "Dec 23 17:44", slot: "5"}
+  - {name: Empty, props: {title: Skill Loads, sub: Skills injected or loaded}}

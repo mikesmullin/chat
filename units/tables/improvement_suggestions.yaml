@@ -1,0 +1,14 @@
+table: improvement_suggestions
+group: Factory
+doc: Something that the factory could do better.
+source: harness, conversations.db
+columns:
+  id: {type: text, pk: true, doc: The id of the suggestion.}
+  factory_id: {type: text, not_null: true, doc: The factory.}
+  problem: {type: text, not_null: true, default: "", doc: What goes wrong.}
+  solution: {type: text, not_null: true, default: "", doc: What would help.}
+  run_session: {type: text, not_null: true, default: "", doc: The session that found it.}
+  status: {type: text, not_null: true, default: "review", options: [review, approved, rejected], doc: How far it is.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+seed:
+  - {id: i-1, factory_id: f-maps, problem: Pull requests are too large., solution: Plan one change for each pull request., run_session: s-cycle, created_at: "2026-12-23T11:30:00Z"}

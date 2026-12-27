@@ -1,0 +1,56 @@
+component: agents-menu
+group: Inference
+doc: The agents in the side column. It is a list to pick one from, or with `groups` it shows what each one does. Its heading folds it.
+source: harness/app/src/components/agents_menu.rs
+width: 264px
+props:
+  agents: {type: list, default: [], doc: "Each one is {name, icon, accentColor, engagement}."}
+  groups: {type: list, doc: "Each one is {tone, label, rows}, as an ItemGroup takes them. They are there in place of the list."}
+  selected: {type: str, doc: The name of the agent that is edited.}
+  open: {type: bool, default: true}
+  can_add: {type: bool, default: true, doc: The user may define an agent.}
+emits:
+  open: "{open}, from the heading."
+  add: "{}"
+  select: "{name}"
+derive:
+  labels: "{engaged: 'replies to every message', relevant: 'replies when a decision model says it is relevant', invoked: 'replies only when @mentioned'}"
+on:
+  fold: "emit open {open: event.open}"
+  add: emit add
+  select(name): "emit select {name: name}"
+template: |
+  <div class="agents-menu">
+    <RailHead title="Agents" icon="robot" section={true} open={open} add={can_add && !groups ? 'Define a new agent' : ''} @toggle="fold" @add="add"/>
+    <div :if="open" class="agent-list">
+      <ItemGroup :for="g in groups ?? []" :key="g.label" tone={g.tone} label={g.label} rows={g.rows}/>
+      <button :for="a in groups ? [] : agents" :key="a.name" type="button" class="agent-row {selected == a.name ? 'is-selected' : ''}" title={labels[a.engagement] ?? ''} style="--agent-accent:{a.accentColor || '#a78bfa'}" @click="select(a.name)"><i class="ph ph-{a.icon || 'robot'}"/><span class="nm">{a.name}</span></button>
+      <p :if="!groups && len(agents) == 0" class="agent-empty">No agents yet.</p>
+    </div>
+  </div>
+css: |
+  .agents-menu { font-size: 16px; line-height: normal; }
+  .agent-list { display: flex; flex-direction: column; gap: 2px; }
+  .agent-row {
+    display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 1px solid transparent; border-radius: 8px;
+    background: transparent; color: var(--gray); padding: 5px 8px; cursor: pointer; font: inherit; line-height: 18px;
+  }
+  .agent-row:hover { background: var(--panel-2); color: var(--fg); }
+  .agent-row.is-selected { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--fg); }
+  .agent-row i { color: var(--agent-accent, #a78bfa); font-size: 14px; line-height: 18px; }
+  .agent-row .nm { flex: 1; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-empty { font-size: 12px; color: var(--gray-dim); padding: 6px 8px; line-height: 1.5; }
+states:
+  - name: Agents
+    props:
+      selected: builder
+      agents: [{name: planner, icon: compass, accentColor: "#c9bde0", engagement: engaged}, {name: builder, icon: hammer, accentColor: "#7dcfc1", engagement: invoked}, {name: reviewer, icon: seal-check, accentColor: "#f0b8ce", engagement: relevant}, {name: an-agent-with-a-name-that-does-not-fit-the-column}]
+  - name: What they do
+    props:
+      groups:
+        - {tone: done, label: Done, rows: [{name: planner, summary: Wrote the plan of the tiles cache, time: 1h}, {name: reviewer, summary: Read the change of the login page, time: 45m}]}
+        - {tone: working, label: Working, rows: [{name: builder, summary: Moving the tiles to the new schema, time: 12m}]}
+        - {tone: idle, label: Idle, rows: [{name: scout, summary: Waits for the tests of lantern, time: 3m}]}
+  - {name: Folded, props: {open: false, agents: [{name: planner}]}}
+  - {name: Empty, props: {}}
+  - {name: May not add, props: {can_add: false, agents: [{name: planner, icon: compass, accentColor: "#c9bde0"}]}}

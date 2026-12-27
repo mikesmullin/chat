@@ -1,0 +1,16 @@
+table: memory_nodes
+group: Sessions
+doc: A summary of older events. Each level sums up the one below.
+source: harness, conversations.db
+key: [conversation_id, level, idx]
+columns:
+  conversation_id: {type: text, not_null: true, ref: conversation.id, on_delete: cascade, doc: The session it belongs to.}
+  level: {type: int, not_null: true, doc: How far it is from the events.}
+  idx: {type: int, not_null: true, doc: Its place in the level.}
+  slot: {type: int, not_null: true, doc: The place where it is kept.}
+  text: {type: text, not_null: true, doc: The summary.}
+  bytes: {type: int, not_null: true, doc: Its size.}
+  clipped: {type: bool, not_null: true, default: false, doc: Whether it was cut.}
+  ts: {type: time, not_null: true, doc: When it was written.}
+indexes:
+  idx_memory_slot: [conversation_id, slot]

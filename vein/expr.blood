@@ -27,9 +27,10 @@ pub enum Ex {
 pub enum Fun {
     Len, Upper, Lower, Trim, Round, Floor, Ceil, Min, Max, Abs, Sum, JoinWith, Split, Contains, Starts, Ends, Slice, Fixed,
     ToStr, ToNum, Json, Keys, Values, Map, Filter, Find, Some, Every, Sort, Reverse, Range, Merge, Get, Replace, Type, Bytes, Ms, Plural, Index, ParseJson, Put, Uniq, Flat, Hash,
+    Md, CodeOf, Time, Date, Ago, Since, Count, Sqrt, Sin, Cos, Pow, Group,
 }
 
-const FUNS: [(str, Fun); 44] = [
+const FUNS: [(str, Fun); 56] = [
     ("len", .Len), ("upper", .Upper), ("lower", .Lower), ("trim", .Trim), ("round", .Round), ("floor", .Floor), ("ceil", .Ceil),
     ("min", .Min), ("max", .Max), ("abs", .Abs), ("sum", .Sum), ("join", .JoinWith), ("split", .Split), ("contains", .Contains),
     ("starts", .Starts), ("ends", .Ends), ("slice", .Slice), ("fixed", .Fixed), ("str", .ToStr), ("num", .ToNum), ("json", .Json),
@@ -37,6 +38,8 @@ const FUNS: [(str, Fun); 44] = [
     ("sort", .Sort), ("reverse", .Reverse), ("range", .Range), ("merge", .Merge), ("get", .Get), ("replace", .Replace),
     ("type", .Type), ("bytes", .Bytes), ("ms", .Ms), ("plural", .Plural), ("index", .Index), ("parse", .ParseJson),
     ("put", .Put), ("uniq", .Uniq), ("flat", .Flat), ("hash", .Hash),
+    ("md", .Md), ("code", .CodeOf), ("time", .Time), ("date", .Date), ("ago", .Ago), ("since", .Since), ("count", .Count),
+    ("sqrt", .Sqrt), ("sin", .Sin), ("cos", .Cos), ("pow", .Pow), ("group", .Group),
 ]
 
 /// Every parsed expression of an app, and the names in them.
@@ -516,13 +519,29 @@ priv fn Code.over(c: Code, mut h: Heap, mut s: Scope, fun: Fun, x: Val, off: u64
             h.list(out)
         },
         .Index => Val.Num(-1.0),
+        // `{key: [items]}`. One walk for all rows, where a `filter` in each row is a walk for each.
+        .Group => {
+            let at: Map<str, u64> = Map.new()
+            let names: Vec<Val> = []
+            let lists: Vec<Vec<Val>> = []
+            for (k, item) in keyed {
+                let key = std.bytes.Bytes.new()
+                h.show(k, mut key)
+                let name = std.bytes.Bytes.into_str_lossy(move key)
+                let i: u64 = at.lookup(name) ?? lists.len()
+                if i == lists.len() { names.push(h.str(name)); at.insert(name, i); lists.push([]) }
+                lists[i].push(item)
+            }
+            for i in 0..lists.len() { out.push(names[i]); out.push(h.list(lists[i].clone())) }
+            h.obj(out)
+        },
         _ => Val.Null,
     }
 }
 
 priv fn Code.call(c: Code, mut h: Heap, mut s: Scope, fun: Fun, off: u64, n: u64) -> Val {
     let x = if n > 0 { c.run(mut h, mut s, c.args[off]) } else { Val.Null }
-    if fun is .Map | .Filter | .Find | .Some | .Every | .Sort | .Sum | .Index { return c.over(mut h, mut s, fun, x, off, n) }
+    if fun is .Map | .Filter | .Find | .Some | .Every | .Sort | .Sum | .Index | .Group { return c.over(mut h, mut s, fun, x, off, n) }
     let y = if n > 1 { c.run(mut h, mut s, c.args[off + 1]) } else { Val.Null }
     let z = if n > 2 { c.run(mut h, mut s, c.args[off + 2]) } else { Val.Null }
     match fun {
@@ -611,10 +630,24 @@ priv fn Code.call(c: Code, mut h: Heap, mut s: Scope, fun: Fun, off: u64, n: u64
         .Type => { let t = match x { .Null => "null", .Bool(_) => "bool", .Num(_) => "num", .Str { .. } => "str", .List { .. } => "list", .Obj { .. } => "obj" }; put_str(mut h, t) },
         .Bytes => { let t = byte_size(x.num()); put_str(mut h, t) },
         .Ms => { let t = duration(x.num()); put_str(mut h, t) },
+        .Md => { let t = h.text_of(x); markdown(mut h, t) },
+        .CodeOf => { let (t, lang) = (h.text_of(x), h.text_of(y)); let items = code_of(mut h, t, lang); h.list(items) },
+        .Time => Val.Num(ms_of(h, x)),
+        .Date => { let t = date_text(ms_of(h, x), if n > 1 { h.text_of(y) } else { "YYYY-MM-DD HH:mm" }, z.num()); put_str(mut h, t) },
+        .Ago => { let t = ago(ms_of(h, x), ms_of(h, y)); put_str(mut h, t) },
+        .Since => { let t = since(ms_of(h, x), ms_of(h, y)); put_str(mut h, t) },
+        .Count => { let t = count_text(x.num()); put_str(mut h, t) },
+        .Sqrt => Val.Num(if x.num() > 0.0 { std.f64.sqrt(x.num()) } else { 0.0 }),
+        .Sin => Val.Num(std.f64.sin(x.num())),
+        .Cos => Val.Num(std.f64.cos(x.num())),
+        .Pow => Val.Num(std.f64.pow(x.num(), y.num())),
         .Plural => { let word = h.text_of(y); let t = "${std.f64.floor(x.num()).to_i64()} $word${if x.num() == 1.0 { "" } else { "s" }}"; put_str(mut h, t) },
         _ => Val.Null,
     }
 }
+
+/// A time as a number, or as the text that the API gives.
+priv fn ms_of(h: Heap, v: Val) -> f64 { match v { .Num(n) => n, .Str { .. } => time_ms(h.text_of(v)), _ => -1.0 } }
 
 /// JSON with a line for each part.
 priv fn pretty(h: Heap, v: Val, depth: u64) -> str {

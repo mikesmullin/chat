@@ -1,12 +1,17 @@
 /// The database, for many workers at once: one connection that writes, and some that read. SQLite in WAL mode lets both go on together.
 namespace harness
 
-pub enum DbError { Unique, Foreign, Other { why: str } }
+pub enum DbError { Unique, Foreign, Must { code: str }, Other { why: str } }
 
-pub fn DbError.why(e: DbError) -> str { match e { .Unique => "a unique value is taken", .Foreign => "a row that this one needs is missing", .Other { why } => why.clone() } }
+pub fn DbError.why(e: DbError) -> str { match e { .Unique => "a unique value is taken", .Foreign => "a row that this one needs is missing", .Must { code } => "refused: $code", .Other { why } => why.clone() } }
 
 pub struct Rows { pub columns: Vec<str> = [], pub items: Vec<Vec<bsqlite.OwnedVal>> = [] }
-pub struct Step { pub sql: str, pub params: Vec<bsqlite.OwnedVal> = [] }
+pub struct Step {
+    pub sql: str
+    pub params: Vec<bsqlite.OwnedVal> = []
+    /// The error when it finds no row. Then nothing of the whole write stays.
+    pub must: str = ""
+}
 
 pub shareable service Data {
     /// One question.
@@ -103,9 +108,19 @@ priv fn write_on(mut c: Conn, steps: Vec<Step>, wall_ns: i64) -> Rows needs { st
     errdefer { let _ = (try c.open[0].exec("ROLLBACK")).ok() }
     let last = Rows {}
     for s in steps {
-        if has_rows(s.sql) { let set = c.open[0].returning_params(s.sql, s.params.view_of()) catch { e => fail why(c.open[0], e) }; last = rows_from(set) }
+        if !s.must.is_empty() {
+            let set = c.open[0].query_params(s.sql, s.params.view_of()) catch { e => fail why(c.open[0], e) }
+            if set.len() == 0 { fail DbError.Must { code: s.must.clone() } }
+        }
+        else if has_rows(s.sql) { let set = c.open[0].returning_params(s.sql, s.params.view_of()) catch { e => fail why(c.open[0], e) }; last = rows_from(set) }
         else { let _ = c.open[0].exec_params(s.sql, s.params.view_of()) catch { e => fail why(c.open[0], e) }; last = Rows {} }
     }
     let _ = c.open[0].exec("COMMIT") catch { e => fail why(c.open[0], e) }
     last
+}
+
+/// Rows of a question, with the columns that are bool or json as such.
+pub fn rows_as(mut h: vein.Heap, sql: str, params: Vec<bsqlite.OwnedVal>, casts: Vec<(str, str)>) -> vein.Val needs { Data } fails { Stop } {
+    let r = Data.read(sql, params) catch { e => fail Stop.Broken { why: e.why() } }
+    from_rows(mut h, r, casts)
 }

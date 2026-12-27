@@ -1,0 +1,20 @@
+component: page
+group: Layout
+doc: The middle column of the app. It scrolls by itself, and a PageTitle and a PageToolbar in it stay at the top.
+source: harness/app/src/components/page.rs, pages/home.rs
+width: 420px
+height: 200px
+props:
+  pad: {type: bool, default: true, doc: The wide inset of every page but the chat.}
+template: |
+  <div class="home-page {pad ? 'page-pad' : ''}"><slot/></div>
+css: |
+  .home-page {
+    --page-pad-y: 4px; --page-pad-x: 6px;
+    height: 100%; min-height: 0; display: flex; flex-direction: column;
+    gap: 12px; overflow: auto; padding: var(--page-pad-y) var(--page-pad-x);
+  }
+  .home-page.page-pad { --page-pad-y: 16px; --page-pad-x: 18px; padding: var(--page-pad-y) var(--page-pad-x); }
+states:
+  - {name: Padded, props: {}, note: The content comes from the parent.}
+  - {name: Narrow inset, props: {pad: false}}

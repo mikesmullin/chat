@@ -1,0 +1,15 @@
+table: audit_log
+group: People
+doc: "Who did what, and as whom."
+source: harness, conversations.db
+columns:
+  id: {type: int, pk: true, doc: The number of the row.}
+  at: {type: int, not_null: true, doc: "When, in milliseconds since 1970."}
+  actor: {type: text, not_null: true, doc: Who did it.}
+  acting_as: {type: text, not_null: true, default: "", doc: The person they acted as.}
+  action: {type: text, not_null: true, doc: What they did.}
+  detail: {type: text, not_null: true, default: "", doc: To what.}
+indexes:
+  idx_audit_at: [at]
+seed:
+  - {id: 1, at: 1797757200000, actor: ann, action: acl.grant, detail: session s-tiles read to ben}

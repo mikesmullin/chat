@@ -1,0 +1,42 @@
+component: search-input
+group: Controls
+doc: A text input for a search, with a cross that empties it.
+source: harness/app/src/components/search_input.rs
+width: 320px
+props:
+  value: {type: str, default: ""}
+  placeholder: {type: str, default: ""}
+emits:
+  change: "{value}, with each key and after the cross."
+state:
+  cleared: 0
+on:
+  type: "emit change {value: event.value}"
+  clear: |
+    set cleared = cleared + 1
+    emit change {value: ''}
+template: |
+  <div class="search-input">
+    <i class="ph ph-magnifying-glass search-input-icon"/>
+    <input :for="n in [cleared]" :key="n" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder={placeholder} aria-label="Search" value={value} autofocus={n > 0} @input="type"/>
+    <button :if="value" type="button" class="search-input-clear" aria-label="Clear search" title="Clear search" @click="clear"><i class="ph ph-x"/></button>
+  </div>
+css: |
+  .search-input { display: flex; align-items: center; gap: 8px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 7px 10px; }
+  .search-input-icon { font-size: 14px; line-height: 1; color: var(--gray-dim); flex: 0 0 auto; }
+  input {
+    flex: 1 1 auto; width: 100%; min-width: 0; min-height: 30px; border: 0; background: transparent; color: var(--text);
+    font-family: var(--sans); font-size: 13px; line-height: 18px; padding: 0; outline: none;
+  }
+  input::placeholder { color: var(--gray-dim); opacity: 1; }
+  .search-input:focus-within { border-color: var(--accent); }
+  .search-input-clear {
+    flex: 0 0 auto; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 6px; background: transparent; color: var(--gray-dim); cursor: pointer; padding: 0; line-height: 1;
+  }
+  .search-input-clear:hover { color: var(--text); background: var(--panel); }
+  .search-input-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .search-input-clear .ph { font-size: 12px; line-height: 1; }
+states:
+  - {name: Empty, props: {placeholder: Filter components…}}
+  - {name: Text, props: {value: badge, placeholder: Filter components…}}

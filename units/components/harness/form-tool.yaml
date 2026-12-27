@@ -1,0 +1,49 @@
+component: form-tool
+group: Controls
+doc: One button of the toolbar of a form, with an icon and maybe a label.
+source: harness/app/src/components/form_toolbar.rs
+props:
+  title: {type: str, required: true, doc: "What it does. It shows after a while with the pointer on it."}
+  icon: {type: str, required: true, doc: "A Phosphor name, such as `trash`."}
+  label: {type: str, doc: Text beside the icon.}
+  variant: {type: enum, options: [plain, primary, danger], default: plain, doc: "`danger` goes to the far end of the toolbar."}
+  confirm: {type: bool, doc: It was pressed once and the next press does it.}
+  saved: {type: bool, doc: "Shows a check for a moment. The parent takes it back after 0.7 seconds."}
+  disabled: {type: bool}
+emits:
+  press: "{}"
+on:
+  press: "when !disabled: emit press {}"
+template: |
+  <button type="button" class="ae-tool {variant == 'plain' ? '' : variant} {label ? 'has-label' : ''} {confirm ? 'is-confirm' : ''} {saved ? 'is-saved' : ''}" title={title} aria-label={title} disabled={disabled} @click="press"><i class="ph ph-{saved ? 'check' : icon}"/><span :if="label">{label}</span></button>
+css: |
+  .ae-tool {
+    display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 28px; padding: 0; flex: 0 0 auto;
+    border: 0; border-radius: 7px; background: var(--panel-2); color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1;
+  }
+  .ae-tool:hover { color: var(--text); }
+  .ae-tool.primary, .ae-tool.primary:hover { color: var(--accent); }
+  .ae-tool.danger { margin-left: auto; color: var(--danger, #d9534f); }
+  .ae-tool.danger:hover { color: var(--danger, #d9534f); }
+  .ae-tool.danger.is-confirm { background: color-mix(in srgb, var(--danger, #d9534f) 18%, var(--panel-2)); }
+  .ae-tool[disabled] { opacity: .5; cursor: default; }
+  .ae-tool.has-label { width: auto; padding: 0 10px; gap: 5px; font-size: 12px; }
+  .ae-tool.has-label i { font-size: 14px; }
+  .ae-tool.is-saved { color: var(--pastel-green, var(--ok, #22c55e)); }
+  .ae-tool.is-saved i { animation: ae-saved-pop .45s ease; }
+  @keyframes ae-saved-pop {
+    0% { transform: scale(.3); opacity: 0; }
+    55% { transform: scale(1.25); opacity: 1; }
+    100% { transform: scale(1); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ae-tool.is-saved i { animation: none; }
+  }
+states:
+  - {name: Plain, props: {title: New chat, icon: chat-circle-dots}}
+  - {name: Primary, props: {title: Save, icon: floppy-disk, variant: primary}}
+  - {name: Saved, props: {title: Save, icon: floppy-disk, variant: primary, saved: true}}
+  - {name: Danger, props: {title: Delete, icon: trash, variant: danger}}
+  - {name: Confirm, props: {title: "Really delete group?", icon: trash, variant: danger, confirm: true}}
+  - {name: Label, props: {title: New Group, icon: plus, label: New Group}}
+  - {name: Disabled, props: {title: Save, icon: floppy-disk, variant: primary, disabled: true}}

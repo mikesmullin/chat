@@ -1,0 +1,151 @@
+component: session
+group: Inference
+doc: The messages of a session. Each row is one card with the line of its turn at the left. It stays at its end until the reader scrolls up. With `threads` it shows the short form, where old turns are one line.
+source: harness/app/src/components/session.rs
+width: 600px
+height: 560px
+props:
+  rows: {type: list, default: [], doc: "Each one is {id, kind, turn, handle, accent, from, event, direct, reply, notice, props}. `kind` picks the card and `props` go to it; a tool takes the kind or the name as ToolCard does. Rows beside each other with the same `turn` are one turn. `direct` is an answer to the row above it, `reply` puts the Reply button beside a row, and `notice` is a system row that everyone sees."}
+  threads: {type: list, doc: "The short form in place of the rows. Each one is {id, depth, message} with a row, or {id, depth, label, ref, text, open, built, clipped, loading} as Thread takes it."}
+  me: {type: str, default: "", doc: The name of the user. The messages of other people are at the left.}
+  advanced: {type: bool, doc: "It also shows system rows, prompts and the thinking."}
+  stream: {type: obj, default: {}, doc: "The answer that is on its way: {handle, accent, text, reasoning}."}
+  stage: {type: obj, default: {}, doc: "The stage of a run that works now: {session, title, started}."}
+  reply_to: {type: str, default: "", doc: The `event` of the row that the composer replies to.}
+  waiting: {type: bool, doc: A turn runs.}
+  stopping: {type: bool, doc: The stop is on its way.}
+  stop_unconfirmed: {type: bool, doc: Nobody confirmed the stop.}
+  queue: {type: obj, default: {}, doc: "What waits, {items, reason, waiting, models}, as QueuedCard takes it."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  card: "{id, name, value}, what a card says: name is its event, such as level or decide, and value is what came with it. A card in a group has its own id."
+  reply: "{handle, event}, the next message goes to this agent only."
+  thread: "{id}, a click on a thread."
+  open_session: "{session}, a click on the stage that runs."
+  dequeue: "{id}"
+derive:
+  cards: "{thread: 'thread', user: 'user-card', assistant: 'assistant-card', error: 'error-card', system: 'system-card', reasoning: 'reasoning-card', system_prompt: 'prompt-card', agent_prompt: 'prompt-card', decision: 'decision-card', work_group: 'work-group-card', thought_group: 'thought-group-card', tool_group: 'tool-group-card', task: 'task-card', stage_event: 'stage-event-card'}"
+  short: threads != null
+  list: "short ? map(threads, t => t.message ? merge(t.message, {id: t.id, depth: t.depth}) : {id: t.id, kind: 'thread', props: t}) : rows"
+  seen: "filter(list, m => m.kind != 'tool_result' && (advanced || m.notice || !contains(['system', 'system_prompt', 'agent_prompt'], m.kind)))"
+  shown: "map(seen, m => merge(m, {card: cards[m.kind] ?? 'tool-card', theirs: !!(me && m.from && m.from != me), props: merge(m.props, m.kind == 'user' ? {direct: !!m.direct, other: !!(me && m.from && m.from != me)} : m.kind == 'assistant' ? {target: !!(m.handle && m.event && m.event == reply_to)} : m.kind == 'system_prompt' ? {kind: 'system'} : m.kind == 'agent_prompt' ? {kind: 'user'} : cards[m.kind] ? {} : {row: merge(m.props, {id: m.id, kind: m.kind})})}))"
+  marks: "map(range(len(shown)), i => {first: i == 0 || shown[i].turn != shown[i - 1].turn, last: i == len(shown) - 1 || shown[i].turn != shown[i + 1].turn, above: i < len(shown) - 1 && !!shown[i + 1].direct})"
+  before: "find(reverse(shown), m => m.kind == 'user' || !!m.turn)"
+  begun: "!!before && before.kind != 'user'"
+  thinking: "advanced && !!stream.reasoning"
+on:
+  card(m): |
+    when event.name == 'reply': emit reply {handle: m.handle, event: m.event}
+    when event.name == 'act': emit card {id: event.value.id, name: event.value.name, value: event.value.value}
+    when m.kind == 'thread': emit thread {id: m.id}
+    when event.name != 'reply' && event.name != 'act' && m.kind != 'thread': emit card {id: m.id, name: event.name, value: event.value}
+  reply(m): "emit reply {handle: m.handle, event: m.event}"
+  stage: "emit open_session {session: stage.session}"
+  dequeue: "emit dequeue {id: event.id}"
+template: |
+  <div class="mjs-chat" aria-label="Session">
+    <section class="main">
+      <div class="messages" data-stick>
+        <div :for="m, i in shown" :key="m.id" class="{short ? (m.kind == 'thread' ? 'thread-line' : 'thread-row') : 'turn-row'} {m.kind == 'assistant' ? 'is-assistant' : ''}" style="--agent-accent:{m.accent || '#a78bfa'};--d:{m.depth ?? 0}">
+          <Rail :if="!short" turn={!!(m.turn || m.direct)} dot={m.kind == 'assistant' && !m.direct} first={marks[i].above || (!m.direct && marks[i].first)} last={!marks[i].above && !m.direct && marks[i].last}/>
+          <div class="{m.kind == 'thread' ? 'thread-slot' : 'msg-block'} {m.kind == 'user' ? 'msg-user' : ''}"><component :is="m.card" :props="m.props" advanced={advanced} now={now} @any="card(m)"/></div>
+          <button :if="m.reply && !short" type="button" class="byline-reply {m.handle && m.event && m.event == reply_to ? 'is-target' : ''}" title="Enter direct reply — messages go to this agent only until you exit" aria-label="Reply to this agent" @click="reply(m)"><i class="ph ph-arrow-elbow-left"/><span>Reply</span></button>
+        </div>
+        <StageEventCard :if="stage.session" event={{stageTitle: stage.title, session: stage.session}} running={true} started={stage.started} now={now} @open="stage"/>
+        <div :if="thinking && !short" class="turn-row" style="--agent-accent:{stream.accent || '#a78bfa'}">
+          <Rail turn={true} dot={false} first={!begun} last={!stream.text}/>
+          <div class="msg-block"><ReasoningCard text={stream.reasoning} running={true} advanced={true}/></div>
+        </div>
+        <div :if="stream.text" class="{short ? '' : 'turn-row'} is-assistant" style="--agent-accent:{stream.accent || '#a78bfa'}">
+          <Rail :if="!short" turn={true} first={!begun && !thinking} last={true}/>
+          <div class="msg-block"><AssistantCard text={stream.text} name={stream.handle ?? ''} byline={false}/></div>
+        </div>
+        <div :if="waiting && (stopping || stop_unconfirmed)" class="stop-note">{stopping ? 'Stopping…' : 'Stop not confirmed. Try again.'}</div>
+        <QueuedCard :if="len(queue.items ?? [])" items={queue.items} reason={queue.reason} waiting={queue.waiting ?? 0} models={queue.models ?? {}} @dequeue="dequeue"/>
+      </div>
+    </section>
+  </div>
+css: |
+  .mjs-chat {
+    --mjs-bg: var(--bg); --mjs-panel: var(--panel); --mjs-panel-2: var(--panel-2); --mjs-line: var(--border); --mjs-line-2: var(--line-2); --mjs-ink: var(--text); --mjs-dim: var(--muted);
+    --mjs-accent: var(--accent); --mjs-accent-2: var(--accent-soft); --mjs-ok: var(--pastel-green); --mjs-err: var(--pastel-red); --mjs-wait: var(--pastel-amber);
+    --mjs-user: var(--accent-tint); --mjs-user-border: var(--accent); --mjs-tool: var(--panel-2); --mjs-mono: var(--mono);
+    display: flex; flex-direction: column; flex: 1 1 0; width: 100%; height: 100%; min-width: 0; min-height: 0; background: var(--mjs-panel); color: var(--mjs-ink); font-size: 16px; line-height: normal;
+  }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .messages { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px; display: flex; flex-direction: column; gap: 4px; overscroll-behavior: contain; overflow-anchor: none; }
+  .messages > .turn-row, .messages > .thread-row { flex: 0 0 auto; }
+  .stop-note { align-self: flex-start; color: var(--mjs-dim); font-size: 13px; padding: 4px 0; }
+  .turn-row { display: flex; align-items: stretch; gap: 10px; --turn-gap: 4px; --dot-center: 10px; }
+  .turn-row.is-assistant { --dot-center: 14px; }
+  .msg-block { display: flex; flex-direction: column; gap: 0; max-width: 94%; align-self: flex-start; }
+  .turn-row .msg-block { flex: 1 1 auto; min-width: 0; }
+  /* UserCard has its own width and its own side. */
+  .turn-row .msg-block.msg-user, .thread-row .msg-block.msg-user { flex: 1 1 auto; max-width: none; min-width: 0; }
+  .thread-row { display: flex; gap: 8px; align-items: flex-start; padding-left: calc(var(--d, 0) * 20px); margin-bottom: 6px; }
+  .byline-reply {
+    display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; cursor: pointer; font: inherit; font-size: 11px; line-height: 18px;
+    color: var(--gray-dim); padding: 0 4px; border-radius: 6px; flex: 0 0 auto; align-self: flex-start; margin-top: 1px;
+  }
+  .byline-reply i { font-size: 12px; line-height: 18px; }
+  .byline-reply:hover { color: var(--agent-accent, var(--accent)); background: var(--panel-2); }
+  .byline-reply:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .byline-reply.is-target { color: var(--agent-accent, var(--accent)); }
+  .thread-line, .thread-slot { flex: 1 1 auto; min-width: 0; }
+  .messages > .thread-line, .messages > .is-assistant { flex: 0 0 auto; }
+states:
+  - name: A turn
+    note: The dot is at the answer. The group before it is part of the same turn.
+    props: &turn
+      me: ann
+      rows:
+        - {id: a, kind: user, from: ann, props: {name: ann, when: 6min ago, text: Can the tiles stay in the cache for a day?}}
+        - {id: b, kind: work_group, turn: t1, handle: planner, accent: "#c9bde0", props: {took: 134000, level: collapsed, rows: [{id: b1, kind: reasoning, text: The key needs the style in it., took: 8200}, {id: b2, name: bash, args: {command: rg projection tiles}, took: 830, result: "tiles/cache.js:12"}]}}
+        - {id: c, kind: assistant, turn: t1, handle: planner, event: e3, accent: "#c9bde0", props: {name: planner, icon: compass, accent: "#c9bde0", when: 4min ago, finish: stop, text: "Yes. The key has the **style** in it now, so nothing is shown twice."}}
+  - name: Direct reply
+    note: The line of the answer goes on into the direct reply below it.
+    props:
+      me: ann
+      reply_to: e3
+      rows:
+        - {id: a, kind: assistant, turn: t1, handle: builder, event: e3, accent: "#7dcfc1", props: {name: builder, icon: hammer, accent: "#7dcfc1", when: 3min ago, finish: stop, text: I start with the key.}}
+        - {id: b, kind: user, from: ann, direct: true, handle: builder, accent: "#7dcfc1", props: {name: ann, when: 1min ago, text: Measure it first.}}
+        - {id: c, kind: user, from: ben, props: {name: ben, when: just now, text: Can it be a week?}}
+        - {id: d, kind: tool_bash, turn: t2, handle: builder, event: e6, reply: true, accent: "#7dcfc1", props: {name: bash, args: {command: ls tiles}, took: 40, level: collapsed, result: cache.js}}
+  - name: Working
+    props:
+      me: ann
+      advanced: true
+      waiting: true
+      stop_unconfirmed: true
+      now: 1798120920000
+      rows:
+        - {id: a, kind: system_prompt, props: {text: You are planner.}}
+        - {id: b, kind: system, props: {text: "@planner joined.", people: {planner: {icon: compass, accent: "#c9bde0"}}}}
+        - {id: c, kind: user, from: ann, props: {name: ann, when: just now, text: Can the tiles stay in the cache for a day?}}
+        - {id: d, kind: decision, turn: t1, accent: "#c9bde0", props: {speak: true, reason: addressed by name}}
+        - {id: e, kind: approval, turn: t1, accent: "#c9bde0", props: {name: bash, command: git push origin tiles-cache, status: pending}}
+      stream: {handle: planner, accent: "#c9bde0", reasoning: The tiles are the same for everyone, text: "Yes, they can. The key"}
+      queue: {items: [{id: q1, text: And measure it after that.}]}
+  - name: Run
+    props:
+      waiting: true
+      stopping: true
+      now: 1798120920000
+      stage: {session: s3, title: Review, started: 1798120620000}
+      rows:
+        - {id: a, kind: task, turn: t1, accent: "#c9bde0", props: {state: success, task: {worker: builder, stageTitle: Build, prompt: Keep the tiles for a day., sessionId: s2}}}
+        - {id: b, kind: stage_event, turn: t1, accent: "#c9bde0", props: {open: false, event: {stage: build, stageTitle: Build, worker: builder, session: s2, state: success, ms: 540000, messages: [{summary: The key has the style in it now., detail: 214 tests are green.}]}}}
+        - {id: c, kind: system, notice: true, props: {text: The model is large now., when: 5min ago}}
+        - {id: d, kind: system, props: {text: Only the advanced mode shows this.}}
+        - {id: e, kind: error, props: {text: "Error: dial tcp 127.0.0.1:1237: connection refused"}}
+  - name: Threads
+    note: The short form. Old turns are one line, and the last messages are whole.
+    props:
+      me: ann
+      threads:
+        - {id: t1, depth: 0, label: 12 messages, ref: t-14, open: true, text: "How long the tiles stay in the cache. It ended with **a day**."}
+        - {id: t2, depth: 1, label: 3 messages, ref: t-15, clipped: true, text: Which key the cache has.}
+        - {id: t3, depth: 0, message: {kind: user, from: ann, props: {name: ann, when: 2min ago, text: And how large is it now?}}}
+        - {id: t4, depth: 0, message: {kind: assistant, handle: planner, event: e9, props: {name: planner, when: 1min ago, finish: stop, text: 41 MB for the whole map.}}}
+  - {name: Empty, props: {}}

@@ -1,0 +1,141 @@
+component: tool-call-card
+group: Inference
+doc: One call of a tool, with its verb, how long it took, the call and the result. A tool that has no card of its own looks like this, and most of the others are made of it.
+source: harness/app/src/components/tool_call_card.rs
+width: 520px
+props:
+  name: {type: str, required: true, doc: "The full name, such as file_io__read_file."}
+  args: {type: obj}
+  status: {type: enum, options: [running, ok, failed], default: ok}
+  result: {type: str, doc: What the tool answered.}
+  took: {type: num, doc: Milliseconds.}
+  started: {type: num, doc: "Milliseconds since 1970, for the clock of a call that runs."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+  icon: {type: icon, default: wrench}
+  doing: {type: str, doc: "The verb while it runs. Without one the card knows the common tools."}
+  done: {type: str, doc: The verb afterwards.}
+  subject: {type: str, doc: What it was called with.}
+  call: {type: str, doc: "The text of the call. Without one it is args as JSON."}
+  lang: {type: str, default: "", doc: The language of the call.}
+  single: {type: bool, doc: "The call is one thing, such as a command. When it and the result are short, there is no partial level."}
+  bare: {type: bool, doc: The slot shows the call instead.}
+  facts: {type: list, default: [], doc: "Short texts before the time, such as Timeout 180s."}
+  view: {type: str, doc: "What the partial card shows, when it is not the start of the result."}
+  sections: {type: list, doc: "The parts of the result, each {label, text, lang}. Without them it is one part."}
+  trail: {type: obj, doc: "The end of the head: {is, …}, the name of a component and its props."}
+  verbs:
+    type: obj
+    doc: "For each tool: now, afterwards, and the arguments that can be its subject."
+    default:
+      read_file: [reading, read, [path, file, file_path]]
+      read: [reading, read, [path, file, file_path]]
+      cat: [reading, read, [path, file, file_path]]
+      open_file: [reading, read, [path, file, file_path]]
+      write_file: [writing, wrote, [path, file, file_path]]
+      write: [writing, wrote, [path, file, file_path]]
+      create_file: [writing, wrote, [path, file, file_path]]
+      edit_file: [editing, edited, [path, file, file_path]]
+      edit: [editing, edited, [path, file, file_path]]
+      patch: [editing, edited, [path, file, file_path]]
+      apply_patch: [editing, edited, [path, file, file_path]]
+      str_replace: [editing, edited, [path, file, file_path]]
+      list_dir: [listing, listed, [path, pattern, dir]]
+      list_files: [listing, listed, [path, pattern, dir]]
+      ls: [listing, listed, [path, pattern, dir]]
+      glob: [listing, listed, [path, pattern, dir]]
+      find: [listing, listed, [path, pattern, dir]]
+      grep: [searching, searched, [pattern, query]]
+      rg: [searching, searched, [pattern, query]]
+      search_files: [searching, searched, [pattern, query]]
+      search: [searching, searched, [query, q, pattern]]
+      browser_snapshot: [snapshotting, snapshotted, []]
+      browser_navigate: [navigating, navigated, [url]]
+      browser_act: [interacting, interacted, [action, kind, ref]]
+      browser_close: [closing, closed, []]
+      browser_dialog: [handling dialog, handled dialog, []]
+      browser_fullscreen: [toggling fullscreen, toggled fullscreen, []]
+      browser_list: [listing tabs, listed tabs, []]
+      browser_narrate: [narrating, narrated, [text]]
+      browser_recording_start: [starting recording, started recording, [path]]
+      browser_recording_stop: [stopping recording, stopped recording, []]
+      browser_resize: [resizing, resized, []]
+      browser_status: [checking status, checked status, []]
+      browser_wait_for: [waiting, waited, [text, selector]]
+      sandbox_screenshot: [taking screenshot, took screenshot, []]
+      transcript: [transcribing, transcribed, [url, video, id]]
+      notify_supervisor: [notifying supervisor, notified supervisor, [message, text]]
+      stage_outcome: [reporting stage outcome, reported stage outcome, []]
+      factory_judges: [querying judges, queried judges, []]
+      judging_sessions: [listing judging sessions, listed judging sessions, []]
+      judging_session_read: [reading judging session, read judging session, []]
+      si_suggest: [suggesting improvement, suggested improvement, []]
+      vcs_pr_detach: [detaching PR, detached PR, []]
+emits:
+  level: "{level}, after a click."
+derive:
+  running: "status == 'running'"
+  failed: "status == 'failed'"
+  short: "slice(split(name, '__'), len(split(name, '__')) - 1)[0]"
+  verb: "verbs[short] ?? ['calling', 'called', null]"
+  word: "running || failed ? doing ?? verb[0] : done ?? verb[1]"
+  about: "doing != null || done != null ? subject : verb[2] == null ? short : find(map(verb[2], k => args[k]), v => type(v) == 'str' && trim(v) != '')"
+  call_text: "call ?? (args ? json(args, 1) : '')"
+  seen: "running ? '' : view ?? result ?? ''"
+  lines: "seen == '' ? [] : split(ends(seen, '\n') ? slice(seen, 0, len(seen) - 1) : seen, '\n')"
+  head: "join(slice(lines, 0, 5), '\n')"
+  more: "max(len(lines) - 5, 0)"
+  call_simple: "single && trim(call_text) != '' && !contains(trim(call_text), '\n') && len(call_text) <= 100"
+  parts: "running ? [] : sections ?? (result ? [{label: 'result', text: result}] : [])"
+  secs: "floor(max(took, 0) / 1000)"
+  time: "took == null ? '' : took < 60000 ? fixed(max(took, 0) / 1000, 1) + 's' : (secs >= 3600 ? floor(secs / 3600) + 'h ' : '') + floor(secs % 3600 / 60) + 'm ' + secs % 60 + 's'"
+on:
+  level: "emit level {level: event.level}"
+template: |
+  <Card icon={icon} heading={upper(slice(word, 0, 1)) + slice(word, 1)} subject={slice(about ?? '', 0, 400)} shimmer={running} running={running} failed={failed} note={failed ? 'failed' : null} note_failed={true} trail={trail} level={level} two_state={call_simple && more == 0} advanced={advanced} nested={nested} @level="level">
+    <div class="tool-body">
+      <div :if="running || time != '' || len(facts) > 0" class="tool-facts">
+        <span :for="f in facts" :key="f">{f}</span>
+        <span :if="running || time != ''" class="tool-fact"><span>{running ? 'Elapsed' : 'Took'}</span><UiDuration :if="running" start={started} now={now} form="fine"/><span :else class="took">{time}</span></span>
+      </div>
+      <div class="tool-sec at-expanded">
+        <div class="tool-sec-head"><span class="tool-sec-label">call</span><span class="tool-fn">{name}</span></div>
+        <FoldPre :if="!bare" text={call_text} lang={lang}/>
+        <slot/>
+      </div>
+      <div :if="head" class="tool-sec at-partial">
+        <FoldPre text={head} error={failed && view == null}/>
+        <div :if="more > 0" class="fold-more">... ({more} more lines, click to expand)</div>
+      </div>
+      <div :for="p in parts" :key="p.label" class="tool-sec at-expanded">
+        <span class="tool-sec-label">{p.label}</span>
+        <FoldPre text={p.text} lang={p.lang ?? ''} error={failed && !sections}/>
+      </div>
+    </div>
+  </Card>
+css: |
+  .tool-body { display: flex; flex-direction: column; gap: 6px; }
+  .tool-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; opacity: .85; font-variant-numeric: tabular-nums; }
+  .fold-lv.is-partial .tool-facts { height: var(--lh); line-height: var(--lh); overflow: hidden; }
+  .tool-fact { display: inline-flex; gap: .3em; }
+  .took { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--gray-dim); white-space: nowrap; }
+  .tool-sec { display: flex; flex-direction: column; gap: 2px; }
+  .fold-lv.is-expanded .tool-sec + .tool-sec { border-top: 1px dashed color-mix(in srgb, var(--agent-accent, #a78bfa) 25%, transparent); padding-top: 6px; }
+  .tool-sec-head { display: flex; align-items: baseline; gap: 6px; }
+  .tool-fn { font-size: 11px; font-weight: 700; }
+  .tool-sec-label { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+  .fold-more { font-size: 11px; opacity: .75; }
+  .fold-lv.is-partial .at-expanded, .fold-lv.is-expanded .at-partial { display: none; }
+states:
+  - {name: Collapsed, props: {level: collapsed, name: file_io__read_file, args: {path: tiles/cache.js}, took: 410, result: "const DAY = 24 * 60 * 60 * 1000"}}
+  - {name: Partial, props: {name: file_io__read_file, args: {path: tiles/README.md}, level: partial, took: 410, result: "# atlas\n\nThe map of everything.\n\n## Tiles\n\nTiles stay in the cache for a day, whoever asks for them and from wherever they do.\n\n## Styles"}}
+  - {name: Expanded, props: {name: file_io__read_file, args: {path: tiles/config.yaml}, level: expanded, took: 83000, result: "life: 24h\nstyles:\n  - day\n  - night"}}
+  - {name: Unknown tool, props: {name: atlas__project_tile, args: {z: 14, x: 8500, y: 5600}, level: expanded, took: 3723000, result: "ok"}}
+  - {name: No arguments and no result, props: {name: browser_list, level: expanded, took: 90}}
+  - {name: Running, props: {name: grep, args: {pattern: projection}, status: running, advanced: true, started: 1798120907600, now: 1798120920000}}
+  - {name: Failed, props: {name: write_file, args: {path: /etc/tiles.conf}, status: failed, level: partial, took: 20, result: "Permission denied: the path is outside of the workspace, and the sandbox does not let a tool write there without an approval."}}
+  - {name: Failed and open, props: {name: write_file, args: {path: /etc/tiles.conf}, status: failed, nested: true, took: 20, result: "Permission denied"}}
+  - {name: Its own verb and facts, props: {name: bash, icon: terminal-window, doing: running, done: ran, subject: ls tiles, call: ls tiles, single: true, facts: [Timeout 180s], level: expanded, took: 120, result: "cache.js\nconfig.yaml"}}
+  - {name: Bare, note: The slot is empty here., props: {name: chat__vcs_open_pr, bare: true, level: expanded, took: 900, result: "{\"number\": 14}"}}

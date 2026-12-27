@@ -1,0 +1,64 @@
+component: icon-picker
+group: Controls
+doc: The icon of an agent. A click opens a list of all icons with a search.
+source: harness/app/src/components/icon_picker.rs
+width: 260px
+height: 260px
+props:
+  value: {type: str, default: "", doc: A Phosphor name. Without one it is a robot.}
+  icons: {type: list, default: [], doc: The names of all icons. The parent loads them after `open`.}
+  open: {type: bool, doc: The list is open from the start.}
+emits:
+  pick: "{value}"
+  open: "{}, before the list is there."
+state:
+  shown: "=open"
+  query: ""
+derive:
+  q: "lower(trim(query))"
+  found: "!shown ? [] : q == '' ? icons : filter(icons, n => contains(lower(n), q))"
+on:
+  toggle: |
+    set shown = !shown
+    set query = ''
+    when shown: emit open {}
+  close: "set shown = false"
+  search: "set query = event.value"
+  pick(n): |
+    set shown = false
+    emit pick {value: n}
+template: |
+  <div class="dropdown icon-picker {shown ? 'open' : ''}" @outside="close">
+    <button type="button" class="icon-picker-trigger" aria-label="Icon" aria-expanded="{shown ? 'true' : 'false'}" @click="toggle"><span class="icon-picker-preview"><i class="ph ph-{value || 'robot'}"/></span></button>
+    <div :if="shown" class="icon-picker-menu">
+      <div class="icon-picker-search"><i class="ph ph-magnifying-glass"/><input type="text" spellcheck="false" placeholder="Search icons…" aria-label="Search icons" value={query} @input="search"/></div>
+      <div class="icon-picker-scroll">
+        <div class="icon-picker-inner" style="height: {ceil(len(found) / 4) * 34}px"><button :for="n, i in found" :key="n" type="button" class="icon-cell" aria-label={n} style="top: {floor(i / 4) * 34}px; left: {i % 4 * 25}%" @click="pick(n)"><i class="ph ph-{n}"/></button></div>
+        <p :if="len(found) == 0" class="icon-picker-empty">No matching icons.</p>
+      </div>
+    </div>
+  </div>
+css: |
+  .icon-picker { position: relative; flex: 0 0 auto; display: inline-flex; min-width: 0; }
+  .icon-picker-trigger { display: flex; align-items: center; gap: 8px; width: auto; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--fg); font: inherit; text-align: left; white-space: normal; cursor: pointer; }
+  .icon-picker-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .icon-picker-preview { width: 38px; height: 30px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; background: var(--panel-2); border-radius: 8px; color: var(--agent-accent, var(--accent)); font-size: 17px; line-height: 1; }
+  .icon-picker-menu {
+    position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; width: min(236px, calc(100vw - 24px)); display: flex; flex-direction: column;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, .6); overflow: hidden;
+  }
+  .icon-picker-search { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
+  .icon-picker-search .ph { font-size: 14px; color: var(--gray-dim); flex: 0 0 auto; }
+  .icon-picker-search input { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 9px; background: transparent; color: var(--fg); font: inherit; font-size: 12px; line-height: 18px; outline: none; }
+  .icon-picker-search input:focus { box-shadow: 0 0 0 3px var(--accent-tint); }
+  .icon-picker-search input::placeholder { color: var(--gray-dim); opacity: 1; }
+  .icon-picker-scroll { height: 136px; overflow-y: auto; position: relative; }
+  .icon-picker-inner { position: relative; width: 100%; }
+  .icon-cell { position: absolute; width: 25%; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--gray); cursor: pointer; font-size: 16px; line-height: 1; }
+  .icon-cell:hover { background: var(--panel); color: var(--fg); }
+  .icon-picker-empty { margin: 0; padding: 14px 0; text-align: center; color: var(--gray-dim); font-size: 11px; }
+states:
+  - {name: Robot, props: {}}
+  - {name: Picked, props: {value: hammer}}
+  - {name: Open, props: {open: true, value: hammer, icons: [robot, hammer, seal-check, eye, git-branch, clock, cube, gear, leaf, lightning, map-trifold, moon, note, package, pencil, rocket, sun, wrench]}}
+  - {name: No icons, note: Also while they load., props: {open: true}}

@@ -1,0 +1,196 @@
+component: project-tree
+group: Inference
+doc: The projects as folders, with their sessions in them. Sessions can be selected, renamed, and dragged into another folder. The parent keeps what is folded and what is selected.
+source: harness/app/src/components/project_tree.rs, session_state.rs
+width: 300px
+props:
+  projects: {type: list, default: [], doc: "Each one is {name}. A `/` in the name makes a folder in a folder."}
+  sessions: {type: list, default: [], doc: "Each one is {id, title, status, project, lastEventAt, createdAt, updatedAt, seatList}. The newest comes first, and one without a project goes to the end."}
+  agents: {type: obj, default: {}, doc: As in Presence.}
+  username: {type: str, default: ""}
+  active: {type: str, default: "", doc: The id of the session that is open.}
+  current: {type: str, default: "", doc: "What a form edits now, as `s:` and the id of a session, or `p:` and the name of a project."}
+  unread: {type: list, default: [], doc: The ids of the sessions with something new.}
+  open: {type: bool, default: true, doc: The whole section.}
+  collapsed: {type: list, default: [], doc: "The names of the folded projects. An empty name is the group of the sessions without a project."}
+  selected: {type: list, default: [], doc: The ids of the selected sessions.}
+  groups: {type: list, default: [], doc: The names of the selected projects.}
+  can_add: {type: bool, default: false, doc: Shows the plus.}
+  on_page: {type: bool, default: false, doc: "The tree is on the page of the chats. There a click on a row only selects it, and a click on the name opens it."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  toggle: "{open}, what the section has to become."
+  add: The plus was clicked.
+  collapse: "{collapsed}, the new list."
+  select: "{selected, groups}, the new lists."
+  open: "{id}, the session to open."
+  folder: "{name}, the project to open."
+  rename: "{kind, id, name, value}. The kind is session or project, and the value is the new name of the last part."
+  move: "{ids, project}, the sessions that were dropped on a project. An empty one takes them out of every project."
+state:
+  anchor: ""
+  editing: ""
+  draft: ""
+  held: []
+  drop: null
+  moved: false
+derive:
+  sorted: "sort(sort(map(sessions, s => merge(s, {project: s.project ?? '', at: s.lastEventAt || s.createdAt})), s => s.id), s => 0 - (time(s.at) ?? 0))"
+  made: "sort(uniq(flat(map(projects, p => map(range(len(filter(split(p.name, '/'), x => x))), i => join(slice(filter(split(p.name, '/'), x => x), 0, i + 1), '/'))))))"
+  folders: "uniq(made + filter(map(sorted, s => s.project), p => p))"
+  seen: "filter(folders, f => !some(collapsed, c => starts(f, c + '/')))"
+  leaves: "map(sorted, s => {kind: 'session', key: 's:' + s.id, id: s.id, project: s.project, name: s.title ?? '', label: trim(s.title ?? '') || 'Untitled', icon: 'chat-circle', at: s.at, seats: s.seatList ?? [], leaf: true, open: false, drop: '', tone: s.status == 'running' ? 'working' : s.status == 'error' ? 'error' : 'idle', says: s.status == 'running' ? 'running' : s.status == 'error' ? 'fail' : 'idle', when: 'created ' + (s.createdAt ? ['Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Wed'][floor(time(s.createdAt) / 86400000) % 7] + ' ' + date(s.createdAt, 'MMM') + ' ' + num(date(s.createdAt, 'DD')) + ' ' + ((num(date(s.createdAt, 'HH')) + 11) % 12 + 1) + ':' + date(s.createdAt, 'mm') + (num(date(s.createdAt, 'HH')) < 12 ? 'AM' : 'PM') + ' UTC' : '—') + ' modified ' + (s.updatedAt ? ['Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Wed'][floor(time(s.updatedAt) / 86400000) % 7] + ' ' + date(s.updatedAt, 'MMM') + ' ' + num(date(s.updatedAt, 'DD')) + ' ' + ((num(date(s.updatedAt, 'HH')) + 11) % 12 + 1) + ':' + date(s.updatedAt, 'mm') + (num(date(s.updatedAt, 'HH')) < 12 ? 'AM' : 'PM') + ' UTC' : '—')})"
+  filed: "flat(map(seen, f => [{kind: 'project', key: 'p:' + f, id: '', name: f, label: split(f, '/')[len(split(f, '/')) - 1], drop: f, depth: len(split(f, '/')) - 1, open: !some(collapsed, c => c == f), icon: some(collapsed, c => c == f) ? 'folder' : 'folder-open', leaf: !some(sorted, s => s.project == f) && !some(folders, x => starts(x, f + '/'))}] + (some(collapsed, c => c == f) ? [] : map(filter(leaves, s => s.project == f), s => merge(s, {depth: len(split(f, '/'))})))))"
+  loose: "map(filter(leaves, s => s.project == ''), s => merge(s, {depth: 1}))"
+  shut: "some(collapsed, c => c == '')"
+  rows: "filed + (len(loose) ? [{kind: 'unfiled', key: 'p:__unfiled', id: '', name: '(ungrouped)', label: '(ungrouped)', drop: '', depth: 0, open: !shut, icon: 'tray', leaf: false}] + (shut ? [] : loose) : [])"
+  ids: "map(filter(rows, r => r.kind == 'session'), r => r.id)"
+on:
+  toggle: "emit toggle {open: event.open}"
+  add: emit add
+  keep: ""
+  fold(r): "emit collapse {collapsed: some(collapsed, c => c == r.drop) ? filter(collapsed, c => c != r.drop) : collapsed + [r.drop]}"
+  row(r): |
+    when r.kind == 'unfiled': emit collapse {collapsed: shut ? filter(collapsed, c => c != '') : collapsed + ['']}
+    when r.kind == 'project' && (event.shift || event.ctrl): emit select {selected: selected, groups: some(groups, g => g == r.name) ? filter(groups, g => g != r.name) : groups + [r.name]}
+    when r.kind == 'project' && !(event.shift || event.ctrl): set anchor = ''
+    when r.kind == 'project' && !(event.shift || event.ctrl): emit select {selected: [], groups: len(groups) == 1 && groups[0] == r.name && !len(selected) ? [] : [r.name]}
+    when r.kind == 'session' && !moved && event.shift && index(ids, x => x == anchor) < 0: set anchor = r.id
+    when r.kind == 'session' && !moved && event.shift: emit select {selected: slice(ids, min(index(ids, x => x == anchor), index(ids, x => x == r.id)), max(index(ids, x => x == anchor), index(ids, x => x == r.id)) + 1), groups: []}
+    when r.kind == 'session' && !moved && event.ctrl && !event.shift: emit select {selected: some(selected, x => x == r.id) ? filter(selected, x => x != r.id) : selected + [r.id], groups: groups}
+    when r.kind == 'session' && !moved && !event.shift && !event.ctrl: set anchor = len(selected) == 1 && selected[0] == r.id && !len(groups) ? '' : r.id
+    when r.kind == 'session' && !moved && !event.shift && !event.ctrl && anchor != '' && !on_page: emit open {id: r.id}
+    when r.kind == 'session' && !moved && !event.shift && !event.ctrl: emit select {selected: anchor == '' ? [] : [r.id], groups: []}
+  name(r): |
+    when r.kind == 'session': emit open {id: r.id}
+    when r.kind == 'project': emit folder {name: r.name}
+  edit(r): |
+    when r.kind != 'unfiled': set draft = r.label
+    when r.kind != 'unfiled': set editing = r.key
+  type: set draft = event.value
+  key(r): |
+    when event.key == 'Enter' && editing == r.key: emit rename {kind: r.kind, id: r.id, name: r.name, value: draft}
+    when event.key == 'Enter' || event.key == 'Escape': set editing = ''
+  done(r): |
+    when editing == r.key: emit rename {kind: r.kind, id: r.id, name: r.name, value: draft}
+    when editing == r.key: set editing = ''
+  drag(r): |
+    when event.phase == 'start': set moved = false
+    when event.phase == 'end' && len(held): set moved = true
+    when r.kind == 'session' && editing != r.key && event.phase == 'move' && !len(held) && abs(event.dx) + abs(event.dy) > 4: set held = some(selected, x => x == r.id) ? selected : [r.id]
+    when event.phase == 'end' && len(held): emit select {selected: held, groups: groups}
+    when event.phase == 'end' && len(held) && drop != null: emit move {ids: held, project: drop}
+    when event.phase == 'end': set held = []
+    when event.phase == 'end': set drop = null
+  over(r): "when len(held) && r.kind != 'session': set drop = r.drop"
+  out(r): "when r.kind != 'session' && drop == r.drop: set drop = null"
+template: |
+  <div class="project-tree">
+    <RailHead title="Projects" icon="folders" section open={open} add={can_add ? 'New project' : ''} @toggle="toggle" @add="add"/>
+    <div :if="open" class="ptree-list">
+      <div :for="r in rows" :key="r.key" class="ptree-row {r.kind == 'session' ? 'is-session' : ''} {r.leaf ? 'is-leaf' : ''} {r.open ? 'is-open' : ''} {r.id && r.id == active ? 'is-active' : ''} {r.kind == 'session' && some(unread, x => x == r.id) ? 'is-unread' : ''} {(r.kind == 'session' && some(selected, x => x == r.id)) || (r.kind == 'project' && some(groups, x => x == r.name)) ? 'is-selected' : ''} {r.kind == 'session' && some(held, x => x == r.id) ? 'is-dragging' : ''} {r.kind != 'session' && drop == r.drop ? 'is-drop' : ''} {current && current == r.key ? 'is-current' : ''}" style="--d:{r.depth}" title={r.name} @click="row(r)" @dblclick="edit(r)" @drag="drag(r)" @enter="over(r)" @leave="out(r)">
+        <i class="ph ph-caret-right ptree-caret" @click="fold(r)"/>
+        <i class="ph ph-{r.icon} ptree-icon"/>
+        <input :if="editing == r.key" class="ptree-edit" type="text" aria-label="Edit name" value={draft} autofocus @input="type" @click="keep" @dblclick="keep" @keydown="key(r)" @focusout="done(r)"/>
+        <span :else :if="r.kind == 'project' || (on_page && r.kind == 'session')" class="ptree-name" title={r.name} @click="name(r)">{r.label}</span>
+        <span :else class="ptree-name" title={r.name}>{r.label}</span>
+        <span :if="r.kind == 'session' && len(r.seats)" class="ptree-presence"><Presence participants={r.seats} agents={agents} username={username} cap={4} compact/></span>
+        <SessionState :if="r.kind == 'session'" tone={r.tone} title={r.says}/>
+        <span :if="r.at" class="ptree-time"><Reltime at={r.at} title={r.when} now={now}/></span>
+      </div>
+      <p :if="!len(rows)" class="ptree-empty">No projects yet.</p>
+    </div>
+  </div>
+css: |
+  .project-tree { display: flex; flex-direction: column; }
+  .ptree-list { display: flex; flex-direction: column; gap: 1px; }
+  .ptree-row {
+    display: flex; align-items: center; gap: 6px;
+    min-width: 0;
+    padding: 4px 6px;
+    padding-left: calc(6px + var(--d, 0) * 14px);
+    border-radius: 7px;
+    border: 1px solid transparent;
+    color: var(--gray);
+    font-size: 12px;
+    line-height: 18px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .ptree-row:hover { background: var(--panel-2); color: var(--fg); }
+  .ptree-caret { flex: 0 0 auto; width: 12px; font-size: 10px; color: var(--gray-dim); transition: transform .13s; }
+  .ptree-row.is-leaf .ptree-caret { visibility: hidden; }
+  .ptree-row.is-open .ptree-caret { transform: rotate(90deg); }
+  .ptree-icon { flex: 0 0 auto; font-size: 13px; color: var(--gray-dim); }
+  .ptree-name { flex: 0 1 auto; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  input.ptree-edit {
+    flex: 1 1 auto; min-width: 0; width: 0;
+    box-sizing: border-box; min-height: 0; height: 18px;
+    padding: 0; border: 0; border-radius: 0;
+    font: inherit; line-height: inherit; color: inherit;
+    background: transparent; user-select: text;
+  }
+  input.ptree-edit:focus { outline: none; box-shadow: inset 0 -1px var(--gray-dim); }
+  .ptree-presence { flex: 0 0 auto; }
+  .ptree-time { flex: 0 0 auto; font-size: 11px; color: var(--gray-dim); font-variant-numeric: tabular-nums; }
+  .ptree-row.is-session .ptree-name { color: var(--gray); }
+  .ptree-row.is-selected {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--fg);
+  }
+  .ptree-row.is-selected .ptree-name { color: var(--fg); }
+  .ptree-row.is-session.is-active .ptree-name { color: var(--fg); }
+  .ptree-row.is-session.is-active .ptree-caret { visibility: hidden; }
+  .ptree-row.is-unread .ptree-name { font-weight: bold; }
+  .ptree-row.is-dragging { opacity: .4; }
+  .ptree-row.is-current {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--fg);
+  }
+  .ptree-row.is-drop { background: var(--accent-glow); border-color: var(--accent); color: var(--fg); }
+  .ptree-row.is-drop .ptree-icon { color: var(--accent); }
+  .ptree-empty { margin: 0; padding: 10px 6px; color: var(--gray-dim); font-size: 11px; }
+states:
+  - name: Projects
+    note: "Drag a session on a folder to move it, and double-click a name to change it."
+    props:
+      can_add: true
+      active: s-1
+      unread: [s-3]
+      projects: [{name: acme/atlas}, {name: acme/lantern}, {name: scratch}]
+      agents: {planner: {icon: compass, accent: "#38bdf8"}, builder: {icon: hammer, accent: "#be5cff"}, reviewer: {icon: seal-check, accent: "#de4a91"}}
+      now: 1798120920000
+      sessions:
+        - {id: s-1, title: Which model does the config point at?, status: ready, project: acme/atlas, lastEventAt: "2026-12-24T13:50:00Z", createdAt: "2026-12-24T09:12:00Z", updatedAt: "2026-12-24T13:50:00Z", seatList: [{kind: user, handle: user}, {kind: agent, handle: planner}, {kind: agent, handle: builder}]}
+        - {id: s-2, title: Two features in two worktrees at the same time, status: running, project: acme/atlas, lastEventAt: "2026-12-24T14:01:30Z", createdAt: "2026-12-23T09:12:00Z", updatedAt: "2026-12-24T14:01:30Z", seatList: [{kind: user, handle: user}, {kind: agent, handle: planner}, {kind: agent, handle: builder}, {kind: agent, handle: reviewer}, {kind: agent, handle: tester}, {kind: agent, handle: writer}]}
+        - {id: s-3, title: "", status: error, project: acme/lantern, createdAt: "2026-12-21T09:12:00Z", updatedAt: "2026-12-21T09:12:00Z", seatList: []}
+        - {id: s-4, title: Notes, status: ready, createdAt: "2026-10-21T09:12:00Z", updatedAt: "2026-10-21T09:12:00Z", seatList: [{kind: user, handle: user}]}
+  - name: Selected and folded
+    props:
+      collapsed: [acme/lantern, ""]
+      selected: [s-1, s-2]
+      groups: [scratch]
+      projects: [{name: acme/atlas}, {name: acme/lantern}, {name: scratch}]
+      agents: {planner: {icon: compass, accent: "#38bdf8"}, builder: {icon: hammer, accent: "#be5cff"}, reviewer: {icon: seal-check, accent: "#de4a91"}}
+      now: 1798120920000
+      sessions:
+        - {id: s-1, title: Which model does the config point at?, status: ready, project: acme/atlas, lastEventAt: "2026-12-24T13:50:00Z", createdAt: "2026-12-24T09:12:00Z", updatedAt: "2026-12-24T13:50:00Z", seatList: [{kind: user, handle: user}, {kind: agent, handle: planner}, {kind: agent, handle: builder}]}
+        - {id: s-2, title: Two features in two worktrees at the same time, status: running, project: acme/atlas, lastEventAt: "2026-12-24T14:01:30Z", createdAt: "2026-12-23T09:12:00Z", updatedAt: "2026-12-24T14:01:30Z", seatList: [{kind: user, handle: user}, {kind: agent, handle: planner}, {kind: agent, handle: builder}, {kind: agent, handle: reviewer}, {kind: agent, handle: tester}, {kind: agent, handle: writer}]}
+        - {id: s-3, title: "", status: error, project: acme/lantern, createdAt: "2026-12-21T09:12:00Z", updatedAt: "2026-12-21T09:12:00Z", seatList: []}
+        - {id: s-4, title: Notes, status: ready, createdAt: "2026-10-21T09:12:00Z", updatedAt: "2026-10-21T09:12:00Z", seatList: [{kind: user, handle: user}]}
+  - name: On the page of the chats
+    props:
+      on_page: true
+      current: "p:acme/lantern"
+      projects: [{name: acme/atlas}, {name: acme/lantern}, {name: scratch}]
+      agents: {planner: {icon: compass, accent: "#38bdf8"}, builder: {icon: hammer, accent: "#be5cff"}, reviewer: {icon: seal-check, accent: "#de4a91"}}
+      now: 1798120920000
+      sessions:
+        - {id: s-1, title: Which model does the config point at?, status: ready, project: acme/atlas, lastEventAt: "2026-12-24T13:50:00Z", createdAt: "2026-12-24T09:12:00Z", updatedAt: "2026-12-24T13:50:00Z", seatList: [{kind: user, handle: user}, {kind: agent, handle: planner}, {kind: agent, handle: builder}]}
+        - {id: s-2, title: Two features in two worktrees at the same time, status: running, project: acme/atlas, lastEventAt: "2026-12-24T14:01:30Z", createdAt: "2026-12-23T09:12:00Z", updatedAt: "2026-12-24T14:01:30Z", seatList: [{kind: user, handle: user}, {kind: agent, handle: planner}, {kind: agent, handle: builder}, {kind: agent, handle: reviewer}, {kind: agent, handle: tester}, {kind: agent, handle: writer}]}
+        - {id: s-3, title: "", status: error, project: acme/lantern, createdAt: "2026-12-21T09:12:00Z", updatedAt: "2026-12-21T09:12:00Z", seatList: []}
+        - {id: s-4, title: Notes, status: ready, createdAt: "2026-10-21T09:12:00Z", updatedAt: "2026-10-21T09:12:00Z", seatList: [{kind: user, handle: user}]}
+  - {name: Empty, props: {can_add: true}}
+  - {name: Folded, props: {open: false, can_add: true}}

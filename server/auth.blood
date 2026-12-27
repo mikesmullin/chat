@@ -1,0 +1,79 @@
+/// Who asks, and what they may do. A route unit says `needs:`, and this decides. No route checks it by itself.
+namespace harness
+
+/// What a person can be allowed to do everywhere. An admin may do all of it.
+pub const CAPABILITIES: [str; 14] = ["session.create", "session.invite", "agent.create", "automation.create", "project.create", "sandbox.create", "repo.manage", "pr.create", "pr.review", "pr.merge", "job.manage", "job.trigger", "inbox.manage", "mcp.manage"]
+
+/// The names that every rule and statement of a route can use besides its inputs.
+pub const GIVEN: [str; 7] = ["now", "new_id", "me", "me_name", "me_handle", "admin", "device"]
+
+// Not the name that the Rust harness has: a browser sends the cookies of 127.0.0.1 to every port.
+const COOKIE: str = "harness_blood"
+const YEAR: u64 = 31_536_000
+
+pub struct Actor { pub id: i64 = 0, pub name: str = "", pub admin: bool = false, pub device: i64 = 0 }
+
+/// The name in a mention: `Ann Lee` is `@ann-lee`.
+pub fn handle_of(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let dash = false
+    for c in std.bytes.of_str(std.text.ascii_lower_str(name)) {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { if dash && out.len() > 0 { out.push_byte('-') }; dash = false; out.push_byte(c) } else { dash = true }
+    }
+    if out.is_empty() { "agent" } else { std.bytes.Bytes.into_str_lossy(move out) }
+}
+
+pub fn hash_of(token: str) -> str { let b: [u8] = token; let d = std.crypto.sha256(b); std.text.to_hex([x for x in d]) }
+
+/// The token that a request carries, from the header of a script or from the cookie of a browser.
+priv fn token_of(c: hyper.Ctx) -> (str, bool) {
+    if c.header("Authorization") is .Some(h) && h.starts_with("Bearer ") { return (h[7..].trim().clone(), true) }
+    for part in (c.header("Cookie") ?? "").split(";") { let p = part.trim(); if p.starts_with("$COOKIE=") { return (p[COOKIE.len() + 1..].clone(), false) } }
+    ("", false)
+}
+
+priv fn cell_int(v: bsqlite.OwnedVal) -> i64 { match v { .Int(n) => n, _ => 0 } }
+priv fn cell_text(h: vein.Heap, v: bsqlite.OwnedVal) -> str { let own = h.clone(); let x = from_sql(mut own, v); own.text_of(x) }
+
+const IS_ADMIN: str = "EXISTS (SELECT 1 FROM team_members m WHERE m.user_id = p.name COLLATE NOCASE AND lower(m.role) = 'admin')"
+
+/// Without a token it is the owner, because the server listens on this computer only. A token that is wrong, old or revoked is nobody:
+/// taking a token back must not turn its holder into the owner.
+pub fn actor_of(c: hyper.Ctx) -> Actor needs { Data } fails { Stop } {
+    let (token, script) = token_of(c)
+    let found = if token.is_empty() { try Data.read("SELECT p.id, p.name, 1, 0 FROM principal p WHERE p.id = 1", []) }
+        else if script { try Data.read("SELECT p.id, p.name, $IS_ADMIN, 0 FROM pats t JOIN principal p ON p.id = t.user_id WHERE t.token_hash = ? AND t.revoked = 0 AND (t.expires_at IS NULL OR t.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AND p.disabled = 0 AND p.kind = 'user'", [bsqlite.OwnedVal.text(hash_of(token))]) }
+        else { try Data.read("SELECT p.id, p.name, $IS_ADMIN, d.id FROM device d JOIN principal p ON p.id = d.user_id WHERE d.token_hash = ? AND d.revoked_at IS NULL AND p.disabled = 0", [bsqlite.OwnedVal.text(hash_of(token))]) }
+    let rows = match found { .Ok(r) => r, .Err(e) => fail Stop.Broken { why: e.why() } }
+    if rows.items.is_empty() {
+        if token.is_empty() { return Actor { id: 1, name: "owner", admin: true } }
+        fail Stop.Refused { code: "signed_out" }
+    }
+    let r = rows.items[0]
+    Actor { id: cell_int(r[0]), name: cell_text(vein.Heap.new(), r[1]), admin: cell_int(r[2]) != 0, device: cell_int(r[3]) }
+}
+
+/// Fails when the person may not do what the route needs.
+pub fn Actor.may(a: Actor, needs: Vec<str>) needs { Data } fails { Stop } {
+    for n in needs {
+        if n == "anyone" || n == "user" || a.admin { continue }
+        if n == "admin" { fail Stop.Refused { code: "not_allowed" } }
+        let rows = match (try Data.read("SELECT 1 FROM user_capability WHERE user_id = ? AND capability = ?", [bsqlite.OwnedVal.Int(a.id), bsqlite.OwnedVal.text(n)])) { .Ok(r) => r, .Err(e) => fail Stop.Broken { why: e.why() } }
+        if rows.items.is_empty() { fail Stop.Refused { code: "not_allowed" } }
+    }
+}
+
+/// The two errors that `needs` adds to a route.
+pub fn needs_failures() -> Vec<Failure> {
+    [Failure { code: "signed_out", status: 401, message: "The token is wrong, too old, or was taken back.", fix: "Sign in again with POST /api/auth/login." }, Failure { code: "not_allowed", status: 403, message: "You may not do this.", fix: "Ask an admin for the right that `needs` names." }]
+}
+
+/// The cookie after signing in, or the one that removes it. No script of a page can read it.
+pub fn cookie_line(token: str) -> str { if token.is_empty() { "$COOKIE=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" } else { "$COOKIE=$token; Path=/; HttpOnly; SameSite=Lax; Max-Age=$YEAR" } }
+
+/// A new token, its hash for the database, and what of it people may see. The token itself is in one answer, once.
+pub fn token_new(mut h: vein.Heap, mark: str) -> Vec<(str, vein.Val)> needs { std.sys.Random } fails { Stop } {
+    let b = std.sys.Random.bytes(32) catch { _ => fail Stop.Broken { why: "no random bytes" } }
+    let t = "$mark${std.text.to_hex(b)}"
+    [("token", h.str(t)), ("token_hash", h.str(hash_of(t))), ("token_hint", h.str("${t[0..4]}…${t[t.len() - 2..]}"))]
+}

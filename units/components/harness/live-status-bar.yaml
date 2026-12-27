@@ -1,0 +1,27 @@
+component: live-status-bar
+group: Factory
+doc: The line that says that a run is in progress, for how long, and which agent works on it. Without a run the parent leaves it out.
+source: harness/app/src/components/live_status_bar.rs
+width: 420px
+props:
+  at: {type: any, required: true, doc: "When the stage started, as ISO text or in milliseconds."}
+  agent: {type: str, default: ""}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+template: |
+  <div class="live-status-bar"><i class="ph ph-arrows-clockwise lsb-spin"/><span>in progress</span><Reltime at={at} now={now}/><span :if="agent" class="lsb-worker">{agent}</span></div>
+css: |
+  .live-status-bar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 10px; border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    font-size: 11.5px; color: var(--fg);
+  }
+  .live-status-bar .lsb-spin { color: var(--accent); }
+  .live-status-bar .lsb-worker {
+    margin-left: auto; font-size: 10.5px; padding: 1px 6px;
+    border-radius: 6px; border: 1px solid var(--border); color: var(--gray);
+  }
+states:
+  - {name: With an agent, props: {at: "2026-12-24T13:58:00Z", agent: builder, now: 1798120920000}}
+  - {name: Without an agent, props: {at: "2026-12-24T14:01:48Z", now: 1798120920000}}

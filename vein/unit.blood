@@ -41,7 +41,7 @@ pub struct Stmt {
 pub struct Handler { pub name: str, pub params: Vec<u32>, pub body: Vec<Stmt> }
 
 @derive(Copy, Eq)
-pub enum NodeKind { Elem, Comp, Dynamic, Text, Slot }
+pub enum NodeKind { Elem, Comp, Dynamic, Text, Slot, Rich }
 
 pub struct Listen { pub event: str, pub handler: u32, pub args: Vec<u32> }
 
@@ -419,6 +419,7 @@ priv fn Lib.element(mut l: Lib, mut h: Heap, mut u: Unit, mut m: Markup, in_svg:
         if !u.uses.contains(n.tag) { u.uses.push(n.tag.clone()) }
     } else if tag == "slot" { n.kind = .Slot }
     else if tag == "component" { n.kind = .Dynamic }
+    else if tag == "rich" { n.kind = .Rich }
     else if is_banned(tag) || tag.is_empty() { u.err("template", "`<$tag>` is not allowed in a unit") }
 
     while m.at < m.src.len() {
@@ -470,6 +471,7 @@ priv fn Lib.element(mut l: Lib, mut h: Heap, mut u: Unit, mut m: Markup, in_svg:
             ":else" => n.is_else = true,
             ":key" => n.key = l.expr(mut h, mut u, at, bare),
             ":is" => n.text = l.expr(mut h, mut u, at, bare),
+            "of" if n.kind == .Rich => n.text = l.expr(mut h, mut u, at, bare),
             ":props" => n.more = l.expr(mut h, mut u, at, bare),
             ":canvas" => n.canvas = true,
             ":for" => {

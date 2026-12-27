@@ -1,0 +1,38 @@
+component: page-title
+group: Layout
+doc: The heading of a page, with its icon. The buttons at the right stand between its tags. It stays at the top of a Page that scrolls.
+source: harness/app/src/components/page.rs
+width: 420px
+props:
+  label: {type: str, default: ""}
+  icon: {type: icon, default: "", doc: Without one there is only the text.}
+  under_toolbar: {type: bool, default: false, doc: "Set it when a PageToolbar is above it, so that the heading stops below that."}
+template: |
+  <div class="page-head {under_toolbar ? 'under' : ''}">
+    <div class="page-head-title"><i :if="icon" class="ph ph-{icon}"/><span>{label}</span></div>
+    <slot/>
+  </div>
+css: |
+  .page-head {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    min-width: 0;
+    position: sticky;
+    top: calc(-1 * var(--page-pad-y, 0px));
+    z-index: 2;
+    margin: calc(-1 * var(--page-pad-y, 0px)) calc(-1 * var(--page-pad-x, 0px)) 0;
+    padding: var(--page-pad-y, 0px) var(--page-pad-x, 0px) 0;
+    background-color: var(--panel);
+  }
+  .page-head.under { top: 28px; margin-top: 0; padding-top: 0; }
+  .page-head-title {
+    flex: 1 1 auto; min-width: 0;
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 15px; font-weight: 700; color: var(--text); line-height: 1.4;
+    background-color: var(--panel);
+  }
+  .page-head-title .ph { font-size: 16px; line-height: 1; color: inherit; }
+states:
+  - {name: With an icon, props: {label: Page Title, icon: robot}}
+  - {name: Only text, props: {label: Page Title}}
+  - {name: Below a toolbar, props: {label: Pull requests, icon: git-pull-request, under_toolbar: true}}
+  - {name: Long, props: {label: The sessions of every project that worked on the map since the start of the last week, icon: chat-circle}}

@@ -1,0 +1,454 @@
+/// Jobs: what needs the job files on disk. A job is a file that people edit, and the table is a copy of it.
+/// Nothing here runs a job: a run waits in the queue until there is an agent engine.
+namespace harness
+
+pub const JOBS_FUNS: [str; 5] = ["jobs.register", "jobs.sync", "jobs.file", "jobs.delete", "jobs.enqueue"]
+
+pub fn World.jobs(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    match name {
+        "jobs.register" => w.job_register(mut h, args)?,
+        "jobs.sync" => w.job_sync(mut h)?,
+        "jobs.file" => w.job_text(mut h, args)?,
+        "jobs.delete" => w.job_delete(mut h, args)?,
+        "jobs.enqueue" => job_enqueue(mut h, args)?,
+        _ => fail Stop.Broken { why: "no such host function" },
+    }
+}
+
+// ── What a job file may say ─────────────────────────────────────────────────────────────────────
+
+/// Where a file may name other files, and the stages it had so far.
+priv struct JobPlace { root: str, dir: str, names: Vec<str> = [] }
+
+priv fn job_bad(mut bad: Vec<hyper.Issue>, path: str, why: str) { bad.push(hyper.Issue { path: path.clone(), code: "invalid", message: why.clone() }) }
+
+priv fn job_unknown(h: vein.Heap, v: vein.Val, allowed: str, path: str, mut bad: Vec<hyper.Issue>) {
+    let known = allowed.split(" ")
+    for i in 0..v.len() { let k = h.text_of(h.key_at(v, i)); if !known.any({ a => a == k }) { job_bad(mut bad, "$path.$k", "There is no such field here. It knows: $allowed.") } }
+}
+
+/// A text of the file, or nothing when it is missing or wrong.
+priv fn job_str(h: vein.Heap, v: vein.Val, key: str, path: str, needed: bool, max: u64, mut bad: Vec<hyper.Issue>) -> vein.Val {
+    let (x, at) = (h.field(v, key), "$path.$key")
+    match x {
+        .Null => { if needed { job_bad(mut bad, at, "It is needed.") } },
+        .Str { .. } => {
+            let s = h.text_of(x)
+            if needed && s.trim().is_empty() { job_bad(mut bad, at, "It is needed.") } else if std.text.char_count(s) > max { job_bad(mut bad, at, "It has at most $max characters.") } else { return x }
+        },
+        _ => job_bad(mut bad, at, "It is a text. Put a number in quotes."),
+    }
+    vein.Val.Null
+}
+
+priv fn job_name_ok(s: str) -> bool {
+    let b: [u8] = s
+    b.len() > 0 && b.len() <= 99 && job_plain(b[0]) && b.all({ c => job_plain(c) || c == '.' || c == '_' || c == '-' })
+}
+
+priv fn job_plain(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
+
+const JOB_TEXT: u64 = 10_000
+
+priv fn job_env(mut h: vein.Heap, env: vein.Val, path: str, mut bad: Vec<hyper.Issue>) -> vein.Val {
+    let out = h.obj([])
+    if env is .Null { return out }
+    if !(env is .Obj { .. }) { job_bad(mut bad, path, "It is a map of names and texts."); return out }
+    if env.len() > 128 { job_bad(mut bad, path, "It has at most 128 entries.") }
+    for i in 0..env.len() { let k = h.key_at(env, i); let v = job_str(h, env, h.text_of(k), path, false, JOB_TEXT, mut bad); if !(v is .Null) { out = h.with(out, k, v) } else if h.val_at(env, i) is .Null { job_bad(mut bad, "$path.${h.text_of(k)}", "It is a text.") } }
+    out
+}
+
+priv fn job_params(mut h: vein.Heap, params: vein.Val, mut bad: Vec<hyper.Issue>) -> vein.Val {
+    let out = h.obj([])
+    if params is .Null { return out }
+    if !(params is .Obj { .. }) { job_bad(mut bad, "params", "It is a map of names, each with {default?: text}."); return out }
+    if params.len() > 128 { job_bad(mut bad, "params", "It has at most 128 entries.") }
+    for i in 0..params.len() {
+        let (k, v) = (h.key_at(params, i), h.val_at(params, i))
+        let path = "params.${h.text_of(k)}"
+        if !is_def_name(h.text_of(k)) { job_bad(mut bad, path, "The name is also a variable: letters, digits, _ and -, and no digit at the start."); continue }
+        if !(v is .Obj { .. }) { job_bad(mut bad, path, "It is a map with at most one field: default."); continue }
+        job_unknown(h, v, "default", path, mut bad)
+        let to = job_str(h, v, "default", path, false, JOB_TEXT, mut bad)
+        let spec = if to is .Null { h.obj([]) } else { let f: Vec<(str, vein.Val)> = [("default", to)]; pack(mut h, f) }
+        out = h.with(out, k, spec)
+    }
+    out
+}
+
+priv fn job_steps(mut h: vein.Heap, mut p: JobPlace, steps: vein.Val, path: str, depth: u64, fork: bool, agent: bool, mut bad: Vec<hyper.Issue>) -> vein.Val needs { std.sys.Fs } {
+    let out: Vec<vein.Val> = []
+    if steps is .Null { return h.list(out) }
+    if !(steps is .List { .. }) { job_bad(mut bad, path, "It is a list of steps."); return h.list(out) }
+    for i in 0..steps.len() {
+        let (step, at) = (h.at(steps, i), "$path[$i]")
+        if !(step is .Obj { .. }) || step.len() != 1 { job_bad(mut bad, at, "A step is a map with one field: agent, shell, input, pr or parallel."); continue }
+        let (kind, v) = (h.text_of(h.key_at(step, 0)), h.val_at(step, 0))
+        match kind {
+            "agent" | "shell" => { if kind == "agent" && !agent { job_bad(mut bad, "$at.agent", "The stage needs an agent for this step.") }; let _ = job_str(h, step, kind, at, true, JOB_TEXT, mut bad) },
+            "input" => { if v is .Obj { .. } { job_unknown(h, v, "question", "$at.input", mut bad) }; let _ = job_str(h, v, "question", "$at.input", true, 2_000, mut bad) },
+            "pr" => {
+                if v is .Obj { .. } { job_unknown(h, v, "repo branch title path", "$at.pr", mut bad) }
+                for k in ["repo", "branch", "title"] { let _ = job_str(h, v, k, "$at.pr", true, 200, mut bad) }
+                if h.has(v, "path") { let _ = job_str(h, v, "path", "$at.pr", true, 500, mut bad) }
+            },
+            "parallel" => {
+                if !fork { job_bad(mut bad, at, "These steps cannot fork."); continue }
+                if depth > 0 { job_bad(mut bad, at, "A fork inside of a fork does not work."); continue }
+                if !(v is .List { .. }) { job_bad(mut bad, "$at.parallel", "It is a list of stages."); continue }
+                let all: Vec<vein.Val> = []
+                for k in 0..v.len() { all.push(job_stage(mut h, mut p, h.at(v, k), "$at.parallel[$k]", 1, mut bad)) }
+                let f: Vec<(str, vein.Val)> = [("parallel", h.list(all))]
+                out.push(pack(mut h, f))
+                continue
+            },
+            _ => { job_bad(mut bad, at, "There is no step $kind. It knows: agent, shell, input, pr, parallel."); continue },
+        }
+        out.push(step)
+    }
+    h.list(out)
+}
+
+/// The repositories and volumes of a stage or an agent.
+priv fn job_sandbox(mut h: vein.Heap, v: vein.Val, path: str, mut bad: Vec<hyper.Issue>) -> vein.Val {
+    if v is .Null { return v }
+    if !(v is .Obj { .. }) { job_bad(mut bad, path, "It is a map with repos and volumes."); return vein.Val.Null }
+    job_unknown(h, v, "repos volumes", path, mut bad)
+    for k in ["repos", "volumes"] { if h.has(v, k) && !(h.field(v, k) is .List { .. }) { job_bad(mut bad, "$path.$k", "It is a list.") } }
+    let (repos, volumes, mounts): (Vec<vein.Val>, Vec<vein.Val>, Vec<str>) = ([], [], [])
+    let list = h.field(v, "repos")
+    if list is .List { .. } { for i in 0..list.len() {
+        let (r, at) = (h.at(list, i), "$path.repos[$i]")
+        if !(r is .Obj { .. }) { job_bad(mut bad, at, "It is a map with url and maybe ref."); continue }
+        job_unknown(h, r, "url ref", at, mut bad)
+        let f: Vec<(str, vein.Val)> = [("url", job_str(h, r, "url", at, true, 500, mut bad)), ("ref", job_str(h, r, "ref", at, false, 200, mut bad))]
+        repos.push(pack(mut h, f))
+    } }
+    let list = h.field(v, "volumes")
+    if list is .List { .. } { for i in 0..list.len() {
+        let (o, at) = (h.at(list, i), "$path.volumes[$i]")
+        if !(o is .Obj { .. }) { job_bad(mut bad, at, "It is {name, mount, mode?} or {type: bind, path, mount, mode?}."); continue }
+        let kind = if h.has(o, "type") { h.field_str(o, "type") } else { "volume" }
+        if kind != "volume" && kind != "bind" { job_bad(mut bad, "$at.type", "It is volume or bind."); continue }
+        let key = if kind == "bind" { "path" } else { "name" }
+        job_unknown(h, o, "type $key mount mode", at, mut bad)
+        let (from, mount) = (job_str(h, o, key, at, true, if kind == "bind" { 500 } else { 200 }, mut bad), job_str(h, o, "mount", at, true, 200, mut bad))
+        let (dir, to) = (h.text_of(from), h.text_of(mount))
+        if kind == "bind" && !dir.is_empty() && (dir == "/" || dir.contains(" ") || dir.contains(":") || dir.contains(",") || !(dir.starts_with("/") || dir.starts_with("<"))) { job_bad(mut bad, "$at.path", "It is a whole path, not / itself, without spaces, : and ,.") }
+        if !to.is_empty() && !to.starts_with("/") { job_bad(mut bad, "$at.mount", "It is a whole path in the sandbox.") }
+        if !to.is_empty() && mounts.contains(to) { job_bad(mut bad, "$path.volumes", "Two volumes have the mount $to.") }
+        mounts.push(to)
+        let mode = h.field(o, "mode")
+        if mode is .Null { mode = h.str("rw") } else if h.text_of(mode) != "ro" && h.text_of(mode) != "rw" { job_bad(mut bad, "$at.mode", "It is ro or rw.") }
+        let f: Vec<(str, vein.Val)> = [("type", h.str(kind)), (key, from), ("mount", mount), ("mode", mode)]
+        volumes.push(pack(mut h, f))
+    } }
+    if repos.is_empty() && volumes.is_empty() { return vein.Val.Null }
+    let f: Vec<(str, vein.Val)> = [("repos", h.list(repos)), ("volumes", h.list(volumes))]
+    pack(mut h, f)
+}
+
+/// The text of a file that has to be below `root`, also when it is a link. It does not say what else is on the disk.
+priv fn job_file_below(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(real) = (try std.sys.Fs.resolve(path)) else { return .None }
+    if !real.starts_with("$root/") { return .None }
+    match (try std.sys.Fs.stat(real)) { .Ok(s) if s.kind is .File && s.len <= 1_000_000 => (try std.sys.Fs.read_text(real)).ok(), _ => .None }
+}
+
+priv fn job_words(h: vein.Heap, v: vein.Val, key: str, path: str, max: u64, mut bad: Vec<hyper.Issue>) {
+    let list = h.field(v, key)
+    if list is .Null { return }
+    if !(list is .List { .. }) || list.len() > 64 { job_bad(mut bad, "$path.$key", "It is a list of at most 64 texts."); return }
+    for i in 0..list.len() { let x = h.at(list, i); if !(x is .Str { .. }) || h.text_of(x).trim().is_empty() || std.text.char_count(h.text_of(x)) > max { job_bad(mut bad, "$path.$key[$i]", "It is a text of at most $max characters.") } }
+}
+
+/// The agent of a stage, which is a file of its own.
+priv fn job_agent(mut h: vein.Heap, p: JobPlace, name: str, path: str, mut bad: Vec<hyper.Issue>) -> vein.Val needs { std.sys.Fs } {
+    let .Some(text) = job_file_below(p.root, if name.starts_with("/") { name.clone() } else { "${p.dir}/$name" }) else { job_bad(mut bad, path, "There is no such file where agents can be."); return vein.Val.Null }
+    let doc = h.yaml(text) catch { e => { job_bad(mut bad, path, "The file is no YAML: ${e.why}"); return vein.Val.Null } }
+    if !(doc is .Obj { .. }) || !(h.field(doc, "agent") is .Obj { .. }) { job_bad(mut bad, path, "The file has no agent."); return vein.Val.Null }
+    job_unknown(h, doc, "apiVersion kind agent sandbox", path, mut bad)
+    if h.field_str(doc, "apiVersion") != "chat/v1" { job_bad(mut bad, "$path.apiVersion", "It is chat/v1.") }
+    if h.field_str(doc, "kind") != "Agent" { job_bad(mut bad, "$path.kind", "It is Agent.") }
+    let (a, at) = (h.field(doc, "agent"), "$path.agent")
+    job_unknown(h, a, "name description model system_prompt tools labels blackboard", at, mut bad)
+    job_words(h, a, "labels", at, 100, mut bad)
+    job_words(h, a, "tools", at, 128, mut bad)
+    let model = job_str(h, a, "model", at, true, 301, mut bad)
+    if !(model is .Null) {
+        let parts = h.text_of(model).split(":")
+        if parts.len() != 2 || parts.any({ x => let b: [u8] = x; b.len() == 0 || !b.all({ c => job_plain(c) || c == '.' || c == '_' || c == '-' }) }) { job_bad(mut bad, "$at.model", "It is provider:model in small letters.") }
+    }
+    let f: Vec<(str, vein.Val)> = [
+        ("name", job_str(h, a, "name", at, true, 200, mut bad)), ("description", job_str(h, a, "description", at, false, 500, mut bad)), ("model", model), ("labels", h.field(a, "labels")), ("tools", h.field(a, "tools")),
+        ("blackboard", job_str(h, a, "blackboard", at, false, 100_000, mut bad)), ("systemPrompt", job_str(h, a, "system_prompt", at, true, 50_000, mut bad)), ("sandbox", job_sandbox(mut h, h.field(doc, "sandbox"), "$path.sandbox", mut bad)),
+    ]
+    pack(mut h, f)
+}
+
+priv fn job_budget(mut h: vein.Heap, v: vein.Val, path: str, mut bad: Vec<hyper.Issue>) -> vein.Val {
+    if v is .Null { return v }
+    if !(v is .Obj { .. }) { job_bad(mut bad, path, "It is a map with max_turns and wall_clock_ms."); return vein.Val.Null }
+    job_unknown(h, v, "max_turns wall_clock_ms", path, mut bad)
+    let f: Vec<(str, vein.Val)> = []
+    for (from, to) in [("max_turns", "maxTurns"), ("wall_clock_ms", "wallClockMs")] {
+        if !h.has(v, from) { continue }
+        let n = h.field(v, from).num()
+        if h.field(v, from) is .Num(_) && n >= 1.0 && n.to_u64().to_f64() == n { f.push((to.clone(), h.field(v, from))) } else { job_bad(mut bad, "$path.$from", "It is a whole number above 0.") }
+    }
+    pack(mut h, f)
+}
+
+priv fn job_stage(mut h: vein.Heap, mut p: JobPlace, s: vein.Val, path: str, depth: u64, mut bad: Vec<hyper.Issue>) -> vein.Val needs { std.sys.Fs } {
+    if !(s is .Obj { .. }) { job_bad(mut bad, path, "A stage is a map."); return vein.Val.Null }
+    let name = job_str(h, s, "name", path, true, 200, mut bad)
+    if !(name is .Null) { let n = h.text_of(name); if p.names.contains(n) { job_bad(mut bad, "$path.name", "Two stages have the name $n.") }; p.names.push(n) }
+    let branches = h.field(s, "parallel")
+    if !(branches is .Null) {
+        job_unknown(h, s, "name parallel", path, mut bad)
+        if depth > 0 { job_bad(mut bad, "$path.parallel", "A fork inside of a fork does not work."); return vein.Val.Null }
+        if !(branches is .List { .. }) { job_bad(mut bad, "$path.parallel", "It is a list of stages."); return vein.Val.Null }
+        let all: Vec<vein.Val> = []
+        for i in 0..branches.len() { all.push(job_stage(mut h, mut p, h.at(branches, i), "$path.parallel[$i]", 1, mut bad)) }
+        let f: Vec<(str, vein.Val)> = [("name", name), ("parallel", h.list(all))]
+        return pack(mut h, f)
+    }
+    job_unknown(h, s, "name agent sandbox env steps parallel isolation budget", path, mut bad)
+    let (who, box) = (job_str(h, s, "agent", path, h.has(s, "agent") && !(h.field(s, "agent") is .Null), 500, mut bad), h.field(s, "sandbox"))
+    let has_agent = !(who is .Null)
+    let agent = if has_agent { job_agent(mut h, p, h.text_of(who), "$path.agent", mut bad) } else { vein.Val.Null }
+    if has_agent && !(box is .Null) { job_bad(mut bad, "$path.sandbox", "A stage with an agent has the sandbox of its agent.") }
+    let steps = job_steps(mut h, mut p, h.field(s, "steps"), "$path.steps", depth, true, has_agent, mut bad)
+    let isolation = h.field(s, "isolation")
+    if isolation is .Null { isolation = h.str("sandbox") }
+    else if h.text_of(isolation) == "host" { if !(box is .Null) { job_bad(mut bad, "$path.isolation", "A stage on the host has no sandbox.") } }
+    else if h.text_of(isolation) != "sandbox" { job_bad(mut bad, "$path.isolation", "It is host or sandbox.") }
+    if !has_agent && h.field(s, "steps").len() == 0 { job_bad(mut bad, path, "It needs an agent, steps or parallel.") }
+    let f: Vec<(str, vein.Val)> = [
+        ("name", name), ("agent", who), ("agentfile", agent), ("env", job_env(mut h, h.field(s, "env"), "$path.env", mut bad)), ("sandbox", job_sandbox(mut h, box, "$path.sandbox", mut bad)),
+        ("steps", steps), ("parallel", vein.Val.Null), ("isolation", isolation), ("budget", job_budget(mut h, h.field(s, "budget"), "$path.budget", mut bad)),
+    ]
+    pack(mut h, f)
+}
+
+const JOB_STAGE_FIELDS: str = "name agent agentfile sandbox env steps parallel isolation budget when gates inputs outputs prompt worker extends params start stages description displayName staffing workers"
+
+/// Copies the fields that are in `names`, or with `all` those that are not.
+priv fn job_copy(mut h: vein.Heap, out: vein.Val, v: vein.Val, names: str, all: bool) -> vein.Val {
+    let (known, to) = (names.split(" "), out)
+    if v is .Obj { .. } { for i in 0..v.len() { let k = h.key_at(v, i); let name = h.text_of(k); if all != known.any({ x => x == name }) { to = h.with(to, k, h.val_at(v, i)) } } }
+    to
+}
+
+/// The two forms of a file as one: `metadata` and `spec`, or all at the top.
+priv fn job_flat(mut h: vein.Heap, doc: vein.Val) -> vein.Val {
+    if !h.has(doc, "metadata") && !h.has(doc, "spec") { return doc }
+    let top = job_copy(mut h, h.obj([]), doc, "apiVersion kind name description team activity", false)
+    let named = job_copy(mut h, top, h.field(doc, "metadata"), "name description team activity", false)
+    if h.field(doc, "spec") is .Obj { .. } { job_copy(mut h, named, h.field(doc, "spec"), "", true) } else { job_copy(mut h, named, doc, "apiVersion kind metadata spec team activity", true) }
+}
+
+/// A job file that was read and is good.
+priv struct JobFile { name: str, description: str, team: str, activity: str, env: str, definition: str, sha: str }
+
+priv fn job_read(mut h: vein.Heap, text: str, root: str, dir: str) -> JobFile needs { std.sys.Fs } fails { Stop } {
+    let raw = h.yaml(text) catch { e => fail Stop.Bad { issues: [hyper.Issue { path: "$$", code: "yaml", message: e.why }] } }
+    if !(raw is .Obj { .. }) { fail Stop.Bad { issues: [hyper.Issue { path: "$$", code: "invalid", message: "A job file is a map." }] } }
+    let doc = job_flat(mut h, raw)
+    let bad: Vec<hyper.Issue> = []
+    job_unknown(h, doc, "apiVersion kind name description team activity env params stages", "$$", mut bad)
+    if h.field_str(doc, "apiVersion") != "chat/v1" { job_bad(mut bad, "apiVersion", "It is chat/v1.") }
+    if h.field_str(doc, "kind") != "Job" { job_bad(mut bad, "kind", "It is Job.") }
+    let name = h.text_of(job_str(h, doc, "name", "$$", true, 99, mut bad))
+    if !name.is_empty() && !job_name_ok(name) { job_bad(mut bad, "name", "It has small letters, digits, . _ and -, and starts with a letter or a digit.") }
+    let (about, team, activity) = (job_str(h, doc, "description", "$$", false, 500, mut bad), h.text_of(job_str(h, doc, "team", "$$", false, 60, mut bad)).trim().clone(), h.text_of(job_str(h, doc, "activity", "$$", false, 60, mut bad)).trim().clone())
+    let env = job_env(mut h, h.field(doc, "env"), "env", mut bad)
+    let params = job_params(mut h, h.field(doc, "params"), mut bad)
+    let p = JobPlace { root: root.clone(), dir: dir.clone() }
+    let stages = h.field(doc, "stages")
+    if stages.len() == 0 || !(stages is .List { .. } | .Obj { .. }) { job_bad(mut bad, "stages", "It needs at least one stage.") }
+    else if stages is .List { .. } { let all: Vec<vein.Val> = []; for i in 0..stages.len() { all.push(job_stage(mut h, mut p, h.at(stages, i), "stages[$i]", 0, mut bad)) }; stages = h.list(all) }
+    else { for i in 0..stages.len() {
+        let (s, at) = (h.val_at(stages, i), "stages.${h.text_of(h.key_at(stages, i))}")
+        if !(s is .Obj { .. }) { job_bad(mut bad, at, "A stage is a map."); continue }
+        job_unknown(h, s, JOB_STAGE_FIELDS, at, mut bad)
+        if !h.has(s, "steps") && !h.has(s, "prompt") { job_bad(mut bad, at, "It needs steps or a prompt.") }
+        let _ = job_steps(mut h, mut p, h.field(s, "steps"), "$at.steps", 0, false, true, mut bad)
+    } }
+    if !bad.is_empty() { fail Stop.Bad { issues: bad } }
+    let f: Vec<(str, vein.Val)> = [("apiVersion", h.str("chat/v1")), ("kind", h.str("Job")), ("name", h.str(name)), ("description", about)]
+    if !team.is_empty() { f.push(("team", h.str(team))) }
+    if !activity.is_empty() { f.push(("activity", h.str(activity))) }
+    f.push(("env", env))
+    f.push(("params", params))
+    f.push(("stages", stages))
+    JobFile { definition: h.json_str(pack(mut h, f)), env: h.json_str(env), description: h.text_of(about), sha: hash_of(text), name, team, activity }
+}
+
+// ── The files and their copy ────────────────────────────────────────────────────────────────────
+
+priv fn job_casts() -> Vec<(str, str)> { [("env", "json"), ("enabled", "bool")] }
+
+priv fn job_row(mut h: vein.Heap, id: vein.Val) -> vein.Val needs { Data } fails { Stop } { vcs_row(mut h, "SELECT * FROM jobs WHERE id = ?", [to_sql(h, id)], job_casts(), "job_missing")? }
+
+priv fn job_store(mut h: vein.Heap, f: JobFile, source: str, basedir: str) -> vein.Val needs { Data } fails { Stop } {
+    let step = Step {
+        sql: "INSERT INTO jobs (team, activity, name, description, basedir, env, definition, source_path, source_sha, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, $VCS_NOW, $VCS_NOW) ON CONFLICT (team, activity, name) DO UPDATE SET description = excluded.description, basedir = excluded.basedir, env = excluded.env, definition = excluded.definition, source_path = excluded.source_path, source_sha = excluded.source_sha, updated_at = excluded.updated_at RETURNING *",
+        params: [vcs_str(f.team), vcs_str(f.activity), vcs_str(f.name), vcs_str(f.description), vcs_str(basedir), vcs_str(f.env), vcs_str(f.definition), vcs_str(source), vcs_str(f.sha)],
+    }
+    vcs_write(mut h, [step], job_casts(), "")?
+}
+
+priv fn job_real(dir: str) -> str needs { std.sys.Fs } fails { Stop } { std.sys.Fs.resolve(dir) catch { e => fail Stop.Broken { why: "$dir: ${e}" } } }
+
+/// The folder of a path. It has at least one `/`.
+priv fn job_dir(path: str) -> str { let parts = path.split("/"); path[0..path.len() - parts[parts.len() - 1].len() - 1].clone() }
+
+/// Checks a job file and takes it over. It is a text, which becomes a file, or a file that is there.
+priv fn World.job_register(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let (text, path, repo) = (arg_str(h, args, "text"), vcs_text(h, args, "path"), vcs_text(h, args, "repo_id"))
+    if text.is_empty() == path.is_empty() || (!repo.is_empty() && path.is_empty()) { fail vcs_no("file_needed") }
+    let (team, activity) = (vcs_text(h, args, "team"), vcs_text(h, args, "activity"))
+    if !path.is_empty() { return w.job_register_file(mut h, path, repo, team, activity)? }
+    // The file can name its scope itself, and then it goes there. So the scope is read before the rest is checked.
+    let doc = h.yaml(text) catch { e => fail Stop.Bad { issues: [hyper.Issue { path: "$$", code: "yaml", message: e.why }] } }
+    let flat = job_flat(mut h, doc)
+    if !h.field_str(flat, "team").trim().is_empty() { team = h.field_str(flat, "team").trim().clone() }
+    if !h.field_str(flat, "activity").trim().is_empty() { activity = h.field_str(flat, "activity").trim().clone() }
+    if !vcs_scope(team, activity) { fail vcs_no("scope_wrong") }
+    let (root, dir) = (job_real(w.files)?, "teams/$team/$activity/jobs")
+    let f = job_read(mut h, text, root, "$root/$dir")?
+    f.team = team
+    f.activity = activity
+    let source = "$dir/${f.name}.yaml"
+    write_text("$root/$source", text)?
+    job_store(mut h, f, source, "jobs")?
+}
+
+/// A file below the files folder, or in a repository. What the file says of its scope counts most, then its folder, then the caller.
+priv fn World.job_register_file(w: World, mut h: vein.Heap, path: str, repo: str, team: str, activity: str) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let (root, home) = (job_real(w.files)?, vein.Val.Null)
+    if !repo.is_empty() {
+        home = vcs_row(mut h, "SELECT path, name FROM repos WHERE id = ?", [vcs_str(repo)], [], "repo_missing")?
+        root = std.sys.Fs.resolve(h.field_str(home, "path")) catch { _ => fail vcs_no("file_missing") }
+    }
+    let .Some(at) = place(root, path) else { fail vcs_no("file_outside") }
+    let real = std.sys.Fs.resolve(at) catch { _ => fail vcs_no("file_missing") }
+    if !real.starts_with("$root/") { fail vcs_no("file_outside") }
+    let .Some(text) = job_file_below(root, real) else { fail vcs_no("file_missing") }
+    let f = job_read(mut h, text, root, job_dir(real))?
+    let rel = real[root.len() + 1..].clone()
+    let parts = rel.split("/")
+    let scoped = repo.is_empty() && parts.len() > 3 && parts[0] == "teams"
+    if f.team.is_empty() { f.team = if scoped { parts[1].clone() } else { team.clone() } }
+    if f.activity.is_empty() { f.activity = if scoped { parts[2].clone() } else { activity.clone() } }
+    if !vcs_scope(f.team, f.activity) { fail vcs_no("scope_wrong") }
+    if repo.is_empty() { job_store(mut h, f, rel, vcs_file_name(job_dir(real)))? } else { job_store(mut h, f, real, h.field_str(home, "name"))? }
+}
+
+/// Reads all job files of the teams again. A job whose file is gone stays, and the answer names it.
+priv fn World.job_sync(w: World, mut h: vein.Heap) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let root = job_real(w.files)?
+    let (problems, seen): (Vec<vein.Val>, Vec<str>) = ([], [])
+    for file in files_in("$root/teams", ".yaml") {
+        let parts = file.split("/")
+        if parts.len() != 4 || parts[2] != "jobs" || !vcs_scope(parts[0], parts[1]) { continue }
+        let source = "teams/$file"
+        seen.push(source.clone())
+        let .Some(text) = job_file_below(root, "$root/$source") else { problems.push(vcs_problem(mut h, source, "It cannot be read.")); continue }
+        let f = job_read(mut h, text, root, job_dir("$root/$source")) catch {
+            Stop.Bad { issues } => { let first = if issues.is_empty() { "It is wrong." } else { "${issues[0].path}: ${issues[0].message}" }; problems.push(vcs_problem(mut h, source, first)); continue },
+            _ => ?,
+        }
+        if f.team.is_empty() { f.team = parts[0].clone() }
+        if f.activity.is_empty() { f.activity = parts[1].clone() }
+        if !vcs_scope(f.team, f.activity) { problems.push(vcs_problem(mut h, source, "The team or the activity is no good name.")); continue }
+        let _ = job_store(mut h, f, source, "jobs")?
+    }
+    let missing: Vec<vein.Val> = []
+    let rows = rows_as(mut h, "SELECT id, source_path FROM jobs WHERE substr(source_path, 1, 1) <> '/' ORDER BY id", [], [])?
+    for i in 0..rows.len() { let r = h.at(rows, i); if !seen.contains(h.field_str(r, "source_path")) { missing.push(h.field(r, "id")) } }
+    let f: Vec<(str, vein.Val)> = [("read", vein.Val.of_u64(seen.len() - problems.len())), ("no_file", h.list(missing)), ("problems", h.list(problems))]
+    pack(mut h, f)
+}
+
+/// Where the file of a job is: below the files folder, or in a repository that is still on the list.
+priv fn World.job_source(w: World, mut h: vein.Heap, source: str) -> Option<str> needs { Data, std.sys.Fs } fails { Stop } {
+    if source.is_empty() { return .None }
+    let root = job_real(w.files)?
+    if !source.starts_with("/") { return match place(root, source) { .Some(p) => job_file_below(root, p), .None => .None } }
+    let rows = rows_as(mut h, "SELECT path FROM repos", [], [])?
+    for i in 0..rows.len() { let .Ok(dir) = (try std.sys.Fs.resolve(h.field_str(h.at(rows, i), "path"))) else { continue }; if source.starts_with("$dir/") { return job_file_below(dir, source) } }
+    .None
+}
+
+priv fn World.job_text(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let job = job_row(mut h, arg(h, args, "id"))?
+    let .Some(text) = w.job_source(mut h, h.field_str(job, "source_path"))? else { fail vcs_no("file_missing") }
+    let f: Vec<(str, vein.Val)> = [("id", h.field(job, "id")), ("name", h.field(job, "name")), ("path", h.field(job, "source_path")), ("text", h.str(text)), ("changed", vein.Val.Bool(hash_of(text) != h.field_str(job, "source_sha")))]
+    pack(mut h, f)
+}
+
+const JOB_ACTIVE: str = "('queued', 'running', 'blocked', 'posting', 'stopping')"
+
+priv fn World.job_delete(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let id = arg(h, args, "id")
+    let steps: Vec<Step> = [
+        Step { sql: "SELECT 1 FROM jobs WHERE id = ?", params: [to_sql(h, id)], must: "job_missing" },
+        Step { sql: "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE job_id = ? AND state IN $JOB_ACTIVE)", params: [to_sql(h, id)], must: "job_busy" },
+        Step { sql: "DELETE FROM jobs WHERE id = ? RETURNING id, name, source_path", params: [to_sql(h, id)] },
+    ]
+    let row = vcs_write(mut h, steps, [], "")?
+    // Its file goes too, or the next look at the files would bring the job back. A file of a repository is not ours.
+    let source = h.field_str(row, "source_path")
+    let parts = source.split("/")
+    let ours = parts.len() == 5 && parts[0] == "teams" && parts[3] == "jobs"
+    if ours && place(w.files, source) is .Some(p) { let _ = (try std.sys.Fs.remove(p)).ok() }
+    let f: Vec<(str, vein.Val)> = [("id", h.field(row, "id")), ("name", h.field(row, "name")), ("file_removed", vein.Val.Bool(ours))]
+    pack(mut h, f)
+}
+
+/// Puts a run into the queue. What a caller sends becomes variables of the run, so only the params that the job declares are taken.
+priv fn job_enqueue(mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
+    let job = job_row(mut h, arg(h, args, "id"))?
+    let text = h.field_str(job, "definition")
+    let definition = match (try h.parse(text)) { .Ok(v) => v, .Err(_) => h.yaml(text) ?? vein.Val.Null }
+    let (declared, given, bad): (vein.Val, vein.Val, Vec<hyper.Issue>) = (h.field(definition, "params"), arg(h, args, "params"), [])
+    if given is .Null { given = h.obj([]) }
+    if !(given is .Obj { .. }) { job_bad(mut bad, "params", "It is a map of names and texts."); fail Stop.Bad { issues: bad } }
+    for i in 0..given.len() {
+        let k = h.text_of(h.key_at(given, i))
+        if !h.has(declared, k) { job_bad(mut bad, "params.$k", "This job has no such param.") }
+        else if !(h.val_at(given, i) is .Str { .. }) || std.text.char_count(h.text_of(h.val_at(given, i))) > JOB_TEXT { job_bad(mut bad, "params.$k", "It is a text of at most $JOB_TEXT characters.") }
+    }
+    if !bad.is_empty() { fail Stop.Bad { issues: bad } }
+    let (repo, branch, env, pr) = (vcs_text(h, args, "repo"), vcs_text(h, args, "branch"), h.field(job, "env"), arg(h, args, "pr_id"))
+    if !(env is .Obj { .. }) { env = h.obj([]) }
+    for i in 0..declared.len() {
+        let k = h.key_at(declared, i)
+        let v = if h.has(given, h.text_of(k)) { h.field(given, h.text_of(k)) } else { h.field(h.val_at(declared, i), "default") }
+        if v is .Null { continue }
+        match h.text_of(k) {
+            "repo" => { if !h.text_of(v).trim().is_empty() { repo = h.text_of(v).trim().clone() } },
+            "branch" => { if !h.text_of(v).trim().is_empty() { branch = h.text_of(v).trim().clone() } },
+            _ => { env = h.with(env, k, v) },
+        }
+    }
+    let repo_id = bsqlite.OwnedVal.Null
+    if !repo.is_empty() {
+        let r = vcs_row(mut h, "SELECT id, name, path, default_branch FROM repos WHERE id = ?1 OR name = ?1 ORDER BY id = ?1 DESC, team = ?2 AND activity = ?3 DESC LIMIT 1", [vcs_str(repo), vcs_str(h.field_str(job, "team")), vcs_str(h.field_str(job, "activity"))], [], "repo_missing")?
+        repo_id = vcs_str(h.field_str(r, "id"))
+        for (k, from) in [("REPO_NAME", "name"), ("REPO_PATH", "path"), ("REPO_DEFAULT_BRANCH", "default_branch")] { let key = h.str(k); env = h.with(env, key, h.field(r, from)) }
+    }
+    if !branch.is_empty() { if !is_ref(branch) { fail vcs_no("branch_wrong") }; let (k, v) = (h.str("REPO_BRANCH"), h.str(branch)); env = h.with(env, k, v) }
+    if !(pr is .Null) { let _ = vcs_row(mut h, "SELECT id FROM prs WHERE id = ?", [to_sql(h, pr)], [], "pr_missing")? }
+    let id = to_sql(h, h.field(job, "id"))
+    let f: Vec<(str, vein.Val)> = [("params", given)]
+    let steps: Vec<Step> = [
+        Step { sql: "SELECT 1 FROM jobs WHERE id = ?", params: [id.clone()], must: "job_missing" },
+        Step { sql: "INSERT INTO run_queue_items (kind, job_id, source, payload, state, created_at, updated_at) VALUES ('job', ?, 'manual', ?, 'queued', $VCS_NOW, $VCS_NOW)", params: [id.clone(), vcs_str(h.json_str(pack(mut h, f)))] },
+        Step { sql: "INSERT INTO runs (kind, job_id, name, number, queue_item_id, trigger_source, state, env, repo_id, pr_id, created_by, created_at, updated_at) SELECT 'job', j.id, j.name, coalesce((SELECT max(number) FROM runs WHERE job_id = j.id), 0) + 1, (SELECT max(id) FROM run_queue_items WHERE job_id = j.id), 'manual', 'queued', ?, ?, ?, ?, $VCS_NOW, $VCS_NOW FROM jobs j WHERE j.id = ? RETURNING id, job_id, name, number, state, queue_item_id, repo_id, pr_id, created_by, created_at", params: [vcs_str(h.json_str(env)), repo_id.clone(), to_sql(h, pr), vcs_str(arg_str(h, args, "me_name")), id.clone()] },
+    ]
+    vcs_write(mut h, steps, [], "")?
+}

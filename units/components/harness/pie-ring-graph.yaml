@@ -1,0 +1,20 @@
+component: pie-ring-graph
+group: Metrics
+doc: A small ring that says how much of something is used, such as the context of a session.
+source: harness/app/src/components/pie_ring_graph.rs
+props:
+  fraction: {type: num, default: 0.68, doc: From 0 to 1.}
+  color: {type: str, default: "", doc: "The colour of the ring. Without it, that of the text around it."}
+  title: {type: str, doc: What it says on hover.}
+template: |
+  <svg class="pie-ring" viewBox="0 0 16 16" aria-hidden="true" title={title} style="{color ? 'color:' + color : ''}">
+    <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="2" pathLength="1"/>
+    <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2" pathLength="1" stroke-linecap="round" transform="rotate(-90 8 8)" stroke-dasharray="{fraction} 1"/>
+  </svg>
+css: |
+  .pie-ring { width: 22px; height: 22px; display: inline-block; flex: 0 0 auto; vertical-align: bottom; }
+states:
+  - {name: Two thirds, props: {color: var(--accent), title: 680k of 1.0M tokens}}
+  - {name: Nearly full, props: {fraction: 0.94, color: var(--err)}}
+  - {name: Colour of the text, props: {fraction: 0.25}}
+  - {name: Nothing, props: {fraction: 0, color: var(--accent)}, note: The round end of the line leaves a dot. The original does that too.}

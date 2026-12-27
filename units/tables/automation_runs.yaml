@@ -1,0 +1,18 @@
+table: automation_runs
+group: Automation
+doc: One time that an automation fired.
+source: harness, conversations.db
+columns:
+  id: {type: int, pk: true, auto: true, doc: The number of the row.}
+  team: {type: text, not_null: true, doc: The team it belongs to.}
+  activity: {type: text, not_null: true, doc: The activity of the team it belongs to.}
+  automation: {type: text, not_null: true, doc: The automation.}
+  triggered_by: {type: text, not_null: true, options: [cron, webhook, manual], doc: What fired it.}
+  fired_at: {type: time, not_null: true, doc: When it fired.}
+  session_id: {type: text, doc: The session it started.}
+  run_id: {type: int, ref: runs.id, doc: The run it started.}
+  outcome: {type: text, not_null: true, default: "", doc: What came of it.}
+indexes:
+  idx_automation_runs_id: [team, activity, automation, id desc]
+seed:
+  - {id: 1, team: platform, activity: maps, automation: nightly-review, triggered_by: cron, fired_at: "2026-12-21T02:00:00Z", run_id: 1, outcome: started}

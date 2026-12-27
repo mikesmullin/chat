@@ -1,0 +1,109 @@
+component: ask-card
+group: Inference
+doc: Questions of an agent, each with options and a place for another answer. It is open until somebody answers.
+source: harness/app/src/components/ask_card.rs
+width: 520px
+props:
+  ask: {type: str, required: true, doc: "Its id, which goes back with the answers."}
+  from: {type: str, doc: Which agent asks.}
+  questions: {type: list, required: true, doc: "Each {question, options, recommended, allowOther}. Recommended is the place of an option in the list."}
+  answered: {type: bool}
+  answers: {type: list, default: [], doc: "One for each question: {choice} or {other: true, text}."}
+  answered_by: {type: str}
+  answered_at: {type: any, doc: Milliseconds or ISO text.}
+  draft: {type: obj, doc: "{picks, others}, what somebody chose before and did not send. The keys are the places of the questions."}
+  busy: {type: bool, doc: The answers are on their way.}
+  error: {type: str, doc: Why the answers did not arrive.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+emits:
+  submit: "{ask, answers}, each answer {choice} or {other}."
+  draft: "{ask, picks, others}, after each change."
+  level: "{level}, after a click on the head."
+state:
+  picks: "=draft.picks ?? {}"
+  others: "=draft.others ?? {}"
+  quiet: false
+derive:
+  asked: "map(range(len(questions)), i => {i: i, q: questions[i], a: answers[i] ?? {}, options: questions[i].options ?? []})"
+  chosen: "map(asked, x => merge(x, answered ? {pick: x.a.other ? -1 : x.a.choice, text: x.a.other ? x.a.text ?? '' : ''} : {pick: picks[str(x.i)], text: others[str(x.i)] ?? ''}))"
+  complete: "len(questions) > 0 && every(chosen, x => x.pick != null && (x.pick >= 0 || trim(x.text) != ''))"
+  problem: "quiet ? '' : error ?? ''"
+  hint: "problem != '' ? problem : answered ? 'Answered' + (answered_by ? ' by ' + answered_by : '') + (answered_at ? ' · ' : '') : complete ? '' : 'Answer all questions before submitting.'"
+on:
+  choose(i, option): |
+    set picks = put(picks, str(i), option)
+    set quiet = true
+    emit draft {ask: ask, picks: picks, others: others}
+  type(i): |
+    set others = put(others, str(i), event.value)
+    emit draft {ask: ask, picks: picks, others: others}
+  submit: |
+    when complete && !answered && !busy: set quiet = false
+    when complete && !answered && !busy: emit submit {ask: ask, answers: map(chosen, x => x.pick == -1 ? {other: x.text} : {choice: x.pick})}
+  key: |
+    when event.key == 'Enter' && complete && !answered && !busy: set quiet = false
+    when event.key == 'Enter' && complete && !answered && !busy: emit submit {ask: ask, answers: map(chosen, x => x.pick == -1 ? {other: x.text} : {choice: x.pick})}
+  level: "emit level {level: event.level}"
+template: |
+  <Card look="ask" icon="question" heading={from ? from + (answered ? ' asked' : ' asks') : 'Questions'} summary={questions[0].question} pending={!answered} head_only={true} has_partial={false} default={answered ? 'collapsed' : 'expanded'} level={level} advanced={advanced} nested={nested} @level="level">
+    <div class="fold-body tool-body"><div class="ask-card">
+      <div :for="x in chosen" :key="x.i" class="ask-q" role="group" aria-label={x.q.question}>
+        <div class="ask-text">{x.q.question}</div>
+        <button :for="label, o in x.options" :key="o" type="button" class="ask-opt {x.pick == o ? 'is-picked' : ''}" aria-pressed={x.pick == o ? 'true' : 'false'} disabled={answered || busy} @click="choose(x.i, o)"><span class="ask-n" aria-hidden="true">{o + 1}</span><span class="ask-label">{label}</span><span :if="x.q.recommended == o" class="ask-rec">Recommended</span></button>
+        <button :if="x.q.allowOther ?? true" type="button" class="ask-opt {x.pick == -1 ? 'is-picked' : ''}" aria-pressed={x.pick == -1 ? 'true' : 'false'} disabled={answered || busy} @click="choose(x.i, -1)"><span class="ask-n" aria-hidden="true">{len(x.options) + 1}</span><span class="ask-label">Other</span></button>
+        <input :if="x.pick == -1" class="ask-other" type="text" placeholder="Type your answer" aria-label="Your answer" value={x.text} disabled={answered || busy} @input="type(x.i)" @keydown="key"/>
+      </div>
+      <div class="ask-foot">
+        <span class="ask-hint">{hint}<CardClock :if="problem == '' && answered && answered_at" start={answered_at} now={now} form="long"/></span>
+        <button :if="!answered" class="ask-submit" type="button" disabled={!complete || busy} @click="submit">{busy ? 'Submitting…' : 'Submit answers'}</button>
+      </div>
+    </div></div>
+  </Card>
+css: |
+  .fold-body { font-size: 13px; line-height: 1.5; word-break: break-word; }
+  .tool-body { display: flex; flex-direction: column; gap: 6px; }
+  .ask-card { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); overflow: hidden; max-width: 640px; margin: 4px 0; }
+  .ask-q { padding: 10px 14px 6px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ask-q + .ask-q { border-top: 1px solid var(--border); }
+  .ask-text { padding: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text, #f1f3f6); }
+  .ask-opt {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 6px 8px; border: 1px solid transparent; border-radius: 8px;
+    background: transparent; color: var(--text, #f1f3f6); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  }
+  .ask-opt:hover:not(:disabled) { background: var(--panel-2); color: #fff; }
+  .ask-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .ask-opt.is-picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: #fff; }
+  .ask-opt:disabled { cursor: default; }
+  .ask-opt:disabled:not(.is-picked) { opacity: .55; }
+  .ask-n {
+    flex: none; width: 20px; height: 20px; border-radius: 5px; border: 1px solid var(--border);
+    display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--gray-dim);
+  }
+  .ask-opt.is-picked .ask-n { border-color: var(--accent); color: var(--accent); }
+  .ask-label { flex: 1 1 auto; min-width: 0; }
+  .ask-rec { flex: none; font-size: 11px; color: var(--gray-dim); }
+  .ask-other {
+    margin: 4px 0 4px 38px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text, #f1f3f6); font: inherit; font-size: 13px;
+  }
+  .ask-other::placeholder { color: var(--gray-dim); }
+  .ask-other:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .ask-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 8px 14px; border-top: 1px solid var(--border); }
+  .ask-hint { margin-right: auto; font-size: 11.5px; color: var(--gray-dim); }
+  .ask-submit {
+    padding: 5px 12px; border-radius: 8px; border: 1px solid var(--accent);
+    background: var(--accent); color: var(--bg, #111); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .ask-submit:disabled { background: var(--panel-2); border-color: var(--border); color: var(--gray-dim); cursor: default; }
+states:
+  - {name: Open, props: {ask: q1, from: planner, questions: [{question: How long do the tiles stay?, options: [24h, 7 days, Until they change], recommended: 0}, {question: Who can use the route?, options: [Everyone, Only a login], allowOther: false}]}}
+  - {name: Everything chosen, props: {ask: q1, from: planner, draft: {picks: {"0": -1}, others: {"0": Two weeks}}, questions: [{question: How long do the tiles stay?, options: [24h, 7 days], recommended: 0}]}}
+  - {name: On its way, props: {ask: q1, busy: true, draft: {picks: {"0": 1}}, questions: [{question: How long do the tiles stay?, options: [24h, 7 days]}]}}
+  - {name: Refused, props: {ask: q1, from: planner, nested: true, error: Somebody else answered already., draft: {picks: {"0": 1}}, questions: [{question: How long do the tiles stay?, options: [24h, 7 days]}]}}
+  - {name: Answered, props: {ask: q1, from: planner, answered: true, answered_by: ann, answered_at: 1798120620000, now: 1798120920000, level: expanded, answers: [{choice: 0}, {other: true, text: Only the map}], questions: [{question: How long do the tiles stay?, options: [24h, 7 days]}, {question: Who can use the route?, options: [Everyone, Only a login]}]}}
+  - {name: Answered and closed, props: {ask: q1, from: planner, answered: true, level: collapsed, advanced: true, answers: [{choice: 0}], questions: [{question: How long do the tiles stay?, options: [24h, 7 days]}]}}
+  - {name: Partial is open too, props: {ask: q1, level: partial, questions: [{question: How long do the tiles stay?, options: [24h, 7 days]}]}}

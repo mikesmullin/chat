@@ -1,0 +1,197 @@
+component: journal-tail
+group: Jobs
+doc: The journal of a run as the log of a console. Stages, steps and entries of more than one line can be folded, and it can be searched. The pill at the right is the time until the next entry, and at a stage or step it is the time of the whole fold. The list stays at its end until a person scrolls up.
+source: harness/app/src/components/journal_tail.rs, jobs.rs
+width: 760px
+props:
+  entries: {type: list, default: [], doc: "Each one is {id, stage_name, kind, level, message, data, created_at}, the oldest first. The kind is stage_start, stage_end, step_start, step_end, qa, artifact, note, error, tool or llm."}
+  stage: {type: str, default: "", doc: Only the entries of this stage are shown.}
+  started_at: {type: any, doc: When the run started.}
+  ended_at: {type: any, doc: When the run ended. Without it the last entry still counts.}
+  full: {type: bool, default: false, doc: The console fills the panel around it.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  stage: "{stage}, which is empty. The filter was taken away."
+  full: "{full}"
+  download: "{text}, the whole log as plain text."
+state:
+  closed: []
+  query: ""
+  hit: 0
+  cursor: ""
+  wrap: true
+derive:
+  n: len(entries)
+  places: "flat(map(range(ceil(n / 5000)), b => map(range(min(5000, n - b * 5000)), k => b * 5000 + k)))"
+  met: "map(places, i => merge(entries[i], {i: i, id: str(entries[i].id), stage: entries[i].stage_name ?? '', d: entries[i].data ?? {}, next: i + 1 < n ? entries[i + 1].created_at : ended_at}))"
+  mine: "stage ? filter(met, e => e.stage == stage) : met"
+  marks: "reverse(filter(mine, e => e.stage && contains(['stage_start', 'stage_end', 'step_start', 'step_end'], e.kind)))"
+  before: "map(mine, e => {e: e, marks: e.stage ? filter(marks, m => m.i < e.i && m.stage == e.stage) : []})"
+  inside: "map(before, x => {e: x.e, step: x.marks[0], stage: find(x.marks, m => starts(m.kind, 'stage_'))})"
+  nested: "map(inside, x => {e: x.e, stage: x.stage.kind == 'stage_start' ? [x.stage.i] : [], step: x.step.kind == 'step_start' ? [x.step.i] : []})"
+  owned: "map(nested, x => merge(x.e, {up: x.e.kind == 'stage_start' ? [] : contains(['step_start', 'stage_end'], x.e.kind) ? x.stage : x.stage + x.step, group: contains(['stage_start', 'step_start'], x.e.kind)}))"
+  sorted: "sort(owned, e => (e.up[0] ?? e.i) * (n + 1) * (n + 1) + (len(e.up) == 0 ? 0 : len(e.up) == 1 ? e.i * (n + 1) : e.up[1] * (n + 1) + e.i))"
+  told: "map(sorted, e => merge(e, {parents: map(e.up, p => met[p].id), level: e.level || 'info', to: e.group ? met[max(e.i, max(map(filter(owned, x => contains(x.up, e.i)), x => x.i)))].next : e.next, plain: e.kind == 'error' || e.level == 'error' ? 't-err' : e.level == 'warn' ? 't-warn' : e.level == 'debug' ? 't-dim' : 't-info', code: e.kind == 'tool' ? e.d.exit_code : e.d.code, words: split(e.message ?? '', '\n')}))"
+  spoken: |
+    map(told, e => merge(e, {blocks: e.kind == 'llm' ? [[e.d.text || e.message, {system: 't-dim', user: 't-info', reasoning: 't-think'}[e.d.role] || 't-out', 0]]
+      : e.kind == 'tool' ? [['$ ' + (e.d.args.command || e.message || e.d.name || ''), 't-cmd', 0], [e.d.output_tail, 't-out', 0], [e.d.truncated == true ? 'output truncated — full copy on the host' : '', 't-warn', 0]]
+      : starts(e.message ?? '', '$ ') ? [[join(slice(e.words, 0, e.d.cmdLines ?? 1), '\n'), 't-cmd', 0], [join(slice(e.words, e.d.cmdLines ?? 1), '\n'), 't-out', 0]]
+      : e.kind == 'qa' && e.d.answer ? [[e.d.answer + (e.d.responder ? '  — ' + e.d.responder : ''), 't-out', 1]]
+      : e.kind == 'qa' && e.d.question ? [[e.d.question, 't-info', 0]]
+      : [[e.message, e.plain, 0]]}))
+  split_up: "map(spoken, e => merge(e, {lines: flat(map(e.blocks, b => trim(b[0] ?? '') == '' ? [] : map(split(replace(slice(trim('.' + b[0]), 1), '\r', ''), '\n'), t => {t: t, c: b[1], x: b[2]}))) + (e.code ? [{t: 'ERROR: exit code ' + e.code, c: 't-err', x: 0}] : [])}))"
+  timed: "map(split_up, e => merge(e, {lines: len(e.lines) > 0 ? e.lines : [{t: '', c: '', x: 0}], fold: e.group || len(e.lines) > 1, ms: e.created_at ? max(0, (e.to ? time(e.to) : now ?? $now) - time(e.created_at)) : null, into: e.created_at && started_at ? max(0, time(e.created_at) - time(started_at)) / 1000 : null}))"
+  rows: |
+    map(timed, e => merge(e, {
+      dur: e.ms == null ? '' : (e.to ? '' : '+') + (e.ms < 1000 ? round(e.ms) + 'ms' : e.ms < 10000 ? fixed(e.ms / 1000, 1) + 's' : (round(e.ms / 1000) >= 3600 ? floor(round(e.ms / 1000) / 3600) + 'h ' : '') + (round(e.ms / 1000) >= 60 ? (round(e.ms / 1000) >= 3600 && floor(round(e.ms / 1000) % 3600 / 60) < 10 ? '0' : '') + floor(round(e.ms / 1000) % 3600 / 60) + 'm ' : '') + (round(e.ms / 1000) >= 60 && round(e.ms / 1000) % 60 < 10 ? '0' : '') + round(e.ms / 1000) % 60 + 's'),
+      title: (e.created_at ?? '') + ' (+' + (e.into == null ? '—' : e.into < 60 ? fixed(e.into, 3) + 's' : (e.into >= 3600 ? floor(e.into / 3600) + 'hr ' : '') + floor(e.into % 3600 / 60) + 'min ' + floor(e.into) % 60 + slice(fixed(e.into - floor(e.into), 1), 1) + 's') + ' into the run)' + (e.stage ? ' · stage: ' + e.stage : '') + ' · ' + (e.kind == 'llm' ? {system: 'system prompt', user: 'user prompt', reasoning: 'thinking'}[e.d.role] || 'assistant' : e.kind == 'tool' && e.d.phase == 'start' ? 'tool_call' : e.kind == 'tool' && e.d.phase == 'end' ? 'tool_response' : e.kind) + ' · level: ' + e.level + (e.d.output_path ? ' · full output: ' + e.d.output_path : '') + (e.d.guest_full_output_path ? ' · guest copy: ' + e.d.guest_full_output_path : '') + (e.d.transcript_path ? ' · transcript: ' + e.d.transcript_path : '')}))
+  lines: "flat(map(rows, e => map(range(len(e.lines)), k => merge(e.lines[k], {key: e.id + ':' + k, k: k, e: e, path: k > 0 ? e.parents + [e.id] : e.parents, depth: len(e.parents) + (k > 0 ? 1 : 0) + e.lines[k].x}))))"
+  q: lower(query)
+  cut: "q == '' ? lines : map(lines, l => merge(l, {bits: split(lower(l.t), q)}))"
+  hits: "q == '' ? [] : flat(map(filter(cut, l => len(l.bits) > 1), l => map(range(len(l.bits) - 1), h => {key: l.key, h: h, path: l.path})))"
+  found: "hits[hit]"
+  folds: "map(filter(rows, e => e.fold), e => e.id)"
+  heads: "map(filter(rows, e => e.fold && !some(e.parents, p => contains(closed, p))), e => e.id)"
+  any_closed: "some(folds, f => contains(closed, f))"
+on:
+  clear: "emit stage {stage: ''}"
+  search: |
+    set closed = filter(closed, c => !contains(find(lines, l => event.value && contains(lower(l.t), lower(event.value))).path ?? [], c))
+    set query = event.value
+    set hit = 0
+  move(by): |
+    when len(hits) > 0: set closed = filter(closed, c => !contains(hits[(hit + by) % len(hits)].path, c))
+    when len(hits) > 0: set hit = (hit + by) % len(hits)
+  search_key: |
+    when event.key == 'Enter' && len(hits) > 0: set closed = filter(closed, c => !contains(hits[(hit + (event.shift ? -1 : 1)) % len(hits)].path, c))
+    when event.key == 'Enter' && len(hits) > 0: set hit = (hit + (event.shift ? -1 : 1)) % len(hits)
+    when event.key == 'Escape' && query == '' && full: emit full {full: false}
+    when event.key == 'Escape': set query = ''
+  download: "emit download {text: join(map(lines, l => (l.e.created_at ?? '') + ' ' + join(map(range(l.depth), d => '  '), '') + l.t), '\n') + '\n'}"
+  wrap: "set wrap = !wrap"
+  all: "set closed = any_closed ? [] : folds"
+  step(by): |
+    when len(heads) > 0: set cursor = heads[max(0, min(len(heads) - 1, max(0, index(heads, h => h == cursor)) + by))]
+    set closed = filter(closed, c => c != cursor)
+  full: "emit full {full: !full}"
+  toggle(id): "when id: set closed = contains(closed, id) ? filter(closed, c => c != id) : closed + [id]"
+  head_key(id): |
+    when id && (event.key == 'Enter' || event.key == ' '): set closed = contains(closed, id) ? filter(closed, c => c != id) : closed + [id]
+    when event.key == 'Escape' && full: emit full {full: false}
+  escape: "when event.key == 'Escape' && full: emit full {full: false}"
+template: |
+  <div class="jc {wrap ? '' : 'nowrap'} {full ? 'full' : ''}" @keydown="escape">
+    <div class="jc-bar">
+      <button :if="stage" class="run-filter-chip" type="button" title="clear the stage filter (pipeline node click)" @click="clear"><i class="ph ph-funnel-x"/><span>{stage}</span><i class="ph ph-x"/></button>
+      <span :if="query" class="jc-count">{len(hits) == 0 ? 'no matches' : min(hit, len(hits) - 1) + 1 + '/' + len(hits)}</span>
+      <div class="jc-search">
+        <input type="text" placeholder="Search" aria-label="Search job log" title="Enter: next match · Shift+Enter: previous · Esc: clear" value={query} @input="search" @keydown="search_key"/>
+        <button class="jc-btn" type="button" title="next match" aria-label="next match" @click="move(1)"><i class="ph ph-magnifying-glass"/></button>
+      </div>
+      <button class="jc-btn" type="button" title="download raw log" aria-label="download raw log" @click="download"><i class="ph ph-file-arrow-down"/></button>
+      <button class="jc-btn {wrap ? 'on' : ''}" type="button" title="toggle line wrap" aria-label="toggle line wrap" @click="wrap"><i class="ph ph-arrow-u-down-left"/></button>
+      <button class="jc-btn" type="button" title="{any_closed ? 'expand all folds' : 'collapse all folds'}" aria-label="collapse or expand all folds" @click="all"><i class="ph ph-{any_closed ? 'arrows-out-line-vertical' : 'arrows-in-line-vertical'}"/></button>
+      <button class="jc-btn" type="button" title="previous fold" aria-label="previous fold" @click="step(-1)"><i class="ph ph-arrow-line-up"/></button>
+      <button class="jc-btn" type="button" title="next fold" aria-label="next fold" @click="step(1)"><i class="ph ph-arrow-line-down"/></button>
+      <button class="jc-btn {full ? 'on' : ''}" type="button" title="fullscreen (Esc to exit)" aria-label="fullscreen (Esc to exit)" @click="full"><i class="ph ph-arrows-out-simple"/></button>
+    </div>
+    <div class="journal-viewport" data-stick>
+      <div class="jc-rows">
+        <div :for="l, at in cut" :key="l.key">
+          <div :if="!some(l.path, p => contains(closed, p))" class="jc-line {l.k == 0 && l.e.fold ? 'jc-head' : ''} {l.k == 0 && l.e.group ? 'jc-group' : ''} {l.k == 0 && l.e.fold && cursor == l.e.id ? 'cur' : ''}" title={l.k == 0 ? l.e.title : null} role="{l.k == 0 && l.e.fold ? 'button' : 'presentation'}" tabindex="{l.k == 0 && l.e.fold ? '0' : '-1'}" @click="toggle(l.k == 0 && l.e.fold ? l.e.id : '')" @keydown="head_key(l.k == 0 && l.e.fold ? l.e.id : '')">
+            <i class="ph jc-chev {l.k == 0 && l.e.fold ? (contains(closed, l.e.id) ? 'ph-caret-right' : 'ph-caret-down') : ''}"/>
+            <span class="jc-num">{at + 1}</span>
+            <span class="jc-cell"><span class="jc-indent" style="width: {l.depth * 2}ch"/><span class="jc-text {l.c}"><span :if="len(l.bits) > 1"><span :for="s in flat(map(map(range(len(l.bits)), b => {b: b, from: sum(map(slice(l.bits, 0, b), p => len(p))) + b * len(q), size: len(l.bits[b])}), s => [{key: s.b * 2, t: slice(l.t, s.from, s.from + s.size), c: ''}, {key: s.b * 2 + 1, t: slice(l.t, s.from + s.size, s.from + s.size + len(q)), c: found.key == l.key && found.h == s.b ? 'jc-hit cur' : 'jc-hit'}]))" :key="s.key" class={s.t ? s.c : ''}>{s.t}</span></span><span :else>{l.t}</span><span :if="l.k == 0 && l.e.fold && !l.e.group && contains(closed, l.e.id)" class="jc-preview">⋯ {len(l.e.lines) - 1} more</span></span></span>
+            <span :if="l.k == 0 && l.e.dur" class="jc-dur">{l.e.dur}</span>
+          </div>
+        </div>
+      </div>
+      <div :if="len(mine) == 0" class="journal-empty">no journal entries yet</div>
+    </div>
+  </div>
+css: |
+  .jc {
+    --jc-blue: #79b8ff;
+    display: flex; flex-direction: column; min-height: 0; min-width: 0;
+    border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  }
+  .jc-bar {
+    flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px;
+    padding: 8px 10px; background: var(--panel-2); border-bottom: 1px solid var(--border);
+  }
+  .jc-bar .run-filter-chip { margin-right: auto; }
+  .jc-search { display: flex; flex: 0 1 360px; min-width: 180px; }
+  .jc-search input[type="text"] {
+    flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 10px;
+    background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 7px 0 0 7px;
+    font: 12.5px var(--sans); outline: none;
+  }
+  .jc-search input[type="text"]:focus { border-color: var(--accent); }
+  .jc-count { color: var(--muted); font: 11.5px var(--mono); white-space: nowrap; }
+  .jc-btn {
+    flex: 0 0 auto; width: 32px; height: 32px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--border); border-radius: 7px; background: var(--panel); color: var(--muted);
+    font-size: 15px; cursor: pointer;
+  }
+  .jc-btn:hover { color: var(--text); border-color: var(--accent); }
+  .jc-btn.on { color: var(--text); background: var(--accent-tint); border-color: var(--accent); }
+  .jc-search .jc-btn { border-left: 0; border-radius: 0 7px 7px 0; }
+  .journal-viewport {
+    position: relative; max-height: max(380px, 60vh); overflow: auto; overscroll-behavior: contain;
+    background: var(--bg); padding: 8px 0;
+    font: 12.5px/1.6 var(--mono); color: var(--text);
+  }
+  .jc-line {
+    display: grid; grid-template-columns: 26px 40px minmax(0, 1fr) auto;
+    column-gap: 10px; align-items: stretch; padding: 0 12px 0 6px;
+  }
+  .jc-line:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+  .jc-head { cursor: pointer; }
+  .jc-head.cur { background: var(--accent-tint); }
+  .jc-chev { color: var(--muted); font-size: 13px; text-align: center; line-height: 20px; }
+  .jc-num { color: var(--gray-dim); text-align: right; user-select: none; font-variant-numeric: tabular-nums; }
+  .jc-text { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+  .jc.nowrap .jc-line { grid-template-columns: 26px 40px max-content auto; width: max-content; min-width: 100%; box-sizing: border-box; }
+  .jc.nowrap .jc-text { white-space: pre; overflow-wrap: normal; }
+  .jc-cell { display: flex; min-width: 0; }
+  .jc-indent {
+    flex: 0 0 auto;
+    background: repeating-linear-gradient(to right, transparent 0 3px, var(--line-2) 3px 4px, transparent 4px 2ch);
+  }
+  .jc-text { flex: 1 1 auto; }
+  .jc-head.jc-group .jc-text { font-weight: 700; }
+  .jc-preview { color: var(--gray-dim); font-weight: 400; margin-left: 12px; }
+  .jc-dur {
+    grid-column: 4; justify-self: end; align-self: center; padding: 0 9px; border-radius: 999px;
+    background: var(--panel-2); color: var(--muted); font-size: 11px; line-height: 18px;
+    white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  .jc .t-cmd { color: var(--pastel-green, #a8e4b4); }
+  .jc .t-err { color: var(--pastel-red, #f2adab); }
+  .jc .t-out { color: var(--text); }
+  .jc .t-info { color: var(--jc-blue); }
+  .jc .t-warn { color: var(--pastel-amber, #f5d8a6); }
+  .jc .t-dim { color: var(--gray-dim); }
+  .jc .t-think { color: var(--pastel-violet, #c9bde0); font-style: italic; }
+  .jc-hit { background: color-mix(in srgb, var(--pastel-amber, #f5d8a6) 30%, transparent); border-radius: 2px; }
+  .jc-hit.cur { background: var(--pastel-amber, #f5d8a6); color: #111; }
+  .journal-empty { padding: 2px 16px; color: var(--gray-dim); }
+  .jc.full { flex: 1 1 auto; }
+  .jc.full .journal-viewport { flex: 1 1 auto; max-height: none; min-height: 0; }
+  .run-filter-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 9px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+    font: 500 11px var(--mono); cursor: pointer;
+  }
+  .run-filter-chip:hover { border-color: var(--accent); }
+states:
+  - name: A run that ended
+    props: {started_at: "2026-12-24T13:50:00Z", ended_at: "2026-12-24T14:01:10Z", entries: [{"id":1,"kind":"note","message":"run 31 of nightly-review","created_at":"2026-12-24T13:50:00.000Z"}, {"id":2,"stage_name":"implement","kind":"stage_start","message":"implement","created_at":"2026-12-24T13:50:00.120Z"}, {"id":3,"stage_name":"implement","kind":"step_start","message":"install","created_at":"2026-12-24T13:50:00.300Z"}, {"id":4,"stage_name":"implement","kind":"tool","message":"","data":{"phase":"end","args":{"command":"npm ci"},"output_tail":"added 212 packages in 6s\n\n2 packages are looking for funding\n","exit_code":0,"output_path":"/runs/31/install.log"},"created_at":"2026-12-24T13:50:00.480Z"}, {"id":5,"stage_name":"implement","kind":"step_end","message":"install done","created_at":"2026-12-24T13:50:07.000Z"}, {"id":6,"stage_name":"implement","kind":"llm","message":"","data":{"role":"user","text":"Draw the tiles of a zoom level at once."},"created_at":"2026-12-24T13:50:07.200Z"}, {"id":7,"stage_name":"implement","kind":"llm","message":"","data":{"role":"reasoning","text":"The tiles are drawn one by one.\nA single pass over the visible rows is enough."},"created_at":"2026-12-24T13:50:09.900Z"}, {"id":8,"stage_name":"implement","kind":"llm","message":"","data":{"role":"assistant","text":"I group the tiles by zoom level and draw each level in one pass."},"created_at":"2026-12-24T13:51:20.000Z"}, {"id":9,"stage_name":"implement","kind":"stage_end","message":"implement: success","created_at":"2026-12-24T13:58:17.000Z"}, {"id":10,"stage_name":"checks","kind":"stage_start","message":"checks","created_at":"2026-12-24T13:58:18.000Z"}, {"id":11,"stage_name":"checks","kind":"step_start","message":"test","created_at":"2026-12-24T13:58:18.200Z"}, {"id":12,"stage_name":"checks","kind":"note","message":"$ npm test -- tiles\n12 passed\n1 failed: tiles at zoom 0","data":{"cmdLines":1,"code":1},"created_at":"2026-12-24T13:58:18.400Z"}, {"id":13,"stage_name":"checks","kind":"note","level":"warn","message":"one test is slow","created_at":"2026-12-24T13:59:02.000Z"}, {"id":14,"stage_name":"checks","kind":"qa","message":"","data":{"question":"The test at zoom 0 fails. Go on? Expect: yes or no."},"created_at":"2026-12-24T13:59:03.000Z"}, {"id":15,"stage_name":"checks","kind":"qa","message":"","data":{"question":"The test at zoom 0 fails. Go on?","answer":"yes","responder":"ann"},"created_at":"2026-12-24T14:01:05.000Z"}, {"id":16,"stage_name":"checks","kind":"error","message":"the sandbox was closed","created_at":"2026-12-24T14:01:06.000Z"}]}
+  - name: One stage, still going
+    props: {stage: checks, now: 1798120920000, started_at: "2026-12-24T13:50:00Z", entries: [{"id":1,"kind":"note","message":"run 31 of nightly-review","created_at":"2026-12-24T13:50:00.000Z"}, {"id":2,"stage_name":"implement","kind":"stage_start","message":"implement","created_at":"2026-12-24T13:50:00.120Z"}, {"id":3,"stage_name":"implement","kind":"step_start","message":"install","created_at":"2026-12-24T13:50:00.300Z"}, {"id":4,"stage_name":"implement","kind":"tool","message":"","data":{"phase":"end","args":{"command":"npm ci"},"output_tail":"added 212 packages in 6s\n\n2 packages are looking for funding\n","exit_code":0,"output_path":"/runs/31/install.log"},"created_at":"2026-12-24T13:50:00.480Z"}, {"id":5,"stage_name":"implement","kind":"step_end","message":"install done","created_at":"2026-12-24T13:50:07.000Z"}, {"id":6,"stage_name":"implement","kind":"llm","message":"","data":{"role":"user","text":"Draw the tiles of a zoom level at once."},"created_at":"2026-12-24T13:50:07.200Z"}, {"id":7,"stage_name":"implement","kind":"llm","message":"","data":{"role":"reasoning","text":"The tiles are drawn one by one.\nA single pass over the visible rows is enough."},"created_at":"2026-12-24T13:50:09.900Z"}, {"id":8,"stage_name":"implement","kind":"llm","message":"","data":{"role":"assistant","text":"I group the tiles by zoom level and draw each level in one pass."},"created_at":"2026-12-24T13:51:20.000Z"}, {"id":9,"stage_name":"implement","kind":"stage_end","message":"implement: success","created_at":"2026-12-24T13:58:17.000Z"}, {"id":10,"stage_name":"checks","kind":"stage_start","message":"checks","created_at":"2026-12-24T13:58:18.000Z"}, {"id":11,"stage_name":"checks","kind":"step_start","message":"test","created_at":"2026-12-24T13:58:18.200Z"}, {"id":12,"stage_name":"checks","kind":"note","message":"$ npm test -- tiles\n12 passed\n1 failed: tiles at zoom 0","data":{"cmdLines":1,"code":1},"created_at":"2026-12-24T13:58:18.400Z"}, {"id":13,"stage_name":"checks","kind":"note","level":"warn","message":"one test is slow","created_at":"2026-12-24T13:59:02.000Z"}, {"id":14,"stage_name":"checks","kind":"qa","message":"","data":{"question":"The test at zoom 0 fails. Go on? Expect: yes or no."},"created_at":"2026-12-24T13:59:03.000Z"}, {"id":15,"stage_name":"checks","kind":"qa","message":"","data":{"question":"The test at zoom 0 fails. Go on?","answer":"yes","responder":"ann"},"created_at":"2026-12-24T14:01:05.000Z"}, {"id":16,"stage_name":"checks","kind":"error","message":"the sandbox was closed","created_at":"2026-12-24T14:01:06.000Z"}]}
+  - name: The whole panel
+    props: {full: true, started_at: "2026-12-24T13:50:00Z", ended_at: "2026-12-24T13:50:10Z", entries: [{id: 1, kind: note, message: The run waits for a sandbox, created_at: "2026-12-24T13:50:00Z"}]}
+  - {name: Empty, props: {}}

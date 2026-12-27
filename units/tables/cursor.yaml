@@ -1,0 +1,10 @@
+table: cursor
+group: Sessions
+doc: "Where a session, or one participant of it, is in the tree of events."
+source: harness, conversations.db
+key: [conversation_id, participant_id]
+columns:
+  conversation_id: {type: text, not_null: true, ref: conversation.id, on_delete: cascade, doc: The session it belongs to.}
+  participant_id: {type: int, not_null: true, default: 0, doc: "The participant, or 0 for the session."}
+  event_id: {type: text, ref: nodes.id, doc: The event it is at.}
+  updated_at: {type: time, not_null: true, doc: When it last changed.}

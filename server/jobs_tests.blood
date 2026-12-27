@@ -1,0 +1,82 @@
+namespace harness
+
+/// What is wrong with a job file, as paths. A good one has none.
+priv fn job_wrong(text: str) -> Vec<str> needs { std.sys.Fs } {
+    let h = vein.Heap.new()
+    match (try job_read(mut h, text, "/nowhere", "/nowhere")) { .Ok(_) => [], .Err(e) => match e { .Bad { issues } => [i.path.clone() for i in issues], _ => ["?"] } }
+}
+
+const JOB: str = "apiVersion: chat/v1\nkind: Job\nname: hello\nparams: {who: {default: world}}\nstages:\n  - {name: one, steps: [{shell: echo hello}]}\n"
+
+test "a job file says what is wrong with it, all at once" {
+    provide { std.sys.SystemFs } {
+        assert job_wrong(JOB) == []
+        assert job_wrong("apiVersion: chat/v1\nkind: Job\nmetadata: {name: hello}\nspec: {stages: [{name: one, steps: [{shell: ls}]}]}") == []
+        assert job_wrong("a: [") == ["$$"] && job_wrong("- 1") == ["$$"]
+        let cases: Vec<(str, str)> = [
+            ("name: ../x", "name"), ("name: 5", "$$.name"), ("env: {A: 1}", "env.A"), ("params: {9a: {}}", "params.9a"), ("params: {a: {default: 1}}", "params.a.default"), ("on: {pull_request: {}}", "$$.on"),
+            ("stages: []", "stages"), ("stages: [{name: a}]", "stages[0]"), ("stages: [{name: a, steps: [{agent: hi}]}]", "stages[0].steps[0].agent"), ("stages: [{name: a, steps: [{shell: x, pr: y}]}]", "stages[0].steps[0]"),
+            ("stages: [{name: a, steps: [{shell: x}]}, {name: a, steps: [{shell: x}]}]", "stages[1].name"), ("stages: [{name: a, agent: /etc/passwd}]", "stages[0].agent"),
+            ("stages: [{name: a, parallel: [{name: b, parallel: []}]}]", "stages[0].parallel[0].parallel"), ("stages: [{name: a, steps: [{shell: x}], budget: {max_turns: 0}}]", "stages[0].budget.max_turns"),
+            ("stages: {a: {fly: 1, prompt: x}}", "stages.a.fly"), ("stages: {a: {}}", "stages.a"),
+        ]
+        for (line, want) in cases {
+            let key = "${line.split(":")[0]}:"
+            let rest = [l.clone() for l in JOB.lines() if !l.starts_with(key) && !(key == "stages:" && l.starts_with(" "))]
+            let got = job_wrong("${std.text.join(rest, "\n")}\n$line\n")
+            assert got.contains(want)
+        }
+    }
+}
+
+/// Runs a function as a route does. The answer is JSON, or the code of the refusal.
+priv fn job_run(w: World, name: str, input: str) -> str needs { Data, std.sys.Fs } {
+    let h = vein.Heap.new()
+    let args: Vec<(str, vein.Val)> = [("me_name", h.str("ann"))]
+    let v = h.parse(input) ?? vein.Val.Null
+    for i in 0..v.len() { args.push((h.text_of(h.key_at(v, i)), h.val_at(v, i))) }
+    match (try w.jobs(name, mut h, args)) { .Ok(out) => h.json_str(out), .Err(e) => match e { .Refused { code } => code.clone(), .Bad { issues } => issues[0].path.clone(), .Broken { why } => "broken: $why" } }
+}
+
+priv fn job_quoted(s: str) -> str { let h = vein.Heap.new(); let v = h.str(s); h.json_str(v) }
+priv fn job_first(sql: str) -> str needs { Data } fails { DbError } { let r = rows_of(sql, [])?; if r.items.is_empty() { "" } else { cell(r.items[0][0]) } }
+
+test "a job is a file, its run waits, and it stays while a run does" {
+    let dir = ".build/test-jobs"
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+    let _ = (try std.sys.Fs.remove_tree(dir)).ok()
+    std.sys.Fs.make_dir_all("$dir/files")?
+    provide { SqliteData("$dir/app.db") } {
+        let w = World.load("units")
+        w.files = "$dir/files"
+        let _ = migrate(w.heap, w.tables)?
+        let file = "$dir/files/teams/platform/maps/jobs/hello.yaml"
+        assert job_run(w, "jobs.register", "{\"text\": ${job_quoted(JOB)}}") == "scope_wrong"
+        assert job_run(w, "jobs.register", "{\"text\": ${job_quoted(JOB)}, \"team\": \"..\", \"activity\": \"maps\"}") == "scope_wrong"
+        for path in ["../../../../etc/passwd", "/etc/passwd"] { assert job_run(w, "jobs.register", "{\"path\": \"$path\", \"team\": \"platform\", \"activity\": \"maps\"}") == "file_outside" }
+        assert job_run(w, "jobs.register", "{\"text\": ${job_quoted(JOB)}, \"team\": \"platform\", \"activity\": \"maps\"}").contains("\"enabled\":true")
+        assert std.sys.Fs.read_text(file)? == JOB
+        let id = job_first("SELECT id FROM jobs WHERE name = 'hello'")?
+
+        // A file that someone changed is the truth, and one that is broken changes nothing.
+        write_text(file, JOB.replace("world", "moon"))?
+        assert job_run(w, "jobs.file", "{\"id\": $id}").contains("\"changed\":true")
+        write_text("$dir/files/teams/platform/maps/jobs/bad.yaml", "a: [")?
+        assert job_run(w, "jobs.sync", "{}").contains("\"read\":1")
+        assert job_first("SELECT instr(definition, 'moon') > 0 FROM jobs WHERE id = $id")? == "1"
+
+        // Only what the job declares becomes a variable of the run.
+        assert job_run(w, "jobs.enqueue", "{\"id\": $id, \"params\": {\"LD_PRELOAD\": \"/x\"}}") == "params.LD_PRELOAD"
+        assert job_run(w, "jobs.enqueue", "{\"id\": $id, \"repo\": \"nope\"}") == "repo_missing"
+        assert job_run(w, "jobs.enqueue", "{\"id\": $id, \"branch\": \"--x\"}") == "branch_wrong"
+        assert job_run(w, "jobs.enqueue", "{\"id\": $id, \"repo\": \"atlas\"}").contains("\"number\":1")
+        assert job_first("SELECT json_extract(env, '$$.who') || json_extract(env, '$$.REPO_DEFAULT_BRANCH') FROM runs WHERE job_id = $id")? == "moonmain"
+        assert job_first("SELECT q.state FROM run_queue_items q JOIN runs r ON r.queue_item_id = q.id WHERE r.job_id = $id")? == "queued"
+
+        assert job_run(w, "jobs.delete", "{\"id\": $id}") == "job_busy"
+        let _ = Data.write([Step { sql: "UPDATE runs SET state = 'success' WHERE job_id = $id" }])?
+        assert job_run(w, "jobs.delete", "{\"id\": $id}").contains("\"file_removed\":true")
+        assert !std.sys.Fs.exists(file)? && job_run(w, "jobs.delete", "{\"id\": $id}") == "job_missing"
+    }
+    }
+}

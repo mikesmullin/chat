@@ -1,0 +1,121 @@
+component: model-field
+group: Inference
+doc: The models of an agent. The first one is its main model. Each one can have fallbacks, and the ones after the first can be optional. Drag a row to change the order.
+source: harness/app/src/components/model_field.rs
+width: 460px
+props:
+  models: {type: list, required: true, doc: "Each one is `{ref, fallbacks, optional}`."}
+  choices: {type: list, default: [], doc: "The names of all models. The list starts with `default`."}
+  specializations: {type: obj, default: {}, doc: "What a model can do, such as `{muse:opus: {llm: true, vlm: true}}`."}
+  reasoning: {type: str, default: "", doc: How long the main model thinks.}
+  open: {type: str, doc: "Which list is open from the start, such as `m0`, or `f1-0` for a fallback."}
+emits:
+  change: "{models}"
+  reasoning: "{reasoning}"
+state:
+  from: -1
+  grab: 0
+  y: 0
+  dx: 0
+  target: -1
+  before: false
+derive:
+  names: "['default'] + filter(choices, c => c != 'default')"
+  tops: "map(range(len(models) + 1), i => sum([0] + map(slice(models, 0, i), m => 40 * (1 + len(m.fallbacks ?? [])))))"
+on:
+  add: "emit change {models: models + [{ref: '', fallbacks: [], optional: false}]}"
+  drop(i): "emit change {models: slice(models, 0, i) + slice(models, i + 1)}"
+  write(i): "emit change {models: map(range(len(models)), k => k == i ? put(models[k], 'ref', event.value) : models[k])}"
+  opt(i): "emit change {models: map(range(len(models)), k => k == i ? put(models[k], 'optional', !models[k].optional) : models[k])}"
+  back(i): "emit change {models: map(range(len(models)), k => k == i ? put(models[k], 'fallbacks', (models[k].fallbacks ?? []) + ['']) : models[k])}"
+  back_write(i, f): "emit change {models: map(range(len(models)), k => k == i ? put(models[k], 'fallbacks', map(range(len(models[k].fallbacks)), j => j == f ? event.value : models[k].fallbacks[j])) : models[k])}"
+  back_drop(i, f): "emit change {models: map(range(len(models)), k => k == i ? put(models[k], 'fallbacks', slice(models[k].fallbacks, 0, f) + slice(models[k].fallbacks, f + 1)) : models[k])}"
+  think: "emit reasoning {reasoning: event.value}"
+  move(i): |
+    when event.phase == 'start': set from = i
+    when event.phase == 'start': set grab = tops[i] + 4 + event.y
+    when event.phase == 'start': set target = -1
+    set y = grab + event.dy
+    set dx = event.dx
+    when event.phase == 'move' && y >= 0 && y <= tops[len(models)]: set target = find(range(len(models)), k => y < tops[k] + 17) ?? -1
+    when event.phase == 'move' && y >= 0 && y <= tops[len(models)]: set before = target >= 0
+    when event.phase == 'move' && y >= 0 && y <= tops[len(models)] && target < 0: set target = len(models) - 1
+    when event.phase == 'end' && target >= 0 && target != from && y >= 0 && y <= tops[len(models)]: emit change {models: map([slice(models, 0, from) + slice(models, from + 1)], r => map([(from < target ? target - 1 : target) + (before ? 0 : 1)], n => slice(r, 0, n) + [models[from]] + slice(r, n))[0])[0]}
+    when event.phase == 'end': set from = -1
+    when event.phase == 'end': set target = -1
+template: |
+  <div class="ae-field">
+    <label class="ae-label"><span>Model</span></label>
+    <div class="ae-models">
+      <div :for="d, i in models" :key="i" class="ae-model-item">
+        <div class="ae-model-row {i > 0 ? 'is-extra' : ''} {from >= 0 && target == i ? (before ? 'drop-before' : 'drop-after') : ''}">
+          <button :if="i == 0" type="button" class="ae-mini-btn ae-add" title="Add model" aria-label="Add model" @click="add"><i class="ph ph-plus"/></button>
+          <span :if="len(models) > 1" class="ae-grab" title="Drag to reorder" @drag="move(i)"><i class="ph ph-dots-six-vertical"/></span>
+          <ComboBox label="Model" value={d.ref} options={names} open={open == 'm' + i} @change="write(i)">
+            <span :if="specializations[d.ref].llm" class="ae-pill ae-pill-spec spec-llm" title="Large language model">LLM</span>
+            <span :if="specializations[d.ref].vlm" class="ae-pill ae-pill-spec spec-vlm" title="Vision-Language model">VLM</span>
+            <span :if="specializations[d.ref].jev" class="ae-pill ae-pill-spec spec-jev" title="(Jev-like) System One decision model">JEV</span>
+            <button :if="i > 0" type="button" class="ae-pill ae-pill-opt {d.optional ? 'is-on' : ''}" aria-pressed="{d.optional ? 'true' : 'false'}" @click="opt(i)">OPT</button>
+          </ComboBox>
+          <span :if="i == 0" class="ae-reasoning"><Dropdown down value={reasoning} fallback="default" options={['low', 'medium', 'high', 'xhigh', 'max']} @pick="think"/></span>
+          <div :if="i > 0" class="ae-row-actions">
+            <button type="button" class="ae-mini-btn" title="Add fallback" aria-label="Add fallback" @click="back(i)"><i class="ph ph-arrow-elbow-down-right"/></button>
+            <button type="button" class="ae-mini-btn ae-del" title="Remove model" aria-label="Remove model" @click="drop(i)"><i class="ph ph-trash"/></button>
+          </div>
+        </div>
+        <div :if="len(d.fallbacks ?? [])" class="ae-model-fallbacks">
+          <div :for="f, k in d.fallbacks" :key="k" class="ae-model-row is-fallback">
+            <ComboBox label="Fallback" value={f} options={names} open={open == 'f' + i + '-' + k} @change="back_write(i, k)"/>
+            <div class="ae-row-actions"><button type="button" class="ae-mini-btn ae-del" title="Remove fallback" aria-label="Remove fallback" @click="back_drop(i, k)"><i class="ph ph-trash"/></button></div>
+          </div>
+        </div>
+      </div>
+      <div :if="from >= 0 && target >= 0" class="ae-drag-ghost" style="transform: translate({47 + dx}px, {tops[from] + y - grab}px)">{models[from].ref}</div>
+    </div>
+  </div>
+css: |
+  .ae-field { display: flex; flex-direction: column; gap: 5px; line-height: normal; }
+  .ae-label { font-size: 11px; color: var(--gray-dim); line-height: 16px; display: contents; }
+  .ae-models { display: flex; flex-direction: column; gap: 6px; position: relative; }
+  .ae-model-item { display: flex; flex-direction: column; gap: 6px; }
+  .ae-model-row { display: flex; align-items: center; gap: 4px; width: fit-content; position: relative; }
+  .ae-model-row.is-extra { padding-left: 30px; }
+  .ae-mini-btn {
+    width: 26px; height: 28px; padding: 0; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 6px; background: var(--panel-2); color: var(--gray-dim); cursor: pointer; font-size: 13px; line-height: 1;
+  }
+  .ae-mini-btn:hover { color: var(--fg); }
+  .ae-mini-btn.ae-del:hover { color: var(--danger, #f87171); }
+  .ae-grab {
+    display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 26px; flex: 0 0 auto; padding: 0; margin: 0 -1px;
+    color: var(--gray-dim); font-size: 13px; line-height: 1; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  .ae-grab:active { cursor: grabbing; }
+  .ae-row-actions { display: inline-flex; align-items: center; gap: 2px; opacity: 0; pointer-events: none; transition: opacity .1s ease; }
+  .ae-model-row:hover .ae-row-actions { opacity: 1; pointer-events: auto; }
+  .ae-drag-ghost {
+    position: absolute; left: 0; top: 0; z-index: 50; pointer-events: none; box-sizing: border-box; padding: 7px 9px; border: 2px solid var(--accent); border-radius: 10px;
+    background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--fg); font-family: var(--sans); font-size: 12px; line-height: 18px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+  }
+  .ae-model-fallbacks { display: flex; flex-direction: column; gap: 6px; }
+  .ae-model-row.is-fallback { padding-left: 69px; }
+  .ae-reasoning { display: inline-flex; }
+  .ae-pill {
+    flex: 0 0 auto; font-size: 9px; line-height: 1.5; letter-spacing: .05em; text-transform: uppercase; padding: 1px 5px; border-radius: 5px;
+    border: 1px solid var(--border); background: transparent; color: var(--gray-dim); font-family: var(--mono, monospace);
+  }
+  .ae-pill.ae-pill-spec { color: #7c7ef8; border-color: color-mix(in srgb, currentColor 50%, transparent); }
+  .ae-pill.spec-llm { color: #7c7ef8; }
+  .ae-pill.spec-jev { color: #22c55e; }
+  .ae-pill.spec-vlm { color: #f0b072; }
+  button.ae-pill { cursor: pointer; }
+  button.ae-pill:hover { color: var(--pastel-amber, #f0b072); }
+  button.ae-pill.is-on { color: var(--pastel-amber, #f0b072); border-color: currentColor; }
+states:
+  - {name: One, props: {models: [{ref: default, fallbacks: [], optional: false}], choices: ["muse:opus"]}}
+  - name: Three
+    note: The buttons of a row show with the pointer on it.
+    props: {reasoning: high, choices: ["muse:opus", "muse:sonnet", "llama-server:default", "jev:one"], specializations: {"muse:opus": {llm: true, vlm: true}, "llama-server:default": {llm: true}, "jev:one": {jev: true}}, models: [{ref: "muse:opus", fallbacks: [], optional: false}, {ref: "llama-server:default", fallbacks: ["muse:sonnet", ""], optional: false}, {ref: "jev:one", fallbacks: [], optional: true}]}
+  - name: Open
+    props: {open: m0, reasoning: high, choices: ["muse:opus", "muse:sonnet", "llama-server:default"], specializations: {"muse:opus": {llm: true}}, models: [{ref: "muse:opus", fallbacks: [], optional: false}]}

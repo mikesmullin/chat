@@ -1,0 +1,52 @@
+component: chats-panel
+group: Inference
+doc: The page of all chats, by project. While a form for a project is open, it is in the place of the title.
+source: harness/app/src/components/chats_panel.rs
+width: 520px
+props:
+  tree: {type: obj, default: {}, doc: The props of ProjectTree. The page is the one that opens a session only with a click on its name.}
+  group: {type: obj, doc: The props of GroupEditor. Without them the form is closed.}
+emits:
+  new_group: "{}, the person wants to make a project."
+  new_chat: "{}"
+  tree: "{name, value}, what the tree says: name is its event, such as open or move."
+  group: "{name, value}, what the form of the project says."
+on:
+  new_group: "emit new_group {}"
+  new_chat: "emit new_chat {}"
+  tree: "emit tree {name: event.name, value: event.value}"
+  group: "emit group {name: event.name, value: event.value}"
+template: |
+  <div class="runs-page">
+    <PageTitle :if="!group" label="Chats" icon="chat-circle">
+      <PageAction label="New Group" icon="folder-plus" tip="Create a new project group" @press="new_group"/>
+      <PageAction label="New chat" icon="plus" variant="primary" tip="Start a new chat session" @press="new_chat"/>
+    </PageTitle>
+    <component :else :is="'group-editor'" :props="group" @any="group"/>
+    <div class="runs-page-list"><component :is="'project-tree'" :props="merge({on_page: true}, tree)" @any="tree"/></div>
+  </div>
+css: |
+  .runs-page { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; padding: 0; font-size: 16px; line-height: normal; color: var(--text); }
+  .runs-page-list { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-height: 200px; overflow-y: auto; }
+states:
+  - name: Chats
+    props:
+      tree: &tree
+        now: 1798120920000
+        username: ann
+        active: s1
+        unread: [s3]
+        agents: {planner: {icon: compass, accent: "#c9bde0"}, builder: {icon: hammer, accent: "#7dcfc1"}}
+        projects: [{name: atlas}, {name: atlas/map}, {name: lantern}]
+        sessions:
+          - {id: s1, title: Cache the tiles, status: running, project: atlas/map, lastEventAt: 1798120900000, createdAt: 1798020900000, updatedAt: 1798120900000, seatList: [{handle: planner, kind: agent}]}
+          - {id: s2, title: Login page, status: idle, project: lantern, lastEventAt: 1798110900000, createdAt: 1798020900000, updatedAt: 1798110900000, seatList: [{handle: builder, kind: agent}]}
+          - {id: s3, title: "", status: error, project: "", lastEventAt: 1798020900000, createdAt: 1798020900000, updatedAt: 1798020900000, seatList: []}
+  - name: Folded
+    props: {tree: {now: 1798120920000, username: ann, collapsed: [atlas/map, ""], selected: [s2], projects: [{name: atlas/map}, {name: lantern}], sessions: [{id: s1, title: Cache the tiles, status: idle, project: atlas/map, lastEventAt: 1798120900000, createdAt: 1798020900000, updatedAt: 1798120900000, seatList: []}, {id: s2, title: Login page, status: idle, project: lantern, lastEventAt: 1798110900000, createdAt: 1798020900000, updatedAt: 1798110900000, seatList: []}, {id: s3, title: Notes, status: idle, project: "", lastEventAt: 1798020900000, createdAt: 1798020900000, updatedAt: 1798020900000, seatList: []}]}}
+  - name: Project form
+    note: The form is in the place of the title, and the chats stay below it.
+    props:
+      group: {draft: {name: lantern, purpose: Everything about the lamp, routing: everyone, participants: [{kind: agent, handle: planner}]}, agents: [{name: planner, kind: agent, icon: compass, accent: "#c9bde0"}]}
+      tree: *tree
+  - {name: No chats, props: {}}

@@ -1,0 +1,36 @@
+component: ui-duration
+group: Global
+doc: How long something took, or how long it runs already. With a start it counts by itself.
+source: harness/app/src/components/ui_duration.rs
+props:
+  ms: {type: num, doc: A length that is known. It shows hours, minutes and seconds.}
+  start: {type: num, doc: "When it started, in milliseconds. It is for something that still runs."}
+  text: {type: str, default: "", doc: What it shows without a length and without a start.}
+  form: {type: enum, options: [unit, fine, short], default: unit, doc: "How a running time looks: `4m`, `4m 12s` with tenths in the first minute, or `+4m 12s` with tenths in the first ten seconds."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+derive:
+  run: max(0, ms ?? (now ?? $now) - start) / 1000
+  s: "ms == null && form == 'short' ? round(run) : floor(run)"
+  h: floor(s / 3600)
+  m: floor(s % 3600 / 60)
+  full: "(h > 0 ? h + 'h ' : '') + (h > 0 || m > 0 ? m + 'm ' : '') + s % 60 + 's'"
+  unit: "s < 60 ? s + 's' : s < 3600 ? floor(s / 60) + 'm' : s < 86400 ? floor(s / 3600) + 'h' : floor(s / 86400) + 'd'"
+  sec: "(s % 60 < 10 ? '0' : '') + s % 60 + 's'"
+  short: "run < 10 ? fixed(run, 1) + 's' : h > 0 ? h + 'h ' + (m < 10 ? '0' : '') + m + 'm ' + sec : m > 0 ? m + 'm ' + sec : s + 's'"
+  out: "ms != null ? full : !(start > 0) ? text : form == 'short' ? '+' + short : form == 'fine' ? (run >= 60 ? full : fixed(run, 1) + 's') : unit"
+template: |
+  <span class="ui-duration">{out}</span>
+css: |
+  .ui-duration { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--gray-dim); white-space: nowrap; }
+states:
+  - {name: Seconds, props: {ms: 4200}}
+  - {name: Minutes, props: {ms: 83000}}
+  - {name: Hours, props: {ms: 3723000}}
+  - {name: Running, props: {start: 1798120620000, now: 1798120920000}}
+  - {name: Running for days, props: {start: 1797861720000, now: 1798120920000}}
+  - {name: Fine below a minute, props: {start: 1798120907600, now: 1798120920000, form: fine}}
+  - {name: Fine above a minute, props: {start: 1798120855000, now: 1798120920000, form: fine}}
+  - {name: Short below ten seconds, props: {start: 1798120916800, now: 1798120920000, form: short}}
+  - {name: Short, props: {start: 1798120668000, now: 1798120920000, form: short}}
+  - {name: Short with hours, props: {start: 1798117197000, now: 1798120920000, form: short}}
+  - {name: Not started, props: {text: 12.4s, form: fine}}

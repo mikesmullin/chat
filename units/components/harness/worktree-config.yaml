@@ -1,0 +1,29 @@
+component: worktree-config
+group: Version control
+doc: Whether a session gets its own git checkout, and how its branch and its folder are called. It is a part of the form of a session and of a group.
+source: harness/app/src/components/session_editor.rs
+width: 360px
+props:
+  enabled: {type: bool}
+  branch_pattern: {type: str, default: "wt/{{hex}}"}
+  path_pattern: {type: str, default: "{{parent}}/{{repo}}/{{prefix}}-{{hash}}"}
+emits:
+  change: "{enabled, branch_pattern, path_pattern}"
+on:
+  toggle: "emit change {enabled: !enabled, branch_pattern: branch_pattern, path_pattern: path_pattern}"
+  branch: "emit change {enabled: enabled, branch_pattern: event.value, path_pattern: path_pattern}"
+  path: "emit change {enabled: enabled, branch_pattern: branch_pattern, path_pattern: event.value}"
+template: |
+  <div class="se-worktree">
+    <label class="ae-label"><span>Worktree</span><span class="hint">dedicated git checkout for this session</span></label>
+    <Switch checked={enabled} label="use worktrees" @change="toggle"/>
+    <Field :if="enabled" label="Branch pattern" hint={'the branch to check out; {{hex}} draws a fresh suffix'} control="text" value={branch_pattern} placeholder={'wt/{{hex}}'} @change="branch"/>
+    <Field :if="enabled" label="Path pattern" hint="where the checkout lands" control="text" value={path_pattern} placeholder={'{{parent}}/{{repo}}/{{prefix}}-{{hash}}'} @change="path"/>
+  </div>
+css: |
+  .se-worktree { display: flex; flex-direction: column; gap: 8px; }
+  .ae-label { font-size: 11px; color: var(--gray-dim); line-height: 16px; display: contents; }
+  .ae-label .hint { order: 1; display: block; margin-top: 2px; color: var(--gray-dim); opacity: .7; font-size: 10px; }
+states:
+  - {name: Off, props: {}}
+  - {name: On, props: {enabled: true}}

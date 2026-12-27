@@ -1,0 +1,167 @@
+component: suite-detail
+group: Factory
+doc: A benchmark, with a dot for each configuration of its last run and a table of the scores. Any two factors go against each other.
+source: harness/app/src/components/suite_detail.rs
+width: 820px
+props:
+  benchmark: {type: obj, required: true, doc: "{slug, name, description, judges: [slug], configs: [{name}], trials}"}
+  exercises: {type: list, default: [], doc: "Each one is {slug, name, prompt}."}
+  runs: {type: list, default: [], doc: "The newest is first, and only that one is drawn. Each one is {configs: [name], trials: [{id, configName, exercise, worker, model, state, scores: {judge: 0 to 1}, overall, cost, durationMs, inputTokens, cachedTokens, outputTokens, toolCalls, sessionId}], warnings: [{config, failed, unscored: [{judge, count}]}]}."}
+  xagg: {type: str, default: mean, doc: "At first: min, max, mean, median or 95p."}
+  xfactor: {type: str, default: time, doc: "At first: overall, a judge, cost, time, inputTokens, cachedTokens, outputTokens or toolCalls."}
+  yagg: {type: str, default: mean}
+  yfactor: {type: str, default: overall}
+  expanded: {type: list, default: [], doc: The configurations that are open at first.}
+emits:
+  edit: "{slug}"
+  run: "{slug}"
+  session: "{id}, of the trial that was clicked."
+state:
+  xa: "=xagg"
+  xf: "=xfactor"
+  ya: "=yagg"
+  yf: "=yfactor"
+  opened: "=expanded"
+derive:
+  judges: "benchmark.judges ?? []"
+  configs: "benchmark.configs ?? []"
+  latest: "runs[0] ?? {}"
+  trials: "latest.trials ?? []"
+  names: "len(latest.configs ?? []) ? latest.configs : map(configs, c => c.name)"
+  colors: "['var(--accent)', '#00a888', '#d28e05', '#e24d8b', '#338ced', '#e76624', 'var(--pastel-violet)', 'var(--pastel-green)']"
+  aggs: "['min', 'max', 'mean', 'median', '95p']"
+  usage: "[{value: 'cost', label: 'Cost'}, {value: 'time', label: 'Time'}, {value: 'inputTokens', label: 'Input tokens'}, {value: 'cachedTokens', label: 'Cache tokens'}, {value: 'outputTokens', label: 'Output tokens'}, {value: 'toolCalls', label: 'Tool calls'}]"
+  factors: "[{value: 'overall', label: 'Overall'}] + map(judges, j => {value: j, label: j}) + usage"
+  axes: "map([{f: xf, agg: xa}, {f: yf, agg: ya}], a => {f: some(factors, x => x.value == a.f) ? a.f : 'overall', agg: contains(aggs, a.agg) ? a.agg : 'mean'})"
+  titles: "map(axes, a => a.agg + ' ' + find(factors, x => x.value == a.f).label)"
+  dots: "filter(map(range(len(names)), i => map([names[i]], n => {name: n, color: colors[i % 8], at: map(axes, a => map([sort(filter(map(filter(trials, t => t.configName == n && t.state == 'success'), t => get(t.scores ?? {}, a.f) ?? get(t, a.f == 'time' ? 'durationMs' : a.f)), v => type(v) == 'num'))], v => !len(v) ? null : a.agg == 'min' ? v[0] : a.agg == 'max' ? v[len(v) - 1] : a.agg == 'median' ? (v[floor((len(v) - 1) / 2)] + v[floor(len(v) / 2)]) / 2 : a.agg == '95p' ? v[max(ceil(0.95 * len(v)), 1) - 1] : sum(v) / len(v))[0])})[0]), p => p.at[0] != null && p.at[1] != null)"
+  spans: "!len(dots) ? [] : map(range(2), k => map([sort(map(dots, p => p.at[k]))], v => map([{lo: v[0], hi: v[len(v) - 1]}], s => map([s.hi - s.lo < 0.000000001 ? (s.hi != 0 ? abs(s.hi) * 0.1 : 1) : (s.hi - s.lo) * 0.08], pad => !some(usage, u => u.value == axes[k].f) ? {lo: 0, hi: 1} : {lo: s.lo >= 0 ? 0 : s.lo - pad, hi: s.hi + pad})[0])[0])[0])"
+  ticks: "map(range(len(spans)), k => map(range(5), i => map([axes[k]], a => map([spans[k].lo + (spans[k].hi - spans[k].lo) * i / 4], v => a.f == 'cost' ? (v == 0 ? '$0' : '$' + fixed(v, v < 0.001 ? 6 : v < 0.01 ? 4 : 3)) : a.f == 'time' ? (v >= 60000 ? fixed(v / 60000, 1) + 'm' : fixed(v / 1000, 1) + 's') : contains(['inputTokens', 'cachedTokens', 'outputTokens'], a.f) ? (v >= 1000 ? fixed(v / 1000, 1) + 'k' : fixed(v, 0)) : a.f == 'toolCalls' ? fixed(v, 0) : fixed(v * 100, 0) + '%')[0])[0]))"
+  grid: "!len(dots) ? [] : map(range(5), i => {key: i, y: 18 + i / 4 * 186, x1: 48, x2: 616, label: ticks[1][4 - i]})"
+  xticks: "!len(dots) ? [] : map(range(5), i => {key: i, x: 48 + i / 4 * 568, labelY: 220, label: ticks[0][i]})"
+  points: "map(dots, p => map([{x: 48 + (p.at[0] - spans[0].lo) / (spans[0].hi - spans[0].lo) * 568, y: 18 + (1 - (p.at[1] - spans[1].lo) / (spans[1].hi - spans[1].lo)) * 186}], c => {key: p.name, cx: c.x, cy: c.y, color: p.color, label: p.name, labelX: c.x, labelY: max(c.y - 10, 12)})[0])"
+  warnings: "map(latest.warnings ?? [], w => w.config + ' · ' + w.failed + ' failed' + join(map(w.unscored ?? [], u => ' · ' + u.judge + ' unscored ' + u.count), ''))"
+  rows: "map(range(len(names)), i => map([filter(trials, t => t.configName == names[i])], all => map([filter(all, t => t.state == 'success')], ok => {name: names[i], color: colors[i % 8], open: contains(opened, names[i]), ok: len(ok), all: all, scores: map(map(judges, j => map(ok, t => get(t.scores ?? {}, j))) + [map(ok, t => t.overall)], list => map([filter(list, v => type(v) == 'num')], v => len(v) ? fixed(sum(v) / len(v) * 100, 0) + '%' : '—')[0])})[0])[0])"
+  cols: "'grid-template-columns: minmax(0, 2.2fr) repeat(' + (len(judges) + 2) + ', minmax(0, 1fr))'"
+on:
+  edit: "emit edit {slug: benchmark.slug}"
+  run: "emit run {slug: benchmark.slug}"
+  xa: "set xa = event.value"
+  xf: "set xf = event.value"
+  ya: "set ya = event.value"
+  yf: "set yf = event.value"
+  flip(name): "set opened = contains(opened, name) ? filter(opened, x => x != name) : opened + [name]"
+  session(id): "emit session {id: id}"
+template: |
+  <div class="bd-page">
+    <PageTitle label={benchmark.name} icon="flag-checkered">
+      <PageAction label="Edit" icon="pencil-simple" tip="edit this benchmark" @press="edit"/>
+      <PageAction label="Run" icon="play" variant="primary" tip="run every configuration on every exercise" @press="run"/>
+    </PageTitle>
+    <p :if="benchmark.description" class="bd-desc">{benchmark.description}</p>
+    <div class="bd-chips">
+      <span class="bd-chip"><i class="ph ph-list-checks"/><span>{plural(len(exercises), 'exercise')}</span></span>
+      <span class="bd-chip"><i class="ph ph-gavel"/><span>{join(judges, ' · ')}</span></span>
+      <span class="bd-chip"><i class="ph ph-stack"/><span>{plural(len(configs), 'configuration')}</span></span>
+      <span class="bd-chip"><i class="ph ph-repeat"/><span>{plural(benchmark.trials || 1, 'trial')}</span></span>
+    </div>
+    <ChartPanel title="Exercises">
+      <div :for="e in exercises" :key="e.slug" class="bd-ex"><span class="bd-ex-name">{e.name}</span><span :if="e.prompt" class="bd-ex-prompt">{e.prompt}</span></div>
+    </ChartPanel>
+    <ChartPanel title="{titles[1]} vs {titles[0]}" sub="Aggregate any two factors against each other">
+      <div class="bd-controls">
+        <i class="ph ph-sliders-horizontal"/>
+        <Dropdown icon="arrows-down-up" value={axes[0].agg} fallback="mean" options={aggs} @pick="xa"/>
+        <span class="bd-word">of</span>
+        <Dropdown icon="list-bullets" value={axes[0].f} fallback="overall" options={factors} @pick="xf"/>
+        <span class="bd-word">vs</span>
+        <Dropdown icon="arrows-down-up" value={axes[1].agg} fallback="mean" options={aggs} @pick="ya"/>
+        <span class="bd-word">of</span>
+        <Dropdown icon="list-bullets" value={axes[1].f} fallback="overall" options={factors} @pick="yf"/>
+      </div>
+      <DotPlot points={points} grid={grid} xticks={xticks} xlabel={titles[0]} empty={!len(dots)}/>
+    </ChartPanel>
+    <div :if="len(warnings)" class="bd-warn">
+      <span class="bd-warn-title"><i class="ph ph-warning"/><span>Some plotted results are incomplete</span></span>
+      <div :for="w, i in warnings" :key="i"><span class="bd-warn-line">{w}</span></div>
+    </div>
+    <ChartPanel title="Results" sub="{plural(len(rows), 'configuration')} · mean score per judge">
+      <div class="bd-scroll">
+        <div class="bd-row head" style={cols}><span class="bd-cell">Configuration</span><span :for="j in judges" :key="j" class="bd-cell">{j}</span><span class="bd-cell">Overall</span><span class="bd-cell">Trials</span></div>
+        <div :for="r in rows" :key="r.name">
+          <div class="bd-row bd-group" style={cols} @click="flip(r.name)">
+            <span class="bd-cell name"><i class="ph ph-{r.open ? 'caret-down' : 'caret-right'} bd-chevron"/><span class="bd-swatch" style="background:{r.color}"/><span class="bd-name">{r.name}</span></span>
+            <span :for="s, i in r.scores" :key="i" class="bd-cell bd-num {i == len(judges) ? 'strong' : ''}">{s}</span>
+            <span class="bd-cell bd-num">{r.ok}/{len(r.all)}</span>
+          </div>
+          <div :if="r.open" class="bd-trials">
+            <div :for="t in r.all" :key="t.id" class="bd-trial" @click="session(t.sessionId)">
+              <span class="bd-trial-ex">{t.exercise}</span>
+              <span class="bd-trial-agent">{t.worker}{t.model ? ' · ' + t.model : ''}</span>
+              <span class="bd-trial-state {t.state == 'success' ? 'ok' : t.state == 'failed' || t.state == 'error' ? 'bad' : ''}">{t.state == 'success' ? 'ok' : t.state}</span>
+              <span class="bd-num">{t.overall == null ? '—' : fixed(t.overall * 100, 0) + '%'} · {t.cost == 0 ? '$0' : '$' + fixed(t.cost, t.cost < 0.001 ? 6 : t.cost < 0.01 ? 4 : 3)} · {t.durationMs >= 60000 ? fixed(t.durationMs / 60000, 1) + 'm' : fixed(t.durationMs / 1000, 1) + 's'}</span>
+              <span class="bd-trial-session"><i class="ph ph-chat-circle"/><span>{len(t.sessionId) == 32 ? slice(t.sessionId, 0, 6) : t.sessionId}</span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p :if="!len(runs)" class="bd-empty">No runs yet — press Run.</p>
+    </ChartPanel>
+  </div>
+css: |
+  .bd-page { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 960px; margin: 0 auto; min-width: 0; container-type: inline-size; }
+  .bd-desc { margin: 0; font-size: 12.5px; color: var(--muted); }
+  .bd-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .bd-chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); font-size: 11.5px; white-space: nowrap;
+  }
+  .bd-chip .ph { font-size: 12px; line-height: 1; color: var(--gray-dim); }
+  .bd-ex { display: flex; flex-direction: column; gap: 3px; padding: 9px 0; border-top: 1px solid var(--border); }
+  .bd-ex-name { font-size: 12.5px; font-weight: 600; color: var(--text); }
+  .bd-ex-prompt { font-size: 12px; color: var(--muted); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .bd-controls {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 8px 0; border-block: 1px solid var(--border);
+  }
+  .bd-controls > i { font-size: 15px; color: var(--gray-dim); margin-right: 2px; }
+  .bd-word { font-size: 12px; color: var(--gray-dim); }
+  .bd-warn {
+    display: flex; flex-direction: column; gap: 4px; padding: 10px 14px;
+    border: 1px solid color-mix(in srgb, var(--pastel-amber) 35%, transparent);
+    border-radius: 12px; background: color-mix(in srgb, var(--pastel-amber) 7%, transparent);
+  }
+  .bd-warn-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--pastel-amber); }
+  .bd-warn-line { font-size: 11.5px; color: var(--muted); }
+  .bd-scroll { overflow-x: auto; }
+  .bd-row {
+    display: grid; gap: 10px; align-items: center; min-width: 560px; padding: 9px 0;
+    border-top: 1px solid var(--border); font-size: 12px; color: var(--text);
+  }
+  .bd-row.head { border-top: 0; padding-top: 0; font-size: 11px; color: var(--gray-dim); }
+  .bd-group { cursor: pointer; }
+  .bd-group:hover .bd-name { color: var(--accent); }
+  .bd-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bd-cell.name { display: flex; align-items: center; gap: 8px; }
+  .bd-name { overflow: hidden; text-overflow: ellipsis; }
+  .bd-chevron { flex: 0 0 auto; font-size: 12px; line-height: 1; color: var(--gray-dim); }
+  .bd-swatch { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 999px; }
+  .bd-num { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .bd-num.strong { color: var(--text); }
+  .bd-empty { margin: 0; padding: 14px 0 6px; border-top: 1px solid var(--border); font-size: 12px; color: var(--gray-dim); }
+  .bd-trials { display: flex; flex-direction: column; margin: 0 0 6px 4px; padding-left: 14px; border-left: 1px solid var(--border); min-width: 556px; }
+  .bd-trial {
+    display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 2fr) 28px 150px 72px; align-items: center; gap: 12px; padding: 5px 6px; border-radius: 6px;
+    font-size: 11.5px; color: var(--muted); cursor: pointer;
+  }
+  .bd-trial:hover { background: var(--panel-2); color: var(--text); }
+  .bd-trial-ex, .bd-trial-agent { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bd-trial-ex { color: var(--text); }
+  .bd-trial .bd-num { text-align: right; }
+  .bd-trial-state.ok { color: var(--ok); }
+  .bd-trial-state.bad { color: var(--err); }
+  .bd-trial-session { display: inline-flex; justify-content: flex-end; align-items: center; gap: 4px; color: var(--accent); white-space: nowrap; }
+states:
+  - {name: "A run", props: {"benchmark":{"slug":"pull-request-review","name":"Pull request review","description":"Compare two models and a longer plan for the reviewer.","judges":["pr-quality","spec-match"],"configs":[{"name":"Baseline"},{"name":"Candidate"},{"name":"Careful"}],"trials":1},"exercises":[{"slug":"broken-doc-link","name":"broken-doc-link","prompt":"Find the broken internal documentation link and update it."},{"slug":"tile-cache-race","name":"tile-cache-race","prompt":"Two requests for one tile of atlas write the cache at the same time, and one in fifty tiles is cut in half. Find the race, write a test that shows it, and repair it without a lock around the whole cache. Keep the public API as it is, because lantern uses it too."}],"runs":[{"configs":["Baseline","Candidate","Careful"],"trials":[{"id":1,"configName":"Baseline","exercise":"broken-doc-link","worker":"reviewer","model":"","state":"success","scores":{"pr-quality":0.9,"spec-match":0.8},"overall":0.8500000000000001,"cost":0.0412,"durationMs":184000,"inputTokens":48200,"cachedTokens":31000,"outputTokens":2100,"toolCalls":14,"sessionId":"9e3779b19e3779b19e3779b19e3779b1"},{"id":2,"configName":"Baseline","exercise":"tile-cache-race","worker":"reviewer","model":"","state":"success","scores":{"pr-quality":0.7,"spec-match":0.9},"overall":0.8,"cost":0.0931,"durationMs":412000,"inputTokens":91800,"cachedTokens":70200,"outputTokens":5400,"toolCalls":31,"sessionId":"3c6ef3623c6ef3623c6ef3623c6ef362"},{"id":3,"configName":"Candidate","exercise":"broken-doc-link","worker":"reviewer","model":"local/small-3","state":"success","scores":{"pr-quality":0.6,"spec-match":0.7},"overall":0.6499999999999999,"cost":0.0062,"durationMs":96000,"inputTokens":39100,"cachedTokens":12000,"outputTokens":1700,"toolCalls":11,"sessionId":"daa66d13daa66d13daa66d13daa66d13"},{"id":4,"configName":"Candidate","exercise":"tile-cache-race","worker":"reviewer","model":"local/small-3","state":"error","scores":{},"overall":null,"cost":0.0004,"durationMs":43000,"inputTokens":8800,"cachedTokens":0,"outputTokens":240,"toolCalls":3,"sessionId":"78dde6c478dde6c478dde6c478dde6c4"},{"id":5,"configName":"Careful","exercise":"broken-doc-link","worker":"planner","model":"","state":"success","scores":{"pr-quality":0.95,"spec-match":0.9},"overall":0.925,"cost":0.1204,"durationMs":268000,"inputTokens":120400,"cachedTokens":88000,"outputTokens":7300,"toolCalls":22,"sessionId":"17156075171560751715607517156075"},{"id":6,"configName":"Careful","exercise":"tile-cache-race","worker":"planner","model":"","state":"failed","scores":{},"overall":null,"cost":0,"durationMs":5200,"inputTokens":900,"cachedTokens":0,"outputTokens":0,"toolCalls":0,"sessionId":"b54cda26b54cda26b54cda26b54cda26"}],"warnings":[{"config":"Candidate","failed":1,"unscored":[{"judge":"spec-match","count":2}]},{"config":"Careful","failed":1}]}],"expanded":["Baseline","Candidate"]}}
+  - {name: "Cost", props: {"benchmark":{"slug":"pull-request-review","name":"Pull request review","description":"Compare two models and a longer plan for the reviewer.","judges":["pr-quality","spec-match"],"configs":[{"name":"Baseline"},{"name":"Candidate"},{"name":"Careful"}],"trials":1},"exercises":[{"slug":"broken-doc-link","name":"broken-doc-link","prompt":"Find the broken internal documentation link and update it."},{"slug":"tile-cache-race","name":"tile-cache-race","prompt":"Two requests for one tile of atlas write the cache at the same time, and one in fifty tiles is cut in half. Find the race, write a test that shows it, and repair it without a lock around the whole cache. Keep the public API as it is, because lantern uses it too."}],"runs":[{"configs":["Baseline","Candidate","Careful"],"trials":[{"id":1,"configName":"Baseline","exercise":"broken-doc-link","worker":"reviewer","model":"","state":"success","scores":{"pr-quality":0.9,"spec-match":0.8},"overall":0.8500000000000001,"cost":0.0412,"durationMs":184000,"inputTokens":48200,"cachedTokens":31000,"outputTokens":2100,"toolCalls":14,"sessionId":"9e3779b19e3779b19e3779b19e3779b1"},{"id":2,"configName":"Baseline","exercise":"tile-cache-race","worker":"reviewer","model":"","state":"success","scores":{"pr-quality":0.7,"spec-match":0.9},"overall":0.8,"cost":0.0931,"durationMs":412000,"inputTokens":91800,"cachedTokens":70200,"outputTokens":5400,"toolCalls":31,"sessionId":"3c6ef3623c6ef3623c6ef3623c6ef362"},{"id":3,"configName":"Candidate","exercise":"broken-doc-link","worker":"reviewer","model":"local/small-3","state":"success","scores":{"pr-quality":0.6,"spec-match":0.7},"overall":0.6499999999999999,"cost":0.0062,"durationMs":96000,"inputTokens":39100,"cachedTokens":12000,"outputTokens":1700,"toolCalls":11,"sessionId":"daa66d13daa66d13daa66d13daa66d13"},{"id":4,"configName":"Candidate","exercise":"tile-cache-race","worker":"reviewer","model":"local/small-3","state":"error","scores":{},"overall":null,"cost":0.0004,"durationMs":43000,"inputTokens":8800,"cachedTokens":0,"outputTokens":240,"toolCalls":3,"sessionId":"78dde6c478dde6c478dde6c478dde6c4"},{"id":5,"configName":"Careful","exercise":"broken-doc-link","worker":"planner","model":"","state":"success","scores":{"pr-quality":0.95,"spec-match":0.9},"overall":0.925,"cost":0.1204,"durationMs":268000,"inputTokens":120400,"cachedTokens":88000,"outputTokens":7300,"toolCalls":22,"sessionId":"17156075171560751715607517156075"},{"id":6,"configName":"Careful","exercise":"tile-cache-race","worker":"planner","model":"","state":"failed","scores":{},"overall":null,"cost":0,"durationMs":5200,"inputTokens":900,"cachedTokens":0,"outputTokens":0,"toolCalls":0,"sessionId":"b54cda26b54cda26b54cda26b54cda26"}]}],"xagg":"max","xfactor":"cost","yagg":"median","yfactor":"outputTokens"}}
+  - {name: "No runs", props: {"benchmark":{"slug":"small-fixes","name":"Small fixes","judges":["pr-quality"],"configs":[{"name":"Baseline"}],"trials":3},"exercises":[{"slug":"empty-legend","name":"empty-legend"}]}}

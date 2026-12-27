@@ -1,0 +1,11 @@
+table: task_messages
+group: Jobs
+doc: A report from a task that its session has yet to read.
+source: harness, conversations.db
+columns:
+  id: {type: int, pk: true, auto: true, doc: The number of the row.}
+  session_id: {type: text, not_null: true, doc: The chat session.}
+  summary: {type: text, not_null: true, doc: One line.}
+  detail: {type: text, not_null: true, default: "", doc: The rest.}
+  delivered: {type: bool, not_null: true, default: false, doc: Whether it was read.}
+  created_at: {type: time, not_null: true, doc: When it was made.}

@@ -1,0 +1,16 @@
+table: participant_view
+group: Sessions
+doc: "How far a participant has read, and whether an answer is due."
+source: harness, conversations.db
+key: [conversation_id, participant_id]
+columns:
+  conversation_id: {type: text, not_null: true, ref: conversation.id, on_delete: cascade, doc: The session it belongs to.}
+  participant_id: {type: int, not_null: true, ref: participants.id, on_delete: cascade, doc: Who in the session.}
+  last_seen_seq: {type: int, not_null: true, default: 0, doc: The last event it has seen.}
+  round_index: {type: int, not_null: true, default: 0, doc: The round it is in.}
+  reply_required: {type: bool, not_null: true, default: false, doc: Whether it has to answer.}
+  task_id: {type: text, doc: The task it works on.}
+  round_status: {type: text, doc: How its round ended.}
+  updated_at: {type: time, not_null: true, doc: When it last changed.}
+indexes:
+  idx_view_conv_part: [conversation_id, participant_id]

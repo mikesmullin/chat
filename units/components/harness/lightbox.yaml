@@ -1,0 +1,57 @@
+component: lightbox
+group: Inference
+doc: An attachment as large as the page allows, over the page. The parent keeps the list and which one is shown, and gives an empty list to close it.
+source: harness/app/src/components/lightbox.rs
+overlay: true
+width: 560px
+height: 320px
+props:
+  items: {type: list, default: [], doc: "The attachments, each {url, kind, name}. The kind is image or video, and without one the name of the file decides."}
+  index: {type: num, default: 0, doc: Which one it shows.}
+emits:
+  close: "A click beside a video, a click anywhere on an image, or Escape."
+  go: "{index}, the one to show now. The first comes after the last."
+derive:
+  item: "len(items) ? items[index % len(items)] : null"
+  kind: "item == null ? '' : item.kind == 'video' || item.kind == 'image' ? item.kind : some(['.mp4', '.webm', '.mov', '.mkv'], x => contains(lower(item.url), x)) ? 'video' : 'image'"
+on:
+  close: emit close
+  keep: ""
+  step(by): "when len(items) > 1: emit go {index: (index + by + len(items)) % len(items)}"
+  key: |
+    when event.key == 'Escape': emit close
+    when event.key == 'ArrowLeft' && len(items) > 1: emit go {index: (index - 1 + len(items)) % len(items)}
+    when event.key == 'ArrowRight' && len(items) > 1: emit go {index: (index + 1) % len(items)}
+template: |
+  <div :if="item" class="lightbox" tabindex="-1" autofocus @click="close" @keydown="key">
+    <button :if="len(items) > 1" type="button" class="lightbox-nav is-prev" aria-label="Previous attachment" @click="step(-1)"><i class="ph ph-caret-left"/></button>
+    <button :if="len(items) > 1" type="button" class="lightbox-nav is-next" aria-label="Next attachment" @click="step(1)"><i class="ph ph-caret-right"/></button>
+    <video :if="kind == 'video'" src={item.url} controls="controls" playsinline="playsinline" @click="keep"></video>
+    <img :else src={item.url} alt="attachment"/>
+  </div>
+css: |
+  .lightbox {
+    position: fixed; inset: 0; z-index: 200;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .84);
+    cursor: zoom-out;
+    overscroll-behavior: contain;
+    outline: none;
+  }
+  .lightbox img, .lightbox video { max-width: 92vw; max-height: 92vh; object-fit: contain; border-radius: 6px; cursor: inherit; }
+  .lightbox video { background: #000; cursor: default; }
+  .lightbox-nav {
+    position: fixed; top: 50%; transform: translateY(-50%); z-index: 1;
+    width: 40px; height: 40px; padding: 0; border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, .18); background: rgba(20, 20, 20, .55);
+    color: #fff; display: flex; align-items: center; justify-content: center;
+    font-size: 22px; line-height: 1; cursor: pointer;
+  }
+  .lightbox-nav:hover { background: rgba(48, 48, 48, .85); }
+  .lightbox-nav.is-prev { left: 24px; }
+  .lightbox-nav.is-next { right: 24px; }
+states:
+  - {name: One image, props: {items: [{url: "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22360%22%20height%3D%22240%22%3E%3Crect%20width%3D%22100%25%22%20height%3D%22100%25%22%20fill%3D%22%234a8f7b%22%2F%3E%3Ccircle%20cx%3D%22180%22%20cy%3D%22120%22%20r%3D%2260%22%20fill%3D%22%231d1d1d%22%2F%3E%3C%2Fsvg%3E"}]}}
+  - {name: Several, props: {index: 1, items: [{url: "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22360%22%20height%3D%22240%22%3E%3Crect%20width%3D%22100%25%22%20height%3D%22100%25%22%20fill%3D%22%234a8f7b%22%2F%3E%3Ccircle%20cx%3D%22180%22%20cy%3D%22120%22%20r%3D%2260%22%20fill%3D%22%231d1d1d%22%2F%3E%3C%2Fsvg%3E"}, {url: "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22200%22%20height%3D%22260%22%3E%3Crect%20width%3D%22100%25%22%20height%3D%22100%25%22%20fill%3D%22%238f6a4a%22%2F%3E%3Ccircle%20cx%3D%22100%22%20cy%3D%22130%22%20r%3D%2265%22%20fill%3D%22%231d1d1d%22%2F%3E%3C%2Fsvg%3E", kind: image}, {url: "/none.mp4"}]}}
+  - {name: Video, props: {items: [{url: "/none.mp4", name: the map in motion}]}, note: The storybook has no film to show.}
+  - {name: Closed, props: {}}

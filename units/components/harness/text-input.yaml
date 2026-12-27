@@ -1,0 +1,46 @@
+component: text-input
+group: Controls
+doc: One line of text. Its parent keeps the text. Inside of a field, a cron field or a row of a form it takes the look of that place.
+source: harness/app/src/components/text_input.rs
+width: 320px
+props:
+  value: {type: any, default: "", doc: "The text, or the number."}
+  placeholder: {type: str, default: ""}
+  kind: {type: enum, options: [text, number], default: text, doc: "`number` is a narrow input for a whole number, from 0 up."}
+  label: {type: str, doc: What a screen reader says. Without it, that is the placeholder.}
+  disabled: {type: bool}
+emits:
+  change: "{value}, with each key."
+  submit: "{value}, after Enter."
+on:
+  type: "emit change {value: event.value}"
+  key: |
+    when event.key == 'Enter': emit change {value: event.value}
+    when event.key == 'Enter': emit submit {value: event.value}
+template: |
+  <label class="field">
+    <input :if="kind == 'number'" class="ae-num" type="number" min="0" step="1" autocomplete="off" value={value ?? ''} placeholder={placeholder} aria-label="{label || placeholder}" disabled={disabled} @input="type" @keydown="key"/>
+    <input :else type="text" autocomplete="off" spellcheck="false" value={value ?? ''} placeholder={placeholder} aria-label="{label || placeholder}" disabled={disabled} @input="type" @keydown="key"/>
+  </label>
+css: |
+  .field { display: grid; gap: 3px; min-width: 0; align-content: start; }
+  input {
+    width: 100%; min-width: 0; min-height: 30px; padding: 4px 8px;
+    border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+    font: 13px/1.5 var(--sans); transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  input::placeholder { color: var(--gray-dim); opacity: 1; }
+  input.ae-num { appearance: textfield; -moz-appearance: textfield; }
+  input.ae-num::-webkit-outer-spin-button, input.ae-num::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .ae-field input { background: var(--panel-2); color: var(--fg); border: 1px solid transparent; border-radius: 8px; padding: 7px 9px; font-size: 12px; }
+  .ae-field input:focus { border-color: var(--gray-dim); }
+  .ae-field input.ae-num { width: 7em; }
+  .cron-field input { min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; font: 12px/1.5 var(--mono); }
+  .cron-field input:focus { border-color: transparent; box-shadow: none; }
+states:
+  - {name: Empty, props: {placeholder: my-automation}}
+  - {name: Text, props: {value: nightly-docs, placeholder: my-automation}}
+  - {name: Long, props: {value: "a-name-that-is-longer-than-the-input-and-goes-on-to-the-right-of-it"}}
+  - {name: Number, props: {kind: number, value: 4096}}
+  - {name: Disabled, props: {value: nightly-docs, disabled: true}}

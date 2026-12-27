@@ -1,0 +1,63 @@
+component: code-editor
+group: Factory
+doc: One file of a definition with its line numbers, and what is wrong with it. The parent keeps the text and saves it.
+source: harness/app/src/components/code_editor.rs
+width: 560px
+props:
+  path: {type: str, doc: Without it no file is open.}
+  content: {type: str, default: ""}
+  dirty: {type: bool, doc: It changed since the last commit.}
+  status: {type: str, doc: "Such as `saved to disk`."}
+  problems: {type: list, default: [], doc: "Each one is {key, message}."}
+  others: {type: num, default: 0, doc: How many problems are in other files.}
+emits:
+  change: "{content}, with each key."
+derive:
+  lines: "split(content, '\n')"
+  count: "min(max(len(lines) - (ends(content, '\n') ? 1 : 0), 1), 400)"
+on:
+  type: "emit change {content: event.value}"
+template: |
+  <div class="ce">
+    <div class="ce-head">
+      <span class="ce-path">{path || 'no file selected'}</span>
+      <span :if="dirty" class="ce-mod" title="changed since the last commit">modified</span>
+      <span :if="status" class="ce-state">{status}</span>
+    </div>
+    <p :if="!path" class="ce-empty">Pick a file on the left.</p>
+    <div :else class="ce-body">
+      <pre class="ce-gutter">{join(map(range(count), i => i + 1), '\n')}</pre>
+      <textarea class="ce-area" spellcheck="false" wrap="off" aria-label={path} value={content} @input="type"></textarea>
+    </div>
+    <div class="ce-problems"><div :for="p, i in problems" :key="p.key ?? i" class="ce-problem">{p.message}</div></div>
+    <p :if="others > 0" class="ce-others">{others}{others == 1 ? ' problem' : ' problems'} in other files</p>
+  </div>
+css: |
+  .ce { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; line-height: normal; }
+  .ce-head { display: flex; align-items: center; gap: 8px; }
+  .ce-path { flex: 1 1 auto; min-width: 0; font-size: 11.5px; color: var(--gray); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ce-state { font-size: 10.5px; color: var(--gray-dim); }
+  .ce-mod { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+  .ce-body { display: flex; gap: 6px; min-height: 0; }
+  .ce-gutter {
+    flex: 0 0 auto; margin: 0; padding: 8px 6px 8px 0; text-align: right; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 18px;
+    color: var(--gray-dim); user-select: none; overflow: hidden;
+  }
+  .ce-area {
+    flex: 1 1 auto; width: 100%; min-width: 0; min-height: 220px; resize: vertical; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel-2); color: var(--fg); font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 18px; white-space: pre; tab-size: 2;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .ce-area:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .ce-problems { display: flex; flex-direction: column; gap: 2px; }
+  .ce-problem {
+    font-size: 11px; color: var(--danger, #d9534f); border: 1px solid color-mix(in srgb, var(--danger, #d9534f) 30%, transparent);
+    background: color-mix(in srgb, var(--danger, #d9534f) 8%, transparent); border-radius: 8px; padding: 4px 8px;
+  }
+  .ce-others { margin: 0; font-size: 11px; color: var(--gray-dim); }
+  .ce-empty { margin: 1em 0; font-size: 12px; color: var(--gray-dim); padding: 8px; }
+states:
+  - name: Problem
+    props: {path: factory.yaml, dirty: true, status: saved to disk, others: 1, problems: [{key: p0, message: "workerDefaults: unknown key (did you mean agentDefaults?)"}], content: "# atlas-factory\nschemaVersion: v1alpha2\nname: atlas-factory\ndescription: Builds and reviews atlas\n\nrepositories:\n  - owner: ann\n    name: atlas\n\nworkerDefaults:\n  model: auto\n"}
+  - {name: Fine, props: {path: agents/builder/SOUL.md, others: 3, content: "Build what the plan says.\nRun the tests before you stop."}}
+  - {name: No file, props: {}}

@@ -1,0 +1,14 @@
+table: team_members
+group: People
+doc: Who is in a team. The files on disk decide.
+source: harness, conversations.db
+key: [team_id, user_id]
+columns:
+  team_id: {type: text, not_null: true, doc: The team.}
+  user_id: {type: text, not_null: true, doc: The person.}
+  role: {type: text, not_null: true, default: "member", options: [admin, member, viewer], doc: What they may do there.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+seed:
+  - {team_id: platform, user_id: ann, role: admin, created_at: "2026-12-19T09:00:00Z"}
+  - {team_id: platform, user_id: ben, created_at: "2026-12-19T09:00:00Z"}
+  - {team_id: support, user_id: ann, role: viewer, created_at: "2026-12-19T09:00:00Z"}

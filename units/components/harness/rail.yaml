@@ -1,0 +1,49 @@
+component: rail
+group: Inference
+doc: The line at the left of the messages that shows which of them are one turn, with a dot at a message of the agent. It is as high as the row that it stands in. The parent can set `--turn-gap`, `--dot-center` and `--agent-accent`.
+source: harness/app/src/components/rail.rs
+props:
+  turn: {type: bool, default: true, doc: The message belongs to a turn. If not there is no line and no dot.}
+  first: {type: bool, default: false, doc: The first of its turn.}
+  last: {type: bool, default: false, doc: The last of its turn.}
+  dot: {type: bool, default: true}
+template: |
+  <div class="turn-rail {turn ? 'in-turn' : 'no-turn'} {first ? 'turn-first' : ''} {last ? 'turn-last' : ''} {dot ? '' : 'no-dot'}"><span class="turn-dot"></span></div>
+css: |
+  .turn-rail { flex: 0 0 auto; width: 18px; min-height: 20px; position: relative; display: flex; justify-content: center; }
+  .turn-rail.in-turn::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: calc(var(--turn-gap, 4px) * -1);
+    left: 50%;
+    width: 4px; margin-left: -2px;
+    background: color-mix(in srgb, var(--agent-accent, #a78bfa) 45%, transparent);
+  }
+  .turn-rail.turn-first::before { top: var(--dot-center, 10px); border-radius: 2px 2px 0 0; }
+  .turn-rail.turn-last::before { top: 0; bottom: auto; height: var(--dot-center, 10px); border-radius: 0 0 2px 2px; }
+  .turn-rail.turn-first.turn-last::before { display: none; }
+  .turn-dot {
+    position: absolute;
+    top: calc(var(--dot-center, 10px) - 9px); left: 50%;
+    width: 18px; height: 18px; margin-left: -9px;
+    box-sizing: border-box;
+    border: 2px solid var(--panel, #161616);
+    border-radius: 50%;
+    background: var(--agent-accent, #a78bfa);
+  }
+  .turn-rail.in-turn.no-dot::before { display: block; top: 0; bottom: calc(var(--turn-gap, 4px) * -1); height: auto; border-radius: 0; }
+  .turn-rail.in-turn.no-dot.turn-first::before { border-radius: 2px 2px 0 0; }
+  .turn-rail.in-turn.no-dot.turn-last::before { bottom: 0; border-radius: 0 0 2px 2px; }
+  .turn-rail.in-turn.no-dot.turn-first.turn-last::before { border-radius: 2px; }
+  .turn-rail.no-turn .turn-dot, .turn-rail.no-dot .turn-dot { display: none; }
+states:
+  - {name: First, props: {first: true}}
+  - {name: Middle, props: {}}
+  - {name: Last, props: {last: true}}
+  - {name: Only one, props: {first: true, last: true}}
+  - {name: First without a dot, props: {first: true, dot: false}}
+  - {name: Middle without a dot, props: {dot: false}}
+  - {name: Last without a dot, props: {last: true, dot: false}}
+  - {name: Only one without a dot, props: {first: true, last: true, dot: false}}
+  - {name: No turn, props: {turn: false}, note: It only keeps the place.}

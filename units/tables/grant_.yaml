@@ -1,0 +1,16 @@
+table: grant_
+group: People
+doc: What someone may do with a resource.
+source: harness, conversations.db
+key: [grantee, object_id, privilege]
+columns:
+  grantee: {type: int, not_null: true, ref: principal.id, doc: Who gets the right.}
+  object_id: {type: int, not_null: true, ref: resource.id, doc: The resource.}
+  privilege: {type: text, not_null: true, doc: The right.}
+  grantor: {type: int, not_null: true, ref: principal.id, doc: Who gave it.}
+  with_grant: {type: bool, not_null: true, default: false, doc: Whether they may pass it on.}
+indexes:
+  idx_grant_grantee: [grantee]
+  idx_grant_object: [object_id]
+seed:
+  - {grantee: 2, object_id: 1, privilege: read, grantor: 1}

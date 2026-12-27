@@ -1,0 +1,43 @@
+table: agents
+group: Agents
+doc: "An agent or a worker. The files on disk decide, and this is a copy of them."
+source: harness, conversations.db
+columns:
+  id: {type: int, pk: true, auto: true, doc: The number of the row.}
+  name: {type: text, not_null: true, unique: true, doc: The name that people see.}
+  description: {type: text, not_null: true, default: "", doc: What it is for.}
+  model: {type: text, not_null: true, default: "", doc: The model that answers.}
+  models: {type: json, not_null: true, default: "[]", doc: "The models it may use, as JSON."}
+  context_window: {type: int, doc: How many tokens fit.}
+  cwd: {type: text, doc: The folder it works in.}
+  env: {type: json, not_null: true, default: "{}", doc: "Environment variables, as JSON."}
+  mcp: {type: json, not_null: true, default: "[]", doc: "The MCP servers it may use, as JSON."}
+  allowlist: {type: text, not_null: true, default: "", doc: Commands that need no approval.}
+  tools_enabled: {type: text, doc: "The tools it may use, as JSON."}
+  parallel_tools: {type: bool, not_null: true, default: true, doc: Whether it may call tools at the same time.}
+  soul: {type: text, not_null: true, default: "", doc: The system prompt.}
+  goals: {type: text, not_null: true, default: "", doc: What it is after.}
+  memory: {type: text, not_null: true, default: "", doc: What it keeps in mind.}
+  engagement: {type: text, not_null: true, default: "invoked", doc: When it answers.}
+  starters: {type: json, not_null: true, default: "[]", doc: "Prompts to begin with, as JSON."}
+  avatar: {type: text, doc: "A picture, as a path."}
+  accent_color: {type: text, doc: Its colour.}
+  icon: {type: text, doc: The name of its icon.}
+  reasoning_effort: {type: text, not_null: true, default: "", doc: How much the model may think.}
+  max_turns: {type: int, doc: After how many turns it stops.}
+  containerfile: {type: text, not_null: true, default: "", doc: How its sandbox is built.}
+  isolation: {type: text, not_null: true, default: "host", doc: "Where its tools run: on the host or in a sandbox."}
+  aliases: {type: text, not_null: true, default: "", doc: Other names for it.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+  updated_at: {type: time, not_null: true, doc: When it last changed.}
+  team: {type: text, doc: The team it belongs to.}
+  activity: {type: text, doc: The activity of the team it belongs to.}
+  kind: {type: text, not_null: true, default: "Agent", doc: Which kind it is.}
+indexes:
+  idx_agents_name: [name]
+  idx_agents_scope: [team, activity]
+  idx_agents_kind_scope: [kind, team, activity]
+seed:
+  - {id: 1, team: platform, activity: maps, name: planner, description: Turns an idea into steps, icon: compass, accent_color: "#a78bfa", created_at: "2026-12-19T09:00:00Z", updated_at: "2026-12-19T09:00:00Z"}
+  - {id: 2, team: platform, activity: maps, name: builder, description: Writes the change, icon: hammer, accent_color: "#2dd4bf", created_at: "2026-12-19T09:00:00Z", updated_at: "2026-12-19T09:00:00Z"}
+  - {id: 3, team: platform, activity: maps, name: reviewer, description: Reads the change, icon: eyeglasses, accent_color: "#f59e0b", kind: Worker, created_at: "2026-12-19T09:00:00Z", updated_at: "2026-12-19T09:00:00Z"}

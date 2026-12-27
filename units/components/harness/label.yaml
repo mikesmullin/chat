@@ -1,0 +1,18 @@
+component: label
+group: Controls
+doc: The name of a field, in small capitals.
+source: harness/app/src/components/label.rs
+props:
+  text: {type: str, required: true}
+  required: {type: bool, doc: It shows a star.}
+template: |
+  <span class="field-label"><span>{text}</span><em :if="required" class="req">*</em></span>
+css: |
+  .field-label {
+    display: flex; align-items: center; gap: 5px;
+    font: 600 10.5px/1.5 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
+  }
+  .req { color: var(--accent); font-style: normal; margin-left: 1px; }
+states:
+  - {name: Required, props: {text: Name, required: true}}
+  - {name: Optional, props: {text: Schedule}}

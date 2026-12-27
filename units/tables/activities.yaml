@@ -1,0 +1,18 @@
+table: activities
+group: People
+doc: An area of work of a team. Everything else is listed below one.
+source: harness, conversations.db
+unique:
+  - [team_id, slug]
+columns:
+  id: {type: int, pk: true, auto: true, doc: The number of the row.}
+  team_id: {type: int, not_null: true, ref: teams.id, doc: The team.}
+  name: {type: text, not_null: true, doc: The name that people see.}
+  slug: {type: text, not_null: true, doc: The name in addresses.}
+  created_at: {type: time, doc: When it was made.}
+indexes:
+  idx_activities_team: [team_id, name]
+seed:
+  - {id: 1, team_id: 1, name: Maps, slug: maps, created_at: "2026-12-19T09:00:00Z"}
+  - {id: 2, team_id: 1, name: Alerts, slug: alerts, created_at: "2026-12-19T09:00:00Z"}
+  - {id: 3, team_id: 2, name: Inbox, slug: inbox, created_at: "2026-12-19T09:00:00Z"}

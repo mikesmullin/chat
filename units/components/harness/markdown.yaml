@@ -1,0 +1,74 @@
+component: markdown
+group: Inference
+doc: Text with Markdown as a message shows it, where each new line is a line. It takes the size and the colour of the text around it.
+source: harness/app/src/components/markdown.rs
+width: 520px
+props:
+  text: {type: str, default: ""}
+derive:
+  chunks: "split(text, '```')"
+  broken: "join(map(range(len(chunks)), i => i % 2 == 1 ? chunks[i] : i > 0 && starts(chunks[i], '\n') ? '\n' + replace(slice(chunks[i], 1), '\n', '  \n') : replace(chunks[i], '\n', '  \n')), '```')"
+template: |
+  <div class="md-body"><rich of={md(broken)}/></div>
+css: |
+  .md-body { white-space: normal; word-wrap: break-word; overflow-wrap: anywhere; }
+  .md-body p { margin: 0.55em 0; }
+  .md-body blockquote {
+    margin: 0.45em 0; padding: 2px 0 2px 10px;
+    border-left: 2px solid color-mix(in srgb, var(--agent-accent, var(--accent, #7c7ef8)) 70%, transparent);
+    color: color-mix(in srgb, currentColor 82%, transparent);
+  }
+  .md-body h1, .md-body h2, .md-body h3 { color: var(--mjs-ink, var(--text)); font-weight: 600; line-height: 1.3; margin: 0.9em 0 0.4em; }
+  .md-body ul, .md-body ol { margin: 0.45em 0; padding-left: 1.35em; }
+  .md-body code {
+    font-family: var(--mjs-mono, var(--mono)); font-size: 0.88em;
+    background: var(--mjs-panel-2, var(--panel-2)); border: 1px solid var(--mjs-line, var(--border));
+    border-radius: 4px; padding: 0.1em 0.35em;
+  }
+  .md-body pre {
+    margin: 0.65em 0; padding: 10px 12px;
+    background: var(--mjs-panel, var(--panel)); border: 1px solid var(--mjs-line, var(--border));
+    border-radius: 10px; overflow-x: auto; font-size: 12.5px;
+  }
+  .md-body pre code { background: transparent; border: 0; padding: 0; }
+  .md-body a { color: var(--mjs-accent, var(--accent)); }
+  .md-body a:hover { text-decoration: underline; }
+  .md-body .md-mark { font-size: 1.05em; vertical-align: -0.12em; margin-right: 0.15em; color: var(--mjs-dim, var(--muted)); }
+  .md-body .md-table-wrap { max-width: 100%; overflow-x: auto; margin: 0.65em 0; }
+  .md-body table { border-collapse: collapse; width: 100%; }
+  .md-body th, .md-body td { border: 1px solid var(--mjs-line, var(--border)); padding: 0.45em 0.65em; text-align: left; vertical-align: top; overflow-wrap: normal; }
+  .md-body th { background: var(--mjs-panel-2, var(--panel-2)); font-weight: 600; }
+  .md-body .md-align-center { text-align: center; }
+  .md-body .md-align-right { text-align: right; }
+  .md-body .md-align-left { text-align: left; }
+  .md-body > :first-child, .md-body blockquote > :first-child { margin-top: 0; }
+  .md-body > :last-child, .md-body blockquote > :last-child { margin-bottom: 0; }
+states:
+  - name: Everything
+    props:
+      text: |
+        ## The tile cache
+
+        It points at `tiles/v2`, with a **24h** life. Nothing overrides it, see https://example.com/tiles for *details*.
+
+        - the key has the style in it
+        - {{icon:git-branch}} the branch is tiles-cache
+
+        1. measure
+        2. merge
+
+        > Two customers still use the old projection.
+
+        ```js
+        const DAY = 24 * 60 * 60 * 1000
+        ```
+
+        | Setting | Value | Hits |
+        |---|:-:|--:|
+        | Life | **24h** | 9,421 |
+        | Size | `2 GB` | 812 |
+  - {name: Lines, note: "Each new line is a line, as in a chat.", props: {text: "One\nTwo\n\n- a\n  - b\n- c\n\n> said\n> twice"}}
+  - {name: One line, props: {text: "Keep the tiles for **a day**."}}
+  - {name: Long word, props: {text: "https://example.com/a/path/that/never/ends/and/has/no/place/to/break/because/it/is/one/word/without/any/space"}}
+  - {name: HTML stays text, props: {text: "<b>not bold</b>"}}
+  - {name: Empty, props: {}}

@@ -1,0 +1,91 @@
+component: factory-definition
+group: Factory
+doc: The files that define a factory, with an editor. An edit is on the disk at once, and Save commits all of them.
+source: harness/app/src/components/factory_definition.rs
+width: 900px
+props:
+  path: {type: str, default: "", doc: The directory of the definition.}
+  path_error: {type: str, doc: Why the directory was refused.}
+  head: {type: str, default: "", doc: "The last commit, short."}
+  pending: {type: num, default: 0, doc: How many files changed since the last commit.}
+  files: {type: list, default: [], doc: "Each one is {path, dirty}."}
+  file: {type: obj, default: {}, doc: "The open file: {path, content, dirty, status, problems: [{key, message}], others}. The status is such as `saving…` or `saved to disk`."}
+  commit: {type: obj, default: {}, doc: "{open, message, push, busy, result, problems: [{key, path, message}]}. The row is there while it is open or has something to say."}
+  confirm: {type: bool, doc: Discard was pressed once at first.}
+emits:
+  path: "{path}, to point the factory at that directory."
+  discard: "{}, from the second click. The working tree goes back to the last commit."
+  open: "{path}, of a file."
+  content: "{content}, with each key."
+  commit_open: "{open}"
+  message: "{message}, of the commit."
+  push: "{push}"
+  commit: "{message, push}"
+state:
+  typed: null
+  armed: "=confirm"
+derive:
+  problems: "commit.problems ?? []"
+on:
+  type: "set typed = event.value"
+  path: "when trim(typed ?? path) != '': emit path {path: trim(typed ?? path)}"
+  discard: |
+    when armed: emit discard {}
+    set armed = !armed
+  calm: "set armed = false"
+  start: |
+    set armed = false
+    emit commit_open {open: true}
+  close: "emit commit_open {open: false}"
+  message: "emit message {message: event.message}"
+  push: "emit push {push: event.push}"
+  commit: "emit commit {message: event.message, push: event.push}"
+  open: "emit open {path: event.selected}"
+  content: "emit content {content: event.content}"
+template: |
+  <div class="fd-page">
+    <div class="fd-head">
+      <span class="fd-path-label">definition</span>
+      <input class="fd-path" type="text" spellcheck="false" aria-label="definition" placeholder="/path/to/factory" value={typed ?? path} @input="type"/>
+      <button type="button" class="fd-btn" title="point this factory at that directory" @click="path">set path</button>
+      <span :if="path_error" class="fd-note">{path_error}</span>
+      <span class="fd-pending" title="HEAD {head}">{pending ? pending + ' uncommitted' : 'clean at ' + head}</span>
+      <button type="button" class="fd-btn {armed ? 'danger' : ''}" title="reset the working tree to the last commit" disabled={!pending} @click="discard" @focusout="calm">{armed ? 'Really discard?' : 'Discard'}</button>
+      <button type="button" class="fd-btn primary" title="commit every pending edit of this factory" disabled={!pending && file.status != 'saving…'} @click="start">Save</button>
+    </div>
+    <div :if="commit.open || commit.result || len(problems)" class="fd-commit"><CommitBox open={commit.open ?? false} message={commit.message ?? ''} push={commit.push ?? false} busy={commit.busy ?? false} result={commit.result ?? ''} problems={problems} @message="message" @push="push" @commit="commit" @close="close"/></div>
+    <div class="fd-side"><FileTree files={files} selected={file.path ?? ''} @open="open"/></div>
+    <div class="fd-main"><CodeEditor path={file.path} content={file.content ?? ''} dirty={file.dirty ?? false} status={file.status} problems={file.problems ?? []} others={file.others ?? 0} @change="content"/></div>
+  </div>
+css: |
+  .fd-page { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 12px; min-height: 0; }
+  .fd-head { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; }
+  .fd-path-label { font-size: 11px; color: var(--gray-dim); }
+  .fd-path {
+    flex: 1 1 auto; min-width: 0; max-width: 520px;
+    padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--fg); font: inherit; font-size: 11.5px;
+  }
+  .fd-path:focus { outline: none; border-color: var(--accent); }
+  .fd-btn {
+    padding: 4px 12px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--gray); font: inherit; font-size: 11.5px; cursor: pointer;
+  }
+  .fd-btn:hover { color: var(--fg); border-color: var(--accent); }
+  .fd-btn.primary { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+  .fd-btn.danger { color: var(--danger, #d9534f); border-color: color-mix(in srgb, var(--danger, #d9534f) 50%, transparent); }
+  .fd-btn[disabled] { opacity: .5; cursor: default; }
+  .fd-pending { margin-left: auto; font-size: 11px; color: var(--gray-dim); white-space: nowrap; }
+  .fd-commit { grid-column: 1 / -1; }
+  .fd-note { font-size: 10.5px; color: var(--gray-dim); }
+  .fd-side {
+    border-right: 1px solid var(--border); padding-right: 8px;
+    min-height: 0; overflow-y: auto;
+  }
+  .fd-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+states:
+  - {name: "Uncommitted", props: {"path":"/srv/factories/atlas","head":"9f2c41a","pending":2,"files":[{"path":"factory.yaml","dirty":true},{"path":"judges/pr-quality/judge.md"},{"path":"benchmarks/pull-request-review.yaml"},{"path":"automations/issue-intake/automation.md","dirty":true},{"path":"agents/builder/agent.md"}],"file":{"path":"factory.yaml","dirty":true,"status":"saved to disk","others":1,"problems":[{"key":"p0","message":"workerDefaults: unknown key (did you mean agentDefaults?)"}],"content":"# atlas-factory\nschemaVersion: v1alpha2\nname: atlas-factory\ndescription: Builds and reviews atlas\n\nrepositories:\n  - owner: ann\n    name: atlas\n\nworkerDefaults:\n  model: auto\n"}}}
+  - {name: "Commit", props: {"path":"/srv/factories/atlas","head":"9f2c41a","pending":2,"files":[{"path":"factory.yaml","dirty":true},{"path":"judges/pr-quality/judge.md"},{"path":"benchmarks/pull-request-review.yaml"},{"path":"automations/issue-intake/automation.md","dirty":true},{"path":"agents/builder/agent.md"}],"file":{"path":"factory.yaml","dirty":true,"status":"saved to disk","others":1,"problems":[{"key":"p0","message":"workerDefaults: unknown key (did you mean agentDefaults?)"}],"content":"# atlas-factory\nschemaVersion: v1alpha2\nname: atlas-factory\ndescription: Builds and reviews atlas\n\nrepositories:\n  - owner: ann\n    name: atlas\n\nworkerDefaults:\n  model: auto\n"},"commit":{"open":true,"message":"Name the defaults of the agents","push":true}}}
+  - {name: "Refused, and discard was pressed", props: {"path":"/srv/factories/atlas","head":"9f2c41a","pending":2,"confirm":true,"files":[{"path":"factory.yaml","dirty":true},{"path":"judges/pr-quality/judge.md"},{"path":"benchmarks/pull-request-review.yaml"},{"path":"automations/issue-intake/automation.md","dirty":true},{"path":"agents/builder/agent.md"}],"file":{"path":"agents/builder/agent.md","content":"Build what the plan says.\nRun the tests before you stop.\n","status":"saving…"},"commit":{"result":"The commit was refused.","problems":[{"key":"p0","path":"factory.yaml","message":"workerDefaults: unknown key"}]}}}
+  - {name: "Clean", props: {"path":"/srv/factories/atlas","head":"9f2c41a","files":[{"path":"factory.yaml"},{"path":"judges/pr-quality/judge.md"},{"path":"benchmarks/pull-request-review.yaml"},{"path":"automations/issue-intake/automation.md"},{"path":"agents/builder/agent.md"}],"commit":{"result":"Committed 9f2c41a (2 files, pushed)"},"confirm":false}}
+  - {name: "Wrong directory", props: {"path":"/srv/factories/lantren","head":"","path_error":"there is no factory.yaml in that directory"}}

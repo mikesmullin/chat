@@ -1,0 +1,20 @@
+table: run_tasks
+group: Jobs
+doc: A task that a stage gave to a worker.
+source: harness, conversations.db
+columns:
+  id: {type: int, pk: true, auto: true, doc: The number of the row.}
+  run_id: {type: int, not_null: true, doc: The run.}
+  stage_path: {type: text, not_null: true, doc: "The stage, with those above it."}
+  stage_title: {type: text, not_null: true, default: "", doc: What the stage is called.}
+  worker: {type: text, not_null: true, default: "", doc: The worker that does it.}
+  prompt: {type: text, not_null: true, default: "", doc: What the worker was told.}
+  session_id: {type: text, doc: The session it works in.}
+  state: {type: text, not_null: true, default: "idle", doc: How far it is.}
+  error: {type: text, doc: Why it failed.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+  started_at: {type: time, doc: When it started.}
+  ended_at: {type: time, doc: When it ended.}
+indexes:
+  idx_run_tasks_run: [run_id]
+  idx_run_tasks_session: [session_id]

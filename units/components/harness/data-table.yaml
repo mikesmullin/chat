@@ -1,0 +1,48 @@
+component: data-table
+group: Metrics
+doc: A table in a panel. The parent gives the columns and the cells, and a cell has a tone.
+source: harness/app/src/components/data_table.rs
+width: 600px
+props:
+  title: {type: str, required: true}
+  sub: {type: str, doc: A line below the title.}
+  help: {type: str, doc: Shows a question mark with this text on hover.}
+  cols: {type: str, required: true, doc: "The widths of the columns, as in `grid-template-columns`."}
+  heads: {type: list, required: true, doc: The names of the columns.}
+  rows: {type: list, default: [], doc: "Each one is {key, cells: [{text, tone}]}. A tone is empty, dim, num, ok, err or cap."}
+  empty: {type: str, default: Nothing in this range., doc: What it says without rows.}
+template: |
+  <ChartPanel title={title} sub={sub} help={help}>
+    <div :if="len(rows)" class="dtab">
+      <div class="dtab-row head" style="grid-template-columns:{cols}"><span :for="h, i in heads" :key="i" class="dtab-cell">{h}</span></div>
+      <div :for="r in rows" :key="r.key" class="dtab-row" style="grid-template-columns:{cols}"><span :for="c, i in r.cells" :key="i" class="dtab-cell {c.tone}" title={c.text}>{c.text}</span></div>
+    </div>
+    <p :else class="vp-empty">{empty}</p>
+  </ChartPanel>
+css: |
+  .vp-empty { margin: 0; font-size: 12px; color: var(--gray-dim); }
+  .dtab { overflow-x: auto; }
+  .dtab-row {
+    display: grid; gap: 10px; align-items: center; min-width: 560px; padding: 9px 0;
+    border-top: 1px solid var(--border); font-size: 12px; color: var(--text);
+  }
+  .dtab-row.head { border-top: 0; padding-top: 0; font-size: 11px; color: var(--gray-dim); }
+  .dtab-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dtab-cell.dim { color: var(--muted); }
+  .dtab-cell.num { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .dtab-cell.ok { color: var(--ok); text-transform: capitalize; }
+  .dtab-cell.err { color: var(--err); text-transform: capitalize; }
+  .dtab-cell.cap { color: var(--muted); text-transform: capitalize; }
+states:
+  - name: Pull requests
+    props:
+      title: Most expensive PRs
+      sub: Cost drivers by model
+      cols: minmax(160px, 2fr) 80px 72px 64px
+      heads: [PR, Owner, Cost, Status]
+      rows:
+        - {key: 22, cells: [{text: "#22 Keep the map tiles for a day"}, {text: ann, tone: dim}, {text: $1.20, tone: num}, {text: merged, tone: ok}]}
+        - {key: 13, cells: [{text: "#13 Remove the old projection"}, {text: ben, tone: dim}, {text: $0.80, tone: num}, {text: rejected, tone: err}]}
+        - {key: 14, cells: [{text: "#14 Draw the labels of a street along its line, also when the line has a very sharp corner"}, {text: ann, tone: dim}, {text: $0.31, tone: num}, {text: open, tone: cap}]}
+  - {name: With help, props: {title: Slowest tools, help: The median of the last thirty days, cols: "1fr 90px", heads: [Tool, Median], rows: [{key: bash, cells: [{text: bash}, {text: 4.2s, tone: num}]}]}}
+  - {name: Empty, props: {title: Most expensive PRs, sub: Cost drivers by model, cols: 1fr, heads: [PR], empty: No PRs.}}

@@ -1,0 +1,287 @@
+component: pipeline-graph
+group: Jobs
+doc: The stages of a run from top to bottom, with a lane for each stage of a group. A line is solid as far as the run came. A click on a stage filters the journal by it, and another click takes the filter away.
+source: harness/app/src/components/pipeline_graph.rs, jobs.rs
+width: 720px
+props:
+  stages: {type: list, default: [], doc: "Each one is {name, state, group_name, sandbox_id, session_id, artifacts: [{repo, number}], error, started_at, ended_at}, in order. Stages with the same group_name run at the same time, and it is the name of the stage that they branch from."}
+  stage: {type: str, default: "", doc: The name of the stage that filters the journal.}
+  sandboxes: {type: obj, default: {}, doc: "The state of each sandbox by its id, such as {sb-41: ready}."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  stage: "{stage}, the name of the stage that was clicked, or nothing when it was picked."
+  open_sandbox: "{id}"
+  open_pr: "{repo, number}"
+derive:
+  timed: "map(stages, s => merge(s, {live: s.state == 'provisioning' || (s.started_at && !s.ended_at && contains(['running', 'blocked', 'posting', 'stopping'], s.state) ? true : false), ms: s.started_at && !contains(['pending', 'queued', 'skipped'], s.state) ? max(0, (s.ended_at ? time(s.ended_at) : now ?? $now) - time(s.started_at)) : null}))"
+  parts: "map(timed, s => merge(s, {h: floor(round((s.ms ?? 0) / 1000) / 3600), m: floor(round((s.ms ?? 0) / 1000) % 3600 / 60), s: round((s.ms ?? 0) / 1000) % 60}))"
+  recs: "map(parts, s => merge(s, {up: !contains(['pending', 'queued', 'skipped'], s.state), done: contains(['success', 'failure', 'aborted'], s.state), glyph: get({success: 'check', failure: 'x', aborted: 'prohibit', skipped: 'caret-double-right', running: 'play', provisioning: 'plug', blocked: 'pause', posting: 'paper-plane-tilt', stopping: 'stop'}, s.state) ?? '', dur: s.ms == null ? '' : (s.ended_at ? '' : '+') + (s.ms < 10000 ? fixed(s.ms / 1000, 1) + 's' : s.h > 0 ? s.h + 'h ' + (s.m < 10 ? '0' : '') + s.m + 'm ' + (s.s < 10 ? '0' : '') + s.s + 's' : s.m > 0 ? s.m + 'm ' + (s.s < 10 ? '0' : '') + s.s + 's' : s.s + 's')}))"
+  spine: "map(filter(recs, s => !s.group_name), s => s.name)"
+  own: "map(recs, s => {rec: s, fork: s.group_name || s.name, lanes: filter(recs, x => x.group_name == (s.group_name || s.name))})"
+  seq: "flat(map(own, o => !o.rec.group_name ? [{kind: 'stage', key: 's:' + o.rec.name, rec: o.rec, n: len(o.lanes)}] + (len(o.lanes) > 0 ? [{kind: 'par', key: 'p:' + o.fork, fork: o.fork, lanes: o.lanes, joined: o.rec.done}] : []) : !contains(spine, o.fork) && o.lanes[0].name == o.rec.name ? [{kind: 'par', key: 'p:' + o.fork, fork: o.fork, lanes: o.lanes, joined: every(o.lanes, x => x.done)}] : []))"
+  blocks: "map(range(len(seq)), i => merge(seq[i], {out: i + 1 == len(seq) ? (seq[i].kind == 'stage' && seq[i].rec.done) : seq[i + 1].kind == 'par' ? some(seq[i + 1].lanes, x => x.up) : seq[i + 1].rec.up}))"
+  first: "seq[0]"
+  last: "seq[len(seq) - 1]"
+  start_on: "len(seq) > 0 && (first.kind == 'par' ? first.lanes[0].up : first.rec.up)"
+  end_on: "len(seq) > 0 && (last.kind == 'par' ? every(last.lanes, x => x.done) : last.rec.done)"
+on:
+  pick(n): "emit stage {stage: n == stage ? '' : n}"
+  key(n): "when event.key == 'Enter' || event.key == ' ': emit stage {stage: n == stage ? '' : n}"
+  sandbox(id): "emit open_sandbox {id: id}"
+  pr(a): "emit open_pr {repo: a.repo, number: a.number}"
+template: |
+  <div class="pg">
+    <div :if="len(seq) > 0" class="pg-cap start {start_on ? 'on' : ''}"><span class="pg-cap-rail"><span class="pg-cap-dot"/></span><span class="pg-cap-label">start</span></div>
+    <div :for="b in blocks" :key="b.key" class="pg-block">
+      <div :if="b.kind == 'stage'" class="pg-row pg-pick {stage == b.rec.name ? 'picked' : ''} {b.rec.up ? 'in-on' : ''} {b.out ? 'out-on' : ''}" role="button" tabindex="0" title="{b.rec.name} — click to filter the journal" @click="pick(b.rec.name)" @keydown="key(b.rec.name)">
+        <div class="pg-rail"><span class="pg-node st-{b.rec.state} {b.rec.live ? 'live' : ''} {b.rec.state == 'blocked' ? 'hold' : ''}"><i class="ph ph-bold ph-{b.rec.glyph}"/></span></div>
+        <div class="pg-body">
+          <div class="pg-head">
+            <span class="pg-name">{b.rec.name}</span>
+            <span :if="b.n > 0" class="pg-tag" title="fork stage — its parallel branches run side by side below; this node is the join barrier"><i class="ph ph-git-fork"/><span>{b.n} parallel</span></span>
+            <JobRunChip state={b.rec.state}/>
+            <span :if="b.rec.dur" class="pg-dur {b.rec.live ? 'live' : ''}">{b.rec.dur}</span>
+            <span :if="b.rec.sandbox_id || b.rec.session_id || len(b.rec.artifacts || []) > 0" class="pg-chips">
+              <button :if="b.rec.sandbox_id" class="pg-chip pg-chip-link" type="button" title="sandbox {b.rec.sandbox_id} — {sandboxes[b.rec.sandbox_id] || 'unknown'}" @click="sandbox(b.rec.sandbox_id)"><SandboxDot id={b.rec.sandbox_id} state={sandboxes[b.rec.sandbox_id] || ''}/><i class="ph ph-cube"/><span>{b.rec.sandbox_id}</span></button>
+              <span :if="b.rec.session_id" class="pg-chip" title="agent session ref"><i class="ph ph-cpu"/><span>{len(b.rec.session_id) == 32 ? slice(b.rec.session_id, 0, 6) : b.rec.session_id}</span></span>
+              <span :for="a in b.rec.artifacts || []" :key="a.repo + '#' + a.number" class="pg-chip pg-chip-link" title="open PR {a.repo}#{a.number}" @click="pr(a)"><i class="ph ph-git-pull-request"/><span>{a.repo}#{a.number}</span></span>
+            </span>
+          </div>
+          <p :if="b.rec.error" class="pg-err">{b.rec.error}</p>
+        </div>
+      </div>
+      <div :else class="pg-par {b.joined ? 'joined' : ''}" style="--n:{len(b.lanes)}">
+        <span class="pg-bypass"/>
+        <span :for="x, i in b.lanes" :key="x.name" class="pg-wire {x.up ? 't-on' : ''} {x.done ? 'b-on' : ''}" style="--i:{i}" aria-hidden="true">
+          <svg class="pg-arc tl" width="14" height="14"><path class="seg t" d="M 1 0 A 13 13 0 0 0 14 13"/></svg>
+          <svg class="pg-arc tr" width="14" height="14"><path class="seg t" d="M 0 1 A 13 13 0 0 1 13 14"/></svg>
+          <svg class="pg-arc br" width="14" height="14"><path class="seg b" d="M 13 0 A 13 13 0 0 1 0 13"/></svg>
+          <svg class="pg-arc bl" width="14" height="14"><path class="seg b" d="M 14 1 A 13 13 0 0 0 1 14"/></svg>
+          <span class="bar t h"/><span class="bar b v"/><span class="bar b h"/>
+        </span>
+        <div :for="x, i in b.lanes" :key="x.name" class="pg-lane pg-pick {stage == x.name ? 'picked' : ''} {x.up ? 'in-on' : ''} {x.done ? 'out-on' : ''}" role="button" tabindex="0" title="{x.name} — parallel branch of {b.fork} · click to filter the journal" style="grid-column: {i + 2}" @click="pick(x.name)" @keydown="key(x.name)">
+          <span class="pg-node st-{x.state} {x.live ? 'live' : ''} {x.state == 'blocked' ? 'hold' : ''}"><i class="ph ph-bold ph-{x.glyph}"/></span>
+          <div class="pg-body">
+            <div class="pg-head"><span class="pg-name">{x.name}</span><JobRunChip state={x.state}/><span :if="x.dur" class="pg-dur {x.live ? 'live' : ''}">{x.dur}</span></div>
+            <span :if="x.sandbox_id || x.session_id || len(x.artifacts || []) > 0" class="pg-chips">
+              <button :if="x.sandbox_id" class="pg-chip pg-chip-link" type="button" title="sandbox {x.sandbox_id} — {sandboxes[x.sandbox_id] || 'unknown'}" @click="sandbox(x.sandbox_id)"><SandboxDot id={x.sandbox_id} state={sandboxes[x.sandbox_id] || ''}/><i class="ph ph-cube"/><span>{x.sandbox_id}</span></button>
+              <span :if="x.session_id" class="pg-chip" title="agent session ref"><i class="ph ph-cpu"/><span>{len(x.session_id) == 32 ? slice(x.session_id, 0, 6) : x.session_id}</span></span>
+              <span :for="a in x.artifacts || []" :key="a.repo + '#' + a.number" class="pg-chip pg-chip-link" title="open PR {a.repo}#{a.number}" @click="pr(a)"><i class="ph ph-git-pull-request"/><span>{a.repo}#{a.number}</span></span>
+            </span>
+            <p :if="x.error" class="pg-err">{x.error}</p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div :if="len(seq) > 0" class="pg-cap end {end_on ? 'on' : ''}"><span class="pg-cap-rail"><span class="pg-cap-dot"/></span><span class="pg-cap-label">end</span></div>
+  </div>
+css: |
+  .pg {
+    --rail: 44px;
+    --c: 22px;
+    --nd: 24px;
+    --R: 14px;
+    --g: 14px;
+    --pad: 12px;
+    --line: #4d5a6e;
+    --line-dim: #2a323d;
+    --halo: rgba(255, 255, 255, 0.045);
+    position: relative;
+    overflow-x: auto;
+    padding: 2px 0 0;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  }
+  .pg::-webkit-scrollbar { height: 8px; }
+  .pg::-webkit-scrollbar-track,
+  .pg::-webkit-scrollbar-corner { background: transparent; }
+  .pg::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; }
+  .pg-pick { cursor: pointer; outline: none; }
+
+  .pg-row,
+  .pg-cap { position: relative; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); }
+  .pg-rail,
+  .pg-cap-rail { position: relative; }
+  .pg-rail::before,
+  .pg-rail::after,
+  .pg-cap-rail::before,
+  .pg-cap-rail::after {
+    content: ''; position: absolute; left: calc(var(--c) - 1px); width: 2px;
+    background: repeating-linear-gradient(to bottom, var(--line-dim) 0 4px, transparent 4px 8px);
+  }
+  .pg-rail::before { top: 0; height: 8px; }
+  .pg-rail::after { top: calc(8px + var(--nd)); bottom: 0; }
+  .pg-row.in-on .pg-rail::before,
+  .pg-row.out-on .pg-rail::after { background: var(--line); }
+
+  .pg-node {
+    --rgb: 142, 148, 162;
+    position: relative; flex: 0 0 auto;
+    width: var(--nd); height: var(--nd); border-radius: 50%;
+    display: grid; place-items: center;
+    color: rgb(var(--rgb));
+    background: linear-gradient(rgba(var(--rgb), 0.17), rgba(var(--rgb), 0.17)), var(--panel);
+    box-shadow: inset 0 0 0 1.5px rgba(var(--rgb), 0.85), 0 0 0 5px var(--halo);
+    transition: box-shadow 0.18s, background 0.18s;
+  }
+  .pg-node i { font-size: 12px; line-height: 1; }
+  .pg-row .pg-node { position: absolute; left: calc(var(--c) - var(--nd) / 2); top: 8px; }
+  .pg-node.st-success { --rgb: 168, 228, 180; }
+  .pg-node.st-failure { --rgb: 242, 173, 171; }
+  .pg-node.st-aborted { --rgb: 242, 173, 171; background: var(--panel); }
+  .pg-node.st-running { --rgb: 124, 126, 248; }
+  .pg-node.st-provisioning { --rgb: 169, 172, 207; }
+  .pg-node.st-blocked { --rgb: 245, 216, 166; }
+  .pg-node.st-posting { --rgb: 201, 189, 224; }
+  .pg-node.st-stopping { --rgb: 240, 184, 206; }
+  .pg-node.st-skipped { --rgb: 142, 148, 162; }
+  .pg-node.st-pending,
+  .pg-node.st-queued {
+    --rgb: 142, 148, 162; background: var(--panel); box-shadow: none;
+    border: 1.5px dashed rgba(var(--rgb), 0.45);
+  }
+  .pg-pick:hover .pg-node,
+  .pg-pick:focus-visible .pg-node { box-shadow: inset 0 0 0 1.5px rgba(var(--rgb), 1), 0 0 0 5px rgba(var(--rgb), 0.16); }
+  .pg-pick.picked .pg-node { box-shadow: inset 0 0 0 1.5px rgba(var(--rgb), 1), 0 0 0 4px rgba(124, 126, 248, 0.42); }
+
+  @keyframes pgPulse { from { box-shadow: 0 0 0 0 rgba(var(--rgb), 0.5); } to { box-shadow: 0 0 0 11px rgba(var(--rgb), 0); } }
+  @keyframes pgSpin { to { transform: rotate(360deg); } }
+  .pg-node.live::before {
+    content: ''; position: absolute; inset: 0; border-radius: 50%;
+    animation: pgPulse 1.8s ease-out infinite;
+  }
+  .pg-node.live:not(.hold)::after {
+    content: ''; position: absolute; inset: -4px; border-radius: 50%;
+    background: conic-gradient(from 0deg, transparent 0 40%, rgb(var(--rgb)) 100%);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+            mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+    animation: pgSpin 1.1s linear infinite;
+  }
+  .pg-node.live.hold::before { animation-duration: 2.6s; }
+
+  .pg-body { min-width: 0; padding: 8px 10px 8px 6px; border-radius: 8px; margin: 0 4px 0 0; transition: background 0.15s; }
+  .pg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; min-height: var(--nd); }
+  .pg-name { font: 650 13px var(--mono); color: var(--text); overflow-wrap: anywhere; }
+  .pg-dur { font: 600 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pg-dur.live { color: var(--accent); }
+  .pg-tag { display: inline-flex; align-items: center; gap: 4px; font: 500 11px var(--mono); color: var(--gray-dim); padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); }
+  .pg-tag i { font-size: 12px; }
+  .pg-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-left: auto; }
+  .pg-chips:empty { display: none; }
+  .pg-chip {
+    appearance: none; text-align: left;
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 6px; max-width: 100%;
+    background: var(--panel-2); border: 1px solid var(--border);
+    color: var(--muted); font: 500 11px var(--mono);
+  }
+  .pg-chip i { font-size: 11px; color: var(--gray-dim); }
+  .pg-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pg-chip.pg-chip-link { cursor: pointer; }
+  .pg-chip.pg-chip-link:hover { color: var(--text); border-color: var(--accent); }
+  .pg-err { margin: 4px 0 0; color: var(--pastel-red, #f2adab); font: 500 12px/1.45 var(--mono); overflow-wrap: anywhere; }
+  .pg-pick:hover > .pg-body { background: rgba(255, 255, 255, 0.03); }
+  .pg-pick:focus-visible > .pg-body { box-shadow: inset 0 0 0 1px var(--accent); }
+  .pg-pick.picked > .pg-body { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+
+  .pg-cap { height: 22px; }
+  .pg-cap-dot {
+    position: absolute; left: calc(var(--c) - 6px); top: 5px; width: 12px; height: 12px; border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px var(--line), 0 0 0 4px var(--halo); background: var(--panel);
+  }
+  .pg-cap-label { align-self: center; padding-left: 6px; font: 500 10.5px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--gray-dim); }
+  .pg-cap.start .pg-cap-rail::after { top: 17px; bottom: 0; }
+  .pg-cap.start .pg-cap-rail::before,
+  .pg-cap.end .pg-cap-rail::after { display: none; }
+  .pg-cap.end .pg-cap-rail::before { top: 0; height: 5px; }
+  .pg-cap.on .pg-cap-rail::before,
+  .pg-cap.on .pg-cap-rail::after { background: var(--line); }
+
+  .pg-par {
+    --R: 13px;
+    --gut: calc(var(--rail) + var(--pad));
+    --lw: calc((100% - var(--gut)) / var(--n));
+    --lw: round(down, calc((100% - var(--gut)) / var(--n)), 1px);
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--gut) repeat(var(--n), minmax(0, 1fr));
+    grid-template-columns: var(--gut) repeat(var(--n), var(--lw));
+    grid-template-rows: calc(2 * var(--R)) auto calc(2 * var(--R));
+    min-width: calc(var(--gut) + var(--n) * 220px);
+  }
+  .pg-bypass {
+    position: absolute; left: calc(var(--c) - 1px); top: 0; bottom: 0; width: 2px;
+    background: repeating-linear-gradient(to bottom, var(--line-dim) 0 4px, transparent 4px 8px);
+  }
+  .pg-par.joined .pg-bypass { background: var(--line); }
+  .pg-lane { position: relative; grid-row: 2; display: grid; grid-template-columns: var(--nd) minmax(0, 1fr); align-items: start; padding-right: var(--g); }
+  .pg-lane .pg-body { padding: 0 8px 10px 10px; margin: 0; }
+  .pg-lane .pg-chips { margin: 5px 0 0; }
+  .pg-lane > .pg-node { grid-column: 1; grid-row: 1; }
+  .pg-lane > .pg-body { grid-column: 2; grid-row: 1; }
+  .pg-wire {
+    position: absolute; top: 0; bottom: 0; left: calc(var(--c) - 1px);
+    width: calc(var(--gut) + var(--i) * var(--lw) - var(--c) + 13px);
+    height: 100%; pointer-events: none; overflow: hidden;
+    color: var(--line-dim);
+  }
+  .pg-wire .seg { fill: none; stroke: var(--line-dim); stroke-width: 2; stroke-dasharray: 4 4; }
+  .pg-wire.t-on .seg.t,
+  .pg-wire.b-on .seg.b { stroke: var(--line); stroke-dasharray: none; }
+  .pg-wire.b-on .bar.b { fill: var(--line); }
+  .pg-arc { position: absolute; display: block; }
+  .pg-arc.tl { left: 0; top: 0; }
+  .pg-arc.tr { right: 0; top: 12px; }
+  .pg-arc.br { right: 0; bottom: 12px; }
+  .pg-arc.bl { left: 0; bottom: 0; }
+  .pg-wire .bar { position: absolute; background: repeating-linear-gradient(to right, var(--line-dim) 0 4px, transparent 4px 8px) -6px 0 / calc(100% + 6px) 100%; }
+  .pg-wire .bar.h { left: 14px; width: calc(100% - 28px); height: 2px; }
+  .pg-wire .bar.t.h { top: 12px; }
+  .pg-wire .bar.b.h { bottom: 12px; }
+  .pg-wire .bar.v {
+    right: 0; top: 50px; width: 2px; height: calc(100% - 76px);
+    background: repeating-linear-gradient(to bottom, var(--line-dim) 0 4px, transparent 4px 8px) 0 -2px / 100% calc(100% + 2px);
+  }
+  .pg-wire.t-on .bar.t, .pg-wire.b-on .bar.b { background: var(--line); }
+states:
+  - name: Running, with three lanes
+    props:
+      now: 1798120920000
+      sandboxes: {sb-41: ready, sb-42: stopped, sb-43: ready}
+      stages:
+        - {name: checkout, state: success, sandbox_id: sb-41, started_at: "2026-12-24T13:50:00Z", ended_at: "2026-12-24T13:50:04.200Z"}
+        - {name: implement, state: success, sandbox_id: sb-41, session_id: 6fd2a97c01be4d55a8e3b7c90d12f4aa, artifacts: [{repo: atlas, number: 41}], started_at: "2026-12-24T13:50:05Z", ended_at: "2026-12-24T13:58:17Z"}
+        - {name: checks, state: running, started_at: "2026-12-24T13:58:18Z"}
+        - {name: unit-tests, state: success, group_name: checks, sandbox_id: sb-42, started_at: "2026-12-24T13:58:20Z", ended_at: "2026-12-24T13:59:02Z"}
+        - {name: browser-tests, state: running, group_name: checks, sandbox_id: sb-43, started_at: "2026-12-24T13:58:20Z"}
+        - {name: lint, state: failure, group_name: checks, error: "2 files are not formatted", started_at: "2026-12-24T13:58:20Z", ended_at: "2026-12-24T13:58:29Z"}
+        - {name: review, state: pending}
+        - {name: deploy, state: pending}
+  - name: Done, and a stage is picked
+    props:
+      stage: review
+      stages:
+        - {name: review, state: success, started_at: "2026-12-24T13:00:00Z", ended_at: "2026-12-24T13:04:12Z"}
+        - {name: report, state: success, started_at: "2026-12-24T13:04:12Z", ended_at: "2026-12-24T14:06:15Z"}
+  - name: Two lanes without a stage before them
+    props:
+      now: 1798120920000
+      stages:
+        - {name: maps, state: blocked, group_name: ask, session_id: planner-7, started_at: "2026-12-24T14:01:55Z"}
+        - {name: alerts, state: pending, group_name: ask}
+        - {name: write, state: pending}
+  - name: Every state
+    props:
+      now: 1798120920000
+      stages:
+        - {name: queued, state: queued}
+        - {name: pending, state: pending}
+        - {name: provisioning, state: provisioning, started_at: "2026-12-24T14:01:00Z"}
+        - {name: running, state: running, started_at: "2026-12-24T14:01:00Z"}
+        - {name: blocked, state: blocked, started_at: "2026-12-24T14:01:00Z"}
+        - {name: posting, state: posting, started_at: "2026-12-24T14:01:00Z"}
+        - {name: stopping, state: stopping, started_at: "2026-12-24T14:01:00Z"}
+        - {name: success, state: success, started_at: "2026-12-24T14:01:00Z", ended_at: "2026-12-24T14:01:42Z"}
+        - {name: failure, state: failure, started_at: "2026-12-24T14:01:00Z", ended_at: "2026-12-24T14:01:42Z"}
+        - {name: aborted, state: aborted, started_at: "2026-12-24T14:01:00Z", ended_at: "2026-12-24T14:01:42Z"}
+        - {name: skipped, state: skipped}

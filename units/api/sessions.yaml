@@ -1,0 +1,462 @@
+api: sessions
+base: /api/sessions
+doc: Chat sessions, who takes part in them, and the tree of what happened. What an agent does in one needs the agent engine, which is not here yet.
+needs: user
+guards:
+  read:
+    must: |
+      SELECT 1 FROM conversation c WHERE c.id = :id AND (:admin
+        OR EXISTS (SELECT 1 FROM resource r WHERE r.kind = 'session' AND r.name = c.id AND (r.owner_id = :me OR EXISTS (SELECT 1 FROM grant_ g WHERE g.object_id = r.id AND g.grantee = :me AND g.privilege = 'read')))
+        OR EXISTS (SELECT 1 FROM participants p WHERE p.conversation_id = c.id AND p.kind = 'user' AND p.handle = :me_handle))
+    error: session_missing
+  change:
+    must: |
+      SELECT 1 FROM conversation c WHERE c.id = :id AND (:admin
+        OR EXISTS (SELECT 1 FROM resource r WHERE r.kind = 'session' AND r.name = c.id AND (r.owner_id = :me OR EXISTS (SELECT 1 FROM grant_ g WHERE g.object_id = r.id AND g.grantee = :me AND g.privilege IN ('edit', 'edit_meta'))))
+        OR EXISTS (SELECT 1 FROM participants p WHERE p.conversation_id = c.id AND p.kind = 'user' AND p.active AND p.handle = :me_handle))
+    error: session_locked
+  remove:
+    must: |
+      SELECT 1 FROM conversation c WHERE c.id = :id AND (:admin
+        OR EXISTS (SELECT 1 FROM resource r WHERE r.kind = 'session' AND r.name = c.id AND (r.owner_id = :me OR EXISTS (SELECT 1 FROM grant_ g WHERE g.object_id = r.id AND g.grantee = :me AND g.privilege = 'delete'))))
+    error: session_locked
+  seat:
+    must: |
+      SELECT 1 FROM conversation c WHERE c.id = :id AND (:admin
+        OR EXISTS (SELECT 1 FROM resource r WHERE r.kind = 'session' AND r.name = c.id AND (r.owner_id = :me OR EXISTS (SELECT 1 FROM grant_ g WHERE g.object_id = r.id AND g.grantee = :me AND g.privilege = 'seat')))
+        OR EXISTS (SELECT 1 FROM participants p WHERE p.conversation_id = c.id AND p.kind = 'user' AND p.active AND p.handle = :me_handle))
+    error: session_locked
+errors:
+  session_missing: {status: 404, message: "There is no such session, or you may not read it.", fix: "Read the ids from GET /api/sessions."}
+  session_locked: {status: 403, message: You may not change this session., fix: Ask its owner.}
+  participant_missing: {status: 404, message: Nobody with this id takes part in this session., fix: "Read the ids from GET /api/sessions/{id}/participants."}
+  node_missing: {status: 404, message: This session has no such event., fix: "Read the ids from GET /api/sessions/{id}/tree."}
+routes:
+  list:
+    get: ""
+    doc: "The sessions that you may read, the newest first. With a team and an activity also those that a webhook of theirs began."
+    tool: true
+    in:
+      team: {type: str, doc: Only of this team., example: platform}
+      activity: {type: str, doc: Only of this activity., example: maps}
+      project: {type: str, doc: Only of this project and those below it.}
+      find: {type: str, max: 200, doc: Only with this text in the title.}
+      limit: {type: int, min: 1, max: 1000, default: 200}
+    sql: |
+      SELECT c.id, c.ordinal, c.title, c.agent, c.model, c.status, c.project, c.team, c.activity, c.turns, c.routing, c.lead, c.sandbox, c.branch_ref, c.webhook_ref, c.created_at, c.updated_at,
+             (SELECT count(*) FROM nodes n WHERE n.conversation_id = c.id) AS events,
+             (SELECT owner_id FROM resource r WHERE r.kind = 'session' AND r.name = c.id) AS owner_id
+      FROM conversation c
+      WHERE (:team IS NULL OR c.team = :team) AND (:activity IS NULL OR c.activity = :activity)
+        AND (:project IS NULL OR c.project = :project OR substr(c.project, 1, length(:project) + 1) = :project || '/')
+        AND (:find IS NULL OR instr(lower(coalesce(c.title, '')), lower(:find)) > 0)
+        AND (:admin
+          OR EXISTS (SELECT 1 FROM resource r WHERE r.kind = 'session' AND r.name = c.id AND (r.owner_id = :me OR EXISTS (SELECT 1 FROM grant_ g WHERE g.object_id = r.id AND g.grantee = :me AND g.privilege = 'read')))
+          OR EXISTS (SELECT 1 FROM participants p WHERE p.conversation_id = c.id AND p.kind = 'user' AND p.handle = :me_handle)
+          OR (:team IS NOT NULL AND :activity IS NOT NULL AND EXISTS (SELECT 1 FROM webhook_log_entries w WHERE w.session_id = c.id AND w.team = :team AND w.activity = :activity)))
+      ORDER BY c.ordinal DESC LIMIT :limit
+    out: [{id: str, ordinal: int, title: str, agent: str, model: str, status: str, project: str, team: str, activity: str, turns: int, routing: str, lead: str, sandbox: str, branch_ref: str, webhook_ref: str, created_at: time, updated_at: time, events: int, owner_id: int}]
+  create:
+    post: ""
+    doc: Begins a session. In a project it gets the settings and the participants of the project.
+    needs: session.create
+    status: 201
+    in:
+      title: {type: str, max: 300, example: Why are the tiles slow?}
+      agent: {type: str, doc: The agent that leads it., example: planner}
+      model: {type: str}
+      project: {type: str, max: 200, example: Maps}
+      team: {type: str, example: platform}
+      activity: {type: str, example: maps}
+    check:
+      - {if: "(team == null) != (activity == null)", error: scope_half}
+    sql:
+      - {must: "SELECT 1 WHERE :project IS NULL OR EXISTS (SELECT 1 FROM projects WHERE name = :project)", error: project_missing}
+      - {must: "SELECT 1 WHERE :agent IS NULL OR EXISTS (SELECT 1 FROM agents WHERE name = :agent COLLATE NOCASE)", error: agent_missing}
+      - |
+        INSERT INTO conversation (id, ordinal, title, agent, model, project_root, project, team, activity, allowlist_mode, mcp, routing, created_at, updated_at)
+        SELECT :new_id, coalesce(max(ordinal), 0) + 1, :title, :agent, :model, '', :project, :team, :activity, 'allowlist', '[]', CASE WHEN :project IS NULL THEN '' ELSE 'everyone' END, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM conversation
+      - |
+        UPDATE conversation SET
+          purpose = (SELECT json_extract(settings, '$.purpose') FROM projects WHERE name = :project),
+          notes = (SELECT json_extract(settings, '$.notes') FROM projects WHERE name = :project),
+          workspace_root = (SELECT json_extract(settings, '$.workspaceRoot') FROM projects WHERE name = :project),
+          soul_appendage = (SELECT json_extract(settings, '$.soul') FROM projects WHERE name = :project),
+          memory_high = (SELECT json_extract(settings, '$.memoryHigh') FROM projects WHERE name = :project),
+          worktree = (SELECT json_extract(settings, '$.worktree') FROM projects WHERE name = :project),
+          routing = coalesce((SELECT json_extract(settings, '$.routing') FROM projects WHERE name = :project AND json_extract(settings, '$.routing') IN ('everyone', 'lead')), 'everyone'),
+          lead = (SELECT json_extract(settings, '$.lead') FROM projects WHERE name = :project AND json_extract(settings, '$.routing') = 'lead')
+        WHERE id = :new_id AND :project IS NOT NULL
+      - INSERT INTO cursor (conversation_id, participant_id, event_id, updated_at) VALUES (:new_id, 0, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      - INSERT INTO participants (conversation_id, kind, handle, display_name, seat, active) VALUES (:new_id, 'user', 'user', 'User', 0, 1)
+      - |
+        INSERT OR IGNORE INTO participants (conversation_id, kind, handle, display_name, agent_name, model, system_prompt, seat, active, role)
+        SELECT :new_id, 'agent', lower(a.name), lower(a.name), a.name, nullif(a.model, ''), a.soul, 1 + j.key, 1, 'member'
+        FROM projects p, json_each(p.settings, '$.participants') j, agents a
+        WHERE p.name = :project AND coalesce(json_extract(j.value, '$.kind'), 'agent') = 'agent' AND a.name = json_extract(j.value, '$.handle') COLLATE NOCASE
+      - |
+        INSERT OR IGNORE INTO participants (conversation_id, kind, handle, display_name, seat, active, role)
+        SELECT :new_id, 'user', lower(replace(u.name, ' ', '-')), coalesce(nullif(u.display_name, ''), u.name), 1 + j.key, 1, 'member'
+        FROM projects p, json_each(p.settings, '$.participants') j, principal u
+        WHERE p.name = :project AND json_extract(j.value, '$.kind') = 'user' AND u.disabled = 0 AND u.name = json_extract(j.value, '$.handle') COLLATE NOCASE
+      - "INSERT INTO nodes (id, conversation_id, seq, depth, kind, payload, ts, created_at) VALUES ('e-' || :new_id, :new_id, 1, 1, 'session', json_object('kind', 'created', 'agent', :agent, 'model', :model), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+      - UPDATE cursor SET event_id = 'e-' || :new_id WHERE conversation_id = :new_id AND participant_id = 0
+      - INSERT INTO resource (name, kind, owner_id) VALUES (:new_id, 'session', :me)
+      - SELECT * FROM conversation WHERE id = :new_id
+    one: true
+    errors:
+      scope_half: {status: 422, message: A team and an activity come together., fix: Send both or none.}
+      project_missing: {status: 404, message: There is no such project., fix: "Read the names from GET /api/projects."}
+      agent_missing: {status: 404, message: There is no such agent., fix: "Read the names from GET /api/agents."}
+    out: conversation
+    touches: [sessions]
+  one:
+    get: /{id}
+    doc: "One session with its participants, the messages that wait, its questions and its files."
+    tool: true
+    guard: read
+    in:
+      id: {type: str, example: s-tiles}
+    sql: |
+      SELECT c.*, (SELECT count(*) FROM nodes n WHERE n.conversation_id = c.id) AS events,
+             (SELECT event_id FROM cursor WHERE conversation_id = c.id AND participant_id = 0) AS cursor,
+             (SELECT gen_prompt_tokens FROM nodes n WHERE n.conversation_id = c.id AND n.gen_total_tokens IS NOT NULL ORDER BY seq DESC LIMIT 1) AS last_prompt_tokens,
+             (SELECT gen_completion_tokens FROM nodes n WHERE n.conversation_id = c.id AND n.gen_total_tokens IS NOT NULL ORDER BY seq DESC LIMIT 1) AS last_completion_tokens,
+             (SELECT gen_total_tokens FROM nodes n WHERE n.conversation_id = c.id AND n.gen_total_tokens IS NOT NULL ORDER BY seq DESC LIMIT 1) AS last_total_tokens
+      FROM conversation c WHERE c.id = :id
+    one: true
+    none: session_missing
+    parts:
+      participants: SELECT * FROM participants WHERE conversation_id = :id ORDER BY seat, id
+      queue: SELECT * FROM queue_items WHERE conversation_id = :id ORDER BY seq
+      asks: SELECT * FROM asks WHERE session_id = :id OR id IN (SELECT ask_id FROM ask_mirrors WHERE session_id = :id) ORDER BY created_at
+      artifacts: SELECT id, kind, name, mime, size, path, source, created_at FROM artifacts WHERE session_id = :id OR (owner_kind = 'session' AND owner_id = :id) ORDER BY created_at DESC
+    out: {..: conversation, events: int, cursor: str, last_prompt_tokens: int, last_completion_tokens: int, last_total_tokens: int, participants: [participants], queue: [queue_items], asks: [asks], artifacts: [artifacts]}
+  tree:
+    get: /{id}/tree
+    doc: "Every event of a session, and whether it is on the branch where the session is now."
+    guard: read
+    in:
+      id: {type: str, example: s-tiles}
+      branch: {type: bool, default: false, doc: Only the events on that branch.}
+    run: sessions.tree
+    out: [{id: str, parent_id: str, seq: int, depth: int, kind: str, participant_id: int, handle: str, content: str, role: str, payload: json, meta: json, visible: bool, goto_enabled: bool, goto_label: str, ts: time, duration_ms: real, tool_name: str, tool_call_id: str, ok: bool, denied: bool, on_path: bool}]
+  update:
+    patch: /{id}
+    doc: Changes the settings of a session. What is not sent stays. An empty text removes a setting.
+    guard: change
+    in:
+      id: {type: str, example: s-tiles}
+      title: {type: str, max: 300}
+      purpose: {type: str, max: 20000}
+      notes: {type: str, max: 100000}
+      routing: {type: enum, options: [everyone, lead, ""]}
+      lead: {type: str}
+      lead_reasoning: {type: str}
+      soul_appendage: {type: str, max: 100000}
+      memory_high: {type: int, min: 0}
+      workspace_root: {type: str, max: 1000, doc: An absolute path.}
+      worktree: {type: any, doc: "`{branchPattern, pathPattern}`, or `{}` for none."}
+      phrases: {type: any, doc: A list of texts.}
+    check:
+      - {if: "workspace_root && (!starts(workspace_root, '/') || contains(workspace_root, ':') || contains(workspace_root, ',') || contains(workspace_root, '..'))", error: bad_root}
+      - {if: "len(worktree) && trim(worktree.branchPattern ?? '') == ''", error: branch_needed}
+      - {if: "phrases != null && (type(phrases) != 'list' || some(phrases, p => type(p) != 'str'))", error: bad_phrases}
+    sql: |
+      UPDATE conversation SET
+        title = CASE WHEN :title IS NULL THEN title ELSE nullif(:title, '') END,
+        purpose = CASE WHEN :purpose IS NULL THEN purpose ELSE nullif(:purpose, '') END,
+        notes = CASE WHEN :notes IS NULL THEN notes ELSE nullif(:notes, '') END,
+        routing = coalesce(:routing, routing),
+        lead = CASE WHEN :lead IS NULL THEN lead ELSE nullif(:lead, '') END,
+        lead_reasoning = CASE WHEN :lead_reasoning IS NULL THEN lead_reasoning ELSE nullif(:lead_reasoning, '') END,
+        soul_appendage = CASE WHEN :soul_appendage IS NULL THEN soul_appendage ELSE nullif(:soul_appendage, '') END,
+        memory_high = CASE WHEN :memory_high IS NULL THEN memory_high ELSE nullif(:memory_high, 0) END,
+        workspace_root = CASE WHEN :workspace_root IS NULL THEN workspace_root ELSE nullif(:workspace_root, '') END,
+        worktree = CASE WHEN :worktree IS NULL THEN worktree ELSE nullif(:worktree, '{}') END,
+        phrases = coalesce(:phrases, phrases),
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE id = :id RETURNING *
+    one: true
+    errors:
+      bad_root: {status: 422, message: "The folder has to be an absolute path without `:`, `,` and `..`."}
+      branch_needed: {status: 422, message: A worktree needs a pattern for its branch., fix: Send `worktree.branchPattern`.}
+      bad_phrases: {status: 422, message: The phrases are a list of texts.}
+    out: conversation
+    touches: [sessions]
+  assign:
+    put: /{id}/project
+    doc: Moves a session to a project, or out of every project.
+    guard: change
+    in:
+      id: {type: str, example: s-cycle}
+      project: {type: str, default: "", doc: Its name. Empty is none., example: Maps}
+    sql:
+      - {must: "SELECT 1 WHERE :project = '' OR EXISTS (SELECT 1 FROM projects WHERE name = :project)", error: project_missing}
+      - UPDATE conversation SET project = nullif(:project, ''), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = :id RETURNING id, project
+    one: true
+    errors:
+      project_missing: {status: 404, message: There is no such project., fix: "Read the names from GET /api/projects."}
+    out: {id: str, project: str}
+    touches: [sessions]
+  remove:
+    delete: /{id}
+    doc: Deletes a session with everything that happened in it.
+    guard: remove
+    in:
+      id: {type: str, example: s-cycle}
+    sql: &gone
+      - DELETE FROM cursor WHERE conversation_id = :id
+      - DELETE FROM participant_view WHERE conversation_id = :id
+      - DELETE FROM participant_session WHERE conversation_id = :id
+      - UPDATE nodes SET parent_id = NULL WHERE conversation_id = :id
+      - DELETE FROM nodes WHERE conversation_id = :id
+      - DELETE FROM queue_items WHERE conversation_id = :id
+      - DELETE FROM grant_ WHERE object_id IN (SELECT id FROM resource WHERE kind = 'session' AND name = :id)
+      - DELETE FROM resource WHERE kind = 'session' AND name = :id
+      - DELETE FROM conversation WHERE id = :id RETURNING id
+    one: true
+    none: session_missing
+    out: {id: str}
+    touches: [sessions]
+  discard:
+    delete: /{id}/if-empty
+    doc: "Deletes a session only when nothing happened in it yet, such as one that was opened by mistake."
+    guard: remove
+    in:
+      id: {type: str, example: s-cycle}
+    sql:
+      - {must: "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM nodes WHERE conversation_id = :id AND NOT (kind = 'session' AND coalesce(json_extract(payload, '$.kind'), '') = 'created'))", error: not_empty}
+      - DELETE FROM cursor WHERE conversation_id = :id
+      - DELETE FROM nodes WHERE conversation_id = :id
+      - DELETE FROM queue_items WHERE conversation_id = :id
+      - DELETE FROM grant_ WHERE object_id IN (SELECT id FROM resource WHERE kind = 'session' AND name = :id)
+      - DELETE FROM resource WHERE kind = 'session' AND name = :id
+      - DELETE FROM conversation WHERE id = :id RETURNING id
+    one: true
+    errors:
+      not_empty: {status: 409, message: "Something happened in this session, so it stays."}
+    out: {id: str}
+    touches: [sessions]
+  status:
+    post: /{id}/status
+    doc: Puts a line about the state of the work into the transcript.
+    guard: change
+    status: 201
+    in:
+      id: {type: str, example: s-tiles}
+      text: {type: str, required: true, min: 1, max: 2000, example: Waiting for the tiles}
+    check:
+      - {if: "trim(text) == ''", error: text_needed}
+    sql:
+      - |
+        INSERT INTO nodes (id, conversation_id, parent_id, seq, depth, kind, content, payload, ts, created_at)
+        SELECT :new_id, :id, c.event_id, coalesce((SELECT max(seq) FROM nodes WHERE conversation_id = :id), 0) + 1,
+               coalesce((SELECT depth FROM nodes WHERE id = c.event_id), 0) + 1, 'chat_status', NULL, json_object('text', :text), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        FROM (SELECT (SELECT event_id FROM cursor WHERE conversation_id = :id AND participant_id = 0) AS event_id) c
+      - INSERT INTO cursor (conversation_id, participant_id, event_id, updated_at) VALUES (:id, 0, :new_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT (conversation_id, participant_id) DO UPDATE SET event_id = excluded.event_id, updated_at = excluded.updated_at
+      - UPDATE conversation SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = :id
+      - SELECT id, seq, ts FROM nodes WHERE id = :new_id
+    one: true
+    errors:
+      text_needed: {status: 422, message: The line is empty.}
+    out: {id: str, seq: int, ts: time}
+    touches: [sessions]
+  goto:
+    put: /{id}/cursor
+    doc: "Goes to another place in the tree, so the next message makes a branch there."
+    guard: change
+    in:
+      id: {type: str, example: s-tiles}
+      event_id: {type: str, required: true, example: n-1}
+      before: {type: bool, default: false, doc: "To the place just before this message of a person, to write it again."}
+    sql:
+      - {must: SELECT 1 FROM nodes WHERE id = :event_id AND conversation_id = :id, error: node_missing}
+      - {must: "SELECT 1 FROM nodes WHERE id = :event_id AND (NOT :before OR (kind IN ('context_window', 'user') AND role = 'user'))", error: no_message}
+      - |
+        INSERT INTO cursor (conversation_id, participant_id, event_id, updated_at)
+        SELECT :id, 0, CASE WHEN :before THEN parent_id ELSE id END, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM nodes WHERE id = :event_id
+        ON CONFLICT (conversation_id, participant_id) DO UPDATE SET event_id = excluded.event_id, updated_at = excluded.updated_at
+      - SELECT event_id AS cursor FROM cursor WHERE conversation_id = :id AND participant_id = 0
+    one: true
+    errors:
+      no_message: {status: 409, message: This is no message of a person., fix: Leave `before` out.}
+    out: {cursor: str}
+    touches: [sessions]
+  node:
+    patch: /{id}/nodes/{node}
+    doc: "Shows or hides an event, or offers a jump to it."
+    guard: change
+    in:
+      id: {type: str, example: s-tiles}
+      node: {type: str, example: n-2}
+      visible: {type: bool}
+      goto_enabled: {type: bool}
+      goto_label: {type: str, max: 200}
+    sql: |
+      UPDATE nodes SET visible = coalesce(:visible, visible), goto_enabled = coalesce(:goto_enabled, goto_enabled),
+             goto_label = CASE WHEN :goto_enabled IS NULL THEN goto_label ELSE :goto_label END
+      WHERE id = :node AND conversation_id = :id RETURNING id, visible, goto_enabled, goto_label
+    one: true
+    none: node_missing
+    out: {id: str, visible: bool, goto_enabled: bool, goto_label: str}
+    touches: [sessions]
+  participants:
+    get: /{id}/participants
+    doc: "Who takes part, in their order."
+    guard: read
+    in:
+      id: {type: str, example: s-tiles}
+    sql: SELECT * FROM participants WHERE conversation_id = :id ORDER BY seat, id
+    out: [participants]
+  invite:
+    post: /{id}/participants
+    doc: "Seats an agent or a person. Someone who left comes back with what they said."
+    needs: session.invite
+    guard: seat
+    status: 201
+    in:
+      id: {type: str, example: s-tiles}
+      kind: {type: enum, options: [agent, user], default: agent}
+      name: {type: str, required: true, min: 1, max: 100, doc: The name of the agent or the person., example: builder}
+    sql:
+      - {must: "SELECT 1 WHERE EXISTS (SELECT 1 FROM agents WHERE :kind = 'agent' AND name = :name COLLATE NOCASE) OR EXISTS (SELECT 1 FROM principal WHERE :kind = 'user' AND name = :name COLLATE NOCASE AND disabled = 0)", error: nobody}
+      - {must: "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM participants WHERE conversation_id = :id AND active AND ((:kind = 'agent' AND agent_name = :name COLLATE NOCASE) OR (:kind = 'user' AND kind = 'user' AND handle = lower(replace(:name, ' ', '-')))))", error: seated}
+      - |
+        INSERT INTO participants (conversation_id, kind, handle, display_name, agent_name, model, system_prompt, seat, active, role)
+        SELECT :id, 'agent', lower(a.name), lower(a.name), a.name, nullif(a.model, ''), a.soul, coalesce((SELECT max(seat) FROM participants WHERE conversation_id = :id), -1) + 1, 1, 'member'
+        FROM agents a WHERE :kind = 'agent' AND a.name = :name COLLATE NOCASE
+        ON CONFLICT (conversation_id, handle) DO UPDATE SET active = 1
+      - |
+        INSERT INTO participants (conversation_id, kind, handle, display_name, seat, active, role)
+        SELECT :id, 'user', lower(replace(u.name, ' ', '-')), coalesce(nullif(u.display_name, ''), u.name), coalesce((SELECT max(seat) FROM participants WHERE conversation_id = :id), -1) + 1, 1, 'member'
+        FROM principal u WHERE :kind = 'user' AND u.name = :name COLLATE NOCASE
+        ON CONFLICT (conversation_id, handle) DO UPDATE SET active = 1
+      - SELECT * FROM participants WHERE conversation_id = :id ORDER BY seat, id
+    errors:
+      nobody: {status: 404, message: There is no agent or person with this name.}
+      seated: {status: 409, message: They take part already.}
+    out: [participants]
+    touches: [sessions]
+  seat:
+    patch: /{id}/participants/{participant}
+    doc: Changes how someone takes part. What is not sent stays.
+    needs: session.invite
+    guard: seat
+    in:
+      id: {type: str, example: s-tiles}
+      participant: {type: int, example: 2}
+      seat: {type: int}
+      model: {type: str}
+      role: {type: str, max: 100}
+      engagement: {type: str, max: 40}
+      reasoning_effort: {type: str, max: 40}
+      system_prompt: {type: str, max: 200000}
+      active: {type: bool}
+    sql: |
+      UPDATE participants SET seat = coalesce(:seat, seat), model = CASE WHEN :model IS NULL THEN model ELSE nullif(:model, '') END, role = coalesce(:role, role), engagement = coalesce(:engagement, engagement),
+             reasoning_effort = coalesce(:reasoning_effort, reasoning_effort), system_prompt = coalesce(:system_prompt, system_prompt), active = coalesce(:active, active)
+      WHERE id = :participant AND conversation_id = :id RETURNING *
+    one: true
+    none: participant_missing
+    out: participants
+    touches: [sessions]
+  order:
+    put: /{id}/participants
+    doc: "Puts the participants in this order. The person who began the session stays in front."
+    needs: session.invite
+    guard: seat
+    in:
+      id: {type: str, example: s-tiles}
+      ids: {type: any, required: true, doc: The ids in their new order., example: [2]}
+    sql:
+      - UPDATE participants SET seat = (SELECT j.key FROM json_each(:ids) j WHERE j.value = participants.id) WHERE conversation_id = :id AND id IN (SELECT value FROM json_each(:ids))
+      - UPDATE participants SET seat = -1 WHERE conversation_id = :id AND kind = 'user' AND handle = 'user'
+      - SELECT * FROM participants WHERE conversation_id = :id ORDER BY seat, id
+    out: [participants]
+    touches: [sessions]
+  kick:
+    delete: /{id}/participants/{participant}
+    doc: Takes someone out. Whoever said something stays in the list as gone.
+    needs: session.invite
+    guard: seat
+    in:
+      id: {type: str, example: s-tiles}
+      participant: {type: int, example: 2}
+    sql:
+      - {must: SELECT 1 FROM participants WHERE id = :participant AND conversation_id = :id, error: participant_missing}
+      - UPDATE participants SET active = 0 WHERE id = :participant
+      - DELETE FROM participants WHERE id = :participant AND NOT EXISTS (SELECT 1 FROM nodes WHERE participant_id = :participant)
+      - SELECT * FROM participants WHERE conversation_id = :id ORDER BY seat, id
+    out: [participants]
+    touches: [sessions]
+  dequeue:
+    delete: /{id}/queue/{item}
+    doc: "Takes a message back that still waits, and gives its text."
+    guard: change
+    in:
+      id: {type: str, example: s-tiles}
+      item: {type: str, example: m-1}
+    sql: DELETE FROM queue_items WHERE id = :item AND conversation_id = :id RETURNING id, text
+    one: true
+    none: item_gone
+    errors:
+      item_gone: {status: 404, message: This message waits no more.}
+    out: {id: str, text: str}
+    touches: [sessions]
+  ask:
+    get: /{id}/asks
+    doc: "The questions of the agents in this session to a person, also those of a run that show up here."
+    guard: read
+    in:
+      id: {type: str, example: s-zoom}
+    sql: SELECT * FROM asks WHERE session_id = :id OR id IN (SELECT ask_id FROM ask_mirrors WHERE session_id = :id) ORDER BY created_at
+    out: [asks]
+  answer:
+    post: /asks/{id}/answer
+    doc: "Answers every question of an ask. The agent goes on when the agent engine is there."
+    in:
+      id: {type: str, example: q-1}
+      answers: {type: any, required: true, doc: "One for each question: `{choice: 0}`, or `{other: \"a text\"}` where that is allowed.", example: [{choice: 0}]}
+    run: sessions.answer
+    errors:
+      ask_missing: {status: 404, message: "There is no such question, or it is not for you."}
+      answered: {status: 409, message: Someone answered this already.}
+      answers_missing: {status: 422, message: Every question needs one answer.}
+      answer_wrong: {status: 422, message: "An answer is no choice of its question, and no text where one is allowed."}
+    out: {ask: json, text: str, resume: str}
+    touches: [sessions]
+  files:
+    get: /{id}/files
+    doc: "The files that belong to a session, the newest first."
+    guard: read
+    in:
+      id: {type: str, example: s-tiles}
+    sql: SELECT * FROM artifacts WHERE session_id = :id OR (owner_kind = 'session' AND owner_id = :id) ORDER BY created_at DESC
+    out: [artifacts]
+  file:
+    get: /{id}/files/{artifact}
+    doc: "The bytes of a file. A picture is shown, and what a browser could run is downloaded."
+    guard: read
+    in:
+      id: {type: str, example: s-tiles}
+      artifact: {type: int, example: 1}
+    run: sessions.file
+    file: true
+    errors:
+      file_missing: {status: 404, message: This session has no such file., fix: "Read the ids from GET /api/sessions/{id}/files."}
+  upload:
+    post: /{id}/files
+    doc: "Adds a picture: PNG, JPEG, GIF or WebP, and up to 12 MB."
+    guard: change
+    status: 201
+    in:
+      id: {type: str, example: s-tiles}
+      name: {type: str, required: true, min: 1, max: 200, example: map.png}
+      data: {type: str, required: true, doc: The bytes as base64.}
+    run: sessions.upload
+    max_body: 17000000
+    errors:
+      no_picture: {status: 422, message: "This is no picture of a kind that a session takes."}
+    out: artifacts
+    touches: [sessions]

@@ -1,0 +1,104 @@
+component: combo-box
+group: Controls
+doc: An input with a list of names below it. Typing makes the list shorter, the arrow keys walk through it and Enter takes one.
+source: harness/app/src/components/model_field.rs
+width: 260px
+height: 200px
+props:
+  value: {type: str, default: ""}
+  options: {type: list, default: [], doc: "Texts, or `{name, icon, accent}` for agents."}
+  tags: {type: bool, doc: The names are NameTags. Then a text that is not in the list is only taken with Enter.}
+  placeholder: {type: str, default: ""}
+  label: {type: str, doc: What a screen reader says.}
+  open: {type: bool, doc: The list is open from the start.}
+  focus: {type: bool, doc: "The input has the focus when it appears, and that opens the list."}
+emits:
+  change: "{value}, after a pick. Without `tags` also with each key."
+  open: "{}, before the list is there."
+state:
+  shown: "=open"
+  query: ""
+  at: 0
+  again: 0
+derive:
+  names: "map(options, o => o.name ?? o)"
+  parts: "tags ? [lower(trim(query))] : split(replace(lower(trim(query)), '*', ' '), ' ')"
+  found: "!shown ? [] : filter(names, n => every(parts, p => contains(lower(n), p)))"
+  chars: "max(16, max(map(names, n => len(n)) + [0])) + 1"
+  filled: "trim(value ?? '') != ''"
+on:
+  open: |
+    when !shown: set query = ''
+    when !shown: set at = 0
+    when !shown: emit open {}
+    set shown = true
+  aim: |
+    when tags && !shown: set query = ''
+    when tags && !shown: set at = 0
+    when tags && !shown: emit open {}
+    when tags: set again = again + 1
+    when tags: set shown = true
+  close: |
+    set shown = false
+    set query = ''
+  type: |
+    set query = event.value
+    set at = 0
+    when !tags: emit change {value: event.value}
+  pick(n): |
+    set shown = false
+    set query = ''
+    emit change {value: n}
+  key: |
+    when event.key == 'ArrowDown' && len(found): set at = at + 1 >= len(found) ? 0 : at + 1
+    when event.key == 'ArrowUp' && len(found): set at = at <= 0 ? len(found) - 1 : at - 1
+    when event.key == 'Enter' && len(found): emit change {value: found[min(at, len(found) - 1)]}
+    when event.key == 'Enter' && !len(found) && query != '': emit change {value: query}
+    when event.key == 'Enter' || event.key == 'Escape': set shown = false
+    when event.key == 'Enter' || event.key == 'Escape': set query = ''
+template: |
+  <div class="ae-combo {tags ? 'ae-agent-combo' : ''} {shown ? 'is-open' : ''}" style="--combo-input-w: {chars}ch" @outside="close" @click="aim">
+    <span :if="tags && !shown && filled" class="ae-combo-badge"><NameTag clip name={value} icon="{find(options, o => o.name == value).icon || 'robot'}" accent="{find(options, o => o.name == value).accent || '#a78bfa'}"/></span>
+    <input :else :for="n in [again]" :key="n" class="ae-combo-input" type="text" spellcheck="false" autocomplete="off" placeholder={placeholder} aria-label={label} value="{tags && shown && query ? query : value}" autofocus={focus || n > 0} data-keys="ArrowDown ArrowUp Enter" @focusin="open" @click="open" @input="type" @keydown="key"/>
+    <slot/>
+    <i class="ph ph-caret-down ae-combo-caret"/>
+    <div :if="shown" class="ae-combo-menu">
+      <button :for="n, i in found" :key="n" type="button" class="ae-combo-opt {i == at ? 'is-active' : ''}" @click="pick(n)"><NameTag :if="tags" clip name={n} icon="{find(options, o => o.name == n).icon || 'robot'}" accent="{find(options, o => o.name == n).accent || '#a78bfa'}"/><span :else class="ae-combo-opt-label">{n}</span></button>
+    </div>
+  </div>
+css: |
+  .ae-combo {
+    position: relative; flex: 0 1 auto; min-width: 0; width: fit-content; max-width: 100%; display: inline-flex; align-items: center; gap: 6px;
+    background: var(--panel-2); border: 1px solid transparent; border-radius: 8px; padding: 7px 9px; font-size: 12px; line-height: 18px;
+  }
+  .ae-combo:focus-within, .ae-combo.is-open { border-color: var(--gray-dim); }
+  .ae-combo-input {
+    flex: 0 1 auto; width: var(--combo-input-w, 18ch); min-width: 0; max-width: 100%; border: 0; background: transparent; color: var(--fg); border-radius: 0;
+    padding: 0; min-height: 0; height: 18px; font-family: var(--sans); font-size: 12px; line-height: 1.5; outline: none; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
+  }
+  .ae-combo-input:focus { border: 0; outline: none; box-shadow: 0 0 0 3px var(--accent-tint); }
+  .ae-combo-input::placeholder { color: var(--gray-dim); opacity: 1; }
+  .ae-combo-badge { display: inline-flex; align-items: center; min-width: 0; }
+  .ae-combo-caret { flex: 0 0 auto; font-size: 11px; color: var(--gray-dim); }
+  .ae-combo-menu {
+    position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 40; max-height: 260px; overflow-y: auto; overflow-x: hidden;
+    display: flex; flex-direction: column; gap: 0; padding: 0; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, .55);
+  }
+  .ae-combo-opt {
+    display: flex; align-items: center; width: 100%; padding: 9px 12px; border: 0; border-radius: 0; background: transparent; color: var(--muted);
+    font: inherit; font-size: 12.5px; line-height: 1.5; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; flex-shrink: 0;
+  }
+  .ae-combo-opt-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ae-combo-opt:hover, .ae-combo-opt.is-active { background: var(--accent-glow); color: var(--fg); }
+  .ae-model-row.drop-before .ae-combo::before, .ae-model-row.drop-after .ae-combo::after {
+    content: ""; position: absolute; left: -1px; right: -1px; height: 2px; border-radius: 999px; background: var(--accent); pointer-events: none;
+  }
+  .ae-model-row.drop-before .ae-combo::before { top: -4px; }
+  .ae-model-row.drop-after .ae-combo::after { bottom: -4px; }
+states:
+  - {name: Model, props: {value: "muse:opus", options: [default, "muse:opus", "muse:sonnet"]}}
+  - {name: Models, props: {open: true, value: "muse:opus", options: [default, "muse:opus", "muse:sonnet", "llama-server:default"]}}
+  - {name: No agent, props: {tags: true, placeholder: Choose agent…}}
+  - {name: Agent, props: {tags: true, value: builder, options: [{name: builder, icon: hammer, accent: "#7dcfc1"}]}}
+  - {name: Agents, props: {tags: true, open: true, value: builder, placeholder: Choose agent…, options: [{name: ann, icon: user, accent: "#aaaaaa"}, {name: builder, icon: hammer, accent: "#7dcfc1"}, {name: planner}]}}
+  - {name: With the focus, props: {tags: true, focus: true, placeholder: Choose agent…, options: [{name: planner}]}}

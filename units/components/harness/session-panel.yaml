@@ -1,0 +1,126 @@
+component: session-panel
+group: Inference
+doc: A whole session, with its controls, its messages, the desktop of its sandbox and the composer. A session of a run also has a timeline above and its details at the right. The parent keeps everything, and each part gets its own props.
+source: harness/app/src/components/session_panel.rs, composer.rs
+width: 820px
+height: 640px
+props:
+  roster: {type: obj, default: {}, doc: "The props of Roster. Its `timeline` and `details` also open these two parts, when there is a run or an artifact."}
+  session: {type: obj, default: {}, doc: The props of Session.}
+  composer: {type: obj, default: {}, doc: The props of Composer.}
+  tree: {type: obj, doc: "The props of HistoryTree, {rows, index, loading}. While it is there it is in the place of the messages, and the composer steers it."}
+  browser: {type: obj, doc: "The props of BrowserPane. Without them the session has no desktop."}
+  timeline: {type: obj, default: {}, doc: The props of RunTimeline. It keeps its zoom, so a panel for another run needs another key.}
+  details: {type: obj, default: {}, doc: The props of RunDetails.}
+  metrics: {type: obj, doc: "The last turn in numbers: {rate, input, output, bytes, ms}. Only the advanced mode shows them."}
+  advanced: {type: bool}
+  colors: {type: str, default: "", doc: "The colours of the stages of a run, as CSS such as `--stage-build: #7dcfc1;`."}
+emits:
+  part: "{part, name, value}, what one of the parts says. The part is roster, session, composer, tree, browser, timeline or details, name is its event, and value is what came with it."
+derive:
+  m: metrics ?? {}
+  secs: "round((m.ms ?? 0) / 1000)"
+  took: "(m.ms ?? 0) < 60000 ? fixed((m.ms ?? 0) / 1000, 3) + 's' : (secs >= 3600 ? floor(secs / 3600) + 'h ' : '') + floor(secs % 3600 / 60) + 'm ' + secs % 60 + 's'"
+  chips: "filter([{icon: 'gauge', n: m.rate, text: fixed(m.rate ?? 0, 0) + ' tok/s'}, {icon: 'arrow-up', n: m.input, text: count(m.input ?? 0) + (m.output > 0 ? '' : ' tok')}, {icon: 'arrow-down', n: m.output, text: count(m.output ?? 0) + ' tok'}, {icon: 'database', n: m.bytes, text: count(m.bytes ?? 0) + ' bytes'}, {icon: 'timer', n: m.ms, text: took + ' elapsed'}], c => (c.n ?? 0) > 0)"
+on:
+  part(part): "emit part {part: part, name: event.name, value: event.value}"
+template: |
+  <div class="mjs-chat" aria-label="Session panel">
+    <div class="sp-run">
+      <section class="main" style={colors}>
+        <component :is="'roster'" :props="roster" @any="part('roster')"/>
+        <component :if="roster.run && roster.timeline" :is="'run-timeline'" :props="timeline" @any="part('timeline')"/>
+        <div :if="tree" class="history-tree-wrap"><component :is="'history-tree'" :props="tree" @any="part('tree')"/></div>
+        <div :else class="sp-messages"><component :is="'session'" :props="merge({advanced: advanced}, session)" @any="part('session')"/></div>
+        <div :if="advanced && metrics" class="composer-metrics"><span :for="c in chips" :key="c.icon" class="metric-chip"><i class="ph ph-{c.icon}"/><span>{c.text}</span></span></div>
+        <component :if="browser" :is="'browser-pane'" :props="browser" @any="part('browser')"/>
+        <component :is="'composer'" :props="merge({waiting: !!session.waiting, stopping: !!session.stopping, tree_open: !!tree}, composer)" @any="part('composer')"/>
+      </section>
+      <component :if="roster.details && (roster.run || roster.artifacts)" :is="'run-details'" :props="details" @any="part('details')"/>
+    </div>
+  </div>
+css: |
+  .mjs-chat {
+    --mjs-panel: var(--panel); --mjs-ink: var(--text); --mjs-dim: var(--muted);
+    display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; background: var(--mjs-panel); color: var(--mjs-ink); font-size: 16px; line-height: normal;
+  }
+  .sp-run { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .sp-messages { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+  .history-tree-wrap { display: flex; flex: 1 1 auto; min-height: 0; }
+  .composer-metrics {
+    display: flex; justify-content: flex-start; align-items: center; flex-wrap: wrap; gap: 0; padding: 2px 14px 4px 12px;
+    font-size: 11px; color: var(--mjs-dim); user-select: none;
+  }
+  .metric-chip { display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; white-space: nowrap; }
+  .metric-chip:last-child { margin-right: 0; }
+  .metric-chip .ph { vertical-align: -0.125em; }
+states:
+  - name: A chat
+    props:
+      roster: &roster
+        username: ann
+        tokens: 41000
+        window: 200000
+        participants: [{handle: planner, kind: agent, status: idle}, {handle: ann, kind: user}]
+        agents: {planner: {icon: compass, accent: "#c9bde0"}, builder: {icon: hammer, accent: "#7dcfc1"}}
+      session: &chat
+        me: ann
+        rows:
+          - {id: a, kind: user, from: ann, props: {name: ann, when: 6min ago, text: Can the tiles stay in the cache for a day?}}
+          - {id: b, kind: work_group, turn: t1, handle: planner, accent: "#c9bde0", props: {took: 134000, level: collapsed, rows: [{id: b1, kind: reasoning, text: The key needs the style in it., took: 8200}, {id: b2, name: bash, args: {command: rg projection tiles}, took: 830, result: "tiles/cache.js:12"}]}}
+          - {id: c, kind: assistant, turn: t1, handle: planner, event: e3, accent: "#c9bde0", props: {name: planner, icon: compass, accent: "#c9bde0", when: 4min ago, finish: stop, text: "Yes. The key has the **style** in it now, so nothing is shown twice."}}
+      composer: {phrases: [Go on, Measure it]}
+  - name: Working in the advanced mode
+    note: The numbers are of the last turn. The session has a sandbox with a desktop.
+    props:
+      advanced: true
+      metrics: {rate: 84.2, input: 41000, output: 1234, bytes: 5120, ms: 72400}
+      roster: *roster
+      session:
+        me: ann
+        waiting: true
+        rows:
+          - {id: a, kind: system_prompt, props: {text: You are planner.}}
+          - {id: b, kind: user, from: ann, props: {name: ann, when: just now, text: And how large is it?}}
+        stream: {handle: planner, accent: "#c9bde0", reasoning: I count the tiles of each level, text: It is about}
+      browser: {sandboxes: [{id: sb-1, name: lab}], sandbox: sb-1, collapsed: true}
+      composer: {draft: And after that}
+  - name: History
+    note: Twice Escape opens it. The arrows and Enter of the composer go to the tree.
+    props:
+      roster: *roster
+      session: *chat
+      tree:
+        index: 2
+        rows:
+          - {id: n1, prefix: "• ", kind: user, tone: user, text: Can the tiles stay in the cache for a day?, current: false}
+          - {id: n2, prefix: "├─ ", kind: assistant, tone: assistant, text: Yes. The key has the style in it now., current: false}
+          - {id: n3, prefix: "└─ ", kind: assistant, tone: assistant, text: "No, only for an hour.", current: true}
+  - name: A run
+    note: The timeline is above the messages, and the details are beside them.
+    props:
+      colors: "--stage-plan: #c9bde0; --stage-build: #7dcfc1;"
+      roster: {username: ann, tokens: 88000, window: 200000, run: true, artifacts: true, timeline: true, details: true, participants: [{handle: planner, kind: agent, status: working}], agents: {planner: {icon: compass, accent: "#c9bde0"}}}
+      session:
+        waiting: true
+        stage: {session: s3, title: Review, started: 1798120620000}
+        now: 1798120920000
+        rows:
+          - {id: b, kind: stage_event, turn: t1, accent: "#c9bde0", props: {open: false, event: {stage: build, stageTitle: Build, worker: builder, session: s2, state: success, ms: 540000, messages: []}}}
+      timeline:
+        now: 1798120920000
+        agents: {planner: {icon: compass, accent: "#c9bde0"}, builder: {icon: hammer, accent: "#7dcfc1"}, reviewer: {icon: seal-check, accent: "#f0b8ce"}}
+        colors: {plan: "#c9bde0", build: "#7dcfc1", review: "#f0b8ce"}
+        visits:
+          - {stage: run, worker: planner, coordinator: true, state: running, start: "2026-12-24T13:46:00Z", session: s1}
+          - {stage: plan, path: plan, worker: planner, state: success, start: "2026-12-24T13:46:02Z", end: "2026-12-24T13:47:20Z", session: s4}
+          - {stage: build, path: build, worker: builder, state: success, start: "2026-12-24T13:47:20Z", end: "2026-12-24T13:56:20Z", session: s2}
+          - {stage: review, path: review, worker: reviewer, state: running, start: "2026-12-24T13:57:00Z", session: s3}
+      details:
+        now: 1798120920000
+        width: 260
+        run: {id: 31, number: 12, title: Cache the tiles, state: running, session_id: s1}
+        prs: [{repo: atlas, number: 14, title: Keep the tiles for a day, state: review}]
+        files: [{key: a, name: report.md, kind: text, size: 2210, url: /files/report.md}]
+      composer: {}

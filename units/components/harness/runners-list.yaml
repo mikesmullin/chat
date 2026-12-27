@@ -1,0 +1,42 @@
+component: runners-list
+group: Factory
+doc: The runners of a definition. Each is a class of sandbox with its container image, and a stage that runs gets an instance of one.
+source: harness/app/src/components/runners_list.rs
+width: 640px
+props:
+  runners: {type: list, required: true, doc: "Each one is {name, image, description, shape: {vcpus, memoryGb}}."}
+template: |
+  <div class="rl">
+    <div class="rl-head"><span class="rl-title">Runners</span><span class="rl-count">{len(runners)}</span></div>
+    <p class="rl-note">Classes from runners/*.yaml — running a stage instantiates a sandbox from one.</p>
+    <div :if="len(runners) > 0">
+      <div :for="x in runners" :key="x.name" class="rl-row">
+        <span class="rl-name">{x.name}</span>
+        <span class="rl-image" title="container image">{x.image}</span>
+        <span class="rl-desc" title={x.description}>{x.description}</span>
+        <span :if="x.shape && x.shape.vcpus" class="rl-shape" style="grid-column: 1 / -1">shape: {x.shape.vcpus} vCPU · {x.shape.memoryGb} GB</span>
+      </div>
+    </div>
+    <p :if="!len(runners)" class="rl-empty">No runners in this factory's definition.</p>
+  </div>
+css: |
+  .rl { display: flex; flex-direction: column; gap: 8px; }
+  .rl-head { display: flex; align-items: baseline; gap: 8px; padding: 0 4px; }
+  .rl-title { flex: 1 1 auto; font-size: 13px; font-weight: 700; color: var(--fg); }
+  .rl-count { font-size: 11px; color: var(--gray-dim); }
+  .rl-note { font-size: 10.5px; color: var(--gray-dim); padding: 0 4px; }
+  .rl-row {
+    display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.6fr);
+    gap: 10px; align-items: baseline; padding: 6px 8px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel-2); font-size: 11.5px;
+  }
+  .rl-name { font-weight: 700; color: var(--fg); }
+  .rl-image {
+    font-family: var(--mono, ui-monospace, monospace); font-size: 11px; color: var(--accent);
+  }
+  .rl-desc { color: var(--gray-dim); min-width: 0; }
+  .rl-shape { font-size: 10.5px; color: var(--gray-dim); }
+  .rl-empty { font-size: 11.5px; color: var(--gray-dim); padding: 0 4px; }
+states:
+  - {name: "Two runners", props: {"runners":[{"name":"default","image":"ghcr.io/atlas/runner:24.04","description":"Every stage that names no other runner.","shape":{"vcpus":4,"memoryGb":8}},{"name":"browser","image":"ghcr.io/atlas/runner-browser:24.04","description":"With a browser, for the stages that look at a page."}]}}
+  - {name: "None", props: {"runners":[]}}

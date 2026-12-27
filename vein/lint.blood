@@ -1,6 +1,9 @@
 /// The contract. It runs after every unit is loaded, because a unit is also checked against the units it uses.
 namespace vein
 
+/// What an element can listen to. `outside` is a click anywhere else, `drag` has `dx`, `dy` and a `phase`, and `pick` is a click on a canvas.
+const EVENTS: [str; 15] = ["click", "dblclick", "input", "change", "keydown", "submit", "focusin", "focusout", "pick", "outside", "enter", "leave", "move", "drag", "wheel"]
+
 pub fn Lib.check(mut l: Lib, h: Heap) {
     for i in 0..l.units.len() {
         // The rest of a file that YAML cannot read says nothing.
@@ -14,7 +17,7 @@ pub fn Lib.check(mut l: Lib, h: Heap) {
 priv fn Lib.check_unit(l: Lib, h: Heap, at: u64) -> Vec<Issue> {
     let u = l.units[at]
     let out: Vec<Issue> = []
-    check_css(h.field_str(u.json, "css"), u.kind == .Page, mut out)
+    check_css(h.field_str(u.json, "css"), u.kind == .Page || h.truthy(h.field(u.json, "overlay")), mut out)
     let page = u.kind == .Page
     let known: Vec<u32> = [l.now]
     if page { for n in PAGE_NAMES { if l.code.by_name.lookup(n) is .Some(s) { known.push(s) } } }
@@ -99,6 +102,8 @@ priv fn Lib.check_node(l: Lib, h: Heap, u: Unit, at: u32, mut known: Vec<u32>, m
     for (_, e) in n.attrs { l.names(e, mut known, place, mut out) }
     for x in n.on { for e in x.args { l.names(e, mut known, place, mut out) } }
 
+    if n.kind == .Elem { for x in n.on { if !EVENTS.any({ e => e == x.event }) { out.push(Issue { level: .Error, at: place.clone(), why: "an element has no event `${x.event}`: use ${std.text.join([e.clone() for e in EVENTS], ", ")}" }) } } }
+    if n.kind == .Rich && n.text == NONE { out.push(Issue { level: .Error, at: place.clone(), why: "`<rich>` needs `of={md(..)}` or `of={code(..)}`" }) }
     if n.kind == .Comp {
         match l.find(n.tag) {
             .None => out.push(Issue { level: .Error, at: place.clone(), why: "there is no component `${n.tag}`" }),
@@ -132,7 +137,7 @@ priv fn check_css(css: str, page: bool, mut out: Vec<Issue>) {
             }
         }
     }
-    if !page && css.replace(" ", "").contains("position:fixed") { out.push(Issue { level: .Error, at: "css", why: "`position: fixed` leaves the place that the parent gave it" }) }
+    if !page && css.replace(" ", "").contains("position:fixed") { out.push(Issue { level: .Error, at: "css", why: "`position: fixed` leaves the place that the parent gave it. A dialog says `overlay: true`" }) }
 }
 
 /// The states of a component are its gallery and its proof. Each value of an enum and both values of a bool have to be in one of them.

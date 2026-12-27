@@ -1,0 +1,129 @@
+component: suggestions-table
+group: Factory
+doc: What a factory suggests to change about itself. A person approves or rejects each one, or starts a cycle with it.
+source: harness/app/src/components/suggestions_table.rs
+width: 820px
+props:
+  suggestions: {type: list, required: true, doc: "Each one is {id, problem, solution, status}. The status is `review`, `approved` or `rejected`."}
+  tab: {type: enum, options: [review, approved, rejected], default: review, doc: The tab at first.}
+  agent: {type: str, default: "", doc: The agent that runs the pass.}
+  workers: {type: list, default: [], doc: The names of the agents to pick from.}
+  configure: {type: bool, doc: Whether the form is open at first.}
+emits:
+  configure: "{}, when the form opens. The parent loads the workers."
+  run: "{}, to start a pass."
+  agent: "{agent}, to save it."
+  cycle: "{id}, to start a cycle with this suggestion as its prompt."
+  status: "{id, status}"
+state:
+  shown: "=tab"
+  form: "=configure"
+  picked: null
+derive:
+  rows: "filter(suggestions, s => s.status == shown)"
+  approved: "len(filter(suggestions, s => s.status == 'approved'))"
+  rejected: "len(filter(suggestions, s => s.status == 'rejected'))"
+  review: "len(filter(suggestions, s => s.status == 'review'))"
+on:
+  form: |
+    when !form: emit configure {}
+    set picked = null
+    set form = !form
+  run: "emit run {}"
+  pick: "set picked = event.value"
+  save: |
+    emit agent {agent: picked ?? agent}
+    set form = false
+  tab(key): "set shown = key"
+  cycle(id): "emit cycle {id: id}"
+  mark(id, status): "emit status {id: id, status: status}"
+template: |
+  <div class="sg">
+    <PageTitle label="Self-improvement" icon="lightbulb-filament">
+      <PageAction label="Configure" icon="gear" tip="choose the agent that runs the pass" @press="form"/>
+      <PageAction label="Run now" icon="play" variant="primary" tip="launch a pass now" @press="run"/>
+    </PageTitle>
+    <MeterBar approved={approved} rejected={rejected} review={review}/>
+    <div :if="form" class="vp">
+      <span class="vp-title">Self-improvement agent</span>
+      <div class="sg-form-row"><span class="sg-form-label">Agent</span><Dropdown icon="robot" value={picked ?? agent} fallback="—" options={workers} @pick="pick"/></div>
+      <div class="sg-form-actions"><PageAction label="Save" icon="check" variant="primary" tip="save the SI agent" @press="save"/><PageAction label="Cancel" icon="x" tip="discard changes" @press="form"/></div>
+    </div>
+    <div class="mx-tabs">
+      <button :for="t in [{key: 'review', label: 'In review', n: review}, {key: 'approved', label: 'Approved', n: approved}, {key: 'rejected', label: 'Rejected', n: rejected}]" :key="t.key" type="button" class="mx-tab {shown == t.key ? 'is-on' : ''}" @click="tab(t.key)"><span>{t.label}</span><span class="sg-count">{t.n}</span></button>
+    </div>
+    <div class="vp">
+      <div :if="len(rows)" class="sg-cols"><span>Problem</span><span>Suggestion</span><span>Actions</span></div>
+      <div :for="s in rows" :key="s.id" class="sg-row">
+        <div class="sg-main"><span class="sg-name">{s.problem}</span><span class="sg-chip {s.status == 'approved' ? 'ok' : s.status == 'rejected' ? 'no' : ''}">{s.status}</span></div>
+        <span class="sg-body">{s.solution}</span>
+        <div class="sg-actions">
+          <button type="button" class="sg-act cycle" @click="cycle(s.id)"><i class="ph ph-arrows-clockwise"/><span>Cycle</span></button>
+          <button :if="s.status != 'approved'" type="button" class="sg-act" @click="mark(s.id, 'approved')"><i class="ph ph-check"/><span>Approve</span></button>
+          <button :if="s.status != 'rejected'" type="button" class="sg-act reject" @click="mark(s.id, 'rejected')"><i class="ph ph-x"/><span>Reject</span></button>
+        </div>
+      </div>
+      <div :if="!len(rows)" class="sg-empty">
+        <i class="ph ph-lightbulb"/>
+        <span class="sg-empty-title">{shown == 'approved' ? 'Nothing approved yet' : shown == 'rejected' ? 'Nothing rejected' : 'Nothing in review'}</span>
+        <span :if="shown == 'review'" class="sg-empty-hint">Configure an SI agent, then press Run now.</span>
+      </div>
+    </div>
+  </div>
+css: |
+  .vp {
+    min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: color-mix(in srgb, var(--bg) 55%, var(--panel));
+  }
+  .vp-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .mx-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+  .mx-tab {
+    padding: 5px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
+  }
+  .mx-tab:hover { color: var(--text); background: var(--panel-2); }
+  .mx-tab.is-on { color: var(--bg); background: var(--text); border-color: var(--text); }
+  .sg { display: flex; flex-direction: column; gap: 12px; min-width: 0; width: 100%; container-type: inline-size; }
+  .sg-form-row { display: flex; align-items: center; gap: 10px; }
+  .sg-form-label { font-size: 12px; color: var(--muted); min-width: 64px; }
+  .sg-form-actions { display: flex; gap: 8px; }
+  .sg-count { margin-left: 6px; opacity: .6; font-variant-numeric: tabular-nums; }
+  .sg-cols, .sg-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px 16px; align-items: start;
+  }
+  .sg-row { padding: 10px 0; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  .sg-cols { padding: 0; font-size: 11px; color: var(--gray-dim); }
+  .sg-main { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+  .sg-name { font-size: 12.5px; font-weight: 500; color: var(--text); line-height: 1.5; }
+  .sg-body { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .sg-chip {
+    display: inline-flex; align-items: center; font-size: 11px; padding: 1px 8px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--gray-dim); white-space: nowrap; text-transform: capitalize;
+  }
+  .sg-chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+  .sg-chip.no { color: var(--err); border-color: color-mix(in srgb, var(--err) 40%, transparent); }
+  .sg-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .sg-act {
+    display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  .sg-act .ph { font-size: 13px; line-height: 1; }
+  .sg-act:hover { color: var(--text); border-color: var(--accent); }
+  .sg-act.cycle { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+  .sg-act.reject:hover { color: var(--err); border-color: color-mix(in srgb, var(--err) 50%, transparent); }
+  .sg-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 22px 0 16px; text-align: center; }
+  .sg-empty .ph { font-size: 22px; line-height: 1; color: var(--gray-dim); margin-bottom: 4px; }
+  .sg-empty-title { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .sg-empty-hint { font-size: 12px; color: var(--gray-dim); }
+  @container (max-width: 640px) {
+    .sg-cols, .sg-row { grid-template-columns: minmax(0, 1fr); }
+    .sg-cols { display: none; }
+    .sg-actions { justify-content: flex-start; }
+  }
+states:
+  - {name: "In review", props: {"suggestions":[{"id":"si-1","problem":"Judge only the runs that change code","solution":"A third of the failed judgements are about chats and not about code. Add a `when` guard, so that the judge only takes runs that opened a pull request.","status":"review"},{"id":"si-2","problem":"Show the plan to the builder","solution":"Five runs left the plan because the builder never saw it. Pass the outputs of the plan stage into the prompt of the build stage.","status":"review"},{"id":"si-3","problem":"Ask for a test run before a pull request","solution":"The reviewer rejected two changes to lantern for missing tests. Let the build stage fail when no test file changed.","status":"approved"},{"id":"si-4","problem":"Do not cut the diff in the prompt of the reviewer","solution":"The reviewer approved a change that it could not see. The diff ends at 8k characters. Make a summary of the rest.","status":"rejected"}],"agent":"planner","workers":["planner","reviewer"]}}
+  - {name: "Approved", props: {"suggestions":[{"id":"si-1","problem":"Judge only the runs that change code","solution":"A third of the failed judgements are about chats and not about code. Add a `when` guard, so that the judge only takes runs that opened a pull request.","status":"review"},{"id":"si-2","problem":"Show the plan to the builder","solution":"Five runs left the plan because the builder never saw it. Pass the outputs of the plan stage into the prompt of the build stage.","status":"review"},{"id":"si-3","problem":"Ask for a test run before a pull request","solution":"The reviewer rejected two changes to lantern for missing tests. Let the build stage fail when no test file changed.","status":"approved"},{"id":"si-4","problem":"Do not cut the diff in the prompt of the reviewer","solution":"The reviewer approved a change that it could not see. The diff ends at 8k characters. Make a summary of the rest.","status":"rejected"}],"tab":"approved"}}
+  - {name: "Rejected", props: {"suggestions":[{"id":"si-1","problem":"Judge only the runs that change code","solution":"A third of the failed judgements are about chats and not about code. Add a `when` guard, so that the judge only takes runs that opened a pull request.","status":"review"},{"id":"si-2","problem":"Show the plan to the builder","solution":"Five runs left the plan because the builder never saw it. Pass the outputs of the plan stage into the prompt of the build stage.","status":"review"},{"id":"si-3","problem":"Ask for a test run before a pull request","solution":"The reviewer rejected two changes to lantern for missing tests. Let the build stage fail when no test file changed.","status":"approved"},{"id":"si-4","problem":"Do not cut the diff in the prompt of the reviewer","solution":"The reviewer approved a change that it could not see. The diff ends at 8k characters. Make a summary of the rest.","status":"rejected"}],"tab":"rejected"}}
+  - {name: "Configure", props: {"suggestions":[],"configure":true,"agent":"planner","workers":["planner","reviewer"]}}
+  - {name: "Nothing approved", props: {"suggestions":[],"tab":"approved","configure":false}}

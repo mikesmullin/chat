@@ -1,0 +1,202 @@
+component: blueprint-graph
+group: Factory
+doc: The stages of a blueprint and the ways between them. It fits itself into its box. A stage can be dragged to another place, and the ways find a route around the stages.
+source: harness/app/src/components/blueprint_graph.rs, harness/web/blueprint-viewport.js
+width: 760px
+height: 480px
+props:
+  blueprint: {type: obj, required: true, doc: "{start, nodes: [{path, title, worker, state, scope, reserved, question, gates, retryable}], edges: [{from, to, when}], workerStyles: {worker: {icon, accentColor}}, graphState: {nodes: {path: {x, y}}}}. The longest way from the start has at most 24 steps."}
+  selected: {type: str, default: "", doc: The path of the stage that is open.}
+  hover_stage: {type: str, default: "", doc: "The stage that the inspector points at. The others fade."}
+  hover_worker: {type: str, default: "", doc: The worker that the inspector points at.}
+  hover_edge: {type: str, default: "", doc: "The way that the inspector points at, as `from>to:when`."}
+  inset: {type: str, default: 0px, doc: "How much at the right is under a panel, as a length such as `380px`. `cqw` is a part of the width of the graph."}
+emits:
+  select: "{path}, or an empty path for a click on the background."
+  retry: "{path}"
+  edge: "{key} of the way under the pointer, or empty."
+  hover: "{path} of the stage under the pointer, or empty."
+  move: "{nodes}, all places that were set by hand, to save them as graphState.nodes."
+state:
+  moves: {}
+  hovered: ""
+  grab: null
+  drag: null
+  moved: false
+  from: {x: 0, y: 0}
+  pan: {x: 0, y: 0}
+derive:
+  all: "map(blueprint.nodes ?? [], n => merge(n, {path: n.path ? n.path : n.id}))"
+  start: "blueprint.start ?? ''"
+  pairs: "map(blueprint.edges ?? [], e => {from: e.from, to: e.to, when: e.when ?? ''})"
+  s0: "start ? [start] : []"
+  s1: "uniq(s0 + map(filter(pairs, e => contains(s0, e.from)), e => e.to))"
+  s2: "uniq(s1 + map(filter(pairs, e => contains(s1, e.from)), e => e.to))"
+  s3: "uniq(s2 + map(filter(pairs, e => contains(s2, e.from)), e => e.to))"
+  s4: "uniq(s3 + map(filter(pairs, e => contains(s3, e.from)), e => e.to))"
+  s5: "uniq(s4 + map(filter(pairs, e => contains(s4, e.from)), e => e.to))"
+  s6: "uniq(s5 + map(filter(pairs, e => contains(s5, e.from)), e => e.to))"
+  s7: "uniq(s6 + map(filter(pairs, e => contains(s6, e.from)), e => e.to))"
+  s8: "uniq(s7 + map(filter(pairs, e => contains(s7, e.from)), e => e.to))"
+  s9: "uniq(s8 + map(filter(pairs, e => contains(s8, e.from)), e => e.to))"
+  s10: "uniq(s9 + map(filter(pairs, e => contains(s9, e.from)), e => e.to))"
+  s11: "uniq(s10 + map(filter(pairs, e => contains(s10, e.from)), e => e.to))"
+  s12: "uniq(s11 + map(filter(pairs, e => contains(s11, e.from)), e => e.to))"
+  s13: "uniq(s12 + map(filter(pairs, e => contains(s12, e.from)), e => e.to))"
+  s14: "uniq(s13 + map(filter(pairs, e => contains(s13, e.from)), e => e.to))"
+  s15: "uniq(s14 + map(filter(pairs, e => contains(s14, e.from)), e => e.to))"
+  s16: "uniq(s15 + map(filter(pairs, e => contains(s15, e.from)), e => e.to))"
+  s17: "uniq(s16 + map(filter(pairs, e => contains(s16, e.from)), e => e.to))"
+  s18: "uniq(s17 + map(filter(pairs, e => contains(s17, e.from)), e => e.to))"
+  s19: "uniq(s18 + map(filter(pairs, e => contains(s18, e.from)), e => e.to))"
+  s20: "uniq(s19 + map(filter(pairs, e => contains(s19, e.from)), e => e.to))"
+  s21: "uniq(s20 + map(filter(pairs, e => contains(s20, e.from)), e => e.to))"
+  s22: "uniq(s21 + map(filter(pairs, e => contains(s21, e.from)), e => e.to))"
+  s23: "uniq(s22 + map(filter(pairs, e => contains(s22, e.from)), e => e.to))"
+  s24: "uniq(s23 + map(filter(pairs, e => contains(s23, e.from)), e => e.to))"
+  seen: "[s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24]"
+  leveled: "map(all, n => {path: n.path, node: n, w: n.reserved ? 78 : 150, level: max(index(seen, s => contains(s, n.path)), 0)})"
+  saved: "merge(blueprint.graphState.nodes ?? {}, moves)"
+  placed: "map(leveled, n => map([get(saved, n.path)], at => merge(n, at.x != null && at.y != null ? {x: at.x, y: at.y} : {x: 44 + 210 * index(filter(leveled, m => m.level == n.level), m => m.path == n.path), y: 44 + 110 * n.level}))[0])"
+  scoped: "filter(all, n => n.scope)"
+  inside: "flat(map(scoped, s => map(filter(placed, p => starts(p.path, s.path + '/')), p => map([22 * (1 + len(filter(scoped, q => starts(q.path, s.path + '/') && starts(p.path, q.path + '/'))))], pad => {scope: s.path, x: p.x - pad, y: p.y - pad, right: p.x + p.w + pad, bottom: p.y + 46 + pad})[0])))"
+  scopes: "map(filter(scoped, s => some(inside, p => p.scope == s.path)), s => map([filter(inside, p => p.scope == s.path)], box => {path: s.path, x: min(map(box, p => p.x)), y: min(map(box, p => p.y)), right: max(map(box, p => p.right)), bottom: max(map(box, p => p.bottom))})[0])"
+  ends: "map(range(len(pairs)), i => map([{e: pairs[i], a: find(placed, p => p.path == pairs[i].from) ?? {x: 0, y: 0, w: 150}, b: find(placed, p => p.path == pairs[i].to) ?? {x: 0, y: 0, w: 150}}], v => {i: i, from: v.e.from, to: v.e.to, when: v.e.when, a: v.a, b: v.b, side: v.e.from == v.e.to ? {src: 'right', dst: 'right'} : sort([{src: 'top', dst: 'bottom', x: v.a.x + v.a.w / 2, y: v.a.y}, {src: 'right', dst: 'left', x: v.a.x + v.a.w, y: v.a.y + 23}, {src: 'bottom', dst: 'top', x: v.a.x + v.a.w / 2, y: v.a.y + 46}, {src: 'left', dst: 'right', x: v.a.x, y: v.a.y + 23}], s => pow(s.x - v.b.x - v.b.w / 2, 2) + pow(s.y - v.b.y - 23, 2))[0]})[0])"
+  ports: "sort(sort(sort(sort(sort(flat(map(ends, e => [{i: e.i, out: 0, port: e.to + ' ' + e.side.dst, from: e.from, to: e.to, when: e.when, at: e.side.dst == 'top' || e.side.dst == 'bottom' ? e.a.x + e.a.w / 2 : e.a.y + 23}, {i: e.i, out: 1, port: e.from + ' ' + e.side.src, from: e.from, to: e.to, when: e.when, at: e.side.src == 'top' || e.side.src == 'bottom' ? e.b.x + e.b.w / 2 : e.b.y + 23}])), p => p.out), p => p.when), p => p.to), p => p.from), p => p.at)"
+  slots: "map(ends, e => {src: map([filter(ports, p => p.port == e.from + ' ' + e.side.src)], g => {count: len(g), slot: index(g, p => p.i == e.i && p.out == 1), room: e.side.src == 'top' || e.side.src == 'bottom' ? e.a.w : 46})[0], dst: map([filter(ports, p => p.port == e.to + ' ' + e.side.dst)], g => {count: len(g), slot: index(g, p => p.i == e.i && p.out == 0), room: e.side.dst == 'top' || e.side.dst == 'bottom' ? e.b.w : 46})[0]})"
+  wired: "map(ends, e => map([slots[e.i]], s => map([{src: (s.src.slot - (s.src.count - 1) / 2) * min((s.src.room - 12) / (s.src.count - 1), 14), dst: (s.dst.slot - (s.dst.count - 1) / 2) * min((s.dst.room - 12) / (s.dst.count - 1), 14)}], off => merge(e, {srcs: s.src.count, dsts: s.dst.count, p: e.side.src == 'right' ? {x: e.a.x + e.a.w, y: e.a.y + 23 + off.src} : e.side.src == 'left' ? {x: e.a.x, y: e.a.y + 23 + off.src} : {x: e.a.x + min(max(e.a.w / 2 + off.src, 4), e.a.w - 4), y: e.side.src == 'bottom' ? e.a.y + 46 : e.a.y}, q: e.side.dst == 'right' ? {x: e.b.x + e.b.w, y: e.b.y + 23 + off.dst} : e.side.dst == 'left' ? {x: e.b.x, y: e.b.y + 23 + off.dst} : {x: e.b.x + min(max(e.b.w / 2 + off.dst, 4), e.b.w - 4), y: e.side.dst == 'bottom' ? e.b.y + 46 : e.b.y}}))[0])[0])"
+  spans: "map(wired, e => map([e.side.src == 'left' || e.side.src == 'right'], h => merge(e, {h: h, lo: h ? max(e.a.y, e.b.y) + 4 : max(e.a.x, e.b.x) + 4, hi: h ? min(e.a.y, e.b.y) + 42 : min(e.a.x + e.a.w, e.b.x + e.b.w) - 4, mid: h ? (e.p.y + e.q.y) / 2 : (e.p.x + e.q.x) / 2, u: h ? e.p.y : e.p.x, v: h ? e.q.y : e.q.x, ahead: e.from != e.to && (e.side.src == 'right' ? e.q.x > e.p.x : e.side.src == 'left' ? e.q.x < e.p.x : e.side.src == 'bottom' ? e.q.y > e.p.y : e.q.y < e.p.y), others: filter(placed, p => p.path != e.from && p.path != e.to)}))[0])"
+  lined: "map(spans, e => !e.ahead || e.lo > e.hi ? merge(e, {line: null}) : map([min(max(e.mid, e.lo), e.hi)], c => merge(e, {line: find(sort(sort(filter(e.srcs > 1 && e.dsts > 1 ? (abs(e.u - e.v) < 0.01 ? [e.u] : []) : e.srcs > 1 ? [e.u] : e.dsts > 1 ? [e.v] : [c, e.lo, e.hi] + map([-8, 8, -16, 16, -24, 24, -32, 32], d => min(max(c + d, e.lo), e.hi)) + flat(map(placed, p => e.h ? [p.y - 1, p.y + 47] : [p.x - 1, p.x + p.w + 1])), v => v >= e.lo && v <= e.hi), v => v), v => abs(v - c)), v => !some(e.others, p => e.h ? v > p.y && v < p.y + 46 && min(e.p.x, e.q.x) < p.x + p.w && max(e.p.x, e.q.x) > p.x : v > p.x && v < p.x + p.w && min(e.p.y, e.q.y) < p.y + 46 && max(e.p.y, e.q.y) > p.y))}))[0])"
+  stubx: "{left: -12, right: 12, top: 0, bottom: 0}"
+  stuby: "{left: 0, right: 0, top: -12, bottom: 12}"
+  lanesx: "flat(map(placed, p => [p.x - 12, p.x + p.w + 12]))"
+  lanesy: "flat(map(placed, p => [p.y - 12, p.y + 58]))"
+  stubs: "map(lined, e => e.line != null ? e : merge(e, {m: {x: e.p.x + get(stubx, e.side.src), y: e.p.y + get(stuby, e.side.src)}, n: {x: e.q.x + get(stubx, e.side.dst), y: e.q.y + get(stuby, e.side.dst)}}))"
+  tries: "map(stubs, e => e.line != null ? [] : [[e.p, e.m, {x: e.n.x, y: e.m.y}, e.n, e.q], [e.p, e.m, {x: e.m.x, y: e.n.y}, e.n, e.q]] + map(sort(uniq([(e.m.x + e.n.x) / 2, e.m.x, e.n.x] + lanesx), x => x), x => [e.p, e.m, {x: x, y: e.m.y}, {x: x, y: e.n.y}, e.n, e.q]) + map(sort(uniq([(e.m.y + e.n.y) / 2, e.m.y, e.n.y] + lanesy), y => y), y => [e.p, e.m, {x: e.m.x, y: y}, {x: e.n.x, y: y}, e.n, e.q]))"
+  scored: "map(tries, list => sort(map(list, way => map([filter(map(range(len(way) - 1), i => {ax: way[i].x, ay: way[i].y, dx: way[i + 1].x - way[i].x, dy: way[i + 1].y - way[i].y}), g => abs(g.dx) + abs(g.dy) >= 0.01)], legs => {way: way, legs: legs, cost: sum(map(legs, g => abs(g.dx) + abs(g.dy))) + 12 * len(filter(range(len(legs) - 1), i => (legs[i].dx < 0) != (legs[i + 1].dx < 0) || (legs[i].dy < 0) != (legs[i + 1].dy < 0)))})[0]), t => t.cost))"
+  ways: "map(scored, list => (find(list, t => !some(t.legs, g => some(placed, p => abs(g.dx) < 0.01 ? g.ax > p.x + 0.01 && g.ax < p.x + p.w - 0.01 && min(g.ay, g.ay + g.dy) < p.y + 45.99 && max(g.ay, g.ay + g.dy) > p.y + 0.01 : g.ay > p.y + 0.01 && g.ay < p.y + 45.99 && min(g.ax, g.ax + g.dx) < p.x + p.w - 0.01 && max(g.ax, g.ax + g.dx) > p.x + 0.01))) ?? sort(list, t => sum(map(t.legs, g => len(filter(placed, p => abs(g.dx) < 0.01 ? g.ax > p.x + 0.01 && g.ax < p.x + p.w - 0.01 && min(g.ay, g.ay + g.dy) < p.y + 45.99 && max(g.ay, g.ay + g.dy) > p.y + 0.01 : g.ay > p.y + 0.01 && g.ay < p.y + 45.99 && min(g.ax, g.ax + g.dx) < p.x + p.w - 0.01 && max(g.ax, g.ax + g.dx) > p.x + 0.01)))))[0]).way)"
+  points: "map(stubs, e => e.line == null ? ways[e.i] : e.h ? [{x: e.p.x, y: e.line}, {x: e.q.x, y: e.line}] : [{x: e.line, y: e.p.y}, {x: e.line, y: e.q.y}])"
+  apart: "map(points, w => filter(range(len(w)), i => i == 0 || abs(w[i].x - w[i - 1].x) >= 0.01 || abs(w[i].y - w[i - 1].y) >= 0.01))"
+  bent: "map(range(len(points)), n => map([map(apart[n], i => points[n][i])], w => map(filter(range(len(w)), i => i == 0 || i == len(w) - 1 || !((abs(w[i - 1].x - w[i].x) < 0.01 && abs(w[i].x - w[i + 1].x) < 0.01 || abs(w[i - 1].y - w[i].y) < 0.01 && abs(w[i].y - w[i + 1].y) < 0.01) && (w[i].x - w[i - 1].x) * (w[i + 1].x - w[i].x) + (w[i].y - w[i - 1].y) * (w[i + 1].y - w[i].y) >= 0)), i => w[i]))[0])"
+  shown: "map(stubs, e => map([bent[e.i]], w => {key: e.from + '>' + e.to + ':' + e.when, from: e.from, to: e.to, w: drag != null && (drag.path == e.from || drag.path == e.to) ? map([{a: w[0], b: w[len(w) - 1], s: drag.path == e.from ? 1 : 0, t: drag.path == e.to ? 1 : 0}], v => [{x: v.a.x + v.s * drag.dx, y: v.a.y + v.s * drag.dy}, {x: v.b.x + v.t * drag.dx, y: v.b.y + v.t * drag.dy}])[0] : w})[0])"
+  curved: "map(shown, e => map(range(max(len(e.w) - 2, 0)), i => map([{a: e.w[i], c: e.w[i + 1], n: e.w[i + 2]}], v => map([{d: abs(v.c.x - v.a.x) + abs(v.c.y - v.a.y), t: abs(v.n.x - v.c.x) + abs(v.n.y - v.c.y)}], l => map([min(6, min(l.d / 2, l.t / 2))], r => r <= 0.1 ? ' L ' + fixed(v.c.x, 1) + ' ' + fixed(v.c.y, 1) : ' L ' + fixed(v.c.x - (v.c.x - v.a.x) / l.d * r, 1) + ' ' + fixed(v.c.y - (v.c.y - v.a.y) / l.d * r, 1) + ' Q ' + fixed(v.c.x, 1) + ' ' + fixed(v.c.y, 1) + ' ' + fixed(v.c.x + (v.n.x - v.c.x) / l.t * r, 1) + ' ' + fixed(v.c.y + (v.n.y - v.c.y) / l.t * r, 1))[0])[0])[0]))"
+  tips: "map(shown, e => map([{a: e.w[len(e.w) - 2], b: e.w[len(e.w) - 1]}], v => map([max(sqrt(pow(v.b.x - v.a.x, 2) + pow(v.b.y - v.a.y, 2)), 0.01)], l => {x: v.b.x, y: v.b.y, ux: (v.b.x - v.a.x) / l, uy: (v.b.y - v.a.y) / l})[0])[0])"
+  edges: "map(range(len(shown)), i => map([{e: shown[i], t: tips[i]}], v => {key: v.e.key, from: v.e.from, dot: v.e.w[0], d: 'M ' + fixed(v.e.w[0].x, 1) + ' ' + fixed(v.e.w[0].y, 1) + join(curved[i], '') + ' L ' + fixed(v.t.x, 1) + ' ' + fixed(v.t.y, 1), tip: 'M ' + fixed(v.t.x - 9.8 * v.t.ux - 4.9 * v.t.uy, 1) + ' ' + fixed(v.t.y - 9.8 * v.t.uy + 4.9 * v.t.ux, 1) + ' L ' + fixed(v.t.x, 1) + ' ' + fixed(v.t.y, 1) + ' L ' + fixed(v.t.x - 9.8 * v.t.ux + 4.9 * v.t.uy, 1) + ' ' + fixed(v.t.y - 9.8 * v.t.uy - 4.9 * v.t.ux, 1) + ' z'})[0])"
+  minx: "min([0] + map(scopes, b => b.x) + map(placed, p => p.x)) - 44"
+  miny: "min([0] + map(scopes, b => b.y) + map(placed, p => p.y)) - 44"
+  width: "max([0] + map(scopes, b => b.right) + map(placed, p => p.x + p.w)) + 44 - minx"
+  height: "max([0] + map(scopes, b => b.bottom) + map(placed, p => p.y + 46)) + 44 - miny"
+  marks: "map(all, n => {path: n.path, reserved: n.reserved})"
+on:
+  open: |
+    when !moved: emit select {path: event.path}
+    set moved = false
+  back: |
+    when !moved && selected != '': emit select {path: ''}
+    set moved = false
+  keep: "set moved = false"
+  retry: "emit retry {path: event.path}"
+  enter: |
+    set hovered = event.path
+    emit hover {path: event.path}
+  leave: |
+    set hovered = ''
+    emit hover {path: ''}
+  over(key): "emit edge {key: key}"
+  out: "emit edge {key: ''}"
+  key: |
+    when event.key == 'ArrowLeft': set pan = {x: pan.x + 40, y: pan.y}
+    when event.key == 'ArrowRight': set pan = {x: pan.x - 40, y: pan.y}
+    when event.key == 'ArrowUp': set pan = {x: pan.x, y: pan.y + 40}
+    when event.key == 'ArrowDown': set pan = {x: pan.x, y: pan.y - 40}
+  hold: |
+    when event.phase == 'start': set moved = false
+    when sqrt(event.dx * event.dx + event.dy * event.dy) >= 3: set moved = true
+  drag: |
+    when event.phase == 'start': set moved = false
+    when event.phase == 'start': set from = {x: event.x, y: event.y}
+    when event.phase == 'start': set grab = find(reverse(placed), p => event.x >= p.x && event.x <= p.x + p.w && event.y >= p.y && event.y <= p.y + 46)
+    when sqrt(event.dx * event.dx + event.dy * event.dy) >= 3: set moved = true
+    when event.phase != 'start' && grab != null && moved: set drag = {path: grab.path, dx: event.x - from.x, dy: event.y - from.y}
+    when event.phase == 'end' && drag != null: set moves = put(moves, drag.path, {x: grab.x + drag.dx, y: grab.y + drag.dy})
+    when event.phase == 'end' && drag != null: emit move {nodes: merge(blueprint.graphState.nodes ?? {}, moves)}
+    when event.phase == 'end': set drag = null
+    when event.phase == 'end': set grab = null
+template: |
+  <div class="bp-graph-wrap" tabindex="0" data-keys="ArrowLeft ArrowRight ArrowUp ArrowDown" style="--inset: {inset}" @keydown="key">
+    <div class="bp-field" :canvas @click="back" @drag="hold">
+      <div class="bp-world">
+        <div class="bp-fit" style="--w: {width}px; --h: {height}px; --minx: {minx}px; --miny: {miny}px; --px: {pan.x}px; --py: {pan.y}px">
+          <div class="bp-grid" aria-hidden="true"/>
+          <div class="bp-graph" style="width: {width}px; height: {height}px" @drag="drag">
+            <div :for="b in scopes" :key="b.path" class="bp-scope" aria-hidden="true" style="left: {b.x}px; top: {b.y}px; width: {b.right - b.x}px; height: {b.bottom - b.y}px"/>
+            <svg class="bp-edges" width={str(width)} height={str(height)}>
+              <g :for="e in edges" :key="e.key" class="bp-edge {(hover_edge && hover_edge != e.key) || hover_stage || hover_worker || (hovered && hovered != e.from) ? 'is-dim' : ''}" @enter="over(e.key)" @leave="out" @click="keep">
+                <path class="bp-line" d={e.d}/>
+                <circle class="bp-end" cx={str(e.dot.x)} cy={str(e.dot.y)} r="3"/>
+                <path class="bp-end" d={e.tip}/>
+                <path class="bp-edge-hit" d={e.d}/>
+              </g>
+            </svg>
+            <div :for="p in placed" :key="p.path" class="bp-at" style="left: {p.x + (drag.path == p.path ? drag.dx : 0)}px; top: {p.y + (drag.path == p.path ? drag.dy : 0)}px"><BlueprintNode node={p.node} nodes={marks} agent={get(blueprint.workerStyles ?? {}, p.node.worker ?? '')} start={p.path == start} selected={selected == p.path} dim={(hover_stage != '' && hover_stage != p.path) || (hover_worker != '' && hover_worker != p.node.worker)} @open="open" @retry="retry" @enter="enter" @leave="leave"/></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="bp-hint">
+      <span class="bp-mouse-hint">Scroll to pan · ctrl and scroll to zoom · drag stages to move · drag canvas or arrow keys to pan · Tab to focus stages</span>
+      <span class="bp-touch-hint">Drag to pan · pinch to zoom · tap a stage to inspect</span>
+    </div>
+  </div>
+css: |
+  .bp-graph-wrap {
+    position: relative; flex: 1 1 auto; min-width: 0; overflow: hidden;
+    height: 100%; min-height: 0; border-radius: 10px; touch-action: none;
+    background-color: var(--panel-2);
+    contain: layout paint; user-select: none; -webkit-user-select: none;
+    overscroll-behavior: contain; container-type: size;
+  }
+  .bp-graph-wrap .bp-field { position: absolute; inset: 0; }
+  .bp-world { top: 0; left: 0; }
+  .bp-fit {
+    --room: max(120px, calc(100cqw - (var(--inset))));
+    --z: clamp(0.05, min(tan(atan2(var(--room) - 24px, var(--w))), tan(atan2(100cqh - 24px, var(--h)))), 2.5);
+    position: absolute; top: 0; left: 0; transform-origin: 0 0;
+    transform: translate(calc((var(--room) - var(--w) * var(--z)) / 2 - var(--minx) * var(--z) + var(--px)), calc((100cqh - var(--h) * var(--z)) / 2 - var(--miny) * var(--z) + var(--py))) scale(var(--z));
+  }
+  .bp-grid {
+    position: absolute; top: -2400px; left: -2400px; width: 6000px; height: 6000px; pointer-events: none;
+    background-image: radial-gradient(circle, color-mix(in srgb, var(--gray-dim) 38%, transparent) 1.1px, transparent 1.4px);
+    background-size: 24px 24px;
+  }
+  .bp-graph { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  .bp-at { position: absolute; }
+  .bp-scope {
+    position: absolute; box-sizing: border-box; border: 1px dashed var(--gray-dim);
+    border-radius: 14px; background: transparent; pointer-events: none;
+  }
+  .bp-edges { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; }
+  .bp-edge { transition: opacity 120ms ease; }
+  .bp-edge.is-dim { opacity: 0.25; }
+  .bp-line { stroke: color-mix(in srgb, var(--gray-dim) 85%, transparent); stroke-width: 1.4; fill: none; }
+  .bp-end { stroke: none; fill: color-mix(in srgb, var(--gray-dim) 85%, transparent); }
+  .bp-edge-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+  .bp-hint {
+    position: absolute; left: 10px; bottom: 8px; z-index: 4;
+    font-size: 10.5px; color: var(--gray-dim); max-width: calc(100% - 20px); pointer-events: none;
+  }
+  .bp-touch-hint { display: none; }
+  @media (any-pointer: coarse) {
+    .bp-mouse-hint { display: none; }
+    .bp-touch-hint { display: inline; }
+  }
+states:
+  - {name: Blueprint, note: "Point at a stage and only its own ways stay. Drag a stage to move it.", props: {blueprint: {start: triage, workerStyles: {planner: {icon: compass, accentColor: "#a78bfa"}, builder: {icon: hammer, accentColor: "#7dcfc1"}, reviewer: {icon: seal-check, accentColor: "#f0b8ce"}}, nodes: [{path: triage, title: Triage, worker: planner, gates: []}, {path: build, title: Build, worker: builder, gates: []}, {path: review, title: Review, worker: reviewer, gates: [human-decision]}, {path: ship, title: Ship, worker: builder, gates: []}], edges: [{from: triage, to: build, when: ready}, {from: build, to: review}, {from: review, to: build, when: changes requested}, {from: review, to: ship, when: approved}]}}}
+  - {name: A run, props: {selected: build, blueprint: {start: triage, workerStyles: {planner: {icon: compass, accentColor: "#a78bfa"}, builder: {icon: hammer, accentColor: "#7dcfc1"}, reviewer: {icon: seal-check, accentColor: "#f0b8ce"}}, nodes: [{path: triage, title: Triage, worker: planner, state: success, gates: []}, {path: build, title: Build, worker: builder, state: running, gates: []}, {path: review, title: Review, worker: reviewer, state: blocked, question: true, gates: [human-decision]}, {path: ship, title: Ship, worker: builder, state: pending, gates: []}], edges: [{from: triage, to: build, when: ready}, {from: build, to: review}, {from: review, to: build, when: changes requested}, {from: review, to: ship, when: approved}]}}}
+  - {name: Scopes, note: "A dashed box holds the stages inside of a scope.", props: {blueprint: {start: start, workerStyles: {}, nodes: [{path: start, title: Start, reserved: true}, {path: plan, title: Plan, worker: planner}, {path: delivery, title: Delivery, scope: true, worker: builder}, {path: delivery/start, title: Start, reserved: true}, {path: delivery/build, title: Build, worker: builder}, {path: delivery/check, title: Check, scope: true, worker: reviewer}, {path: delivery/check/tests, title: Tests, worker: reviewer}, {path: delivery/check/lint, title: Lint, worker: reviewer}, {path: delivery/end, title: End, reserved: true}, {path: end, title: End, reserved: true}], edges: [{from: start, to: plan}, {from: plan, to: delivery}, {from: delivery, to: delivery/start}, {from: delivery/start, to: delivery/build}, {from: delivery/build, to: delivery/check}, {from: delivery/check, to: delivery/check/tests}, {from: delivery/check, to: delivery/check/lint}, {from: delivery/check/tests, to: delivery/end}, {from: delivery/check/lint, to: delivery/build, when: fail}, {from: delivery/end, to: end}, {from: plan, to: end, when: nothing to do}, {from: plan, to: plan, when: again}]}}}
+  - {name: Points at a stage, props: {hover_stage: review, blueprint: {start: triage, workerStyles: {planner: {icon: compass, accentColor: "#a78bfa"}, builder: {icon: hammer, accentColor: "#7dcfc1"}, reviewer: {icon: seal-check, accentColor: "#f0b8ce"}}, nodes: [{path: triage, title: Triage, worker: planner, gates: []}, {path: build, title: Build, worker: builder, gates: []}, {path: review, title: Review, worker: reviewer, gates: [human-decision]}, {path: ship, title: Ship, worker: builder, gates: []}], edges: [{from: triage, to: build, when: ready}, {from: build, to: review}, {from: review, to: build, when: changes requested}, {from: review, to: ship, when: approved}]}}}
+  - {name: Points at a worker, props: {hover_worker: builder, blueprint: {start: triage, workerStyles: {planner: {icon: compass, accentColor: "#a78bfa"}, builder: {icon: hammer, accentColor: "#7dcfc1"}, reviewer: {icon: seal-check, accentColor: "#f0b8ce"}}, nodes: [{path: triage, title: Triage, worker: planner, gates: []}, {path: build, title: Build, worker: builder, gates: []}, {path: review, title: Review, worker: reviewer, gates: [human-decision]}, {path: ship, title: Ship, worker: builder, gates: []}], edges: [{from: triage, to: build, when: ready}, {from: build, to: review}, {from: review, to: build, when: changes requested}, {from: review, to: ship, when: approved}]}}}
+  - {name: Points at a way, props: {hover_edge: "review>build:changes requested", blueprint: {start: triage, workerStyles: {planner: {icon: compass, accentColor: "#a78bfa"}, builder: {icon: hammer, accentColor: "#7dcfc1"}, reviewer: {icon: seal-check, accentColor: "#f0b8ce"}}, nodes: [{path: triage, title: Triage, worker: planner, gates: []}, {path: build, title: Build, worker: builder, gates: []}, {path: review, title: Review, worker: reviewer, gates: [human-decision]}, {path: ship, title: Ship, worker: builder, gates: []}], edges: [{from: triage, to: build, when: ready}, {from: build, to: review}, {from: review, to: build, when: changes requested}, {from: review, to: ship, when: approved}]}}}
+  - {name: Under a panel, note: "The panel covers the right side, and the graph fits in the rest.", props: {inset: 320px, blueprint: {start: triage, workerStyles: {planner: {icon: compass, accentColor: "#a78bfa"}, builder: {icon: hammer, accentColor: "#7dcfc1"}, reviewer: {icon: seal-check, accentColor: "#f0b8ce"}}, nodes: [{path: triage, title: Triage, worker: planner, gates: []}, {path: build, title: Build, worker: builder, gates: []}, {path: review, title: Review, worker: reviewer, gates: [human-decision]}, {path: ship, title: Ship, worker: builder, gates: []}], edges: [{from: triage, to: build, when: ready}, {from: build, to: review}, {from: review, to: build, when: changes requested}, {from: review, to: ship, when: approved}]}}}
+  - {name: Moved by hand, props: {blueprint: {start: triage, workerStyles: {planner: {icon: compass, accentColor: "#a78bfa"}, builder: {icon: hammer, accentColor: "#7dcfc1"}, reviewer: {icon: seal-check, accentColor: "#f0b8ce"}}, nodes: [{path: triage, title: Triage, worker: planner, gates: []}, {path: build, title: Build, worker: builder, gates: []}, {path: review, title: Review, worker: reviewer, gates: [human-decision]}, {path: ship, title: Ship, worker: builder, gates: []}], edges: [{from: triage, to: build, when: ready}, {from: build, to: review}, {from: review, to: build, when: changes requested}, {from: review, to: ship, when: approved}], graphState: {nodes: {build: {x: 300, y: 120}, review: {x: 60, y: 260}}}}}}
+  - {name: Empty, props: {blueprint: {nodes: [], edges: []}}}

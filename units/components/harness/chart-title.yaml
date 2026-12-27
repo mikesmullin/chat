@@ -1,0 +1,15 @@
+component: chart-title
+group: Metrics
+doc: The title of a chart or a number, with a question mark that explains it on hover.
+source: harness/app/src/components/chart_panel.rs
+props:
+  title: {type: str, required: true}
+  help: {type: str, doc: Shows a question mark with this text on hover.}
+template: |
+  <span class="vp-title"><span>{title}</span><i :if="help" class="ph ph-question vp-help" title={help} aria-label={help}/></span>
+css: |
+  .vp-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .vp-help { font-size: 13px; color: var(--gray-dim); cursor: help; }
+states:
+  - {name: Title, props: {title: Spend by model}}
+  - {name: With help, props: {title: Total spend, help: All priced spend}}

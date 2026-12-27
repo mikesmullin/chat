@@ -1,0 +1,61 @@
+component: metrics-timeline
+group: Metrics
+doc: How large the context was in each step, as a row of bars with a colour for each part. A click picks a step.
+source: harness/app/src/components/metrics_timeline.rs
+width: 420px
+props:
+  steps: {type: list, default: [], doc: "In order, each {seq, key, label, totalDisplay, barPct, parts}. A part is {key, label, slot, frac, tokensDisplay, pct}."}
+  selected: {type: any, doc: The seq of the step that is picked.}
+emits:
+  select: "{seq}, the step that was clicked."
+  hover: "{key, text}, the part below the pointer and what to say about it. Both are empty when the pointer leaves."
+on:
+  select(seq): "emit select {seq: seq}"
+  enter(s, p): "emit hover {key: s.seq + '|' + p.key, text: s.label + ' · ' + p.label + ' · ' + (p.tokensDisplay ?? '') + ' · ' + (p.pct ?? '')}"
+  leave: "emit hover {key: '', text: ''}"
+template: |
+  <div class="mtl-wrap">
+    <div class="mtl-scroll"><div class="mtl-bars">
+      <button :for="s in steps" :key="s.key" type="button" class="mtl-col {selected == s.seq ? 'is-on' : ''}" @click="select(s.seq)">
+        <span class="mtl-stack" style="height:{max(6, min(100, s.barPct))}%"><span :for="p in s.parts" :key="p.key" class="mtl-part mc-c{p.slot || 0}" style="height:{p.frac * 100}%" @enter="enter(s, p)" @leave="leave"/></span>
+        <span class="mtl-label">{s.label}</span>
+      </button>
+    </div></div>
+    <div class="mtl-meta">
+      <span class="mtl-pill"><i class="ph ph-chart-bar"/><span>{len(steps)} steps</span></span>
+      <span>{len(steps) ? steps[len(steps) - 1].totalDisplay + ' latest' : ''}</span>
+    </div>
+  </div>
+css: |
+  .mc-c0 { --c: #3b82f6; } .mc-c1 { --c: #00a888; } .mc-c2 { --c: #d28e05; } .mc-c3 { --c: #e24d8b; }
+  .mc-c4 { --c: #338ced; } .mc-c5 { --c: #7c7ef8; } .mc-c6 { --c: #e76624; } .mc-c7 { --c: #14b8a6; }
+  .mtl-wrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .mtl-scroll { overflow-x: auto; padding-bottom: 4px; }
+  .mtl-bars { display: flex; align-items: flex-end; gap: 4px; height: 170px; min-width: max-content; }
+  .mtl-col {
+    flex: 0 0 auto; width: 46px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px;
+    border: 0; padding: 0; background: transparent; cursor: pointer; color: var(--gray-dim);
+  }
+  .mtl-col:hover .mtl-stack { outline: 1px solid var(--border); }
+  .mtl-col.is-on .mtl-stack { outline: 2px solid var(--accent); }
+  .mtl-stack { display: flex; flex-direction: column-reverse; width: 100%; border-radius: 4px; overflow: hidden; background: var(--panel-2); }
+  .mtl-part { display: block; width: 100%; background: var(--c); min-height: 1px; cursor: pointer; }
+  .mtl-part:hover { filter: brightness(1.25); }
+  .mtl-label {
+    flex: 0 0 auto; width: 100%; font-size: 9.5px; line-height: 12px; text-align: center;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .mtl-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--gray-dim); }
+  .mtl-pill { display: inline-flex; align-items: center; gap: 4px; }
+states:
+  - name: Steps
+    props:
+      steps: &steps
+        - {seq: 1, key: step-1, label: "T1·S1", totalDisplay: "26k", barPct: 4, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "16.1k", frac: 0.62, pct: "62.0%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "7.0k", frac: 0.27, pct: "27.0%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "1.6k", frac: 0.06, pct: "6.0%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "1.3k", frac: 0.05, pct: "5.0%"}]}
+        - {seq: 2, key: step-2, label: "T1·S2", totalDisplay: "98k", barPct: 16, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "18.6k", frac: 0.19, pct: "19.0%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "7.8k", frac: 0.08, pct: "8.0%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "11.8k", frac: 0.12, pct: "12.0%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "9.8k", frac: 0.1, pct: "10.0%"}, {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "20.6k", frac: 0.21, pct: "21.0%"}, {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "29.4k", frac: 0.3, pct: "30.0%"}]}
+        - {seq: 3, key: step-3, label: "T2·S1", totalDisplay: "171k", barPct: 28, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "32.5k", frac: 0.19, pct: "19.0%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "13.7k", frac: 0.08, pct: "8.0%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "20.5k", frac: 0.12, pct: "12.0%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "17.1k", frac: 0.1, pct: "10.0%"}, {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "35.9k", frac: 0.21, pct: "21.0%"}, {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "51.3k", frac: 0.3, pct: "30.0%"}]}
+        - {seq: 4, key: step-4, label: "T2·S2", totalDisplay: "290k", barPct: 48, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "55.1k", frac: 0.19, pct: "19.0%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "23.2k", frac: 0.08, pct: "8.0%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "34.8k", frac: 0.12, pct: "12.0%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "29.0k", frac: 0.1, pct: "10.0%"}, {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "60.9k", frac: 0.21, pct: "21.0%"}, {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "87.0k", frac: 0.3, pct: "30.0%"}]}
+        - {seq: 5, key: step-5, label: "T3·S1", totalDisplay: "455k", barPct: 76, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "14.6k", frac: 0.032, pct: "3.2%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "6.4k", frac: 0.014, pct: "1.4%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "43.7k", frac: 0.096, pct: "9.6%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "36.9k", frac: 0.081, pct: "8.1%"}, {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "156.1k", frac: 0.343, pct: "34.3%"}, {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "197.5k", frac: 0.434, pct: "43.4%"}]}
+        - {seq: 6, key: step-6, label: "T3·S2", totalDisplay: "603k", barPct: 100, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "19.3k", frac: 0.032, pct: "3.2%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "8.4k", frac: 0.014, pct: "1.4%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "57.8k", frac: 0.096, pct: "9.6%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "48.8k", frac: 0.081, pct: "8.1%"}, {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "206.7k", frac: 0.343, pct: "34.3%"}, {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "261.5k", frac: 0.434, pct: "43.4%"}]}
+  - {name: A step is picked, props: {selected: 4, steps: *steps}}
+  - {name: Nothing yet, props: {}}

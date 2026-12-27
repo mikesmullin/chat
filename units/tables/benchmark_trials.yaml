@@ -1,0 +1,28 @@
+table: benchmark_trials
+group: Factory
+doc: One exercise with one configuration.
+source: harness, conversations.db
+columns:
+  id: {type: int, pk: true, auto: true, doc: The number of the row.}
+  run_id: {type: text, not_null: true, doc: The run of the suite.}
+  config_name: {type: text, not_null: true, default: "", doc: The configuration.}
+  worker: {type: text, not_null: true, default: "", doc: The worker that does it.}
+  model: {type: text, not_null: true, default: "", doc: The model that answers.}
+  exercise: {type: text, not_null: true, default: "", doc: The exercise.}
+  session_id: {type: text, not_null: true, default: "", doc: The session that did it.}
+  state: {type: text, not_null: true, default: "queued", options: [queued, running, success, failure, cancelled], doc: How far it is.}
+  scores: {type: json, not_null: true, default: "{}", doc: "The scores, as JSON."}
+  cost_usd: {type: real, not_null: true, default: 0, doc: "What it cost, in US dollars."}
+  duration_ms: {type: int, not_null: true, default: 0, doc: "How long it took, in milliseconds."}
+  input_tokens: {type: int, not_null: true, default: 0, doc: Tokens that went in.}
+  cached_tokens: {type: int, not_null: true, default: 0, doc: "Of those, how many came from the cache."}
+  output_tokens: {type: int, not_null: true, default: 0, doc: Tokens that came out.}
+  tool_calls: {type: int, not_null: true, default: 0, doc: How many tools it called.}
+  error: {type: text, not_null: true, default: "", doc: Why it failed.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+  updated_at: {type: time, doc: When it last changed.}
+indexes:
+  idx_benchmark_trials_run: [run_id]
+seed:
+  - {id: 1, run_id: b-1, config_name: default, worker: builder, exercise: off-by-one, state: success, cost_usd: 0.11, duration_ms: 61000, input_tokens: 41000, cached_tokens: 30000, output_tokens: 2100, tool_calls: 14, created_at: "2026-12-22T18:00:00Z"}
+  - {id: 2, run_id: b-1, config_name: default, worker: builder, exercise: missing-index, state: success, cost_usd: 0.09, duration_ms: 54000, input_tokens: 36000, cached_tokens: 25000, output_tokens: 1800, tool_calls: 11, created_at: "2026-12-22T18:10:00Z"}

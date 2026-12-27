@@ -1,36 +1,569 @@
 api: factory
 base: /api/factory
-doc: Jobs and their runs.
+doc: "Factories: their definitions, their cycles, and what measures them. The files of a factory decide, and the tables are a copy."
+needs: user
 errors:
-  job_missing: {status: 404, message: There is no job with this id., fix: "Read the ids from GET /api/factory/jobs."}
+  not_a_member: {status: 403, message: You are not in this team., fix: Ask an admin of the team.}
+  team_missing: {status: 404, message: There is no such team., fix: "Read the names from GET /api/teams."}
+  factory_missing: {status: 404, message: This team has no such factory., fix: "Read the slugs from GET /api/factory/factories."}
+  definition_missing: {status: 409, message: The folder of this factory has no factory.yaml., fix: "Give it another folder with PUT /api/factory/factories/{team}/{slug}/path."}
+  bad_path: {status: 422, message: "This path is no file of a definition, or it leads out of the folder.", fix: "Use a path such as workers/builder.md. A folder of a factory is below teams/{team}/."}
+  file_missing: {status: 404, message: The factory has no such file., fix: "Read the paths from GET /api/factory/factories/{team}/{slug}."}
+  factory_taken: {status: 409, message: This team has a factory with this name or in this folder already., fix: Choose another name or another activity.}
+  other_name: {status: 409, message: The definition in this folder has another name., fix: Register it as a factory of its own.}
+  run_active: {status: 409, message: "A cycle still works, and only the engine can stop it.", fix: Wait until it has ended.}
+  cycle_missing: {status: 404, message: This factory has no such cycle., fix: "Read the ids from GET /api/factory/factories/{team}/{slug}/cycles."}
+  session_missing: {status: 404, message: "There is no such session, or you may not read it.", fix: "Read the ids from GET /api/sessions."}
+  suggestion_missing: {status: 404, message: This factory has no such suggestion., fix: "Read the ids from GET /api/factory/factories/{team}/{slug}/suggestions."}
+  judge_missing: {status: 404, message: This factory has no such judge., fix: "Read the slugs from GET /api/factory/factories/{team}/{slug}/judges."}
+  benchmark_missing: {status: 404, message: This factory has no such benchmark., fix: "Read the slugs from GET /api/factory/factories/{team}/{slug}/benchmarks."}
+  automation_missing: {status: 404, message: There is no such automation., fix: Read the names from the list of the automations.}
+  automation_taken: {status: 409, message: An automation has this name already., fix: "Choose another name, or send the old one in `previous`."}
+  webhook_missing: {status: 404, message: This factory has no such webhook., fix: "Read the names from GET /api/factory/factories/{team}/{slug}/webhooks."}
+  webhook_taken: {status: 409, message: A webhook of this team has this name already., fix: Choose another name.}
+  too_many_webhooks: {status: 409, message: A factory has at most 20 webhooks., fix: Delete one that is not in use.}
+  worker_missing: {status: 404, message: This team has no such worker., fix: "Read the names from GET /api/factory/workers/{team}."}
+  worker_taken: {status: 409, message: An agent or a worker of another team has this name., fix: Choose another name.}
+  bad_scope: {status: 422, message: This team has no such activity., fix: "Read the names from GET /api/teams."}
+  bad_tools: {status: 422, message: "Each tool is `ask`, `always` or `none`."}
+  bad_color: {status: 422, message: "A colour has 3 or 6 hex digits."}
+  bad_isolation: {status: 422, message: A worker in a sandbox needs the name of one.}
+  defined_elsewhere: {status: 409, message: "This definition shares its file with others, or it is no file of this form.", fix: Change the file itself.}
+guards:
+  member:
+    must: SELECT 1 WHERE :admin OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = lower(trim(:team)) AND m.user_id = :me_name COLLATE NOCASE)
+    error: not_a_member
+  factory:
+    must: SELECT 1 FROM factories f WHERE f.team_id = lower(trim(:team)) AND f.slug = :slug
+    error: factory_missing
 routes:
-  jobs:
-    get: /jobs
-    doc: Every job, with its last run.
-    tool: true
-    sql: |
-      SELECT j.id, j.name, j.description, j.cron, j.enabled, r.state AS last_state, r.created_at AS last_at
-      FROM jobs j LEFT JOIN runs r ON r.id = (SELECT max(id) FROM runs WHERE job_id = j.id)
-      ORDER BY j.name
-    out: [{id: int, name: str, description: str, cron: str, enabled: bool, last_state: str, last_at: str}]
-  enable:
-    patch: /jobs/{id}
-    doc: Turns the triggers of a job on or off.
+  factories:
+    get: /factories
+    doc: "The factories of one team, or of all your teams. The search looks at the name, the slug and the alias."
     tool: true
     in:
-      id: {type: int, doc: The id of the job., example: 2}
+      team: {type: str, max: 64, example: platform}
+      search: {type: str, max: 100}
+    run: factory.list
+    out: [{id: str, team_id: str, name: str, slug: str, description: str, source_kind: str, source_path: str, source_sha: str, schema_version: str, enabled: bool, created_at: time, updated_at: time, alias: str}]
+  register:
+    post: /factories
+    doc: "Makes a factory from the text of its factory.yaml, or takes a folder of the team that has one."
+    guard: member
+    status: 201
+    in:
+      team: {type: str, required: true, max: 64, example: platform}
+      text: {type: str, max: 500000, doc: "The factory.yaml of a new one. It goes to teams/{team}/{activity}/."}
+      activity: {type: str, max: 64, doc: "The activity of a new one, or else the slug of its name.", example: maps}
+      path: {type: str, max: 500, doc: "A folder that is there, below the data folder.", example: teams/platform/maps}
+    run: factory.register
+    out: {id: str, team_id: str, name: str, slug: str, description: str, source_kind: str, source_path: str, source_sha: str, schema_version: str, enabled: bool, created_at: time, updated_at: time}
+    touches: [factory]
+  factory:
+    get: /factories/{team}/{slug}
+    doc: "One factory with the list of its files, and what is wrong with them."
+    tool: true
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+    run: factory.get
+    out: {factory: any, alias: str, head: str, files: any, deleted: any, problems: any}
+  factory_enable:
+    patch: /factories/{team}/{slug}
+    doc: "Turns a factory on or off. This is only in the database, because it says nothing about the definition."
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
       enabled: {type: bool, required: true, example: true}
-    sql: UPDATE jobs SET enabled = :enabled WHERE id = :id RETURNING *
+    sql: UPDATE factories SET enabled = :enabled, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE team_id = lower(trim(:team)) AND slug = :slug RETURNING *
     one: true
-    none: job_missing
-    out: jobs
-    touches: [data]
-  runs:
-    get: /jobs/{id}/runs
-    doc: The runs of a job, the newest first.
+    none: factory_missing
+    out: factories
+    touches: [factory]
+  factory_remove:
+    delete: /factories/{team}/{slug}
+    doc: "Deletes a factory with its cycles. Its factory.yaml goes too, because it would bring the factory back. The history of the folder keeps it, and the other files stay."
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+    run: factory.remove
+    out: {id: str}
+    touches: [factory]
+  factory_path:
+    put: /factories/{team}/{slug}/path
+    doc: Gives a factory another folder of its team.
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      path: {type: str, required: true, max: 500, doc: A folder below the data folder., example: teams/platform/maps}
+    run: factory.path
+    out: {id: str, team_id: str, name: str, slug: str, description: str, source_kind: str, source_path: str, source_sha: str, schema_version: str, enabled: bool, created_at: time, updated_at: time}
+    touches: [factory]
+  files:
+    get: /factories/{team}/{slug}/files
+    doc: "Every file of the definition with its text. `dirty` says that the history does not have it like this."
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+    run: factory.files
+    out: {factory: any, alias: str, head: str, files: any, deleted: any, problems: any}
+  file:
+    get: /factories/{team}/{slug}/file
+    doc: One file of the definition.
+    tool: true
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      path: {type: str, required: true, max: 300, example: factory.yaml}
+    run: factory.file
+    out: {path: str, kind: str, sha: str, content: str}
+  file_write:
+    put: /factories/{team}/{slug}/file
+    doc: "Writes one file. A mistake in it is in the answer, and the file is written all the same, so that half of a change can wait."
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      path: {type: str, required: true, max: 300, example: workers/builder.md}
+      content: {type: str, required: true, max: 1000000}
+    run: factory.file_write
+    out: {path: str, sha: str, problems: any}
+    touches: [factory]
+  file_remove:
+    delete: /factories/{team}/{slug}/file
+    doc: "Deletes one file. The factory.yaml goes only with the whole factory."
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      path: {type: str, required: true, max: 300, example: workers/builder.md}
+    run: factory.file_remove
+    out: {path: str}
+    touches: [factory]
+  commit:
+    post: /factories/{team}/{slug}/commit
+    doc: Checks the definition and puts it into the history of its folder.
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      message: {type: str, required: true, min: 1, max: 1000, example: "worker: say more about the tests"}
+    run: factory.commit
+    out: {committed: bool, head: str}
+    touches: [factory]
+  validate:
+    post: /validate
+    doc: Checks files that are nowhere yet.
     tool: true
     in:
-      id: {type: int, doc: The id of the job., example: 1}
+      files: {type: any, required: true, doc: "A list of {path, content}.", example: [{path: workers/builder.md, content: "---\nworkerRole: foreman\n---\nBuild it."}]}
+    run: factory.validate
+    out: {valid: bool, problems: any, files: any}
+  blueprint:
+    get: /factories/{team}/{slug}/blueprint
+    doc: "The stages as a graph. With a cycle, each stage says how far it is."
+    tool: true
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      cycle: {type: str, max: 100, doc: "The id of a cycle, or of a session in it.", example: "4"}
+    run: factory.blueprint
+    out: {nodes: any, edges: any, workers: any, graph_state: json, cycle: any}
+  graph_state:
+    get: /factories/{team}/{slug}/graph-state
+    doc: Where a person put the stages on the canvas.
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+    run: factory.graph
+  graph_state_set:
+    put: /factories/{team}/{slug}/graph-state
+    doc: Keeps where the stages are on the canvas.
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      state: {type: any, required: true, doc: An object., example: {build: {x: 40, y: 80}}}
+    run: factory.graph_set
+    touches: [factory]
+  cycles:
+    get: /factories/{team}/{slug}/cycles
+    doc: "The cycles of a factory, the newest first."
+    tool: true
+    guard: [member, factory]
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      limit: {type: int, min: 1, max: 200, default: 50}
+    sql: |
+      SELECT r.id, r.number, r.name, r.title, r.state, r.trigger_source, r.error, r.session_id, r.repo_id, r.pr_id, r.created_by, r.created_at, r.started_at, r.ended_at,
+             (SELECT count(*) FROM run_stages s WHERE s.run_id = r.id) AS stages,
+             (SELECT count(*) FROM run_stages s WHERE s.run_id = r.id AND s.state = 'success') AS stages_done
+      FROM runs r WHERE r.factory_id = (SELECT id FROM factories WHERE team_id = lower(trim(:team)) AND slug = :slug) ORDER BY r.id DESC LIMIT :limit
+    out: [{id: int, number: int, name: str, title: str, state: str, trigger_source: str, error: str, session_id: str, repo_id: str, pr_id: int, created_by: str, created_at: time, started_at: time, ended_at: time, stages: int, stages_done: int}]
+  cycle:
+    get: /factories/{team}/{slug}/cycles/{id}
+    doc: "One cycle: its stages, its tasks, its journal, what it used, and what came out."
+    tool: true
+    guard: [member, factory]
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      id: {type: int, example: 4}
+    sql: |
+      SELECT r.id, r.number, r.name, r.title, r.state, r.trigger_source, r.error, r.session_id, r.repo_id, r.pr_id, r.created_by, r.definition_sha, r.created_at, r.started_at, r.ended_at,
+             json_extract(r.env, '$.RUN_REQUEST') AS request
+      FROM runs r WHERE r.id = :id AND r.factory_id = (SELECT id FROM factories WHERE team_id = lower(trim(:team)) AND slug = :slug)
+    one: true
+    none: cycle_missing
+    parts:
+      stage_rows: SELECT id, name, position, state, error, session_id, created_at, started_at, ended_at FROM run_stages WHERE run_id = :id ORDER BY position, id
+      tasks: SELECT id, stage_path, stage_title, worker, prompt, session_id, state, error, created_at, started_at, ended_at FROM run_tasks WHERE run_id = :id ORDER BY id
+      journal: SELECT id, stage_name, kind, level, message, created_at FROM journal_entries WHERE run_id = :id ORDER BY id LIMIT 2000
+      usage: |
+        SELECT coalesce(nullif(json_extract(n.payload, '$.model'), ''), c.model, '') AS model, count(n.id) AS calls, coalesce(sum(n.gen_prompt_tokens), 0) AS prompt_tokens, coalesce(sum(n.gen_completion_tokens), 0) AS completion_tokens
+        FROM nodes n JOIN conversation c ON c.id = n.conversation_id
+        WHERE (n.gen_prompt_tokens IS NOT NULL OR n.gen_completion_tokens IS NOT NULL)
+          AND c.id IN (SELECT session_id FROM runs WHERE id = :id UNION SELECT session_id FROM run_tasks WHERE run_id = :id UNION SELECT session_id FROM run_stages WHERE run_id = :id)
+        GROUP BY 1 ORDER BY 3 DESC
+      prs: |
+        SELECT p.id, p.repo_id, p.number, p.title, p.state, p.source_branch, p.target_branch, p.created_at FROM prs p
+        WHERE p.id = (SELECT pr_id FROM runs WHERE id = :id)
+           OR p.author IN (SELECT 'agent:' || session_id FROM runs WHERE id = :id UNION SELECT 'agent:' || session_id FROM run_tasks WHERE run_id = :id UNION SELECT 'agent:' || session_id FROM run_stages WHERE run_id = :id)
+        ORDER BY p.id
+      judgements: |
+        SELECT id, judge_slug, source_session, judging_session, result, score, classification, passed, cost_usd, duration_ms, created_at FROM judgements
+        WHERE source_session IN (SELECT session_id FROM runs WHERE id = :id UNION SELECT session_id FROM run_tasks WHERE run_id = :id UNION SELECT session_id FROM run_stages WHERE run_id = :id) ORDER BY id
+      artifacts: SELECT id, kind, name, mime, size, session_id, created_at FROM artifacts WHERE owner_kind = 'cycle' AND owner_id = CAST(:id AS TEXT) ORDER BY id
+    out: {id: int, number: int, name: str, title: str, state: str, trigger_source: str, error: str, session_id: str, repo_id: str, pr_id: int, created_by: str, definition_sha: str, created_at: time, started_at: time, ended_at: time, request: str, stage_rows: any, tasks: any, journal: any, usage: any, prs: any, judgements: any, artifacts: any}
+  cycle_remove:
+    delete: /factories/{team}/{slug}/cycles/{id}
+    doc: Deletes a cycle that has ended and the files that it made. Its sessions stay.
+    guard: [member, factory]
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      id: {type: int, example: 4}
+    run: factory.run_remove
+    out: {id: int}
+    touches: [factory]
+  session_attach:
+    put: /factories/{team}/{slug}/sessions/{session}
+    doc: Says that a session belongs to a factory. You have to be able to read it.
+    guard: [member, factory]
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      session: {type: str, max: 100, example: s-tiles}
+    sql:
+      - must: |
+          SELECT 1 FROM conversation c WHERE c.id = :session AND (:admin
+            OR EXISTS (SELECT 1 FROM resource r WHERE r.kind = 'session' AND r.name = c.id AND (r.owner_id = :me OR EXISTS (SELECT 1 FROM grant_ g WHERE g.object_id = r.id AND g.grantee = :me AND g.privilege = 'read')))
+            OR EXISTS (SELECT 1 FROM participants p WHERE p.conversation_id = c.id AND p.kind = 'user' AND p.handle = :me_handle))
+        error: session_missing
+      - |
+        INSERT INTO session_factory (session_id, factory_id, team_id, created_at) SELECT :session, id, team_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM factories WHERE team_id = lower(trim(:team)) AND slug = :slug
+        ON CONFLICT (session_id) DO UPDATE SET factory_id = excluded.factory_id, team_id = excluded.team_id
+      - SELECT * FROM session_factory WHERE session_id = :session
+    one: true
+    out: session_factory
+    touches: [factory]
+  runners:
+    get: /factories/{team}/{slug}/runners
+    doc: The machines that stages can run on.
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+    run: factory.runners
+    out: [{name: str, path: str, description: str, image: str, os: str, arch: str, shape: any}]
+  judges:
+    get: /factories/{team}/{slug}/judges
+    doc: "The judges of a factory, each with its numbers. Only sessions of cycles count."
+    tool: true
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+    run: factory.judges
+    out: [any]
+  judge:
+    get: /factories/{team}/{slug}/judges/{judge}
+    doc: "One judge: what it said, how the last 30 days went, and up to five sessions that wait for it."
+    tool: true
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      judge: {type: str, max: 100, example: tests-pass}
+      worker: {type: str, max: 100, doc: Only the sessions of this worker.}
+      limit: {type: int, min: 1, max: 500, default: 100}
+    run: factory.judge
+  judge_save:
+    put: /factories/{team}/{slug}/judges/{judge}
+    doc: "Changes the file of a judge. The whole factory is checked first, and the change goes into the history."
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      judge: {type: str, max: 100, example: tests-pass}
+      scope_mode: {type: enum, options: [worker, stage, task], default: worker, doc: "What it judges: the sessions of workers, the stages that are in the file, or all."}
+      workers: {type: any, doc: "A list of names. It is needed for the workers.", example: [builder]}
+      labels: {type: any, required: true, doc: "A list of {value, description, score}, with a score from 0 to 1.", example: [{value: good, score: 1}, {value: bad, score: 0}]}
+      passing_score: {type: num, required: true, min: 0, max: 1, example: 0.8}
+      sampling_pct: {type: num, required: true, min: 0, max: 100, doc: How many of a hundred sessions it judges., example: 50}
+      model: {type: str, max: 200, doc: Empty for the default of the factory.}
+      self_improvement: {type: bool}
+      rubric: {type: str, required: true, min: 1, max: 100000, example: Look whether the tests pass.}
+    run: factory.judge_save
+    touches: [factory]
+  benchmarks:
+    get: /factories/{team}/{slug}/benchmarks
+    doc: "The benchmarks of a factory, each with its last run."
+    tool: true
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+    run: factory.benchmarks
+    out: [any]
+  benchmark:
+    get: /factories/{team}/{slug}/benchmarks/{benchmark}
+    doc: "One benchmark with its runs, their trials, and what else it could use."
+    tool: true
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      benchmark: {type: str, max: 100, example: small-fixes}
       limit: {type: int, min: 1, max: 100, default: 20}
-    sql: SELECT * FROM runs WHERE job_id = :id ORDER BY number DESC LIMIT :limit
-    out: [runs]
+    run: factory.benchmark
+  suggestions:
+    get: /factories/{team}/{slug}/suggestions
+    doc: "What the factory could do better, the newest first."
+    tool: true
+    guard: [member, factory]
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      status: {type: enum, options: [review, approved, rejected]}
+    sql: SELECT * FROM improvement_suggestions WHERE factory_id = (SELECT id FROM factories WHERE team_id = lower(trim(:team)) AND slug = :slug) AND (:status IS NULL OR status = :status) ORDER BY created_at DESC, id
+    out: [improvement_suggestions]
+  suggestion_set:
+    patch: /factories/{team}/{slug}/suggestions/{id}
+    doc: Says what becomes of a suggestion.
+    guard: [member, factory]
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      id: {type: str, max: 100, example: i-1}
+      status: {type: enum, options: [review, approved, rejected], required: true, example: approved}
+    sql: UPDATE improvement_suggestions SET status = :status WHERE id = :id AND factory_id = (SELECT id FROM factories WHERE team_id = lower(trim(:team)) AND slug = :slug) RETURNING *
+    one: true
+    none: suggestion_missing
+    out: improvement_suggestions
+    touches: [factory]
+  improvement:
+    get: /factories/{team}/{slug}/improvement
+    doc: Which agent looks for improvements.
+    guard: [member, factory]
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+    sql: SELECT f.id AS factory_id, coalesce(s.agent, '') AS agent, s.updated_at FROM factories f LEFT JOIN si_settings s ON s.factory_id = f.id WHERE f.team_id = lower(trim(:team)) AND f.slug = :slug
+    one: true
+    none: factory_missing
+    out: {factory_id: str, agent: str, updated_at: time}
+  improvement_set:
+    put: /factories/{team}/{slug}/improvement
+    doc: Chooses the agent that looks for improvements.
+    guard: [member, factory]
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      agent: {type: str, required: true, min: 1, max: 200, example: planner}
+    sql: |
+      INSERT INTO si_settings (factory_id, agent, updated_at) SELECT id, trim(:agent), strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM factories WHERE team_id = lower(trim(:team)) AND slug = :slug
+      ON CONFLICT (factory_id) DO UPDATE SET agent = excluded.agent, updated_at = excluded.updated_at RETURNING *
+    one: true
+    none: factory_missing
+    out: si_settings
+    touches: [factory]
+  automations:
+    get: /factories/{team}/{slug}/automations
+    doc: "What starts a cycle by itself: a schedule, a webhook, or an event."
+    tool: true
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+    run: factory.automations
+    out: [any]
+  automation_save:
+    put: /factories/{team}/{slug}/automations/{name}
+    doc: "Makes an automation or changes one. The whole factory is checked first, and the change goes into the history. The times of a schedule are UTC."
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      name: {type: str, max: 64, example: nightly}
+      previous: {type: str, max: 64, doc: "Its old name, when it gets a new one."}
+      title: {type: str, max: 200, example: Every night}
+      prompt: {type: str, max: 200000, example: Look for tiles that are old.}
+      stage: {type: str, max: 200, example: build}
+      worker: {type: str, max: 100}
+      cron: {type: str, max: 100, doc: "A schedule in five parts, or @daily, or @every 10m. An empty one takes it away.", example: "0 3 * * *"}
+      webhook: {type: str, max: 64, doc: The name of a webhook. An empty one takes it away.}
+      triggers: {type: any, doc: "The whole list of {provider, event, …}, in place of cron and webhook."}
+      params: {type: any, doc: "An object of texts. {} takes all away."}
+      request: {type: str, max: 10000}
+      requester: {type: str, max: 200}
+      note: {type: str, max: 10000}
+      enabled: {type: bool}
+    run: factory.automation_save
+    touches: [factory]
+  automation_enable:
+    patch: /factories/{team}/{slug}/automations/{name}
+    doc: Turns an automation on or off.
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      name: {type: str, max: 64, example: nightly}
+      enabled: {type: bool, required: true, example: true}
+    run: factory.automation_enable
+    touches: [factory]
+  automation_remove:
+    delete: /factories/{team}/{slug}/automations/{name}
+    doc: Deletes an automation.
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      name: {type: str, max: 64, example: nightly}
+    run: factory.automation_remove
+    out: {name: str}
+    touches: [factory]
+  webhooks:
+    get: /factories/{team}/{slug}/webhooks
+    doc: "The webhooks of a factory. Whether one has a secret is here, and the secret is not."
+    tool: true
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+    run: factory.webhooks
+    out: [{name: str, description: str, path: str, url: str, enabled: bool, anonymous: bool, secret_name: str, deliveries: int, last_delivery_at: time, last_outcome: str, automations: any}]
+  webhook_add:
+    post: /factories/{team}/{slug}/webhooks
+    doc: "Makes a webhook. With the name of a secret and no value the server makes one, and only this answer has it. Without a secret everyone who knows the address can call it."
+    guard: member
+    status: 201
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      name: {type: str, required: true, max: 64, example: tiles-done}
+      description: {type: str, max: 500}
+      secret_name: {type: str, max: 100, example: TILES_SECRET}
+      secret_value: {type: str, max: 1000, doc: A secret that the sender has already.}
+      enabled: {type: bool}
+    run: factory.webhook_add
+    out: {name: str, description: str, path: str, url: str, enabled: bool, anonymous: bool, secret_name: str, deliveries: int, last_delivery_at: time, last_outcome: str, automations: any, secret: str}
+    touches: [factory]
+  webhook_save:
+    patch: /factories/{team}/{slug}/webhooks/{name}
+    doc: "Changes a webhook, or turns it on or off. An empty `secret_name` lets everyone call it."
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      name: {type: str, max: 64, example: tiles-done}
+      description: {type: str, max: 500}
+      secret_name: {type: str, max: 100}
+      secret_value: {type: str, max: 1000}
+      enabled: {type: bool, example: true}
+    run: factory.webhook_save
+    out: {name: str, description: str, path: str, url: str, enabled: bool, anonymous: bool, secret_name: str, deliveries: int, last_delivery_at: time, last_outcome: str, automations: any, secret: str}
+    touches: [factory]
+  webhook_remove:
+    delete: /factories/{team}/{slug}/webhooks/{name}
+    doc: "Deletes a webhook that no automation waits for. Its secret goes too, when no other one uses it."
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      name: {type: str, max: 64, example: tiles-done}
+    run: factory.webhook_remove
+    out: {name: str}
+    touches: [factory]
+  deliveries:
+    get: /factories/{team}/{slug}/deliveries
+    doc: "What came in on the webhooks of a factory, the newest first."
+    guard: [member, factory]
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, example: maps}
+      webhook: {type: str, max: 64}
+      limit: {type: int, min: 1, max: 500, default: 100}
+    sql: |
+      SELECT w.* FROM webhook_log_entries w JOIN factories f ON f.team_id = lower(trim(:team)) AND f.slug = :slug
+      WHERE lower(w.team) = f.team_id AND (:webhook IS NULL OR w.webhook = :webhook)
+        AND (lower(w.activity) = f.slug OR f.source_path = 'teams/' || lower(w.team) || '/' || lower(w.activity))
+      ORDER BY w.id DESC LIMIT :limit
+    out: [webhook_log_entries]
+  workers:
+    get: /workers/{team}
+    doc: "The workers of a team. With a factory they have its defaults, and say whether its stages use them."
+    tool: true
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      slug: {type: str, max: 100, doc: A factory of the team., example: maps}
+    run: factory.workers
+    out: [any]
+  worker_save:
+    put: /workers/{team}/{name}
+    doc: "Makes a worker or changes one. What is not sent stays, and an empty text takes a setting away."
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      name: {type: str, max: 64, example: builder}
+      activity: {type: str, max: 64, doc: "Where a new one goes. One that is there stays where it is.", example: maps}
+      description: {type: str, max: 2000, example: Writes the change}
+      role: {type: str, max: 60, doc: "`foreman` leads the others.", example: custom}
+      prompt: {type: str, max: 200000, example: Write the change and its tests.}
+      model: {type: str, max: 200}
+      models: {type: any, doc: A list of names.}
+      reasoning: {type: str, max: 60}
+      runner: {type: str, max: 100}
+      isolation: {type: enum, options: [host, sandbox]}
+      sandbox: {type: str, max: 200}
+      tools: {type: any, doc: "Each tool with `ask`, `always` or `none`.", example: {web_search: ask}}
+      secrets: {type: any, doc: A list of names of secrets.}
+      env: {type: any, doc: Names with their values.}
+      icon: {type: str, max: 60}
+      accent_color: {type: str, max: 9, example: "#2dd4bf"}
+      engagement: {type: enum, options: [invoked, relevant, engaged]}
+      goals: {type: str, max: 50000}
+      memory: {type: str, max: 50000}
+      max_turns: {type: int, min: 1, max: 10000}
+    run: factory.worker_save
+    touches: [factory, agents]
+  worker_remove:
+    delete: /workers/{team}/{name}
+    doc: Deletes a worker and its file.
+    guard: member
+    in:
+      team: {type: str, max: 64, example: platform}
+      name: {type: str, max: 64, example: builder}
+    run: factory.worker_remove
+    out: {name: str}
+    touches: [factory, agents]

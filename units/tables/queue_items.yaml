@@ -1,0 +1,18 @@
+table: queue_items
+group: Sessions
+doc: A message that waits until the session is free.
+source: harness, conversations.db
+columns:
+  id: {type: text, pk: true, doc: The id of the message.}
+  conversation_id: {type: text, not_null: true, doc: The session it belongs to.}
+  seq: {type: int, not_null: true, doc: The order.}
+  text: {type: text, not_null: true, doc: The message.}
+  from_name: {type: text, not_null: true, default: "", doc: Who sent it.}
+  agent: {type: text, not_null: true, default: "", doc: The agent it is for.}
+  model: {type: text, not_null: true, default: "", doc: The model that answers.}
+  tab_id: {type: text, not_null: true, default: "", doc: The browser tab it came from.}
+  reason: {type: text, not_null: true, default: "", doc: Why it waits.}
+  ts: {type: time, not_null: true, doc: When it was sent.}
+  direct_reply_to: {type: text, not_null: true, default: "", doc: The message that it answers.}
+indexes:
+  idx_queue_conv_seq: [conversation_id, seq]

@@ -1,0 +1,81 @@
+component: worktrees-menu
+group: Version control
+doc: The worktrees of every repository, in groups that fold.
+source: harness/app/src/components/worktrees_menu.rs, vcs.rs
+width: 300px
+props:
+  repos: {type: list, default: [], doc: "Each one is {id, name}."}
+  worktrees: {type: list, default: [], doc: "Each one is {id, repo_id, branch, path}."}
+  groups: {type: obj, default: {}, doc: "Which groups are open, as {atlas: false}. One that is not in it is open."}
+  selected: {type: any, doc: The id of the worktree in the panel.}
+emits:
+  groups: "{groups}"
+  toggle: "{id}, the worktree that was clicked."
+derive:
+  shown: "map(repos, r => {id: r.id, name: r.name, open: groups[r.id] != false, rows: filter(worktrees, w => w.repo_id == r.id)})"
+on:
+  group(id, open): "emit groups {groups: put(groups, id, !open)}"
+  toggle(id): "emit toggle {id: id}"
+template: |
+  <div class="worktrees-menu">
+    <PageTitle label="Worktrees" icon="git-fork"/>
+    <div class="wt-list">
+      <div :for="r in shown" :key="r.id">
+        <div :if="len(r.rows)" class="ptree-row {r.open ? 'is-open' : ''}" title={r.name} @click="group(r.id, r.open)"><i class="ph ph-caret-right ptree-caret"/><i class="ph ph-github-logo ptree-icon"/><span class="ptree-name">{r.name}</span></div>
+        <div :if="r.open" class="wt-rows"><button :for="w in r.rows" :key="w.id" type="button" class="wt-row {selected == w.id ? 'is-selected' : ''}" title={w.path} @click="toggle(w.id)"><i class="ph ph-git-branch"/><span class="wt-name">{w.branch}</span></button></div>
+      </div>
+      <p :if="len(worktrees) == 0" class="wt-empty">No worktrees tracked yet.</p>
+    </div>
+  </div>
+css: |
+  .worktrees-menu { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .wt-list { display: flex; flex-direction: column; gap: 1px; }
+  .wt-empty { margin: 0; padding: 10px 0; color: var(--gray-dim); font-size: 11px; }
+  .wt-row {
+    display: flex; align-items: center; gap: 6px;
+    width: calc(100% - 24px); margin-left: 24px; text-align: left;
+    border: 1px solid transparent; border-radius: 7px;
+    background: transparent; color: var(--gray);
+    padding: 4px 8px; cursor: pointer; font: inherit; font-size: 12px; line-height: 18px;
+  }
+  .wt-row:hover { background: var(--panel-2); color: var(--fg); }
+  .wt-row.is-selected {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--fg);
+  }
+  .wt-row i { color: var(--gray-dim); font-size: 13px; }
+  .wt-name {
+    flex: 1 1 auto; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .ptree-row {
+    display: flex; align-items: center; gap: 6px;
+    min-width: 0;
+    padding: 4px 6px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    color: var(--gray);
+    font-size: 12px;
+    line-height: 18px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .ptree-row:hover { background: var(--panel-2); color: var(--fg); }
+  .ptree-caret {
+    flex: 0 0 auto;
+    width: 12px;
+    font-size: 10px;
+    color: var(--gray-dim);
+    transition: transform .13s;
+  }
+  .ptree-row.is-open .ptree-caret { transform: rotate(90deg); }
+  .ptree-icon { flex: 0 0 auto; font-size: 13px; color: var(--gray-dim); }
+  .ptree-name {
+    flex: 0 1 auto; min-width: 0; margin-right: auto;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+states:
+  - {name: List, props: {selected: w2, repos: [{id: atlas, name: atlas}, {id: lantern, name: lantern}], worktrees: [{id: w1, repo_id: atlas, branch: tiles-cache, path: /home/ann/work/atlas-tiles}, {id: w2, repo_id: atlas, branch: map-scale, path: /home/ann/work/atlas-scale}, {id: w3, repo_id: lantern, branch: chat/weekly-summary-for-the-whole-team-f701ab9a, path: /home/ann/work/lantern-1}]}}
+  - {name: Closed group, props: {groups: {atlas: false}, repos: [{id: atlas, name: atlas}, {id: lantern, name: lantern}], worktrees: [{id: w1, repo_id: atlas, branch: tiles-cache, path: /home/ann/work/atlas-tiles}, {id: w3, repo_id: lantern, branch: summary, path: /home/ann/work/lantern-1}]}}
+  - {name: Empty, props: {repos: [{id: atlas, name: atlas}]}}

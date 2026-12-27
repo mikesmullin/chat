@@ -1,0 +1,52 @@
+component: work-group-card
+group: Inference
+doc: Everything that an agent did between two messages, its thoughts and its tools, in one card. While it runs, the head counts the time.
+source: harness/app/src/components/work_group_card.rs
+width: 520px
+props:
+  rows: {type: list, default: [], doc: "Thoughts {id, kind: reasoning, text, took}, calls of tools (see tool-card), and groups of them {id, kind: thought_group or tool_group, rows}. Right after a message it is empty."}
+  running: {type: bool}
+  started: {type: num, doc: "Milliseconds since 1970, for the clock of a group that runs."}
+  took: {type: num, doc: Milliseconds.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+emits:
+  level: "{level}, after a click on the group."
+  act: "{id, name, value}, what one of the cards in it says."
+derive:
+  leaves: "flat(map(rows, r => r.rows ?? [r]))"
+  tools: "filter(leaves, r => r.kind != 'reasoning')"
+  thinking: "sum(map(filter(leaves, r => r.kind == 'reasoning'), r => r.took ?? 0))"
+  digest: "len(tools) == 0 && thinking < 1000 ? null : {is: 'tool-count', digest: true, rows: tools, thinking: thinking}"
+  open: "some(tools, r => r.kind == 'approval' ? r.status == 'pending' : r.kind == 'ask' ? !r.answered : contains(['tool_slack', 'tool_label'], r.kind) || contains(['slack__webhook_reply', 'slack__speak', 'scv__slack_speak', 'chat__label'], r.name))"
+  clock: "{start: running ? started : null, now: now, text: took == null ? '' : (max(took, 0) < 60000 ? floor(max(took, 0) / 1000) + 's' : max(took, 0) < 3600000 ? floor(max(took, 0) / 60000) + 'm' : max(took, 0) < 86400000 ? floor(max(took, 0) / 3600000) + 'h' : floor(max(took, 0) / 86400000) + 'd')}"
+on:
+  level: "emit level {level: event.level}"
+  level_of(id): "emit act {id: id, name: 'level', value: {level: event.level}}"
+  act: "emit act {id: event.id, name: event.name, value: event.value}"
+template: |
+  <GroupCard icon="hammer" heading={running ? 'Working for' : 'Worked for'} clock={clock} summary={digest} running={running} default={open ? 'expanded' : 'collapsed'} count={len(rows)} level={level} advanced={advanced} nested={nested} @level="level">
+    <GroupItem :for="g in rows" :key="g.id">
+      <ThoughtGroupCard :if="g.kind == 'thought_group'" rows={g.rows} running={g.running} started={g.started} took={g.took} now={now} level={g.level} advanced={advanced} nested={true} @level="level_of(g.id)" @act="act"/>
+      <ToolGroupCard :else :if="g.kind == 'tool_group'" rows={g.rows} level={g.level} advanced={advanced} nested={true} @level="level_of(g.id)" @act="act"/>
+      <ReasoningCard :else :if="g.kind == 'reasoning'" text={g.text ?? ''} took={g.took} running={g.running} level={g.level} advanced={advanced} @level="level_of(g.id)"/>
+      <ToolCard :else row={g} advanced={advanced} @act="act"/>
+    </GroupItem>
+  </GroupCard>
+states:
+  - name: Expanded
+    props:
+      took: 134000
+      level: expanded
+      rows:
+        - {id: g1, kind: thought_group, took: 12400, rows: [{id: t1, kind: reasoning, text: The key needs the style in it., took: 8200}, {id: t2, kind: reasoning, text: Then I measure., took: 4200}]}
+        - {id: g2, kind: tool_group, rows: [{id: c1, name: bash, args: {command: rg projection tiles}, took: 830, result: "tiles/cache.js:12"}, {id: c2, name: sandbox__browser_evaluate, args: {expression: map.state()}, took: 300, result: "14"}]}
+        - {id: t3, kind: reasoning, text: It works., took: 2200}
+        - {id: c3, name: chat__vcs_open_pr, args: {repo: atlas, sourceBranch: tiles-cache, title: Keep the tiles for a day}, took: 900, result: "{\"number\":14}"}
+  - {name: Collapsed, props: {took: 134000, level: collapsed, rows: [{id: a, kind: reasoning, text: One., took: 8200}, {id: g, kind: tool_group, rows: [{id: b, name: bash}, {id: c, name: bash}, {id: d, name: codemode}]}]}}
+  - {name: Partial, note: Five of six., props: {took: 4000, level: partial, rows: [{id: a, name: bash, args: {command: ls}}, {id: b, kind: reasoning, text: Two.}, {id: c, name: bash, args: {command: pwd}}, {id: d, kind: reasoning, text: Four.}, {id: e, name: bash, args: {command: git diff}}, {id: f, kind: reasoning, text: Six.}]}}
+  - {name: Just started, props: {running: true, started: 1798120907600, now: 1798120920000}}
+  - {name: Running in the advanced mode, props: {running: true, advanced: true, started: 1798120620000, now: 1798120920000, rows: [{id: a, kind: reasoning, text: One., took: 8200}, {id: b, name: bash, args: {command: blood test vein}, status: running, started: 1798120907600, now: 1798120920000}]}}
+  - {name: Open for a question, props: {took: 4000, nested: true, rows: [{id: a, kind: ask, ask: q1, from: planner, questions: [{question: Which life?, options: [24h, 7 days], recommended: 0}]}]}}

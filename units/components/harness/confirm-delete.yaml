@@ -1,0 +1,69 @@
+component: confirm-delete
+group: Layout
+doc: The question before sessions are deleted for good. The parent shows it while it waits for an answer.
+source: harness/app/src/components/confirm_delete.rs
+overlay: true
+width: 480px
+height: 200px
+props:
+  count: {type: num, required: true, doc: How many sessions.}
+emits:
+  cancel: "The button, a click beside the card, or Escape."
+  confirm: "The button, or Enter while no button has the focus."
+on:
+  cancel: emit cancel
+  confirm: emit confirm
+  keep: ""
+  esc: "when event.key == 'Escape': emit cancel"
+  key: |
+    when event.key == 'Escape': emit cancel
+    when event.key == 'Enter': emit confirm
+template: |
+  <div class="cdel-overlay" role="dialog" aria-modal="true" @click="cancel">
+    <div class="cdel-card" tabindex="-1" data-keys="Escape" @click="keep" @keydown="key">
+      <div class="cdel-head"><i class="ph ph-trash"/><span class="cdel-title">Delete {count} {count == 1 ? 'session' : 'sessions'}?</span></div>
+      <p class="cdel-body">These conversations and their turns are removed for good. This can't be undone.</p>
+      <div class="cdel-actions">
+        <button type="button" class="cdel-btn" autofocus @click="cancel" @keydown="esc"><span>Cancel</span></button>
+        <button type="button" class="cdel-btn danger" @click="confirm" @keydown="esc"><i class="ph ph-trash"/><span>Delete {count}</span></button>
+      </div>
+    </div>
+  </div>
+css: |
+  .cdel-overlay {
+    position: fixed; inset: 0; z-index: 210;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .62);
+  }
+  .cdel-card {
+    width: min(392px, calc(100vw - 32px));
+    display: flex; flex-direction: column; gap: 9px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .55);
+    outline: none;
+  }
+  .cdel-head { display: flex; align-items: center; gap: 8px; }
+  .cdel-head .ph { font-size: 16px; color: var(--err, #ef4444); }
+  .cdel-title { font: 600 13px/1.4 var(--sans); color: var(--text); }
+  .cdel-body { margin: 0; font: 400 12.5px/1.55 var(--sans); color: var(--muted); }
+  .cdel-actions { display: flex; gap: 8px; justify-content: flex-end; padding-top: 5px; }
+  .cdel-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 12px;
+    border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--text);
+    font: 500 12px/1.4 var(--sans); cursor: pointer;
+  }
+  .cdel-btn:hover { border-color: var(--accent); }
+  .cdel-btn.danger {
+    background: color-mix(in srgb, var(--err, #ef4444) 16%, var(--panel-2));
+    border-color: color-mix(in srgb, var(--err, #ef4444) 52%, transparent);
+  }
+  .cdel-btn.danger:hover { background: color-mix(in srgb, var(--err, #ef4444) 28%, var(--panel-2)); }
+  .cdel-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+states:
+  - {name: One session, props: {count: 1}}
+  - {name: More sessions, props: {count: 3}}

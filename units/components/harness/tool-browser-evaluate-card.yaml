@@ -1,0 +1,28 @@
+component: tool-browser-evaluate-card
+group: Inference
+doc: An expression that an agent evaluated in the page of its browser.
+source: harness/app/src/components/tool_browser_evaluate_card.rs
+width: 520px
+props:
+  name: {type: str, default: sandbox__browser_evaluate}
+  args: {type: obj, required: true, doc: "{expression}"}
+  status: {type: enum, options: [running, ok, failed], default: ok}
+  result: {type: str, doc: What the tool answered.}
+  took: {type: num, doc: Milliseconds.}
+  started: {type: num, doc: "Milliseconds since 1970, for the clock of a call that runs."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+emits:
+  level: "{level}, after a click."
+on:
+  level: "emit level {level: event.level}"
+template: |
+  <ToolCallCard name={name} args={args} status={status} result={result} took={took} started={started} now={now} level={level} advanced={advanced} nested={nested} icon="code" doing="evaluating" done="evaluated" subject={args.expression ?? args.script ?? ''} call={args.expression ?? ''} single={true} @level="level"/>
+states:
+  - {name: Collapsed, props: {level: collapsed, args: {expression: map.state()}, took: 300, result: "{\"zoom\":14,\"tiles\":37,\"ready\":true}"}}
+  - {name: Partial, props: {level: partial, args: {expression: "[...map.tiles.keys()].join('\\n')"}, took: 300, result: "14/8500/5600\n14/8500/5601\n14/8501/5600\n14/8501/5601\n14/8502/5600\n14/8502/5601"}}
+  - {name: Expanded, props: {level: expanded, args: {expression: map.state()}, took: 300, result: "{\"zoom\":14,\"tiles\":37,\"ready\":true}"}}
+  - {name: Running, props: {status: running, advanced: true, args: {expression: await map.idle()}, started: 1798120907600, now: 1798120920000}}
+  - {name: Failed, props: {status: failed, nested: true, args: {expression: map.sate()}, took: 12, result: "TypeError: map.sate is not a function"}}

@@ -1,0 +1,44 @@
+component: reasoning-card
+group: Inference
+doc: What an agent thought before it went on. While it thinks, a partial card shows the last lines.
+source: harness/app/src/components/reasoning_card.rs
+width: 520px
+props:
+  text: {type: str, default: ""}
+  took: {type: num, doc: Milliseconds.}
+  running: {type: bool}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+emits:
+  level: "{level}, after a click."
+on:
+  level: "emit level {level: event.level}"
+derive:
+  lines: "text == '' ? [] : split(ends(text, '\n') ? slice(text, 0, len(text) - 1) : text, '\n')"
+  more: "max(len(lines) - 5, 0)"
+  label: "running ? 'Thinking' : took == null ? 'Thought' : 'Thought for ' + (max(took, 0) < 60000 ? floor(max(took, 0) / 1000) + 's' : max(took, 0) < 3600000 ? floor(max(took, 0) / 60000) + 'm' : max(took, 0) < 86400000 ? floor(max(took, 0) / 3600000) + 'h' : floor(max(took, 0) / 86400000) + 'd')"
+  gist: "slice(join(filter(split(replace(replace(text, '\n', ' '), '\t', ' '), ' '), w => w != ''), ' '), 0, 400)"
+template: |
+  <Card look="reasoning" icon="brain" heading={label} shimmer={running} summary={running ? null : gist} running={running} two_state={!running && more == 0} level={level} advanced={advanced} nested={nested} @level="level">
+    <div :if="running" class="fold-body fold-stream-body"><Markdown text={text}/></div>
+    <div :else>
+      <div class="at-partial"><FoldPre text={join(slice(lines, 0, 5), '\n')} font="sans"/><div :if="more > 0" class="fold-more">... ({more} more lines, click to expand)</div></div>
+      <div class="fold-body at-expanded"><Markdown text={text}/></div>
+    </div>
+  </Card>
+css: |
+  .fold-body { font-size: 13px; line-height: 1.5; word-break: break-word; font-family: var(--mjs-sans); }
+  .fold-more { font-size: 11px; opacity: .75; }
+  .fold-lv.is-partial .fold-stream-body {
+    max-height: calc(var(--lh) * 5); overflow: hidden; line-height: var(--lh);
+    display: flex; flex-direction: column; justify-content: flex-end;
+  }
+  .fold-lv.is-partial .at-expanded, .fold-lv.is-expanded .at-partial { display: none; }
+states:
+  - {name: Collapsed, props: {took: 8200, level: collapsed, text: "The tiles are the same for everyone, so the cache can keep them for a day.\n\nThe key needs the style in it."}}
+  - {name: Partial, props: {took: 8200, level: partial, text: "The tiles are the same for everyone.\nSo the cache can keep them for a day.\nThe key needs the style in it.\nTwo styles draw the same place in other colours.\nThe old key had only the place.\nThat is the bug.\nI change the key first."}}
+  - {name: Expanded, props: {took: 65000, level: expanded, text: "The tiles are the same for everyone, so the cache can keep them **for a day**.\n\n1. change the key\n2. measure"}}
+  - {name: In a group, props: {nested: true, text: One thought without a time.}}
+  - {name: Thinking, props: {running: true, text: "The tiles are the same"}}
+  - {name: Thinking in the advanced mode, props: {running: true, advanced: true, text: "First line.\n\nSecond line.\n\nThird line.\n\nFourth line.\n\nThe last line is always there, and the first ones go up and away."}}

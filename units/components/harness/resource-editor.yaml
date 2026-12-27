@@ -1,0 +1,45 @@
+component: resource-editor
+group: Automation
+doc: The YAML of a cron or of a webhook. The parent keeps the text and saves it.
+source: harness/app/src/components/resource_editor.rs
+width: 560px
+props:
+  kind: {type: enum, options: [Cron, Webhook], default: Cron}
+  original: {type: str, default: "", doc: The name that it has on the server. A new one has none.}
+  path: {type: str, default: "", doc: Its file.}
+  text: {type: str, default: "", doc: "For a new one the parent starts with a template, as in the state New cron."}
+  error: {type: str}
+  saving: {type: bool}
+emits:
+  change: "{text}, with each key."
+  save: "{original, text}"
+on:
+  type: "emit change {text: event.value}"
+  save: "when !saving: emit save {original: original, text: text}"
+template: |
+  <div class="agent-editor res-edit">
+    <PageTitle label="{original ? 'Edit' : 'New'} {kind == 'Webhook' ? 'webhook' : 'cron'}" icon="{kind == 'Webhook' ? 'webhooks-logo' : 'clock'}">
+      <span :if="path" class="res-edit-path" title={path}>{path}</span>
+      <div class="res-edit-actions"><PageAction label="{saving ? 'Saving…' : 'Save'}" icon="floppy-disk" variant="primary" tip="save" disabled={saving} @press="save"/></div>
+    </PageTitle>
+    <p :if="error" class="res-edit-error">{error}</p>
+    <textarea class="res-edit-yaml" spellcheck="false" wrap="off" aria-label="YAML" value={text} @input="type"></textarea>
+  </div>
+css: |
+  .agent-editor { display: flex; flex-direction: column; gap: 14px; min-height: 0; font-size: 12px; line-height: normal; color: var(--gray); }
+  .res-edit-path { flex: 1 1 auto; min-width: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; color: var(--gray-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .res-edit-actions { display: flex; gap: 7px; }
+  .res-edit-error {
+    margin: 0; font-size: 11.5px; color: var(--danger, #d9534f); border: 1px solid color-mix(in srgb, var(--danger, #d9534f) 30%, transparent);
+    background: color-mix(in srgb, var(--danger, #d9534f) 8%, transparent); border-radius: 8px; padding: 6px 8px; white-space: pre-wrap;
+  }
+  .res-edit-yaml {
+    width: 100%; min-width: 0; flex: 1 1 auto; min-height: 420px; resize: vertical; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel-2); color: var(--fg); font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 18px; white-space: pre; tab-size: 2;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .res-edit-yaml:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+states:
+  - {name: New cron, props: {text: "apiVersion: chat/v1\nkind: Cron\nmetadata:\n  team: atlas\n  activity: map\n  name: new-cron\n  description: ''\nspec:\n  schedule: \"0 3 * * *\"\n  enabled: false\n"}}
+  - {name: Edit a webhook, props: {kind: Webhook, original: on-push, path: teams/atlas/map/webhooks/on-push.yaml, text: "apiVersion: chat/v1\nkind: Webhook\nmetadata:\n  team: atlas\n  activity: map\n  name: on-push\n  description: ''\nspec:\n  enabled: true\n"}}
+  - {name: Error while it saves, props: {original: nightly-docs, path: teams/atlas/map/crons/nightly-docs.yaml, saving: true, error: "spec.schedule: expected 5 fields: m h d M W", text: "apiVersion: chat/v1\nkind: Cron\n"}}

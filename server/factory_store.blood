@@ -1,0 +1,397 @@
+/// The factories: their folders, their files with a history in git, and the rows that are a copy.
+namespace harness
+
+pub struct Fac { pub id: str, pub team: str, pub slug: str, pub name: str, pub rel: str, pub dir: str }
+
+/// The name in addresses.
+pub fn factory_slug(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(std.text.ascii_lower_str(name.trim())) { if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { out.push_byte(c) } else if c == ' ' || c == '_' || c == '-' { out.push_byte('-') } }
+    let s = std.bytes.Bytes.into_str_lossy(move out)
+    if s.is_empty() { "factory" } else { s }
+}
+
+/// A file or folder below another one. No dots in front, so nothing reaches .git or the secrets, and no link leads away.
+pub fn inside(dir: str, rel: str) -> Option<str> needs { std.sys.Fs } {
+    let path = place(dir, rel)?
+    let at = dir.clone()
+    for part in rel.split("/") {
+        if part.starts_with(".") { return .None }
+        at.push("/")
+        at.push(part)
+        if (try std.sys.Fs.stat(at)).ok() is .Some(s) && s.kind == .Symlink { return .None }
+    }
+    .Some(path)
+}
+
+/// Every teams/<team>/<activity>/factory.yaml is a factory. The rows get what the files say.
+pub fn World.factories_sync(w: World, mut h: vein.Heap) needs { Data, std.sys.Fs } fails { Stop } {
+    let rows = ask("SELECT id, team_id, slug, name, description, coalesce(source_path, ''), source_sha, schema_version FROM factories", [])?
+    let steps: Vec<Step> = []
+    for t0 in std.sys.Fs.list("${w.files}/teams") ?? [] {
+        if t0.kind != .Dir || t0.name.starts_with(".") { continue }
+        for a in std.sys.Fs.list("${w.files}/teams/${t0.name}") ?? [] {
+            if a.kind != .Dir || a.name.starts_with(".") { continue }
+            let rel = "teams/${t0.name}/${a.name}"
+            let text = std.sys.Fs.read_text("${w.files}/$rel/factory.yaml") ?? continue
+            let (docs, _) = docs_of(mut h, text)
+            let doc = if docs.is_empty() { vein.Val.Null } else { docs[0] }
+            let name = if scalar_at(h, doc, "name").trim().is_empty() { a.name.clone() } else { scalar_at(h, doc, "name").trim() }
+            let (team, slug, about, sha) = (low(t0.name), factory_slug(name), scalar_at(h, doc, "description"), hash_of(text))
+            let v = scalar_at(h, doc, "schemaVersion")
+            let version = if v.is_empty() { "v1alpha2" } else { v }
+            let old = rows.find({ r => cell_str(r[1]) == team && cell_str(r[2]) == slug })
+            // With a new name in the same folder it is still the same factory, with its cycles.
+            let same: Option<Vec<bsqlite.OwnedVal>> = match old { .Some(r) => .Some(r.clone()), .None => rows.find({ r => cell_str(r[1]) == team && cell_str(r[5]) == rel }) }
+            match same {
+                .Some(r) => {
+                    let is = [cell_str(r[2]), cell_str(r[3]), cell_str(r[4]), cell_str(r[5]), cell_str(r[6]), cell_str(r[7])]
+                    if is[0] == slug && is[1] == name && is[2] == about && is[3] == rel && is[4] == sha && is[5] == version { continue }
+                    steps.push(Step { sql: "UPDATE factories SET slug = ?, name = ?, description = ?, source_kind = 'path', source_path = ?, source_sha = ?, schema_version = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?", params: [t(slug), t(name), t(about), t(rel), t(sha), t(version), t(cell_str(r[0]))] })
+                },
+                .None => steps.push(Step { sql: "INSERT OR IGNORE INTO factories (id, team_id, name, slug, description, source_kind, source_path, source_sha, schema_version, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'path', ?, ?, ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))", params: [t("f-${hash_of("$team/$slug")[0..12]}"), t(team), t(name), t(slug), t(about), t(rel), t(sha), t(version)] }),
+            }
+        }
+    }
+    if !steps.is_empty() { let _ = put(steps)? }
+}
+
+/// The factory that team and slug name. It has a folder of definitions below the data folder.
+pub fn World.factory_of(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> Fac needs { Data, std.sys.Fs } fails { Stop } {
+    let (team, slug) = (low(arg_str(h, args, "team")), arg_str(h, args, "slug"))
+    let find = "SELECT id, name, coalesce(source_path, '') FROM factories WHERE team_id = ? AND slug = ?"
+    let rows = ask(find, [t(team), t(slug)])?
+    if rows.is_empty() { w.factories_sync(mut h)?; rows = ask(find, [t(team), t(slug)])? }
+    if rows.is_empty() { fail Stop.Refused { code: "factory_missing" } }
+    let rel = cell_str(rows[0][2])
+    let .Some(dir) = inside(w.files, rel) else { fail Stop.Refused { code: "definition_missing" } }
+    if !(std.sys.Fs.exists("$dir/factory.yaml") ?? false) { fail Stop.Refused { code: "definition_missing" } }
+    Fac { id: cell_str(rows[0][0]), team, slug, name: cell_str(rows[0][1]), rel, dir }
+}
+
+/// The workers of a team, from every file of the data folder.
+pub fn World.team_workers(w: World, mut h: vein.Heap, team: str) -> Vec<(Res, Def)> needs { std.sys.Fs } {
+    let out: Vec<(Res, Def)> = []
+    for r in resources(mut h, w.files, "Worker") {
+        if r.team != team { continue }
+        let (one, bad): (Vec<Def>, Vec<Problem>) = ([], [])
+        // Its name comes from the document, or else from the file.
+        let last = r.path.split("/")[r.path.split("/").len() - 1]
+        defs_of(mut h, "workers/$last", h.yaml_str(r.doc), mut one, mut bad)
+        if one.len() == 1 { out.push((r.clone(), Def { path: r.path.clone(), ..one[0].clone() })) }
+    }
+    out.sort_by({ a, b => std.text.cmp(a.1.name, b.1.name) })
+    out
+}
+
+/// Everything that is wrong with the files in a folder of a team.
+pub fn World.problems_in(w: World, mut h: vein.Heap, team: str, dir: str) -> (Vec<Def>, Vec<Problem>) needs { std.sys.Fs } {
+    let (defs, problems) = defs_in(mut h, dir)
+    let crew = [x.1.clone() for x in w.team_workers(mut h, team)]
+    for p in check_defs(h, defs, tree(dir), crew) { problems.push(p.clone()) }
+    (defs, problems)
+}
+
+pub fn problems_val(mut h: vein.Heap, all: Vec<Problem>) -> vein.Val {
+    let out: Vec<vein.Val> = []
+    for p in all { let f: Vec<(str, vein.Val)> = [("path", h.str(p.path)), ("message", h.str(p.why))]; out.push(pack(mut h, f)) }
+    h.list(out)
+}
+
+pub fn refuse_problems(all: Vec<Problem>) -> Stop { Stop.Bad { issues: [hyper.Issue { path: p.path.clone(), code: "invalid", message: p.why.clone() } for p in all] } }
+
+// ── Git ─────────────────────────────────────────────────────────────────────────────────────────
+
+/// Whether the folder has a history of its own, or shares one below the data folder. A repository around the data folder is somebody else's.
+priv fn World.has_history(w: World, dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let g = git(dir, ["rev-parse", "--show-toplevel"])
+    if !g.ok { return false }
+    let root = std.sys.Fs.resolve(w.files) ?? return false
+    g.out.trim() == root || g.out.trim().starts_with("$root/")
+}
+
+pub fn World.head_of(w: World, dir: str) -> str needs { std.sys.Fs, std.sys.Process } { if !w.has_history(dir) { return "" }; let g = git(dir, ["rev-parse", "--verify", "-q", "HEAD"]); if g.ok { g.out.trim() } else { "" } }
+
+/// A repository that never takes the secrets in.
+priv fn World.ensure_history(w: World, dir: str, who: str) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    if !w.has_history(dir) { let g = git(dir, ["init", "-q"]); if !g.ok || !w.has_history(dir) { fail Stop.Broken { why: "$dir: git init: ${g.err}" } } }
+    let ignore = std.sys.Fs.read_text("$dir/.gitignore") ?? ""
+    if !ignore.lines().any({ l => l.trim() == ".secrets.yaml" }) { write_text("$dir/.gitignore", "${if ignore.is_empty() || ignore.ends_with("\n") { ignore } else { "$ignore\n" }}.secrets.yaml\n")? }
+    if w.head_of(dir).is_empty() { let _ = w.commit_in(dir, "factory: initial definition", who, ["."])? }
+}
+
+/// Commits these paths. The answer is whether there was something to commit.
+priv fn World.commit_in(w: World, dir: str, message: str, who: str, paths: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    if !w.has_history(dir) { fail Stop.Broken { why: "$dir has no repository of its own" } }
+    let add: Vec<str> = ["add", "-A", "--"]
+    for p in paths { add.push(p.clone()) }
+    let a = git(dir, add)
+    if !a.ok { fail Stop.Broken { why: "$dir: git add: ${a.err}" } }
+    let diff: Vec<str> = ["diff", "--cached", "--quiet", "--"]
+    for p in paths { diff.push(p.clone()) }
+    if git(dir, diff).ok { return false }
+    let name = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(if who.trim().is_empty() { "chat" } else { who.trim() }) { if c >= ' ' && c != '<' && c != '>' { name.push_byte(c) } }
+    let n = std.bytes.Bytes.into_str_lossy(move name)
+    let run: Vec<str> = ["-c", "user.name=$n", "-c", "user.email=${slug(n)}@chat.invalid", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message.clone(), "--"]
+    for p in paths { run.push(p.clone()) }
+    let c = git(dir, run)
+    if !c.ok { fail Stop.Broken { why: "$dir: git commit: ${c.err}" } }
+    true
+}
+
+/// Writes some files or takes them away, checks the whole factory, and commits. When it is wrong, everything is as it was.
+pub fn World.change(w: World, mut h: vein.Heap, f: Fac, edits: Vec<(str, Option<str>)>, message: str, who: str) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    w.ensure_history(f.dir, who)?
+    let before: Vec<(str, Option<str>)> = []
+    for (rel, _) in edits { let .Some(path) = inside(f.dir, rel) else { fail Stop.Refused { code: "bad_path" } }; before.push((path, (try std.sys.Fs.read_text(path)).ok())) }
+    for i in 0..edits.len() { set_file(before[i].0, edits[i].1)? }
+    let (_, problems) = w.problems_in(mut h, f.team, f.dir)
+    if !problems.is_empty() { for (path, old) in before { set_file(path, old)? }; fail refuse_problems(problems) }
+    let _ = w.commit_in(f.dir, message, who, [e.0.clone() for e in edits])?
+}
+
+priv fn set_file(path: str, text: Option<str>) needs { std.sys.Fs } fails { Stop } {
+    match text { .Some(s) => write_text(path, s)?, .None => if std.sys.Fs.exists(path) ?? false { drop_file(path)? } }
+}
+
+// ── Secrets ─────────────────────────────────────────────────────────────────────────────────────
+
+/// The secrets of a factory are in a file that git ignores. No answer has them, but for the one that makes a new one.
+pub fn secrets_of(mut h: vein.Heap, dir: str) -> vein.Val needs { std.sys.Fs } { let v = h.yaml(std.sys.Fs.read_text("$dir/.secrets.yaml") ?? "") ?? vein.Val.Null; if v is .Obj { .. } { v } else { let none: Vec<vein.Val> = []; h.obj(none) } }
+pub fn write_secrets(h: vein.Heap, dir: str, all: vein.Val) needs { std.sys.Fs } fails { Stop } {
+    let text = ""
+    for i in 0..all.len() { text.push("${h.json_str(h.key_at(all, i))}: ${h.json_str(h.val_at(all, i))}\n") }
+    // A new file of write is for its owner only.
+    std.sys.Fs.write("$dir/.secrets.yaml", std.bytes.of_str(text)) catch { e => fail Stop.Broken { why: "$dir/.secrets.yaml: ${e}" } }
+}
+
+/// 32 bytes of the kernel, as text.
+pub fn new_secret(mark: str, salt: str) -> str needs { std.sys.Fs } fails { Stop } {
+    let (a, b) = (std.sys.Fs.read_text("/proc/sys/kernel/random/uuid") ?? "", std.sys.Fs.read_text("/proc/sys/kernel/random/uuid") ?? "")
+    if a.trim().len() < 32 || a == b { fail Stop.Broken { why: "no random bytes" } }
+    "$mark${hash_of("$a$b$salt")}"
+}
+
+// ── What the routes run ─────────────────────────────────────────────────────────────────────────
+
+priv fn factory_row(mut h: vein.Heap, id: str) -> vein.Val needs { Data } fails { Stop } { let all = rows_as(mut h, "SELECT * FROM factories WHERE id = ?", [t(id)], [("enabled", "bool")])?; h.at(all, 0) }
+
+priv fn World.alias_in(w: World, mut h: vein.Heap, rel: str) -> str needs { std.sys.Fs } {
+    let .Some(dir) = inside(w.files, rel) else { return "" }
+    let (docs, _) = docs_of(mut h, std.sys.Fs.read_text("$dir/factory.yaml") ?? "")
+    if docs.is_empty() { "" } else { scalar_at(h, docs[0], "alias").trim() }
+}
+
+priv fn put_field(mut h: vein.Heap, row: vein.Val, key: str, v: vein.Val) -> vein.Val { let k = h.str(key); h.with(row, k, v) }
+
+/// The checks of a definition that comes in: nothing wrong, and no alias of another factory of the team.
+priv fn World.checked(w: World, mut h: vein.Heap, team: str, dir: str, slug: str) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let (defs, problems) = w.problems_in(mut h, team, dir)
+    let doc = factory_doc(defs)
+    let alias = scalar_at(h, doc, "alias").trim()
+    if !alias.is_empty() { for r in ask("SELECT slug, coalesce(source_path, '') FROM factories WHERE team_id = ? AND slug <> ?", [t(team), t(slug)])? { if w.alias_in(mut h, cell_str(r[1])) == alias { problems.push(Problem { path: "factory.yaml", why: "the alias $alias belongs to ${cell_str(r[0])} already" }) } } }
+    if !problems.is_empty() { fail refuse_problems(problems) }
+    doc
+}
+
+/// A new factory from the text of its factory.yaml, or one that is a folder already.
+priv fn World.register(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let (team, who) = (low(arg_str(h, args, "team")), arg_str(h, args, "me_name"))
+    let (all, _) = w.teams_now(mut h)?
+    if !all.any({ d => d.name == team }) { fail Stop.Refused { code: "team_missing" } }
+    let (given, text) = (arg_str(h, args, "path").trim(), arg_str(h, args, "text"))
+    if given.is_empty() == text.trim().is_empty() { fail wrong_input("body.text", "Send text for a new factory, or path for a folder that is there. Not both.") }
+    let rel = given.clone()
+    let source = text.clone()
+    if given.is_empty() {
+        let (docs, bad) = docs_of(mut h, text)
+        if !bad.is_empty() || docs.len() != 1 { fail wrong_input("body.text", if bad.is_empty() { "It has to be one document of YAML." } else { bad[0].clone() }) }
+        let name = scalar_at(h, docs[0], "name").trim()
+        let a = low(arg_str(h, args, "activity"))
+        let activity = if a.is_empty() { factory_slug(name) } else { a }
+        if !is_slug(activity) { fail wrong_input("body.activity", "A name has letters, digits, dots, dashes and underscores.") }
+        rel = "teams/$team/$activity"
+    } else if !given.starts_with("teams/$team/") { fail Stop.Refused { code: "bad_path" } }
+    let .Some(dir) = inside(w.files, rel) else { fail Stop.Refused { code: "bad_path" } }
+    let there = std.sys.Fs.exists("$dir/factory.yaml") ?? false
+    if given.is_empty() && there { fail Stop.Refused { code: "factory_taken" } }
+    if !given.is_empty() { if !there { fail Stop.Refused { code: "definition_missing" } }; source = std.sys.Fs.read_text("$dir/factory.yaml") ?? "" }
+    let (docs, _) = docs_of(mut h, source)
+    let name = if docs.is_empty() { "" } else { scalar_at(h, docs[0], "name").trim() }
+    if name.is_empty() { fail wrong_input("body.text", "factory.yaml needs a name.") }
+    let slug = factory_slug(name)
+    let taken = ask("SELECT coalesce(source_path, '') FROM factories WHERE team_id = ? AND slug = ?", [t(team), t(slug)])?
+    if !taken.is_empty() && cell_str(taken[0][0]) != rel && w.alive(cell_str(taken[0][0])) { fail Stop.Refused { code: "factory_taken" } }
+    if given.is_empty() { write_text("$dir/factory.yaml", text)? }
+    let doc = w.checked(mut h, team, dir, slug) catch { e => { if given.is_empty() { drop_file("$dir/factory.yaml")? }; fail e } }
+    w.ensure_history(dir, who)?
+    let _ = w.commit_in(dir, "factory: create $slug", who, ["."])?
+    let v = scalar_at(h, doc, "schemaVersion")
+    let id = "f-${hash_of("$team/$slug")[0..12]}"
+    let _ = put([Step { sql: "INSERT INTO factories (id, team_id, name, slug, description, source_kind, source_path, source_sha, schema_version, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'path', ?, ?, ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT (team_id, slug) DO UPDATE SET name = excluded.name, description = excluded.description, source_kind = 'path', source_path = excluded.source_path, source_sha = excluded.source_sha, schema_version = excluded.schema_version, updated_at = excluded.updated_at", params: [t(id), t(team), t(name), t(slug), t(scalar_at(h, doc, "description")), t(rel), t(hash_of(source)), t(if v.is_empty() { "v1alpha2" } else { v })] }])?
+    let row = ask("SELECT id FROM factories WHERE team_id = ? AND slug = ?", [t(team), t(slug)])?
+    factory_row(mut h, cell_str(row[0][0]))?
+}
+
+priv fn World.alive(w: World, rel: str) -> bool needs { std.sys.Fs } { match inside(w.files, rel) { .Some(d) => std.sys.Fs.exists("$d/factory.yaml") ?? false, .None => false } }
+
+/// Cycles that go on right now. Only the engine can stop them.
+priv fn active_runs(id: str) -> u64 needs { Data } fails { Stop } { ask("SELECT id FROM runs WHERE factory_id = ? AND state IN ('queued', 'running', 'blocked', 'posting', 'stopping')", [t(id)])?.len() }
+
+pub fn World.factory_store(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let who = arg_str(h, args, "me_name")
+    match name {
+        "factory.list" => {
+            w.factories_sync(mut h)?
+            let (team, me, find) = (low(arg_str(h, args, "team")), low(who), low(arg_str(h, args, "search")))
+            if !team.is_empty() && !belongs(h, args, team)? { fail Stop.Refused { code: "not_a_member" } }
+            let all = rows_as(mut h, "SELECT * FROM factories f WHERE (?1 <> '' AND team_id = ?1) OR (?1 = '' AND (?2 OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = f.team_id AND m.user_id = ?3 COLLATE NOCASE))) ORDER BY name", [t(team), bsqlite.OwnedVal.Int(if h.truthy(arg(h, args, "admin")) { 1 } else { 0 }), t(me)], [("enabled", "bool")])?
+            let out: Vec<vein.Val> = []
+            for i in 0..all.len() {
+                let f = h.at(all, i)
+                let alias = w.alias_in(mut h, h.field_str(f, "source_path"))
+                if !find.is_empty() && ![h.field_str(f, "name"), h.field_str(f, "slug"), alias.clone()].any({ s => low(s).contains(find) }) { continue }
+                let v = h.str(alias)
+                out.push(put_field(mut h, f, "alias", v))
+            }
+            return h.list(out)
+        },
+        "factory.validate" => {
+            let list = arg(h, args, "files")
+            if !(list is .List { .. }) || list.len() == 0 { fail wrong_input("body.files", "It is a list of files, each with path and content, and it is not empty.") }
+            let (defs, problems, kinds, paths): (Vec<Def>, Vec<Problem>, Vec<vein.Val>, Vec<str>) = ([], [], [], [])
+            for i in 0..list.len() {
+                let (path, text) = (h.field_str(h.at(list, i), "path"), h.field_str(h.at(list, i), "content"))
+                if place("x", path) is .None { fail wrong_input("body.files.$i.path", "It has to be a path inside of the factory.") }
+                defs_of(mut h, path, text, mut defs, mut problems)
+                let k = match defs.find({ d => d.path == path }) { .Some(d) => d.kind.clone(), .None => kind_of(path).0 }
+                let f: Vec<(str, vein.Val)> = [("path", h.str(path)), ("kind", h.str(if k.is_empty() { "unrelated" } else { k }))]
+                kinds.push(pack(mut h, f))
+                paths.push(path)
+            }
+            for p in check_defs(h, defs, paths, []) { problems.push(p.clone()) }
+            let f: Vec<(str, vein.Val)> = [("valid", vein.Val.Bool(problems.is_empty())), ("problems", problems_val(mut h, problems)), ("files", h.list(kinds))]
+            return pack(mut h, f)
+        },
+        _ => {},
+    }
+    // Everything that writes goes one after the other.
+    if ["factory.files", "factory.file", "factory.get", "factory.graph"].any({ n => n == name }) {
+        let f = w.factory_of(mut h, args)?
+        if name == "factory.file" {
+            let rel = arg_str(h, args, "path")
+            let .Some(path) = inside(f.dir, rel) else { fail Stop.Refused { code: "bad_path" } }
+            let text = std.sys.Fs.read_text(path) catch { _ => fail Stop.Refused { code: "file_missing" } }
+            let v: Vec<(str, vein.Val)> = [("path", h.str(rel)), ("kind", h.str(kind_of(rel).0)), ("sha", h.str(hash_of(text))), ("content", h.str(text))]
+            return pack(mut h, v)
+        }
+        if name == "factory.graph" { let v = h.parse(std.sys.Fs.read_text("${f.dir}/state.json") ?? "{}") ?? vein.Val.Null; return if v is .Obj { .. } { v } else { let none: Vec<vein.Val> = []; h.obj(none) } }
+        let row = factory_row(mut h, f.id)?
+        let (defs, problems) = w.problems_in(mut h, f.team, f.dir)
+        let head = w.head_of(f.dir)
+        let changed: Vec<str> = []
+        if !head.is_empty() {
+            let prefix = git(f.dir, ["rev-parse", "--show-prefix"]).out.trim()
+            for l in git(f.dir, ["status", "--porcelain", "--untracked-files=all", "--", "."]).out.lines() { if l.len() > 3 { let p = l.clone()[3..].clone().replace("\"", ""); let cut = if p.starts_with(prefix) { prefix.len() } else { 0 }; changed.push(p[cut..].clone()) } }
+        }
+        let (files, gone, seen): (Vec<vein.Val>, Vec<str>, Vec<str>) = ([], [], [])
+        for path in tree(f.dir) {
+            seen.push(path.clone())
+            let of = match defs.find({ d => d.path == path }) { .Some(d) => d.kind.clone(), .None => kind_of(path).0 }
+            if of.is_empty() && !problems.any({ p => p.path == path }) { continue }
+            let own = [p.why.clone() for p in problems if p.path == path]
+            let v: Vec<(str, vein.Val)> = [("path", h.str(path)), ("kind", h.str(of)), ("dirty", vein.Val.Bool(changed.contains(path))), ("problems", strs(mut h, own))]
+            if name == "factory.files" { let text = std.sys.Fs.read_text("${f.dir}/$path") ?? ""; v.push(("sha", h.str(hash_of(text)))); v.push(("content", h.str(text))) }
+            files.push(pack(mut h, v))
+        }
+        for c in changed { if !seen.contains(c) && !kind_of(c).0.is_empty() { gone.push(c.clone()) } }
+        let v: Vec<(str, vein.Val)> = [("factory", row), ("alias", h.str(scalar_at(h, factory_doc(defs), "alias").trim())), ("head", h.str(head)), ("files", h.list(files)), ("deleted", strs(mut h, gone)), ("problems", problems_val(mut h, problems))]
+        return pack(mut h, v)
+    }
+    let lock = hold(w.files)?
+    defer let_go(move lock)
+    if name == "factory.register" { return w.register(mut h, args)? }
+    if name == "factory.path" {
+        let (team, slug, rel) = (low(arg_str(h, args, "team")), arg_str(h, args, "slug"), arg_str(h, args, "path").trim())
+        let row = ask("SELECT id FROM factories WHERE team_id = ? AND slug = ?", [t(team), t(slug)])?
+        if row.is_empty() { fail Stop.Refused { code: "factory_missing" } }
+        if !rel.starts_with("teams/$team/") { fail Stop.Refused { code: "bad_path" } }
+        let .Some(dir) = inside(w.files, rel) else { fail Stop.Refused { code: "bad_path" } }
+        if !w.alive(rel) { fail Stop.Refused { code: "definition_missing" } }
+        // Another folder with the name of another factory would make two of one.
+        let doc = w.checked(mut h, team, dir, slug)?
+        if factory_slug(scalar_at(h, doc, "name")) != slug { fail Stop.Refused { code: "other_name" } }
+        w.ensure_history(dir, who)?
+        let _ = put([Step { sql: "UPDATE factories SET source_kind = 'path', source_path = ?, source_sha = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?", params: [t(rel), t(hash_of(std.sys.Fs.read_text("$dir/factory.yaml") ?? "")), t(cell_str(row[0][0]))] }])?
+        return factory_row(mut h, cell_str(row[0][0]))?
+    }
+    if name == "factory.remove" {
+        let (team, slug) = (low(arg_str(h, args, "team")), arg_str(h, args, "slug"))
+        let row = ask("SELECT id, coalesce(source_path, '') FROM factories WHERE team_id = ? AND slug = ?", [t(team), t(slug)])?
+        if row.is_empty() { fail Stop.Refused { code: "factory_missing" } }
+        let id = cell_str(row[0][0])
+        if active_runs(id)? > 0 { fail Stop.Refused { code: "run_active" } }
+        // The file decides, so it goes too. Its text stays in the history of the folder.
+        if inside(w.files, cell_str(row[0][1])) is .Some(dir) && (std.sys.Fs.exists("$dir/factory.yaml") ?? false) {
+            w.ensure_history(dir, who)?
+            let _ = w.commit_in(dir, "factory: last state of $slug", who, ["."])?
+            drop_file("$dir/factory.yaml")?
+            let _ = w.commit_in(dir, "factory: delete $slug", who, ["factory.yaml"])?
+        }
+        for r in ask("SELECT id FROM runs WHERE factory_id = ?", [t(id)])? { w.drop_artifacts(cell_str(r[0]))? }
+        let _ = put([Step { sql: "DELETE FROM run_tasks WHERE run_id IN (SELECT id FROM runs WHERE factory_id = ?)", params: [t(id)] }, Step { sql: "DELETE FROM runs WHERE factory_id = ?", params: [t(id)] }, Step { sql: "DELETE FROM factories WHERE id = ?", params: [t(id)] }])?
+        return pack(mut h, [("id", h.str(id))])
+    }
+    if name == "factory.run_remove" {
+        let (team, slug, run) = (low(arg_str(h, args, "team")), arg_str(h, args, "slug"), h.json_str(arg(h, args, "id")))
+        let row = ask("SELECT r.state FROM runs r JOIN factories f ON f.id = r.factory_id WHERE f.team_id = ? AND f.slug = ? AND CAST(r.id AS TEXT) = ?", [t(team), t(slug), t(run)])?
+        if row.is_empty() { fail Stop.Refused { code: "cycle_missing" } }
+        if ["queued", "running", "blocked", "posting", "stopping"].any({ s => s == cell_str(row[0][0]) }) { fail Stop.Refused { code: "run_active" } }
+        w.drop_artifacts(run)?
+        let _ = put([Step { sql: "DELETE FROM run_tasks WHERE run_id = CAST(? AS INTEGER)", params: [t(run)] }, Step { sql: "DELETE FROM runs WHERE id = CAST(? AS INTEGER)", params: [t(run)] }])?
+        return pack(mut h, [("id", arg(h, args, "id"))])
+    }
+    let f = w.factory_of(mut h, args)?
+    match name {
+        "factory.file_write" => {
+            let (rel, text) = (arg_str(h, args, "path"), arg_str(h, args, "content"))
+            let .Some(path) = inside(f.dir, rel) else { fail Stop.Refused { code: "bad_path" } }
+            if kind_of(rel).0.is_empty() { fail Stop.Refused { code: "bad_path" } }
+            write_text(path, text)?
+            if rel == "factory.yaml" { w.factories_sync(mut h)? }
+            // A person can save half of a change. It has its problems beside it until the commit.
+            let (_, problems) = w.problems_in(mut h, f.team, f.dir)
+            let v: Vec<(str, vein.Val)> = [("path", h.str(rel)), ("sha", h.str(hash_of(text))), ("problems", problems_val(mut h, problems))]
+            pack(mut h, v)
+        },
+        "factory.file_remove" => {
+            let rel = arg_str(h, args, "path")
+            let .Some(path) = inside(f.dir, rel) else { fail Stop.Refused { code: "bad_path" } }
+            if kind_of(rel).0.is_empty() || kind_of(rel).0 == "factory" { fail Stop.Refused { code: "bad_path" } }
+            if !(std.sys.Fs.exists(path) ?? false) { fail Stop.Refused { code: "file_missing" } }
+            drop_file(path)?
+            pack(mut h, [("path", h.str(rel))])
+        },
+        "factory.commit" => {
+            let _ = w.checked(mut h, f.team, f.dir, f.slug)?
+            w.ensure_history(f.dir, who)?
+            let did = w.commit_in(f.dir, arg_str(h, args, "message").trim(), who, ["."])?
+            let v: Vec<(str, vein.Val)> = [("committed", vein.Val.Bool(did)), ("head", h.str(w.head_of(f.dir)))]
+            pack(mut h, v)
+        },
+        "factory.graph_set" => {
+            let v = arg(h, args, "state")
+            if !(v is .Obj { .. }) { fail wrong_input("body.state", "It has to be an object.") }
+            write_text("${f.dir}/state.json", h.json_str(v))?
+            v
+        },
+        _ => fail Stop.Broken { why: "no such host function" },
+    }
+}
+
+/// The files that a cycle made.
+priv fn World.drop_artifacts(w: World, run: str) needs { Data, std.sys.Fs } fails { Stop } {
+    let _ = put([Step { sql: "DELETE FROM artifacts WHERE owner_kind = 'cycle' AND owner_id = ?", params: [t(run)] }])?
+    if inside(w.files, "artifacts/$run") is .Some(dir) { std.sys.Fs.remove_tree(dir) catch { e => fail Stop.Broken { why: "$dir: ${e}" } } }
+}

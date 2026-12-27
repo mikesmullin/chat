@@ -1,0 +1,44 @@
+component: item-group
+group: Inference
+doc: A group of agents in the same state, each with a line about what it did last.
+source: harness/app/src/components/item_group.rs
+width: 480px
+props:
+  tone: {type: enum, options: [idle, working, done], default: idle}
+  label: {type: str, required: true}
+  count: {type: num, doc: Without one it is the number of rows.}
+  rows: {type: list, default: [], doc: "Each one is {name, summary, time}, and the time is text such as `12m`."}
+template: |
+  <div class="item-group {tone}">
+    <div class="item-head"><span class="item-head-name">{label}</span><Counter value={count ?? len(rows)}/></div>
+    <ul class="item-list">
+      <li :for="r, i in rows" :key="i" class="item-row"><i class="ph ph-robot"/><span class="item-name">{r.name}</span><span class="item-summary">{r.summary}</span><span class="item-meta"><RelativeTimestamp text={r.time}/></span></li>
+    </ul>
+  </div>
+css: |
+  .item-group { color: var(--muted); margin-bottom: 18px; max-width: 480px; width: 100%; }
+  .item-group.idle { color: var(--gray-dim); }
+  .item-group.working { color: var(--pastel-amber); }
+  .item-group.done { color: var(--accent); }
+  .item-group:last-child { margin-bottom: 0; }
+  .item-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 12px; }
+  .item-head-name { font-weight: 600; }
+  .item-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .item-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 6px 0; border-radius: 8px; color: var(--text); font-size: 16px; line-height: normal;
+    transition: background .13s;
+  }
+  .item-row:hover { background: var(--accent-glow); }
+  .item-name { font-weight: 600; flex: 0 0 auto; }
+  .item-summary {
+    flex: 1 1 auto; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--muted); font-size: 13px; padding-right: 4px;
+  }
+  .item-meta { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+states:
+  - {name: Done, props: {tone: done, label: Done, rows: [{name: planner, summary: Finished the plan for the new map tiles and the labels of the streets, time: 1h}, {name: builder, summary: Fixed the session timeout, time: 45m}]}}
+  - {name: Working, props: {tone: working, label: Working, rows: [{name: reviewer, summary: Reads the change of the auth service, time: 12m}]}}
+  - {name: Idle, props: {tone: idle, label: Idle, count: 3, rows: [{name: planner, summary: Waits for the checks of the cache patch, time: 3m}, {name: builder, summary: Cleaned the session store after the migration, time: 20m}]}}
+  - {name: Empty, props: {label: Idle}}

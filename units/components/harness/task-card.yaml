@@ -1,0 +1,38 @@
+component: task-card
+group: Inference
+doc: A worker that an agent started, with what it has to do. A click on the line opens its session.
+source: harness/app/src/components/task_card.rs
+width: 520px
+props:
+  task: {type: obj, required: true, doc: "{worker, stageTitle, prompt, sessionId}"}
+  state: {type: enum, options: [idle, running, blocked, success, fail], default: idle}
+  open: {type: bool, default: true}
+emits:
+  open: "{session}"
+  toggle: "{open}, after a click on the card."
+derive:
+  chip: "{is: 'task-state', state: state}"
+on:
+  open: "emit open {session: task.sessionId}"
+  toggle: "emit toggle {open: event.open}"
+template: |
+  <FoldCard icon="robot" heading="Launched 1 worker" trail={chip} open={open} @toggle="toggle"><div class="fold-body"><button class="task-row" type="button" title="Open the {task.worker} session" @click="open"><span class="task-worker">{task.worker}</span><span class="task-brief">{task.stageTitle}: {split(task.prompt ?? '', '\n')[0]}</span></button></div></FoldCard>
+css: |
+  .fold-body { font-size: 13px; line-height: 1.5; word-break: break-word; }
+  .fold-card.is-collapsed .fold-body { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: none; }
+  .task-row {
+    display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;
+    padding: 4px 6px; margin: 0 -6px; border-radius: 7px;
+    background: transparent; border: 0; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  }
+  .task-row:hover { background: color-mix(in srgb, var(--agent-accent, #a78bfa) 14%, transparent); }
+  .task-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .task-worker { font-family: var(--mono, monospace); font-size: 12px; font-weight: 600; flex: none; }
+  .task-brief { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .85; }
+  .fold-card.is-collapsed .task-row, .fold-card.is-collapsed .task-worker, .fold-card.is-collapsed .task-brief { display: inline; margin: 0; padding: 0; white-space: inherit; border: 0; background: transparent; }
+states:
+  - {name: Starting, props: {task: {worker: builder, stageTitle: Build, prompt: "Keep the tiles for a day.\nThe key needs the style.", sessionId: s2}}}
+  - {name: Running, props: {state: running, task: {worker: builder, stageTitle: Build, prompt: "Keep the tiles in the cache for a day, for everyone, whatever the style is and wherever they are", sessionId: s2}}}
+  - {name: Blocked, props: {state: blocked, task: {worker: builder, stageTitle: Build, prompt: Keep the tiles for a day., sessionId: s2}}}
+  - {name: Done and closed, props: {state: success, open: false, task: {worker: reviewer, stageTitle: Review, prompt: Look at the change., sessionId: s3}}}
+  - {name: Failed, props: {state: fail, task: {worker: reviewer, stageTitle: Review, prompt: Look at the change., sessionId: s3}}}

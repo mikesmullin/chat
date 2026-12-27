@@ -1,0 +1,150 @@
+component: agent-editor
+group: Inference
+doc: The form of an agent or of a worker. The parent keeps the draft. Each section folds.
+source: harness/app/src/components/agent_editor.rs
+width: 560px
+props:
+  draft: {type: obj, required: true, doc: "{name, description, icon, accentColor, engagement, soul, goals, memory, models, reasoning, maxTurns, isolation, sandbox, toolAcl}. `models` is as ModelField takes it, and `toolAcl` as ToolAccess."}
+  kind: {type: enum, options: [Agent, Worker], default: Agent}
+  creating: {type: bool, doc: "It is a new one, so it cannot be shared or deleted."}
+  saving: {type: bool}
+  saved: {type: bool, doc: The save button shows a check for a moment.}
+  error: {type: str}
+  confirm: {type: bool, doc: The bin was pressed once at first.}
+  models: {type: list, default: [], doc: The names of the models to pick from.}
+  specializations: {type: obj, default: {}, doc: "What each model can do, as ModelField takes it."}
+  sandboxes: {type: list, default: [], doc: The names of the sandboxes to pick from.}
+  tools: {type: list, default: [], doc: The groups of ToolAccess.}
+  icons: {type: list, default: [], doc: The names of all icons.}
+  closed: {type: list, default: [], doc: "The sections that are folded at first: identity, behavior, model and tools."}
+emits:
+  draft: "{draft}, all of it, with each change."
+  save: "{}"
+  previous: "{}"
+  next: "{}"
+  share: "{}"
+  remove: "{}, from the second click on the bin."
+  closed: "{closed}, after a click on a section."
+  icons: "{}, when the list of icons opens."
+state:
+  armed: "=confirm"
+  shut: "=closed"
+derive:
+  engagements: "{engaged: 'replies to every message', relevant: 'replies when a decision model says it is relevant', invoked: 'replies only when @mentioned'}"
+  isolations: "{host: 'runs insecurely with full access to your machine', sandbox: 'runs safely inside a container'}"
+on:
+  set(key): "emit draft {draft: put(draft, key, event.value)}"
+  mode(key, v): "emit draft {draft: put(draft, key, v)}"
+  acl: "emit draft {draft: put(draft, 'toolAcl', event.acl)}"
+  models: "emit draft {draft: put(draft, 'models', event.models)}"
+  reasoning: "emit draft {draft: put(draft, 'reasoning', event.reasoning)}"
+  save: emit save
+  previous: emit previous
+  next: emit next
+  share: emit share
+  icons: emit icons
+  remove: |
+    when armed: emit remove
+    set armed = !armed
+  fold(key): |
+    set shut = contains(shut, key) ? filter(shut, x => x != key) : shut + [key]
+    emit closed {closed: shut}
+template: |
+  <div class="agent-editor">
+    <FormToolbar>
+      <FormTool title="Previous agent" icon="caret-left" @press="previous"/>
+      <FormTool title={saving ? 'Saving…' : 'Save'} icon="floppy-disk" variant="primary" saved={saved} disabled={saving} @press="save"/>
+      <FormTool :if="!creating" title="Share…" label="Share…" icon="users-three" @press="share"/>
+      <FormTool :if="!creating" title={armed ? 'Really delete?' : 'Delete'} icon="trash" variant="danger" confirm={armed} @press="remove"/>
+      <FormTool title="Next agent" icon="caret-right" @press="next"/>
+    </FormToolbar>
+    <PageTitle label={(creating ? 'New ' : 'Edit ') + lower(kind)} icon={kind == 'Worker' ? 'hard-hat' : 'robot'} under_toolbar={true}/>
+    <ValidationInfo message={error}/>
+    <div class="ae-section">
+      <button class="ae-section-head" type="button" @click="fold('identity')"><i class="ph ph-identification-badge"/><span>Identity</span><i class="ph ae-section-caret ph-caret-{contains(shut, 'identity') ? 'right' : 'down'}"/></button>
+      <div :if="!contains(shut, 'identity')" class="ae-section-body">
+        <Field label="Name">
+          <div class="ae-ident-row" style="--agent-accent:{draft.accentColor || '#a78bfa'}">
+            <ColorField value={draft.accentColor || '#a78bfa'} width="38px" @change="set('accentColor')"/>
+            <IconPicker value={draft.icon ?? ''} icons={icons} @open="icons" @pick="set('icon')"/>
+            <div class="ae-ident-name"><TextInput label="Name" value={draft.name} placeholder="scout" @change="set('name')"/></div>
+          </div>
+        </Field>
+        <Field label="Description"><AutoTextarea label="Description" value={draft.description ?? ''} max_rows={4} @change="set('description')"/></Field>
+      </div>
+    </div>
+    <div class="ae-section">
+      <button class="ae-section-head" type="button" @click="fold('behavior')"><i class="ph ph-mask-happy"/><span>Behavior</span><i class="ph ae-section-caret ph-caret-{contains(shut, 'behavior') ? 'right' : 'down'}"/></button>
+      <div :if="!contains(shut, 'behavior')" class="ae-section-body">
+        <Field label="Engagement">
+          <div class="ae-modes">
+            <button type="button" class="ae-mode {draft.engagement == 'invoked' ? 'is-on' : ''}" @click="mode('engagement', 'invoked')"><i class="ph ph-at"/><span>Invoked</span></button>
+            <button type="button" class="ae-mode {draft.engagement == 'relevant' ? 'is-on' : ''}" @click="mode('engagement', 'relevant')"><i class="ph ph-funnel"/><span>Relevant</span></button>
+            <button type="button" class="ae-mode {draft.engagement == 'engaged' ? 'is-on' : ''}" @click="mode('engagement', 'engaged')"><i class="ph ph-chats-circle"/><span>Engaged</span></button>
+          </div>
+          <p class="ae-mode-note">{engagements[draft.engagement] ?? ''}</p>
+        </Field>
+        <Field label="Soul"><AutoTextarea label="Soul" value={draft.soul ?? ''} placeholder="You are Scout, a terse ops engineer." max_rows={4} mono={true} @change="set('soul')"/></Field>
+        <Field label="Goals"><AutoTextarea label="Goals" value={draft.goals ?? ''} placeholder="Keep deploys healthy." max_rows={4} @change="set('goals')"/></Field>
+        <Field label="Blackboard"><AutoTextarea label="Blackboard" value={draft.memory ?? ''} placeholder="(empty)" max_rows={4} @change="set('memory')"/></Field>
+      </div>
+    </div>
+    <div class="ae-section">
+      <button class="ae-section-head" type="button" @click="fold('model')"><i class="ph ph-cpu"/><span>Model</span><i class="ph ae-section-caret ph-caret-{contains(shut, 'model') ? 'right' : 'down'}"/></button>
+      <div :if="!contains(shut, 'model')" class="ae-section-body">
+        <ModelField models={draft.models ?? []} reasoning={draft.reasoning ?? ''} choices={models} specializations={specializations} @change="models" @reasoning="reasoning"/>
+        <Field label="Max turns" hint="model round-trips per reply; blank = 5" control="number" value={draft.maxTurns ?? ''} placeholder="5" @change="set('maxTurns')"/>
+      </div>
+    </div>
+    <div class="ae-section">
+      <button class="ae-section-head" type="button" @click="fold('tools')"><i class="ph ph-wrench"/><span>Tools</span><i class="ph ae-section-caret ph-caret-{contains(shut, 'tools') ? 'right' : 'down'}"/></button>
+      <div :if="!contains(shut, 'tools')" class="ae-section-body">
+        <Field label="Isolation">
+          <div class="ae-modes">
+            <button type="button" class="ae-mode {draft.isolation == 'host' ? 'is-on' : ''}" style="--mode-accent: var(--danger, #d9534f)" @click="mode('isolation', 'host')"><i class="ph ph-desktop"/><span>Host</span></button>
+            <button type="button" class="ae-mode {draft.isolation == 'sandbox' ? 'is-on' : ''}" @click="mode('isolation', 'sandbox')"><i class="ph ph-shipping-container"/><span>Sandbox</span></button>
+          </div>
+          <p class="ae-mode-note">{isolations[draft.isolation] ?? ''}</p>
+        </Field>
+        <Field :if="draft.isolation == 'sandbox'" label="Sandbox" hint="required; defined in .factory"><Dropdown icon="cube" value={draft.sandbox ?? ''} fallback="Choose a sandbox…" options={map(sandboxes, x => {value: x, icon: 'cube'})} @pick="set('sandbox')"/></Field>
+        <Field label="Tools"><ToolAccess groups={tools} acl={draft.toolAcl ?? {}} @acl="acl"/></Field>
+      </div>
+    </div>
+  </div>
+css: |
+  .agent-editor { display: flex; flex-direction: column; gap: 14px; font-size: 12px; line-height: normal; color: var(--gray); }
+  .ae-section { background: var(--panel); }
+  .ae-section-head {
+    display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 8px; padding: 0; border: 0; background: transparent;
+    color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .ae-section-caret { margin-left: auto; color: var(--gray-dim); }
+  .ae-section-body { display: flex; flex-direction: column; gap: 14px; }
+  .ae-ident-row { display: flex; align-items: center; gap: 8px; }
+  .ae-ident-name { flex: 1 1 auto; min-width: 0; }
+  .ae-modes { display: flex; gap: 4px; }
+  .ae-mode {
+    flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid transparent; border-radius: 7px;
+    background: var(--panel-2); color: var(--gray-dim); padding: 6px 4px; cursor: pointer; font: inherit; font-size: 11px; line-height: 18px;
+  }
+  .ae-mode:hover { color: var(--fg); }
+  .ae-mode.is-on { color: var(--mode-accent, var(--accent)); border-color: currentColor; }
+  .ae-mode i { line-height: 18px; }
+  .ae-mode-note { margin: 0; font-size: 11px; color: var(--gray-dim); line-height: 1.5; min-height: 16px; }
+states:
+  - name: Agent
+    props:
+      draft: {name: planner, description: Writes the plan of a change and splits it., icon: compass, accentColor: "#c9bde0", engagement: engaged, soul: You plan first and you ask when a goal is not clear., goals: Small changes that can be tested., memory: "", models: [{ref: "muse:opus", fallbacks: ["muse:sonnet"]}, {ref: "llama-server:default", optional: true}], reasoning: high, maxTurns: 12, isolation: sandbox, sandbox: lab, toolAcl: {chat__sessions_list: always, sandbox__bash: ask}}
+      models: &models ["muse:opus", "muse:sonnet", "llama-server:default"]
+      specializations: {"muse:opus": {llm: true, vlm: true}, "llama-server:default": {llm: true}}
+      sandboxes: &boxes [lab, desk]
+      icons: &icons [compass, hammer, seal-check, robot, flask, fish]
+      tools: &tools [{group: chat, tools: [{name: chat__sessions_list, description: List the conversations.}, {name: chat__sessions_prompt, description: Send a prompt into another conversation.}]}, {group: sandbox, tools: [{name: sandbox__bash, description: Run a command in the sandbox.}]}]
+  - name: New worker
+    props: {kind: Worker, creating: true, draft: {engagement: invoked, isolation: host, models: [{ref: ""}]}, models: *models, sandboxes: *boxes, icons: *icons, tools: *tools}
+  - name: Folded
+    props: {closed: [behavior, model, tools], saved: true, draft: {name: builder, icon: hammer, accentColor: "#7dcfc1", engagement: relevant, isolation: host}}
+  - name: Saving
+    props: {saving: true, closed: [identity, behavior, model, tools], draft: {name: builder}}
+  - name: Error
+    props: {error: an agent needs a name, confirm: true, closed: [behavior, model, tools], draft: {name: ""}}

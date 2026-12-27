@@ -1,0 +1,108 @@
+component: routing-fields
+group: Inference
+doc: Who speaks in a group. With `everyone` it is the list of participants in their order. With `lead` it is the one agent that decides.
+source: harness/app/src/components/routing_fields.rs
+width: 420px
+props:
+  routing: {type: enum, options: [everyone, lead], default: everyone}
+  participants: {type: list, default: [], doc: "Each one is `{handle, kind}`. In a session it also has `id` and `seat`."}
+  lead: {type: str, default: ""}
+  options: {type: list, default: [], doc: "Who can be chosen, as `{name, kind, icon, accent}`. The kind is `agent` or `user`. A lead is always an agent."}
+  session: {type: bool, doc: "It is a session that runs. Then each change is a wish of its own (`invite`, `replace`, `kick`, `reorder`), and a new participant has a row before it is there."}
+  adding: {type: bool, doc: The row of a new participant is there from the start.}
+emits:
+  change: "{participants}, in a group."
+  lead: "{lead}"
+  open: "{}, when a list opens. The parent loads the options."
+  invite: "{name}, in a session."
+  replace: "{id, name, seat}, in a session. Invite the name to the seat, and then remove the old one."
+  kick: "{id}, in a session."
+  reorder: "{ids}, in a session."
+state:
+  fresh: "=adding"
+  from: -1
+  grab: 0
+  y: 0
+  target: -1
+  before: false
+  next: []
+derive:
+  agents: "filter(options, o => o.kind != 'user')"
+on:
+  open: "emit open {}"
+  add: |
+    when session: set fresh = true
+    when !session: emit change {participants: participants + [{kind: 'agent', handle: ''}]}
+  cancel: "set fresh = false"
+  invite: |
+    set fresh = event.value == ''
+    when event.value != '': emit invite {name: event.value}
+  drop(i): |
+    when session && (participants[i].id ?? 0) > 0: emit kick {id: participants[i].id}
+    when !session: emit change {participants: slice(participants, 0, i) + slice(participants, i + 1)}
+  write(i): |
+    when session && event.value != '' && event.value != participants[i].handle: emit replace {id: participants[i].id, name: event.value, seat: participants[i].seat}
+    when !session: emit change {participants: map(range(len(participants)), k => k == i ? merge(participants[k], {handle: event.value, kind: find(options, o => o.name == event.value).kind || 'agent'}) : participants[k])}
+  lead: "emit lead {lead: event.value}"
+  move(i): |
+    when event.phase == 'start': set from = i
+    when event.phase == 'start': set grab = i * 40 + 4 + event.y
+    when event.phase == 'start': set target = -1
+    set y = grab + event.dy
+    when event.phase == 'move' && y >= 0 && y <= len(participants) * 40: set target = find(range(len(participants)), k => y < k * 40 + 17) ?? -1
+    when event.phase == 'move' && y >= 0 && y <= len(participants) * 40: set before = target >= 0
+    when event.phase == 'move' && y >= 0 && y <= len(participants) * 40 && target < 0: set target = len(participants) - 1
+    set next = target < 0 || target == from ? [] : map([slice(participants, 0, from) + slice(participants, from + 1)], r => map([(from < target ? target - 1 : target) + (before ? 0 : 1)], n => slice(r, 0, n) + [participants[from]] + slice(r, n))[0])[0]
+    when event.phase == 'end' && len(next) && y >= 0 && y <= len(participants) * 40 && session: emit reorder {ids: map(next, p => p.id)}
+    when event.phase == 'end' && len(next) && y >= 0 && y <= len(participants) * 40 && !session: emit change {participants: next}
+    when event.phase == 'end': set from = -1
+    when event.phase == 'end': set target = -1
+template: |
+  <div class="ae-field">
+    <label class="ae-label"><span>{routing == 'lead' ? 'Lead' : 'Participants'}</span></label>
+    <div :if="routing == 'lead'" class="ae-models"><div class="ae-model-row"><ComboBox tags label="Lead" placeholder="Choose agent…" value={lead} options={agents} @open="open" @change="lead"/></div></div>
+    <div :else class="ae-models">
+      <div :for="p, i in participants" :key="i" class="ae-model-item">
+        <div class="ae-model-row {i > 0 ? 'is-extra' : ''} {from >= 0 && target == i ? (before ? 'drop-before' : 'drop-after') : ''}">
+          <button :if="i == 0" type="button" class="ae-mini-btn ae-add" title="Add participant" aria-label="Add participant" @click="add"><i class="ph ph-plus"/></button>
+          <span :if="len(participants) > 1" class="ae-grab" title="Drag to reorder" @drag="move(i)"><i class="ph ph-dots-six-vertical"/></span>
+          <ComboBox tags label="Participant" placeholder="Choose agent…" value={p.handle || p.ref || ''} options={options} @open="open" @change="write(i)"/>
+          <div class="ae-row-actions"><button type="button" class="ae-mini-btn ae-del" title="Remove participant" aria-label="Remove participant" @click="drop(i)"><i class="ph ph-trash"/></button></div>
+        </div>
+      </div>
+      <div :if="len(participants) == 0 && !(fresh && session)" class="ae-model-row ae-empty-row"><button type="button" class="ae-mini-btn ae-add" title="Add participant" aria-label="Add participant" @click="add"><i class="ph ph-plus"/></button></div>
+      <div :if="session && fresh" class="ae-model-row ae-add-row">
+        <span class="ae-grab" style="visibility: hidden"><i class="ph ph-dots-six-vertical"/></span>
+        <ComboBox tags focus label="New participant" placeholder="Choose agent…" options={options} @open="open" @change="invite"/>
+        <div class="ae-row-actions"><button type="button" class="ae-mini-btn ae-del" title="Cancel" aria-label="Cancel" @click="cancel"><i class="ph ph-x"/></button></div>
+      </div>
+    </div>
+    <p :if="routing != 'lead'" class="ae-mode-note">turns will occur in the order above</p>
+  </div>
+css: |
+  .ae-field { display: flex; flex-direction: column; gap: 5px; line-height: normal; }
+  .ae-label { font-size: 11px; color: var(--gray-dim); line-height: 16px; display: contents; }
+  .ae-models { display: flex; flex-direction: column; gap: 6px; position: relative; }
+  .ae-model-item { display: flex; flex-direction: column; gap: 6px; }
+  .ae-model-row { display: flex; align-items: center; gap: 4px; width: fit-content; position: relative; }
+  .ae-model-row.is-extra { padding-left: 30px; }
+  .ae-mini-btn {
+    width: 26px; height: 28px; padding: 0; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 6px; background: var(--panel-2); color: var(--gray-dim); cursor: pointer; font-size: 13px; line-height: 1;
+  }
+  .ae-mini-btn:hover { color: var(--fg); }
+  .ae-mini-btn.ae-del:hover { color: var(--danger, #f87171); }
+  .ae-grab {
+    display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 26px; flex: 0 0 auto; padding: 0; margin: 0 -1px;
+    color: var(--gray-dim); font-size: 13px; line-height: 1; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  .ae-grab:active { cursor: grabbing; }
+  .ae-row-actions { display: inline-flex; align-items: center; gap: 2px; opacity: 0; pointer-events: none; transition: opacity .1s ease; }
+  .ae-model-row:hover .ae-row-actions { opacity: 1; pointer-events: auto; }
+  .ae-mode-note { margin: 0; font-size: 11px; color: var(--gray-dim); line-height: 1.5; min-height: 16px; }
+states:
+  - {name: Nobody, props: {}}
+  - {name: Everyone, note: The button to remove one shows with the pointer on the row., props: {participants: [{handle: planner, kind: agent}, {handle: builder, kind: agent}, {handle: ann, kind: user}], options: [{name: ann, kind: user, icon: user, accent: "#aaaaaa"}, {name: builder, kind: agent, icon: hammer, accent: "#7dcfc1"}, {name: planner, kind: agent}, {name: reviewer, kind: agent, icon: seal-check, accent: "#f0b8ce"}]}}
+  - {name: Lead, props: {routing: lead, lead: planner, options: [{name: ann, kind: user, icon: user, accent: "#aaaaaa"}, {name: builder, kind: agent, icon: hammer, accent: "#7dcfc1"}, {name: planner, kind: agent}]}}
+  - {name: No lead, props: {routing: lead}}
+  - {name: New participant, props: {session: true, adding: true, participants: [{id: 4, seat: 1, handle: planner, kind: agent}], options: [{name: ann, kind: user, icon: user, accent: "#aaaaaa"}, {name: builder, kind: agent, icon: hammer, accent: "#7dcfc1"}, {name: planner, kind: agent}]}}

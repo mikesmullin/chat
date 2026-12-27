@@ -1,0 +1,211 @@
+component: blueprint-inspector
+group: Factory
+doc: What there is to know about a blueprint, or about the stage that is selected in its graph. What the pointer is over in one shows in the other.
+source: harness/app/src/components/blueprint_inspector.rs, blueprint_model.rs
+width: 360px
+props:
+  blueprint: {type: obj, required: true, doc: "{nodes: [{path, title, worker, scope, nested, runCount, reserved, gates, prompt, promptText, runs: [{sessionId, title, job, number, state, startedAt}]}], edges: [{from, to, when, fromTitle, toTitle}], workers: [name], workerStyles, run: {sessionId, runId, title, request, state, startedAt}}"}
+  selected: {type: str, default: "", doc: The path of the stage that is open.}
+  tab: {type: enum, options: [overview, runs], default: overview, doc: The first tab without a stage.}
+  stage_tab: {type: enum, options: [overview, config, runs], default: overview, doc: The first tab of a stage.}
+  collapsed: {type: bool, doc: Only the head is there at first.}
+  hovered: {type: str, default: "", doc: The stage under the pointer in the graph.}
+  hovered_edge: {type: str, default: "", doc: "The way under the pointer in the graph, as `from>to:when`."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  select: "{path} of a stage in the list."
+  open: "{session} of a run."
+  collapse: "{collapsed}"
+  hover_stage: "{path}, or empty when the pointer leaves."
+  hover_worker: "{worker}, or empty."
+  hover_edge: "{key}, or empty."
+state:
+  graph_at: "=tab"
+  stage_at: "=stage_tab"
+  shut: "=collapsed"
+derive:
+  nodes: "map(blueprint.nodes ?? [], n => merge(n, {path: n.path ? n.path : n.id}))"
+  node: "find(nodes, n => n.path == selected) ?? {path: '', gates: []}"
+  staged: "selected != ''"
+  on_tab: "staged ? stage_at : graph_at"
+  tree: "sort(nodes, n => join(map(split(n.path, '/'), p => (p == 'start' ? '0' : p == 'end' ? '2' : '1') + p), ' '))"
+  edges: "map(blueprint.edges ?? [], e => {key: e.from + '>' + e.to + ':' + (e.when ?? ''), from: e.from, to: e.to, when: e.when, fromtitle: e.fromTitle ?? find(nodes, n => n.path == e.from).title ?? e.from, totitle: e.toTitle ?? find(nodes, n => n.path == e.to).title ?? e.to})"
+  outgoing: "filter(edges, e => e.from == selected)"
+  incoming: "filter(edges, e => e.to == selected)"
+  workers: "blueprint.workers ?? []"
+  styles: "blueprint.workerStyles ?? {}"
+  is_start: "node.path == 'start' || ends(node.path, '/start')"
+  run: "blueprint.run"
+  own_run: "is_start && run.sessionId ? [{sessionId: run.sessionId, title: run.title ? run.title : slice(run.sessionId, 0, 6), state: run.state, startedAt: run.startedAt}] : []"
+  groups: "staged ? [{path: selected, title: '', runs: own_run + map(node.runs ?? [], r => merge(r, {title: r.title ? r.title : r.job + ' #' + r.number}))}] : map(filter(nodes, n => len(n.runs ?? []) > 0), n => {path: n.path, title: n.title, runs: map(n.runs, r => merge(r, {title: r.title ? r.title : r.job + ' #' + r.number}))})"
+  clock: "now ?? $now"
+on:
+  toggle: |
+    set shut = !shut
+    emit collapse {collapsed: shut}
+  tab(t): |
+    when staged: set stage_at = t
+    when !staged: set graph_at = t
+  select(path): "emit select {path: path}"
+  open(session): "when session: emit open {session: session}"
+  stage(path): "emit hover_stage {path: path}"
+  worker(name): "emit hover_worker {worker: name}"
+  edge(key): "emit hover_edge {key: key}"
+template: |
+  <div class="bp-insp">
+    <div class="bp-insp-head" title="Toggle inspector" aria-expanded="{shut ? 'false' : 'true'}" @click="toggle">
+      <span :if="staged" class="bp-insp-crumb">{node.path}</span>
+      <span class="bp-insp-title">{staged ? node.title : 'Blueprint'}</span>
+      <i class="ph bp-insp-caret ph-caret-{shut ? 'right' : 'down'}"/>
+    </div>
+    <div :if="!shut" class="bp-insp-content">
+      <div class="bp-insp-tabs">
+        <button type="button" class="bp-tab {on_tab == 'overview' ? 'is-on' : ''}" @click="tab('overview')">Overview</button>
+        <button :if="staged" type="button" class="bp-tab {on_tab == 'config' ? 'is-on' : ''}" @click="tab('config')">Config</button>
+        <button type="button" class="bp-tab {on_tab == 'runs' ? 'is-on' : ''}" @click="tab('runs')">Runs</button>
+      </div>
+      <div :if="on_tab == 'runs'" class="bp-inspector-body">
+        <div :for="g in groups" :key="g.path" class="bp-runs-group">
+          <div :if="g.title" class="bp-runs-group-title">{g.title}</div>
+          <div :for="r, i in g.runs" :key="i" class="bp-run is-clickable" @click="open(r.sessionId)">
+            <span class="bp-run-state {r.state == 'success' ? 'ok' : contains(['aborted', 'failure', 'blocked'], r.state) ? 'bad' : ''}">{r.state}</span>
+            <span class="bp-run-title">{r.title}</span>
+            <span class="bp-run-age">{r.startedAt ? ago(r.startedAt, clock) : '—'}</span>
+          </div>
+          <p :if="!len(g.runs)" class="bp-insp-empty">No runs through this stage yet.</p>
+        </div>
+        <p :if="!len(groups)" class="bp-insp-empty">No runs through this blueprint yet.</p>
+      </div>
+      <div :else :if="!staged" class="bp-inspector-body">
+        <div class="bp-insp-section">
+          <div class="bp-insp-title-row"><span class="bp-insp-label">Stages</span><span class="bp-insp-count">{len(nodes)}</span></div>
+          <div :for="s in tree" :key="s.path" class="bp-insp-row is-clickable {hovered == s.path ? 'is-graph-hovered' : ''}" style="padding-left: {10 + 14 * (len(split(s.path, '/')) - 1)}px" @enter="stage(s.path)" @leave="stage('')" @click="select(s.path)">
+            <BlueprintStageLabel path={s.path} title={s.title ?? ''} nodes={nodes}/>
+            <span :if="s.scope" class="bp-insp-meta">{s.nested ?? 0} nested</span>
+            <span :else :if="s.runCount > 0" class="bp-insp-meta">{plural(s.runCount, 'run')}</span>
+          </div>
+        </div>
+        <div class="bp-insp-section">
+          <div class="bp-insp-title-row"><span class="bp-insp-label">Transitions</span><span class="bp-insp-count">{len(edges)}</span></div>
+          <div :for="e in edges" :key="e.key" class="bp-insp-row is-pointed {hovered_edge == e.key ? 'is-graph-hovered' : ''}" @enter="edge(e.key)" @leave="edge('')">
+            <span class="bp-transition-icon" aria-hidden="true"><i class="ph ph-paper-plane-tilt"/></span>
+            <BlueprintStageLabel path={e.from} title={e.fromtitle} nodes={nodes}/>
+            <span class="bp-insp-meta">→</span>
+            <BlueprintStageLabel path={e.to} title={e.totitle} nodes={nodes}/>
+            <span :if="e.when" class="bp-insp-when">{e.when}</span>
+          </div>
+          <p :if="!len(edges)" class="bp-insp-empty">No transitions.</p>
+        </div>
+        <div class="bp-insp-section">
+          <div class="bp-insp-title-row"><span class="bp-insp-label">Workers</span><span class="bp-insp-count">{len(workers)}</span></div>
+          <div :for="w in workers" :key="w" class="bp-insp-row is-pointed" @enter="worker(w)" @leave="worker('')"><NameTag name={w} icon={get(styles, w).icon ? get(styles, w).icon : 'robot'} accent={get(styles, w).accentColor ? get(styles, w).accentColor : '#a78bfa'}/></div>
+        </div>
+      </div>
+      <div :else :if="on_tab == 'overview'" class="bp-inspector-body">
+        <div class="bp-insp-section">
+          <div class="bp-insp-row"><span class="bp-insp-meta">Worker</span><NameTag :if="node.worker" name={node.worker} icon={get(styles, node.worker).icon ? get(styles, node.worker).icon : 'robot'} accent={get(styles, node.worker).accentColor ? get(styles, node.worker).accentColor : '#a78bfa'}/><span :else>—</span></div>
+          <div class="bp-insp-row"><span class="bp-insp-meta">Nested stages</span><span class="bp-insp-node">{node.nested ?? 0}</span></div>
+          <div class="bp-insp-row"><span class="bp-insp-meta">Gates</span><span class="bp-insp-node">{len(node.gates ?? [])}</span></div>
+        </div>
+        <div class="bp-insp-section">
+          <div class="bp-insp-title-row"><span class="bp-insp-label">Transitions</span><span class="bp-insp-count">{len(outgoing)}</span></div>
+          <div :for="e in outgoing" :key="e.key" class="bp-insp-row is-pointed {hovered_edge == e.key ? 'is-graph-hovered' : ''}" @enter="edge(e.key)" @leave="edge('')">
+            <span class="bp-transition-icon" aria-hidden="true"><i class="ph ph-paper-plane-tilt"/></span>
+            <span class="bp-insp-meta">→</span>
+            <BlueprintStageLabel path={e.to} title={e.totitle} nodes={nodes}/>
+          </div>
+          <p :if="!len(outgoing)" class="bp-insp-empty">Terminal stage.</p>
+        </div>
+      </div>
+      <div :else class="bp-inspector-body">
+        <div class="bp-insp-section">
+          <div class="bp-insp-title-row"><span class="bp-insp-label">Entry conditions</span><span class="bp-insp-count">{len(incoming)}</span></div>
+          <div :for="e in incoming" :key="e.key" class="bp-insp-row is-pointed {hovered_edge == e.key ? 'is-graph-hovered' : ''}" @enter="edge(e.key)" @leave="edge('')">
+            <span :if="e.when" class="bp-insp-when">{e.when}</span>
+            <span class="bp-insp-meta">from</span>
+            <BlueprintStageLabel path={e.from} title={e.fromtitle} nodes={nodes}/>
+          </div>
+          <p :if="!len(incoming)" class="bp-insp-empty">Start of the blueprint.</p>
+        </div>
+        <div class="bp-insp-section">
+          <div class="bp-insp-title-row"><span class="bp-insp-label">Exit conditions</span><span class="bp-insp-count">{len(outgoing)}</span></div>
+          <div :for="e in outgoing" :key="e.key" class="bp-insp-row is-pointed {hovered_edge == e.key ? 'is-graph-hovered' : ''}" @enter="edge(e.key)" @leave="edge('')">
+            <span :if="e.when" class="bp-insp-when">{e.when}</span>
+            <span class="bp-transition-icon" aria-hidden="true"><i class="ph ph-paper-plane-tilt"/></span>
+            <span class="bp-insp-meta">→</span>
+            <BlueprintStageLabel path={e.to} title={e.totitle} nodes={nodes}/>
+          </div>
+        </div>
+        <div :if="!node.reserved || is_start" class="bp-insp-section">
+          <div class="bp-insp-title-row"><span class="bp-insp-label">{is_start ? 'User Input' : 'Prompt'}</span></div>
+          <pre class="bp-insp-prompt">{is_start ? run.request ?? '' : node.promptText ?? node.prompt ?? ''}</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+css: |
+  .bp-insp { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
+  .bp-inspector-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .bp-insp-head { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; user-select: none; }
+  .bp-insp-head:hover .bp-insp-title { color: var(--accent); }
+  .bp-insp-caret { margin-left: auto; flex: none; font-size: 14px; color: var(--gray-dim); }
+  .bp-insp-content { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .bp-insp-crumb { font-size: 10.5px; color: var(--gray-dim); }
+  .bp-insp-title { font-size: 13px; font-weight: 700; color: var(--fg); }
+  .bp-insp-tabs { display: flex; gap: 4px; }
+  .bp-tab {
+    padding: 3px 10px; border-radius: 999px; border: 1px solid transparent;
+    background: transparent; color: var(--gray-dim); font: inherit; font-size: 11.5px; cursor: pointer;
+  }
+  .bp-tab:hover { color: var(--fg); }
+  .bp-tab.is-on { color: var(--fg); background: var(--panel-2); border-color: var(--border); }
+  .bp-insp-section { display: flex; flex-direction: column; gap: 3px; }
+  .bp-insp-title-row { display: flex; align-items: baseline; gap: 6px; }
+  .bp-insp-label { font-size: 10.5px; color: var(--gray-dim); text-transform: uppercase; letter-spacing: .04em; }
+  .bp-insp-count { font-size: 10.5px; color: var(--gray-dim); }
+  .bp-insp-row {
+    display: flex; align-items: baseline; gap: 6px; min-width: 0;
+    padding: 3px 6px; border-radius: 7px; font-size: 11.5px; color: var(--fg);
+  }
+  .bp-insp-row.is-clickable { cursor: pointer; }
+  .bp-insp-row.is-clickable:hover, .bp-insp-row.is-pointed:hover, .bp-insp-row.is-graph-hovered { background: var(--panel-2); }
+  .bp-transition-icon { color: var(--gray-dim); }
+  .bp-insp-meta { font-size: 10.5px; color: var(--gray-dim); }
+  .bp-insp-when { font-size: 10.5px; color: var(--gray-dim); font-style: italic; }
+  .bp-insp-node { font-weight: 600; }
+  .bp-insp-empty { font-size: 11px; color: var(--gray-dim); padding: 2px 6px; }
+  .bp-insp-prompt {
+    margin: 0; padding: 6px 8px; border-radius: 8px; background: var(--panel-2);
+    color: var(--gray); font-size: 11px; line-height: 1.5; white-space: pre-wrap;
+    min-height: 28px; max-height: 220px; box-sizing: border-box; overflow: auto;
+  }
+  .bp-runs-group { display: flex; flex-direction: column; gap: 1px; }
+  .bp-runs-group-title { font-size: 10.5px; color: var(--gray-dim); padding: 6px 6px 2px; text-transform: uppercase; letter-spacing: .04em; }
+  .bp-run {
+    display: flex; align-items: center; gap: 6px; min-width: 0;
+    padding: 4px 6px; border-radius: 7px; font-size: 11.5px; color: var(--fg);
+  }
+  .bp-run.is-clickable { cursor: pointer; }
+  .bp-run.is-clickable:hover { background: var(--panel-2); }
+  .bp-run-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bp-run-state {
+    font-size: 10px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border);
+    color: var(--gray-dim); white-space: nowrap;
+  }
+  .bp-run-state.ok { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+  .bp-run-state.bad { color: var(--danger, #d9534f); border-color: color-mix(in srgb, var(--danger, #d9534f) 45%, transparent); }
+  .bp-run-age { font-size: 10px; color: var(--gray-dim); white-space: nowrap; }
+states:
+  - {name: "Blueprint", props: {"blueprint":{"start":"start","workers":["planner","builder","reviewer"],"workerStyles":{"planner":{"icon":"compass","accentColor":"#a78bfa"},"builder":{"icon":"hammer","accentColor":"#7dcfc1"},"reviewer":{"icon":"seal-check","accentColor":"#f0b8ce"}},"nodes":[{"path":"start","title":"Start","reserved":true,"gates":[]},{"path":"plan","title":"Plan","worker":"planner","gates":[],"runCount":2,"promptText":"Read the issue and the code around it.\nWrite a plan with the files that change.","runs":[{"sessionId":"s1","title":"Plan the tile cache","state":"success","startedAt":"2026-12-24T13:20:00Z"},{"sessionId":"s2","job":"plan","number":14,"state":"aborted","startedAt":"2026-12-23T09:00:00Z"}]},{"path":"delivery","title":"Delivery","scope":true,"nested":2,"worker":"builder","gates":[]},{"path":"delivery/build","title":"Build","worker":"builder","gates":[],"runCount":1,"promptText":"Build what the plan says.","runs":[{"sessionId":"s3","title":"Build the tile cache","state":"running","startedAt":"2026-12-24T13:58:00Z"}]},{"path":"delivery/review","title":"Review","worker":"reviewer","gates":["human-decision"],"promptText":"Read the change like a reader who has to keep it running."},{"path":"end","title":"End","reserved":true,"gates":[]}],"edges":[{"from":"start","to":"plan"},{"from":"plan","to":"delivery"},{"from":"delivery","to":"delivery/build"},{"from":"delivery/build","to":"delivery/review"},{"from":"delivery/review","to":"delivery/build","when":"changes requested"},{"from":"delivery/review","to":"end","when":"approved"}]},"now":1798120920000}}
+  - {name: "Pointed at in the graph", props: {"blueprint":{"start":"start","workers":["planner","builder","reviewer"],"workerStyles":{"planner":{"icon":"compass","accentColor":"#a78bfa"},"builder":{"icon":"hammer","accentColor":"#7dcfc1"},"reviewer":{"icon":"seal-check","accentColor":"#f0b8ce"}},"nodes":[{"path":"start","title":"Start","reserved":true,"gates":[]},{"path":"plan","title":"Plan","worker":"planner","gates":[],"runCount":2,"promptText":"Read the issue and the code around it.\nWrite a plan with the files that change.","runs":[{"sessionId":"s1","title":"Plan the tile cache","state":"success","startedAt":"2026-12-24T13:20:00Z"},{"sessionId":"s2","job":"plan","number":14,"state":"aborted","startedAt":"2026-12-23T09:00:00Z"}]},{"path":"delivery","title":"Delivery","scope":true,"nested":2,"worker":"builder","gates":[]},{"path":"delivery/build","title":"Build","worker":"builder","gates":[],"runCount":1,"promptText":"Build what the plan says.","runs":[{"sessionId":"s3","title":"Build the tile cache","state":"running","startedAt":"2026-12-24T13:58:00Z"}]},{"path":"delivery/review","title":"Review","worker":"reviewer","gates":["human-decision"],"promptText":"Read the change like a reader who has to keep it running."},{"path":"end","title":"End","reserved":true,"gates":[]}],"edges":[{"from":"start","to":"plan"},{"from":"plan","to":"delivery"},{"from":"delivery","to":"delivery/build"},{"from":"delivery/build","to":"delivery/review"},{"from":"delivery/review","to":"delivery/build","when":"changes requested"},{"from":"delivery/review","to":"end","when":"approved"}]},"hovered":"plan","hovered_edge":"delivery/review>end:approved","now":1798120920000}}
+  - {name: "Runs", props: {"blueprint":{"start":"start","workers":["planner","builder","reviewer"],"workerStyles":{"planner":{"icon":"compass","accentColor":"#a78bfa"},"builder":{"icon":"hammer","accentColor":"#7dcfc1"},"reviewer":{"icon":"seal-check","accentColor":"#f0b8ce"}},"nodes":[{"path":"start","title":"Start","reserved":true,"gates":[]},{"path":"plan","title":"Plan","worker":"planner","gates":[],"runCount":2,"promptText":"Read the issue and the code around it.\nWrite a plan with the files that change.","runs":[{"sessionId":"s1","title":"Plan the tile cache","state":"success","startedAt":"2026-12-24T13:20:00Z"},{"sessionId":"s2","job":"plan","number":14,"state":"aborted","startedAt":"2026-12-23T09:00:00Z"}]},{"path":"delivery","title":"Delivery","scope":true,"nested":2,"worker":"builder","gates":[]},{"path":"delivery/build","title":"Build","worker":"builder","gates":[],"runCount":1,"promptText":"Build what the plan says.","runs":[{"sessionId":"s3","title":"Build the tile cache","state":"running","startedAt":"2026-12-24T13:58:00Z"}]},{"path":"delivery/review","title":"Review","worker":"reviewer","gates":["human-decision"],"promptText":"Read the change like a reader who has to keep it running."},{"path":"end","title":"End","reserved":true,"gates":[]}],"edges":[{"from":"start","to":"plan"},{"from":"plan","to":"delivery"},{"from":"delivery","to":"delivery/build"},{"from":"delivery/build","to":"delivery/review"},{"from":"delivery/review","to":"delivery/build","when":"changes requested"},{"from":"delivery/review","to":"end","when":"approved"}]},"tab":"runs","now":1798120920000}}
+  - {name: "No runs", props: {"blueprint":{"nodes":[{"path":"plan","title":"Plan","worker":"planner"}],"edges":[],"workers":["planner"]},"tab":"runs","now":1798120920000}}
+  - {name: "No transitions", props: {"blueprint":{"nodes":[{"path":"plan","title":"Plan","worker":"planner"}],"edges":[],"workers":["planner"]},"now":1798120920000}}
+  - {name: "Stage", props: {"blueprint":{"start":"start","workers":["planner","builder","reviewer"],"workerStyles":{"planner":{"icon":"compass","accentColor":"#a78bfa"},"builder":{"icon":"hammer","accentColor":"#7dcfc1"},"reviewer":{"icon":"seal-check","accentColor":"#f0b8ce"}},"nodes":[{"path":"start","title":"Start","reserved":true,"gates":[]},{"path":"plan","title":"Plan","worker":"planner","gates":[],"runCount":2,"promptText":"Read the issue and the code around it.\nWrite a plan with the files that change.","runs":[{"sessionId":"s1","title":"Plan the tile cache","state":"success","startedAt":"2026-12-24T13:20:00Z"},{"sessionId":"s2","job":"plan","number":14,"state":"aborted","startedAt":"2026-12-23T09:00:00Z"}]},{"path":"delivery","title":"Delivery","scope":true,"nested":2,"worker":"builder","gates":[]},{"path":"delivery/build","title":"Build","worker":"builder","gates":[],"runCount":1,"promptText":"Build what the plan says.","runs":[{"sessionId":"s3","title":"Build the tile cache","state":"running","startedAt":"2026-12-24T13:58:00Z"}]},{"path":"delivery/review","title":"Review","worker":"reviewer","gates":["human-decision"],"promptText":"Read the change like a reader who has to keep it running."},{"path":"end","title":"End","reserved":true,"gates":[]}],"edges":[{"from":"start","to":"plan"},{"from":"plan","to":"delivery"},{"from":"delivery","to":"delivery/build"},{"from":"delivery/build","to":"delivery/review"},{"from":"delivery/review","to":"delivery/build","when":"changes requested"},{"from":"delivery/review","to":"end","when":"approved"}]},"selected":"delivery/review","now":1798120920000}}
+  - {name: "Config of a stage", props: {"blueprint":{"start":"start","workers":["planner","builder","reviewer"],"workerStyles":{"planner":{"icon":"compass","accentColor":"#a78bfa"},"builder":{"icon":"hammer","accentColor":"#7dcfc1"},"reviewer":{"icon":"seal-check","accentColor":"#f0b8ce"}},"nodes":[{"path":"start","title":"Start","reserved":true,"gates":[]},{"path":"plan","title":"Plan","worker":"planner","gates":[],"runCount":2,"promptText":"Read the issue and the code around it.\nWrite a plan with the files that change.","runs":[{"sessionId":"s1","title":"Plan the tile cache","state":"success","startedAt":"2026-12-24T13:20:00Z"},{"sessionId":"s2","job":"plan","number":14,"state":"aborted","startedAt":"2026-12-23T09:00:00Z"}]},{"path":"delivery","title":"Delivery","scope":true,"nested":2,"worker":"builder","gates":[]},{"path":"delivery/build","title":"Build","worker":"builder","gates":[],"runCount":1,"promptText":"Build what the plan says.","runs":[{"sessionId":"s3","title":"Build the tile cache","state":"running","startedAt":"2026-12-24T13:58:00Z"}]},{"path":"delivery/review","title":"Review","worker":"reviewer","gates":["human-decision"],"promptText":"Read the change like a reader who has to keep it running."},{"path":"end","title":"End","reserved":true,"gates":[]}],"edges":[{"from":"start","to":"plan"},{"from":"plan","to":"delivery"},{"from":"delivery","to":"delivery/build"},{"from":"delivery/build","to":"delivery/review"},{"from":"delivery/review","to":"delivery/build","when":"changes requested"},{"from":"delivery/review","to":"end","when":"approved"}]},"selected":"delivery/review","stage_tab":"config","now":1798120920000}}
+  - {name: "Runs of a stage", props: {"blueprint":{"start":"start","workers":["planner","builder","reviewer"],"workerStyles":{"planner":{"icon":"compass","accentColor":"#a78bfa"},"builder":{"icon":"hammer","accentColor":"#7dcfc1"},"reviewer":{"icon":"seal-check","accentColor":"#f0b8ce"}},"nodes":[{"path":"start","title":"Start","reserved":true,"gates":[]},{"path":"plan","title":"Plan","worker":"planner","gates":[],"runCount":2,"promptText":"Read the issue and the code around it.\nWrite a plan with the files that change.","runs":[{"sessionId":"s1","title":"Plan the tile cache","state":"success","startedAt":"2026-12-24T13:20:00Z"},{"sessionId":"s2","job":"plan","number":14,"state":"aborted","startedAt":"2026-12-23T09:00:00Z"}]},{"path":"delivery","title":"Delivery","scope":true,"nested":2,"worker":"builder","gates":[]},{"path":"delivery/build","title":"Build","worker":"builder","gates":[],"runCount":1,"promptText":"Build what the plan says.","runs":[{"sessionId":"s3","title":"Build the tile cache","state":"running","startedAt":"2026-12-24T13:58:00Z"}]},{"path":"delivery/review","title":"Review","worker":"reviewer","gates":["human-decision"],"promptText":"Read the change like a reader who has to keep it running."},{"path":"end","title":"End","reserved":true,"gates":[]}],"edges":[{"from":"start","to":"plan"},{"from":"plan","to":"delivery"},{"from":"delivery","to":"delivery/build"},{"from":"delivery/build","to":"delivery/review"},{"from":"delivery/review","to":"delivery/build","when":"changes requested"},{"from":"delivery/review","to":"end","when":"approved"}]},"selected":"plan","stage_tab":"runs","now":1798120920000}}
+  - {name: "No runs of a stage", props: {"blueprint":{"start":"start","workers":["planner","builder","reviewer"],"workerStyles":{"planner":{"icon":"compass","accentColor":"#a78bfa"},"builder":{"icon":"hammer","accentColor":"#7dcfc1"},"reviewer":{"icon":"seal-check","accentColor":"#f0b8ce"}},"nodes":[{"path":"start","title":"Start","reserved":true,"gates":[]},{"path":"plan","title":"Plan","worker":"planner","gates":[],"runCount":2,"promptText":"Read the issue and the code around it.\nWrite a plan with the files that change.","runs":[{"sessionId":"s1","title":"Plan the tile cache","state":"success","startedAt":"2026-12-24T13:20:00Z"},{"sessionId":"s2","job":"plan","number":14,"state":"aborted","startedAt":"2026-12-23T09:00:00Z"}]},{"path":"delivery","title":"Delivery","scope":true,"nested":2,"worker":"builder","gates":[]},{"path":"delivery/build","title":"Build","worker":"builder","gates":[],"runCount":1,"promptText":"Build what the plan says.","runs":[{"sessionId":"s3","title":"Build the tile cache","state":"running","startedAt":"2026-12-24T13:58:00Z"}]},{"path":"delivery/review","title":"Review","worker":"reviewer","gates":["human-decision"],"promptText":"Read the change like a reader who has to keep it running."},{"path":"end","title":"End","reserved":true,"gates":[]}],"edges":[{"from":"start","to":"plan"},{"from":"plan","to":"delivery"},{"from":"delivery","to":"delivery/build"},{"from":"delivery/build","to":"delivery/review"},{"from":"delivery/review","to":"delivery/build","when":"changes requested"},{"from":"delivery/review","to":"end","when":"approved"}]},"selected":"delivery","stage_tab":"runs","now":1798120920000}}
+  - {name: "Start of a run", note: "The start has the text of the user in place of a prompt.", props: {"blueprint":{"start":"start","workers":["planner","builder","reviewer"],"workerStyles":{"planner":{"icon":"compass","accentColor":"#a78bfa"},"builder":{"icon":"hammer","accentColor":"#7dcfc1"},"reviewer":{"icon":"seal-check","accentColor":"#f0b8ce"}},"nodes":[{"path":"start","title":"Start","reserved":true,"gates":[],"state":"success"},{"path":"plan","title":"Plan","worker":"planner","gates":[],"runCount":2,"promptText":"Read the issue and the code around it.\nWrite a plan with the files that change.","runs":[{"sessionId":"s1","title":"Plan the tile cache","state":"success","startedAt":"2026-12-24T13:20:00Z"},{"sessionId":"s2","job":"plan","number":14,"state":"aborted","startedAt":"2026-12-23T09:00:00Z"}],"state":"success"},{"path":"delivery","title":"Delivery","scope":true,"nested":2,"worker":"builder","gates":[],"state":"running"},{"path":"delivery/build","title":"Build","worker":"builder","gates":[],"runCount":1,"promptText":"Build what the plan says.","runs":[{"sessionId":"s3","title":"Build the tile cache","state":"running","startedAt":"2026-12-24T13:58:00Z"}],"state":"running"},{"path":"delivery/review","title":"Review","worker":"reviewer","gates":["human-decision"],"promptText":"Read the change like a reader who has to keep it running.","state":"pending"},{"path":"end","title":"End","reserved":true,"gates":[],"state":"pending"}],"edges":[{"from":"start","to":"plan"},{"from":"plan","to":"delivery"},{"from":"delivery","to":"delivery/build"},{"from":"delivery/build","to":"delivery/review"},{"from":"delivery/review","to":"delivery/build","when":"changes requested"},{"from":"delivery/review","to":"end","when":"approved"}],"run":{"runId":42,"sessionId":"9f2c41aa","title":"Tile cache for atlas","request":"Cache the map tiles of atlas, so that a pan does not load them again.","state":"running","currentStage":"Build","startedAt":"2026-12-24T13:18:00Z","live":true}},"selected":"start","stage_tab":"config","now":1798120920000}}
+  - {name: "Runs of the start", props: {"blueprint":{"start":"start","workers":["planner","builder","reviewer"],"workerStyles":{"planner":{"icon":"compass","accentColor":"#a78bfa"},"builder":{"icon":"hammer","accentColor":"#7dcfc1"},"reviewer":{"icon":"seal-check","accentColor":"#f0b8ce"}},"nodes":[{"path":"start","title":"Start","reserved":true,"gates":[],"state":"success"},{"path":"plan","title":"Plan","worker":"planner","gates":[],"runCount":2,"promptText":"Read the issue and the code around it.\nWrite a plan with the files that change.","runs":[{"sessionId":"s1","title":"Plan the tile cache","state":"success","startedAt":"2026-12-24T13:20:00Z"},{"sessionId":"s2","job":"plan","number":14,"state":"aborted","startedAt":"2026-12-23T09:00:00Z"}],"state":"success"},{"path":"delivery","title":"Delivery","scope":true,"nested":2,"worker":"builder","gates":[],"state":"running"},{"path":"delivery/build","title":"Build","worker":"builder","gates":[],"runCount":1,"promptText":"Build what the plan says.","runs":[{"sessionId":"s3","title":"Build the tile cache","state":"running","startedAt":"2026-12-24T13:58:00Z"}],"state":"running"},{"path":"delivery/review","title":"Review","worker":"reviewer","gates":["human-decision"],"promptText":"Read the change like a reader who has to keep it running.","state":"pending"},{"path":"end","title":"End","reserved":true,"gates":[],"state":"pending"}],"edges":[{"from":"start","to":"plan"},{"from":"plan","to":"delivery"},{"from":"delivery","to":"delivery/build"},{"from":"delivery/build","to":"delivery/review"},{"from":"delivery/review","to":"delivery/build","when":"changes requested"},{"from":"delivery/review","to":"end","when":"approved"}],"run":{"runId":42,"sessionId":"9f2c41aa","title":"Tile cache for atlas","request":"Cache the map tiles of atlas, so that a pan does not load them again.","state":"running","currentStage":"Build","startedAt":"2026-12-24T13:18:00Z","live":true}},"selected":"start","stage_tab":"runs","now":1798120920000}}
+  - {name: "Last stage", props: {"blueprint":{"start":"start","workers":["planner","builder","reviewer"],"workerStyles":{"planner":{"icon":"compass","accentColor":"#a78bfa"},"builder":{"icon":"hammer","accentColor":"#7dcfc1"},"reviewer":{"icon":"seal-check","accentColor":"#f0b8ce"}},"nodes":[{"path":"start","title":"Start","reserved":true,"gates":[]},{"path":"plan","title":"Plan","worker":"planner","gates":[],"runCount":2,"promptText":"Read the issue and the code around it.\nWrite a plan with the files that change.","runs":[{"sessionId":"s1","title":"Plan the tile cache","state":"success","startedAt":"2026-12-24T13:20:00Z"},{"sessionId":"s2","job":"plan","number":14,"state":"aborted","startedAt":"2026-12-23T09:00:00Z"}]},{"path":"delivery","title":"Delivery","scope":true,"nested":2,"worker":"builder","gates":[]},{"path":"delivery/build","title":"Build","worker":"builder","gates":[],"runCount":1,"promptText":"Build what the plan says.","runs":[{"sessionId":"s3","title":"Build the tile cache","state":"running","startedAt":"2026-12-24T13:58:00Z"}]},{"path":"delivery/review","title":"Review","worker":"reviewer","gates":["human-decision"],"promptText":"Read the change like a reader who has to keep it running."},{"path":"end","title":"End","reserved":true,"gates":[]}],"edges":[{"from":"start","to":"plan"},{"from":"plan","to":"delivery"},{"from":"delivery","to":"delivery/build"},{"from":"delivery/build","to":"delivery/review"},{"from":"delivery/review","to":"delivery/build","when":"changes requested"},{"from":"delivery/review","to":"end","when":"approved"}]},"selected":"end","now":1798120920000}}
+  - {name: "Collapsed", props: {"blueprint":{"start":"start","workers":["planner","builder","reviewer"],"workerStyles":{"planner":{"icon":"compass","accentColor":"#a78bfa"},"builder":{"icon":"hammer","accentColor":"#7dcfc1"},"reviewer":{"icon":"seal-check","accentColor":"#f0b8ce"}},"nodes":[{"path":"start","title":"Start","reserved":true,"gates":[]},{"path":"plan","title":"Plan","worker":"planner","gates":[],"runCount":2,"promptText":"Read the issue and the code around it.\nWrite a plan with the files that change.","runs":[{"sessionId":"s1","title":"Plan the tile cache","state":"success","startedAt":"2026-12-24T13:20:00Z"},{"sessionId":"s2","job":"plan","number":14,"state":"aborted","startedAt":"2026-12-23T09:00:00Z"}]},{"path":"delivery","title":"Delivery","scope":true,"nested":2,"worker":"builder","gates":[]},{"path":"delivery/build","title":"Build","worker":"builder","gates":[],"runCount":1,"promptText":"Build what the plan says.","runs":[{"sessionId":"s3","title":"Build the tile cache","state":"running","startedAt":"2026-12-24T13:58:00Z"}]},{"path":"delivery/review","title":"Review","worker":"reviewer","gates":["human-decision"],"promptText":"Read the change like a reader who has to keep it running."},{"path":"end","title":"End","reserved":true,"gates":[]}],"edges":[{"from":"start","to":"plan"},{"from":"plan","to":"delivery"},{"from":"delivery","to":"delivery/build"},{"from":"delivery/build","to":"delivery/review"},{"from":"delivery/review","to":"delivery/build","when":"changes requested"},{"from":"delivery/review","to":"end","when":"approved"}]},"collapsed":true,"now":1798120920000}}

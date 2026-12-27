@@ -1,0 +1,68 @@
+component: metrics-donut
+group: Metrics
+doc: What a whole is made of, as a ring with the total in it and the list of the parts at its right.
+source: harness/app/src/components/metrics_donut.rs
+width: 460px
+props:
+  segments: {type: list, default: [], doc: "Each one is {key, label, slot, frac, offset, tokensDisplay or display, pct}. The frac and the offset, where it starts, are 0 to 1."}
+  parts: {type: list, doc: "What the list says, when it is not the same as the ring."}
+  top: {type: str, default: "", doc: The total.}
+  sub: {type: str, doc: What the total is.}
+emits:
+  hover: "{key, text}, the segment below the pointer and what to say about it. Both are empty when the pointer leaves."
+on:
+  enter(s): "emit hover {key: s.key, text: s.label + ' · ' + (s.tokensDisplay || s.display || '') + ' · ' + (s.pct ?? '')}"
+  leave: "emit hover {key: '', text: ''}"
+template: |
+  <div class="md-wrap">
+    <div class="md-ring">
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <circle class="md-track" cx="10" cy="10" r="8" pathLength="1"/>
+        <circle :for="s in segments" :key="s.key" class="md-seg mc-c{s.slot || 0}" cx="10" cy="10" r="8" pathLength="1" transform="rotate(-90 10 10)" stroke-dasharray="{s.frac ?? 0} 1" stroke-dashoffset={0 - s.offset} @enter="enter(s)" @leave="leave"/>
+      </svg>
+      <div class="md-center">
+        <span class="md-center-top">{top}</span>
+        <span :if="sub" class="md-center-sub">{sub}</span>
+      </div>
+    </div>
+    <div class="md-legend"><MetricsStack part="legend" columns={2} parts={parts ?? segments}/></div>
+  </div>
+css: |
+  .mc-c0 { --c: #3b82f6; } .mc-c1 { --c: #00a888; } .mc-c2 { --c: #d28e05; } .mc-c3 { --c: #e24d8b; }
+  .mc-c4 { --c: #338ced; } .mc-c5 { --c: #7c7ef8; } .mc-c6 { --c: #e76624; } .mc-c7 { --c: #14b8a6; }
+  .md-wrap { display: flex; align-items: flex-start; gap: 14px; min-width: 0; flex-wrap: wrap; }
+  .md-legend { flex: 1 1 0%; min-width: 0; }
+  .md-ring { position: relative; width: 108px; height: 108px; flex: 0 0 auto; }
+  .md-ring svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .md-ring circle { fill: none; stroke-width: 2.4; }
+  .md-track { stroke: var(--panel-2); }
+  .md-seg { stroke: var(--c); stroke-linecap: butt; }
+  .md-center {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 14px; pointer-events: none;
+  }
+  .md-center-top { font-size: 16px; font-weight: 700; color: var(--text); line-height: 1.15; }
+  .md-center-sub { font-size: 10px; color: var(--gray-dim); line-height: 1.2; }
+  .md-ring circle.md-seg { cursor: pointer; transition: stroke-width .12s; }
+  .md-ring circle.md-seg:hover { stroke-width: 3.2; }
+states:
+  - name: Timing
+    props:
+      top: 1h12m
+      sub: active
+      segments:
+        - {key: model, label: Model calls, slot: "0", display: "40m", frac: 0.55, offset: 0, pct: "55%"}
+        - {key: tools, label: Tool runs, slot: "1", display: "25m", frac: 0.35, offset: 0.55, pct: "35%"}
+        - {key: overhead, label: Overhead, slot: "2", display: "7m", frac: 0.1, offset: 0.9, pct: "10%"}
+  - name: Tokens
+    props:
+      top: 602.5k
+      sub: tokens
+      segments:
+        - {key: system, label: System Prompt, slot: "0", tokensDisplay: "19.3k", frac: 0.032, offset: 0, pct: "3.2%"}
+        - {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "8.4k", frac: 0.014, offset: 0.032, pct: "1.4%"}
+        - {key: user, label: User Messages, slot: "2", tokensDisplay: "57.8k", frac: 0.096, offset: 0.046, pct: "9.6%"}
+        - {key: injected, label: Injected Context, slot: "3", tokensDisplay: "48.8k", frac: 0.081, offset: 0.142, pct: "8.1%"}
+        - {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "206.7k", frac: 0.343, offset: 0.223, pct: "34.3%"}
+        - {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "261.5k", frac: 0.434, offset: 0.566, pct: "43.4%"}
+  - {name: Nothing yet, props: {top: "0", sub: tokens}}

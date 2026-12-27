@@ -1,0 +1,40 @@
+component: radio-input
+group: Controls
+doc: One of a few choices, side by side. The arrow keys go to the next one.
+source: harness/app/src/components/radio_input.rs
+width: 320px
+props:
+  value: {type: str, default: ""}
+  options: {type: list, required: true, doc: The texts to choose from.}
+  label: {type: str, doc: What a screen reader says.}
+emits:
+  change: "{value}"
+derive:
+  at: "index(options, o => o == value)"
+on:
+  choose(v): "emit change {value: v}"
+  key: |
+    when event.key == 'ArrowRight' || event.key == 'ArrowDown': emit change {value: options[min(at + 1, len(options) - 1)]}
+    when event.key == 'ArrowLeft' || event.key == 'ArrowUp': emit change {value: options[max(at - 1, 0)]}
+template: |
+  <div class="field">
+    <div class="segmented" role="group" tabindex="0" title="click, or step with the arrow keys" aria-label={label} @keydown="key">
+      <span :for="o in options" :key="o" class="ui-tt-anchor"><button type="button" class="seg {o == value ? 'on' : ''}" aria-pressed="{o == value ? 'true' : 'false'}" aria-label={o} @click="choose(o)"><span>{o}</span></button></span>
+    </div>
+  </div>
+css: |
+  .field { display: grid; gap: 3px; min-width: 0; align-content: start; }
+  .segmented { display: flex; width: 100%; min-width: 0; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+  .segmented:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .ui-tt-anchor { flex: 1 1 0; min-width: 0; display: flex; }
+  .seg {
+    display: flex; align-items: center; justify-content: center; min-height: 24px; flex: 1 1 0; width: 100%; min-width: 0; padding: 0 6px;
+    border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: 600 12px/1 var(--sans);
+    cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+  }
+  .seg:hover { color: var(--text); background: var(--accent-glow); }
+  .seg.on { color: var(--accent-soft); background: var(--accent-tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 48%, transparent); }
+states:
+  - {name: Nothing chosen, props: {options: [opus, sonnet, haiku]}}
+  - {name: Chosen, props: {value: sonnet, options: [opus, sonnet, haiku]}}
+  - {name: Two, props: {value: stage, options: [stage, worker]}}

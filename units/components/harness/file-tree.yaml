@@ -1,0 +1,49 @@
+component: file-tree
+group: Factory
+doc: The files of a factory, in groups by folder. A dot is a change that is not committed yet.
+source: harness/app/src/components/file_tree.rs
+width: 264px
+props:
+  files: {type: list, default: [], doc: "Each one is {path, dirty}, in the order in which they have to appear."}
+  selected: {type: str, default: "", doc: The path of the open file.}
+emits:
+  open: "{selected}, the path of the file that was clicked."
+derive:
+  all: "map(files, f => {path: f.path, dirty: f.dirty ?? false, name: split(f.path, '/')[len(split(f.path, '/')) - 1], dir: contains(f.path, '/') ? join(slice(split(f.path, '/'), 0, len(split(f.path, '/')) - 1), '/') : '.'})"
+  dirs: "uniq(map(all, f => f.dir))"
+on:
+  open(path): "emit open {selected: path}"
+template: |
+  <div class="ft">
+    <div :for="d in dirs" :key="d">
+      <div class="ft-dir">{d}</div>
+      <div :for="f in filter(all, x => x.dir == d)" :key="f.path"><button type="button" class="ft-file {selected == f.path ? 'is-on' : ''}" title="open this file" @click="open(f.path)"><i class="ph ph-file-text"/><span class="ft-name">{f.name}</span><span :if="f.dirty" class="ft-dirty" title="uncommitted change"></span></button></div>
+    </div>
+    <p :if="!len(files)" class="ft-empty">No files in this factory's definition.</p>
+  </div>
+css: |
+  .ft { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .ft-dir { font-size: 10.5px; color: var(--gray-dim); text-transform: uppercase; letter-spacing: .04em; padding: 8px 6px 3px; }
+  .ft-file {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    padding: 4px 8px 4px 14px; border: 0; border-radius: 7px;
+    background: transparent; color: var(--fg); font: inherit; font-size: 12px;
+    text-align: left; cursor: pointer; min-width: 0;
+  }
+  .ft-file:hover { background: var(--panel-2); }
+  .ft-file.is-on { background: var(--panel-2); color: var(--accent); }
+  .ft-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ft-dirty { flex: 0 0 auto; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--accent); }
+  .ft-empty { font-size: 12px; color: var(--gray-dim); padding: 4px 8px; }
+states:
+  - name: Files
+    props:
+      selected: judges/pr-quality/judge.md
+      files:
+        - {path: factory.yaml, dirty: true}
+        - {path: judges/pr-quality/judge.md}
+        - {path: benchmarks/map-tiles/suite.yaml}
+        - {path: automations/issue-intake/automation.md, dirty: true}
+        - {path: automations/issue-intake/a-file-with-a-name-that-is-too-long-for-the-column.md}
+        - {path: agents/builder/agent.md}
+  - {name: Empty, props: {}}

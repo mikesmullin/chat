@@ -2,8 +2,11 @@
 namespace harness
 
 pub struct Column { pub name: str, pub sql: str, pub ty: str, pub not_null: bool, pub pk: bool }
-pub struct Index { pub name: str, pub columns: Vec<str>, pub unique: bool }
-pub struct Table { pub name: str, pub file: str, pub unit: vein.Val, pub columns: Vec<Column>, pub indexes: Vec<Index>, pub issues: Vec<vein.Issue> }
+pub struct Index { pub name: str, pub columns: Vec<str>, pub unique: bool, pub when: str = "" }
+pub struct Table { pub name: str, pub file: str, pub unit: vein.Val, pub columns: Vec<Column>, pub indexes: Vec<Index>, pub issues: Vec<vein.Issue>,
+    /// The rules of the whole table: a key of many columns, what is unique together, and checks.
+    pub rules: Vec<str> = [],
+}
 
 @derive(std.Json, Eq, Show)
 pub struct Drift {
@@ -50,9 +53,10 @@ pub fn read_table(h: vein.Heap, unit: vein.Val, file: str) -> Table {
         let pk = h.truthy(h.field(c, "pk"))
         let not_null = h.truthy(h.field(c, "not_null"))
         let line = "${quote(name)} $sql_ty"
-        if pk { line.push(" PRIMARY KEY") }
+        if pk { line.push(if h.truthy(h.field(c, "auto")) { " PRIMARY KEY AUTOINCREMENT" } else { " PRIMARY KEY" }) }
         if not_null || (pk && sql_ty != "INTEGER") { line.push(" NOT NULL") }
         if h.truthy(h.field(c, "unique")) { line.push(" UNIQUE") }
+        if h.truthy(h.field(c, "nocase")) { line.push(" COLLATE NOCASE") }
         if h.has(c, "default") { line.push(" DEFAULT ${literal(h, h.field(c, "default"))}") }
         let options = h.field(c, "options")
         if options.len() > 0 {
@@ -78,7 +82,14 @@ pub fn read_table(h: vein.Heap, unit: vein.Val, file: str) -> Table {
         if h.field_str(c, "doc").is_empty() { t.issues.push(vein.Issue { level: .Warning, at: "columns.$name", why: "has no `doc`" }) }
         t.columns.push(Column { name, sql: line, ty: sql_ty.clone(), not_null: not_null || pk, pk })
     }
-    if !t.columns.any({ c => c.pk }) { t.issues.push(bad("columns", "a table needs a `pk`")) }
+    let key = h.field(unit, "key")
+    if key.len() > 0 { t.rules.push("PRIMARY KEY (${together(h, key, "key", mut t)})") }
+    if !t.columns.any({ c => c.pk }) && key.len() == 0 { t.issues.push(bad("columns", "a table needs a `pk`, or a `key` of many columns")) }
+    if t.columns.any({ c => c.pk }) && key.len() > 0 { t.issues.push(bad("key", "a table has a `pk` or a `key`, and not both")) }
+    let sets = h.field(unit, "unique")
+    for i in 0..sets.len() { let line = "UNIQUE (${together(h, h.at(sets, i), "unique", mut t)})"; t.rules.push(line) }
+    let checks = h.field(unit, "checks")
+    for i in 0..checks.len() { t.rules.push("CHECK (${h.text_of(h.at(checks, i))})") }
     let indexes = h.field(unit, "indexes")
     for i in 0..indexes.len() {
         let name = h.text_of(h.key_at(indexes, i))
@@ -91,9 +102,20 @@ pub fn read_table(h: vein.Heap, unit: vein.Val, file: str) -> Table {
             if !t.columns.any({ y => y.name == c.replace(" desc", "") }) { t.issues.push(bad("indexes.$name", "there is no column `$c`")) }
             columns.push(c)
         }
-        t.indexes.push(Index { name, columns, unique: h.truthy(h.field(x, "unique")) })
+        t.indexes.push(Index { name, columns, unique: h.truthy(h.field(x, "unique")), when: h.field_str(x, "where") })
     }
     t
+}
+
+/// Some columns of a table as one list, each of them checked.
+priv fn together(h: vein.Heap, list: vein.Val, at: str, mut t: Table) -> str {
+    let out: Vec<str> = []
+    for i in 0..list.len() {
+        let c = h.text_of(h.at(list, i))
+        if !t.columns.any({ x => x.name == c }) { t.issues.push(bad(at, "there is no column `$c`")) }
+        out.push(quote(c))
+    }
+    std.text.join(out, ", ")
 }
 
 /// The references need all tables, so they are checked last.
@@ -111,13 +133,15 @@ pub fn check_refs(h: vein.Heap, mut tables: Vec<Table>) {
 }
 
 pub fn Table.ddl(t: Table) -> str {
-    let lines = std.text.join([c.sql.clone() for c in t.columns], ",\n  ")
+    let all = [c.sql.clone() for c in t.columns]
+    for r in t.rules { all.push(r.clone()) }
+    let lines = std.text.join(all, ",\n  ")
     "CREATE TABLE ${quote(t.name)} (\n  $lines\n) STRICT"
 }
 
 pub fn Table.index_ddl(t: Table, x: Index) -> str {
     let columns = std.text.join([if c.ends_with(" desc") { "${quote(c.replace(" desc", ""))} DESC" } else { quote(c) } for c in x.columns], ", ")
-    "CREATE ${if x.unique { "UNIQUE " } else { "" }}INDEX ${quote(x.name)} ON ${quote(t.name)} ($columns)"
+    "CREATE ${if x.unique { "UNIQUE " } else { "" }}INDEX ${quote(x.name)} ON ${quote(t.name)} ($columns)${if x.when.is_empty() { "" } else { " WHERE ${x.when}" }}"
 }
 
 pub fn rows_of(s: str, params: [bsqlite.OwnedVal]) -> Rows needs { Data } fails { DbError } {
@@ -167,6 +191,7 @@ pub fn drift(tables: Vec<Table>) -> Vec<Drift> needs { Data } fails { DbError } 
                 for c in t.columns {
                     if there.items.any({ r => cell(r[1]) == c.name }) && !was.contains(squeezed(c.sql)) { out.push(Drift { table: t.name.clone(), what: "the column `${c.name}` has other rules in the database", sql: "-- SQLite changes the rules of a column only in a new table:\n${t.ddl().replace("CREATE TABLE ${quote(t.name)}", "CREATE TABLE ${quote("new_${t.name}")}")};", safe: false }) }
                 }
+                for rule in t.rules { if !was.contains(squeezed(rule)) { out.push(Drift { table: t.name.clone(), what: "the rule `$rule` is not in the database", sql: "-- SQLite changes the rules of a table only in a new table:\n${t.ddl().replace("CREATE TABLE ${quote(t.name)}", "CREATE TABLE ${quote("new_${t.name}")}")};", safe: false }) } }
             }
         }
         for x in t.indexes {

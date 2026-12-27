@@ -1,0 +1,305 @@
+component: composer
+group: Inference
+doc: Where a person writes to a session. Enter sends, and Shift and Enter is a new line. The parent keeps the draft, and it empties it after `send`.
+source: harness/app/src/components/composer.rs
+width: 520px
+props:
+  draft: {type: str, default: ""}
+  placeholder: {type: str, default: "Message… (Enter send, Shift+Enter newline)"}
+  new_chat: {type: bool, doc: "The large one that starts a chat. It has no presets, no reply and no stop button."}
+  phrases: {type: list, default: [], doc: Texts that a click puts into the draft.}
+  history: {type: list, default: [], doc: "What this person sent before, oldest first. Arrow up goes back through it."}
+  reply: {type: obj, doc: "Who a direct reply goes to: {name, icon, accent}."}
+  image: {type: str, default: "", doc: The address of the picture that goes along.}
+  waiting: {type: bool, doc: A turn runs. The button stops it.}
+  stopping: {type: bool, doc: The stop is on its way.}
+  tree_open: {type: bool, doc: The history tree is open and takes the arrows and Enter.}
+emits:
+  draft: "{draft}, after each change."
+  send: "{text, image}. The text is trimmed."
+  stop: "{}"
+  phrase_removed: "{index}"
+  cancel_reply: "{}"
+  attach: "{}. The person wants to add a picture."
+  open_image: "{src}"
+  drop_image: "{}"
+  read: "{}, a click into the text. The session counts as read."
+  tree_move: "{by}, -1 or 1."
+  tree_choose: "{}"
+  escape: "{}. Twice within 750 ms opens the history tree, and once closes it."
+  typed: "{}, any other key, so that a first Escape no longer counts."
+state:
+  pos: -1
+  stash: ""
+derive:
+  sent: "filter(history, t => trim(t) != '')"
+  n: "len(sent)"
+  at: "pos < 0 ? n : min(pos, n)"
+  one_line: "!contains(draft, '\n')"
+  back: "!new_chat && !tree_open && n > 0 && one_line"
+  forth: "back && pos >= 0"
+  takes: "tree_open && !new_chat ? 'Enter Escape ArrowUp ArrowDown' : 'Enter' + (back ? ' ArrowUp' : '') + (forth ? ' ArrowDown' : '')"
+  empty: "trim(draft) == ''"
+on:
+  type: "emit draft {draft: event.value}"
+  send: |
+    when !empty || image: set pos = -1
+    when !empty || image: emit send {text: trim(draft), image: image}
+  key: |
+    when !new_chat && event.key != 'Escape': emit typed {}
+    when tree_open && !new_chat && event.key == 'Enter': emit tree_choose {}
+    when !(tree_open && !new_chat) && event.key == 'Enter' && !event.shift && (!empty || image): emit send {text: trim(draft), image: image}
+    when !(tree_open && !new_chat) && event.key == 'Enter' && !event.shift && (!empty || image): set pos = -1
+    when !new_chat && event.key == 'Escape' && waiting: emit stop {}
+    when !new_chat && event.key == 'Escape' && !waiting: emit escape {}
+    when !new_chat && tree_open && event.key == 'ArrowUp': emit tree_move {by: -1}
+    when !new_chat && tree_open && event.key == 'ArrowDown': emit tree_move {by: 1}
+    when back && event.key == 'ArrowUp' && !event.shift && !event.ctrl && at == n: set stash = draft
+    when back && event.key == 'ArrowUp' && !event.shift && !event.ctrl: set pos = max(at - 1, 0)
+    when back && event.key == 'ArrowUp' && !event.shift && !event.ctrl: emit draft {draft: sent[max(at - 1, 0)]}
+    when forth && event.key == 'ArrowDown' && !event.shift && !event.ctrl: emit draft {draft: at + 1 >= n ? stash : sent[at + 1]}
+    when forth && event.key == 'ArrowDown' && !event.shift && !event.ctrl: set pos = at + 1 >= n ? -1 : at + 1
+  read: "when !new_chat: emit read {}"
+  use(i): "when trim(phrases[i]) != '': emit draft {draft: trim(phrases[i])}"
+  forget(i): "emit phrase_removed {index: i}"
+  cancel: "emit cancel_reply {}"
+  attach: "emit attach {}"
+  look: "emit open_image {src: image}"
+  drop: "emit drop_image {}"
+  stop: "when !stopping: emit stop {}"
+template: |
+  <footer class="composer composer-flat {new_chat ? 'is-new' : ''}">
+    <div class="composer-inner">
+      <div :if="len(phrases) > 0 && !new_chat" class="composer-presets">
+        <div :for="p, i in phrases" :key="p" class="composer-preset">
+          <button type="button" class="composer-preset-x" title="Remove phrase" aria-label="Remove phrase" @click="forget(i)"><i class="ph ph-x"/></button>
+          <button type="button" class="composer-preset-text" title={p} @click="use(i)">{p}</button>
+        </div>
+      </div>
+      <div :if="reply && !new_chat" class="composer-reply" style="--agent-accent: {reply.accent ?? '#a78bfa'}">
+        <span>Replying to </span>
+        <NameTag name={reply.name} icon={reply.icon ?? 'robot'} accent={reply.accent ?? '#a78bfa'} clip={true}/>
+        <button type="button" class="composer-reply-x" title="Cancel direct reply" aria-label="Cancel direct reply" @click="cancel"><i class="ph ph-x"/></button>
+      </div>
+      <div class="composer-box {reply && !new_chat ? 'reply-attached' : ''}">
+        <textarea class="draft-ta" placeholder={placeholder} value={draft} data-keys={takes} @input="type" @keydown="key" @click="read"></textarea>
+        <div :if="image && !new_chat" class="composer-attach-chip">
+          <img src={image} alt="attached" @click="look"/>
+          <button type="button" title="Remove image" @click="drop"><i class="ph ph-x"/></button>
+        </div>
+        <div class="composer-row">
+          <slot/>
+          <button type="button" class="composer-attach" title="Attach an image" aria-label="Attach an image" @click="attach"><i class="ph ph-image-square"/></button>
+          <button :if="waiting && !new_chat" type="button" class="btn-stop" disabled={stopping} title={stopping ? 'Stopping…' : 'Stop'} @click="stop"><i class="ph ph-stop"/></button>
+          <button :else type="button" class="btn-primary" disabled={empty || (tree_open && !new_chat)} title="Send" @click="send"><i class="ph ph-arrow-up"/></button>
+        </div>
+      </div>
+    </div>
+  </footer>
+css: |
+  .composer {
+    --composer-glow: #1f3b9b;
+    --mjs-bg: var(--bg); --mjs-panel: var(--panel); --mjs-panel-2: var(--panel-2); --mjs-line: var(--border);
+    --mjs-ink: var(--text); --mjs-dim: var(--muted); --mjs-accent: var(--accent); --mjs-err: var(--pastel-red);
+    flex-shrink: 0;
+    position: relative;
+    isolation: isolate;
+    width: 100%;
+    color: var(--mjs-ink);
+    font-family: var(--mjs-sans); font-size: 16px; line-height: normal;
+  }
+  .composer::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 170px;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .22s ease;
+    background: linear-gradient(
+      to top,
+      color-mix(in srgb, var(--composer-glow) 62%, transparent) 0%,
+      color-mix(in srgb, var(--composer-glow) 26%, transparent) 46%,
+      transparent 100%
+    );
+  }
+  .composer:has(.draft-ta:focus)::before { opacity: 1; }
+  .composer.composer-flat { background: transparent; border-top: 0; padding: 0; }
+  .composer-inner { max-width: none; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+  .composer-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .composer-preset {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--mjs-line);
+    border-radius: 999px;
+    background: var(--mjs-panel-2);
+    padding: 0 0 0 2px;
+  }
+  .composer-preset-text {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    display: block;
+    max-width: 75px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 4px 10px 4px 4px;
+    font: inherit;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--mjs-ink);
+    transition: max-width .18s ease;
+  }
+  .composer-preset:hover .composer-preset-text,
+  .composer-preset:focus-within .composer-preset-text { max-width: 200px; }
+  .composer-preset-text:hover { color: var(--mjs-accent); }
+  .composer-preset-x {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    width: 0;
+    height: 18px;
+    padding: 0;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--gray-dim, var(--mjs-dim, #8b9bb4));
+    font-size: 11px;
+    overflow: hidden;
+    visibility: hidden;
+    transition: width .18s ease, color .18s ease, background-color .18s ease;
+  }
+  .composer-preset:hover .composer-preset-x,
+  .composer-preset:focus-within .composer-preset-x { width: 18px; visibility: visible; }
+  .composer-preset-x:hover { background: color-mix(in srgb, var(--danger, #d9534f) 16%, transparent); color: var(--danger, #d9534f); }
+  .draft-ta {
+    width: 100%;
+    min-height: 46px;
+    max-height: 200px;
+    resize: none;
+    border-radius: 0;
+    border: 0;
+    background: transparent;
+    color: var(--mjs-ink);
+    padding: 8px 6px 2px;
+    font: 13px/1.4 var(--mjs-sans);
+    outline: none;
+  }
+  .draft-ta::placeholder { color: var(--gray-dim); opacity: 1; }
+  .draft-ta:focus { border: 0; outline: none; box-shadow: none; }
+  .composer-box {
+    background: var(--mjs-panel-2);
+    border: 1px solid var(--mjs-line);
+    border-radius: 14px;
+    padding: 2px 6px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .composer-box.reply-attached { border-top-left-radius: 0; border-top-right-radius: 0; }
+  .composer-reply {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: -8px;
+    padding: 6px 10px;
+    background: color-mix(in srgb, var(--agent-accent, var(--mjs-accent)) 14%, var(--mjs-panel-2));
+    border: 1px solid var(--mjs-line);
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--mjs-dim, var(--muted));
+    position: relative;
+    z-index: 1;
+  }
+  .composer-reply > span { flex: 0 0 auto; }
+  .composer-reply-x {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--mjs-dim, var(--muted));
+    padding: 0;
+  }
+  .composer-reply-x:hover { background: var(--panel-2); color: var(--text); }
+  .composer-reply-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .composer-row { display: flex; justify-content: flex-start; gap: 4px; align-items: center; flex-wrap: nowrap; padding: 0 2px; }
+  .composer-attach {
+    appearance: none; border: 0; background: transparent; cursor: pointer;
+    width: 28px; height: 28px; border-radius: 8px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--mjs-dim, var(--muted));
+    margin-right: auto;
+  }
+  .composer-attach:hover { background: var(--panel-2); color: var(--text); }
+  .composer-attach-chip {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    margin-bottom: 6px; width: fit-content;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2);
+  }
+  .composer-attach-chip img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; display: block; cursor: zoom-in; }
+  .composer-attach-chip button {
+    appearance: none; border: 0; background: transparent; cursor: pointer;
+    color: var(--mjs-dim, var(--muted)); width: 22px; height: 22px; padding: 1px 6px;
+    border-radius: 6px; display: inline-flex; align-items: center;
+    justify-content: center;
+  }
+  .composer-attach-chip button:hover { background: var(--panel); color: var(--text); }
+  .btn-primary, .btn-stop {
+    appearance: none;
+    flex: 0 0 auto;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 999px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+  }
+  .btn-primary { background: var(--mjs-accent); border: 0; color: #fff; }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-stop { background: color-mix(in srgb, var(--mjs-err) 18%, transparent); border: 1px solid var(--mjs-err); color: var(--mjs-err); }
+  .btn-stop:hover { background: color-mix(in srgb, var(--mjs-err) 30%, transparent); }
+  .btn-stop:disabled { opacity: 0.5; cursor: default; }
+  .is-new.composer { width: min(900px, 100%); }
+  .is-new.composer::before { display: none; }
+  .is-new .draft-ta { height: 96px; }
+  .is-new .composer-attach { order: -1; margin-right: 0; }
+  .is-new .btn-primary { margin-left: auto; }
+  .is-new.composer:has(.draft-ta:focus) .composer-box {
+    box-shadow:
+      0 0 20px 3px color-mix(in srgb, var(--composer-glow) 35%, transparent),
+      0 0 36px 6px color-mix(in srgb, var(--composer-glow) 18%, transparent);
+  }
+states:
+  - {name: Empty, props: {history: [Read the config and tell me which model it points at., Now run the tests.]}}
+  - {name: Draft, props: {draft: Keep the tiles for a day and not for ten minutes.}}
+  - name: Phrases and a reply
+    props:
+      phrases: [Continue, Run the tests and fix what fails, Open a pull request]
+      reply: {name: planner, icon: compass, accent: "#c9bde0"}
+  - name: Long text
+    props: {draft: "The tiles are the same for everyone, so keep them for a day.\nThe key needs the style in it.\nThen measure again and write the numbers into the pull request.\nIf it is not faster, close it.\nAnd tell ben."}
+  - {name: With a picture, props: {draft: What is wrong on this screen?, image: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56'%3E%3Crect width='56' height='56' fill='%237c7ef8'/%3E%3Ccircle cx='28' cy='28' r='14' fill='%23f5d8a6'/%3E%3C/svg%3E"}}
+  - {name: Waiting, props: {waiting: true}}
+  - {name: Stopping, props: {waiting: true, stopping: true}}
+  - {name: Tree is open, note: "Enter and the arrows go to the history tree, and nothing can be sent.", props: {tree_open: true, draft: Try it with the old key.}}
+  - {name: New chat, props: {new_chat: true, placeholder: "Tell me what you'd like to build…"}}

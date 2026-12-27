@@ -1,0 +1,147 @@
+component: target-form
+group: Layout
+doc: The form to make or to change a project, a repo, a branch, a worktree or an automation, and what is known of a sandbox. The parent keeps the draft and carries out the action.
+source: harness/app/src/components/target_form.rs
+width: 320px
+props:
+  kind: {type: enum, options: [project, sandbox, automation, worktree, branch, repo], default: project}
+  mode: {type: enum, options: [create, edit], default: create}
+  draft: {type: obj, default: {}, doc: "{name, parentProject, path, repoId, create, cron, prompt, agent, model, timeout, enabled, catchUp}"}
+  original: {type: str, default: "", doc: The id or the name of what is changed.}
+  info: {type: obj, default: {}, doc: "What cannot be changed: {image, status, agentName, agentIcon, agentAccent, createdAt} of a sandbox, {repoName} of a worktree."}
+  projects: {type: list, default: [], doc: "Where a new project can be, as {id, name}."}
+  repos: {type: list, default: [], doc: "Each one is {id, name}."}
+  agents: {type: list, default: [], doc: "Each one is {id, name, icon, hint}."}
+  cron_description: {type: str, default: "", doc: The schedule in words. The server knows it.}
+  cron_next: {type: str, default: ""}
+  note: {type: str, default: "", doc: A warning at the end.}
+  error: {type: str}
+  busy: {type: bool, doc: The action is on its way.}
+  confirm: {type: bool, doc: The bin was pressed once at first.}
+emits:
+  draft: "{draft}, all of it, with each key."
+  save: "{action, fields}. The action is create, rename, repo-add, branch-add, worktree-add or automation-save."
+  remove: "{action, id}, from the second click on the bin. The action is delete, repo-remove, worktree-remove, sandbox-remove or automation-remove."
+  share: "{kind, name}"
+  agent: "{name}, the agent of a sandbox."
+state:
+  armed: "=confirm"
+  own: ""
+derive:
+  names: "{project: 'project', sandbox: 'sandbox', automation: 'automation', worktree: 'worktree', branch: 'branch', repo: 'repo'}"
+  icons: "{project: 'folder-plus', sandbox: 'cube', automation: 'timer', worktree: 'git-fork', branch: 'git-branch', repo: 'folder-open'}"
+  dangers: "{project: 'Deleting a folder unfiles its conversations — it never deletes them.', repo: 'Forgetting a repo removes it from this list only. Nothing on disk is touched.', worktree: 'Removing a worktree deletes its checkout directory, including anything uncommitted in it. The branch, and everything committed to it, stays.', sandbox: 'Destroying a sandbox removes the container. Everything written inside it — transcripts, downloads, scratch files — is gone with it.', automation: 'Deleting an automation stops its schedule. Sessions it already ran stay.'}"
+  creating: "mode == 'create'"
+  name: "trim(draft.name ?? '')"
+  parent: "creating ? draft.parentProject ?? '' : ''"
+  full: "parent == '' ? draft.name ?? '' : parent + '/' + name"
+  segments: "filter(map(split(full, '/'), s => trim(s)), s => s != '')"
+  repo: "draft.repoId || (repos[0].id ?? '')"
+  cron: "trim(draft.cron ?? '')"
+  words: "len(filter(split(cron, ' '), w => w != ''))"
+  cron_ok: "starts(cron, '@') ? len(cron) > 1 && words == 1 : words >= 5 && words <= 7"
+  ready: "kind == 'project' ? name != '' : kind == 'repo' ? trim(draft.path ?? '') != '' : kind == 'branch' || kind == 'worktree' ? name != '' && repo != '' : kind == 'automation' ? name != '' && trim(draft.prompt ?? '') != '' && cron_ok : false"
+  state: "lower(trim(info.status ?? ''))"
+  look: "contains(['creating', 'cloning', 'starting'], state) ? ['circle-notch', 'is-busy'] : state == 'ready' ? ['check-circle', 'is-ready'] : state == 'stopped' ? ['stop-circle', 'is-idle'] : state == 'error' || state == 'failed' ? ['x-circle', 'is-error'] : state == 'service unavailable' || state == 'not found' ? ['warning-circle', 'is-warning'] : ['question', 'is-idle']"
+  warning: "note || ((kind == 'branch' || kind == 'worktree') && creating && len(repos) == 0 ? 'No repos registered. Use “Open from folder” in the branch menu first.' : kind == 'sandbox' && state == 'service unavailable' ? 'The sandbox service is not answering.' : '')"
+on:
+  set(key): |
+    set own = ''
+    emit draft {draft: put(draft, key, event.value)}
+  check(key): "emit draft {draft: put(draft, key, event.checked)}"
+  save: |
+    set own = kind != 'project' || !ready || busy ? '' : !some(map(split(name, '/'), s => trim(s)), s => s != '') ? 'a project needs a name' : contains(segments, '.') || contains(segments, '..') ? 'a project name cannot contain . or .. segments' : len(segments) > 8 ? 'a project may be at most 8 levels deep' : ''
+    when ready && !busy && own == '' && kind == 'project' && creating: emit save {action: 'create', fields: {name: full}}
+    when ready && !busy && own == '' && kind == 'project' && !creating: emit save {action: 'rename', fields: {original: original, name: full}}
+    when ready && !busy && kind == 'repo': emit save {action: 'repo-add', fields: {path: trim(draft.path)}}
+    when ready && !busy && kind == 'branch': emit save {action: 'branch-add', fields: {repoId: repo, name: name, from: ''}}
+    when ready && !busy && kind == 'worktree': emit save {action: 'worktree-add', fields: {repoId: repo, branch: name, create: draft.create ?? true}}
+    when ready && !busy && kind == 'automation': emit save {action: 'automation-save', fields: merge({name: name, cron: cron, prompt: trim(draft.prompt), agent: trim(draft.agent ?? ''), model: trim(draft.model ?? ''), timeoutMin: num(trim(str(draft.timeout ?? ''))) || 60, enabled: draft.enabled ?? true, catchUp: draft.catchUp ?? false}, creating ? {} : {id: original})}
+  remove: |
+    when armed: emit remove {action: kind == 'project' ? 'delete' : kind + '-remove', id: original}
+    set armed = !armed
+  share: "emit share {kind: kind, name: draft.name}"
+  agent: "emit agent {name: info.agentName}"
+template: |
+  <div class="agent-editor target-form">
+    <FormToolbar>
+      <FormTool :if="creating || kind == 'project' || kind == 'automation'" title={busy ? 'Working…' : creating ? 'Create' : kind == 'automation' ? 'Save' : 'Rename'} icon="floppy-disk" variant="primary" disabled={busy || !ready} @press="save"/>
+      <FormTool :if="!creating && (kind == 'project' || kind == 'automation')" title="Share…" label="Share…" icon="users-three" @press="share"/>
+      <FormTool :if="!creating && kind != 'branch'" title={armed ? 'Really delete?' : 'Delete'} icon="trash" variant="danger" confirm={armed} @press="remove"/>
+    </FormToolbar>
+    <PageTitle label="{creating ? 'New' : 'Edit'} {names[kind]}" icon={icons[kind]} under_toolbar={true}/>
+    <ValidationInfo message={own || error}/>
+    <p :if="armed" class="tform-note">{dangers[kind]}</p>
+    <Field :if="kind == 'project'" label="Name" hint="use / to nest, e.g. atlas/map" control="text" placeholder="atlas/map" value={draft.name ?? ''} @change="set('name')" @submit="save"/>
+    <div :if="kind == 'project' && creating" class="ae-field se-project">
+      <label class="ae-label"><span>Project group</span><span class="hint">optional parent</span></label>
+      <Picker icon="folder" search="Search projects…" items={projects} value={parent} none={{name: 'No parent', hint: 'Top level', icon: 'folder'}} item_icon="folder" @pick="set('parentProject')"/>
+    </div>
+    <div :if="kind == 'project' && len(segments) > 1" class="tform-path"><span :for="s, i in segments" :key="i" class="seg">{s}</span></div>
+    <Field :if="!creating && kind != 'project' && kind != 'sandbox'" label="Original"><span class="tform-value"><i class="ph ph-key tform-value-icon"/><span>{original}</span></span></Field>
+    <Field :if="kind == 'sandbox'" label="Container"><span class="tform-value"><i class="ph ph-key tform-value-icon"/><span>{original}</span></span></Field>
+    <Field :if="kind == 'sandbox'" label="Image"><span class="tform-value"><i class="ph ph-shipping-container tform-value-icon"/><span>{info.image ?? ''}</span></span></Field>
+    <Field :if="kind == 'sandbox'" label="Status"><span class="tform-status {look[1]}" role="status"><i class="ph ph-{look[0]} tform-status-icon" aria-hidden="true"/><span>{info.status == 'ready' ? 'running' : info.status ?? ''}</span></span></Field>
+    <Field :if="kind == 'sandbox'" label="Agent"><NameTag :if="info.agentName" link={true} name={info.agentName} icon={info.agentIcon || 'robot'} accent={info.agentAccent || '#a78bfa'} @open="agent"/><span :else class="tform-value">unassigned</span></Field>
+    <Field :if="kind == 'sandbox'" label="Created"><span class="tform-value"><i class="ph ph-calendar tform-value-icon"/><span>{info.createdAt ?? ''}</span></span></Field>
+    <Field :if="kind == 'worktree'" label="Branch"><span class="tform-value"><i class="ph ph-git-branch tform-value-icon"/><span>{draft.name ?? ''}</span></span></Field>
+    <Field :if="kind == 'worktree'" label="Repo"><span class="tform-value"><i class="ph ph-github-logo tform-value-icon"/><span>{info.repoName ?? ''}</span></span></Field>
+    <Field :if="kind == 'worktree'" label="Path"><span class="tform-value"><i class="ph ph-folder-open tform-value-icon"/><span>{draft.path ?? ''}</span></span></Field>
+    <Field :if="kind == 'repo' && creating" label="Path" hint="absolute, on this machine" control="text" placeholder="/workspace/atlas/map" value={draft.path ?? ''} @change="set('path')" @submit="save"/>
+    <Field :if="(kind == 'branch' || kind == 'worktree') && creating" label="Repo" hint="register one first if this is empty"><select aria-label="Repo" @change="set('repoId')"><option :for="r in repos" :key="r.id" value={r.id} selected={r.id == repo}>{r.name}</option></select></Field>
+    <Field :if="(kind == 'branch' || kind == 'worktree') && creating" label="Branch" hint={kind == 'worktree' ? 'checked out in the new worktree' : 'the new branch'} control="text" placeholder="feature/login" value={draft.name ?? ''} @change="set('name')" @submit="save"/>
+    <label :if="kind == 'worktree' && creating" class="ae-label"><input type="checkbox" checked={draft.create ?? true} @change="check('create')"/><span>create this branch too</span></label>
+    <Field :if="kind == 'automation'" label="Name" hint="shown in the rail" control="text" placeholder="issue-triage" value={draft.name ?? ''} @change="set('name')" @submit="save"/>
+    <Switch :if="kind == 'automation'" checked={draft.enabled ?? true} label="active" @change="check('enabled')"/>
+    <Switch :if="kind == 'automation'" checked={draft.catchUp ?? false} label="catch up missed runs at startup" @change="check('catchUp')"/>
+    <CronField :if="kind == 'automation'" label="Schedule" value={draft.cron ?? ''} description={cron_description} next={cron_next} @change="set('cron')" @submit="save"/>
+    <Field :if="kind == 'automation'" label="Agent" hint="seated before the prompt runs"><Picker icon="robot" search="Search agents…" items={agents} value={draft.agent ?? ''} none={{name: 'Default', hint: 'no agent', icon: 'robot'}} @pick="set('agent')"/></Field>
+    <Field :if="kind == 'automation'" label="Model" hint="blank is the agent default" control="text" placeholder="agent default" value={draft.model ?? ''} @change="set('model')" @submit="save"/>
+    <Field :if="kind == 'automation'" label="Prompt" hint="submitted on every run" control="area" rows={2} placeholder="What should the agent do each time?" value={draft.prompt ?? ''} @change="set('prompt')"/>
+    <Field :if="kind == 'automation'" label="Timeout (minutes)" hint="the run is stopped after this" control="text" placeholder="60" value={draft.timeout ?? '60'} @change="set('timeout')" @submit="save"/>
+    <p :if="warning" class="tform-note tform-warn"><i class="ph ph-warning tform-warn-icon"/><span>{warning}</span></p>
+  </div>
+css: |
+  .agent-editor { display: flex; flex-direction: column; gap: 14px; font-size: 12px; line-height: normal; color: var(--gray); }
+  .ae-field { display: flex; flex-direction: column; gap: 5px; }
+  .ae-label { font-size: 11px; color: var(--gray-dim); line-height: 16px; display: contents; }
+  .ae-label .hint { order: 1; display: block; margin-top: 2px; color: var(--gray-dim); opacity: .7; font-size: 10px; }
+  .ae-field select {
+    width: 100%; min-width: 0; min-height: 30px; background: var(--panel-2); color: var(--fg); border: 1px solid transparent; border-radius: 8px; padding: 7px 9px;
+    font-size: 12px; font-family: var(--sans); line-height: 1.5; appearance: none; cursor: pointer; transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .ae-field select:focus { outline: none; border-color: var(--accent); }
+  .tform-note { margin: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--gray-dim); font-size: 11px; line-height: 1.6; }
+  .tform-note.tform-warn {
+    display: flex; align-items: flex-start; gap: 6px; color: var(--danger, #d9534f); border-color: color-mix(in srgb, var(--danger, #d9534f) 30%, transparent);
+    background: color-mix(in srgb, var(--danger, #d9534f) 8%, transparent);
+  }
+  .tform-warn .ph { flex: 0 0 auto; font-size: 13px; line-height: 1.6; margin-top: 0.5px; }
+  .tform-path { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 11px; color: var(--gray-dim); }
+  .tform-path .seg { padding: 1px 6px; border-radius: 5px; background: var(--panel-2); color: var(--gray); }
+  .tform-value { display: inline-flex; align-items: center; font-size: 12px; color: var(--fg); }
+  .tform-value-icon { font-size: 13px; line-height: 1; color: var(--gray-dim); margin-right: 5px; }
+  .tform-value > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tform-status { display: inline-flex; align-items: center; gap: 6px; }
+  .tform-status-icon { display: inline-block; font-size: 14px; line-height: 1; }
+  .tform-status.is-busy .tform-status-icon { color: var(--mjs-yellow); animation: tform-status-spin 1s linear infinite; }
+  .tform-status.is-ready .tform-status-icon { color: var(--pastel-green, var(--ok, #22c55e)); }
+  .tform-status.is-error .tform-status-icon { color: var(--pastel-red, var(--danger, #d9534f)); }
+  .tform-status.is-warning .tform-status-icon { color: var(--pastel-amber, #f5d8a6); }
+  .tform-status.is-idle .tform-status-icon { color: var(--gray-dim); }
+  @keyframes tform-status-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .tform-status.is-busy .tform-status-icon { animation: none; } }
+states:
+  - {name: New project, props: {draft: {name: map, parentProject: atlas}, projects: [{id: atlas, name: atlas}, {id: lantern, name: lantern}]}}
+  - {name: Edit a project, props: {mode: edit, original: atlas/map, draft: {name: atlas/map}}}
+  - {name: Really delete, props: {mode: edit, original: atlas/map, draft: {name: atlas/map}, confirm: true, error: "a project with this name exists"}}
+  - {name: New automation, props: {kind: automation, agents: [{id: planner, name: planner, icon: compass, hint: Makes the plan}]}}
+  - {name: Edit an automation, props: {kind: automation, mode: edit, original: a-7, draft: {name: nightly-docs, cron: "0 9 * * *", prompt: Read the pull requests of atlas., agent: planner, timeout: "30", enabled: false, catchUp: true}, cron_description: "At 09:00 AM", cron_next: "Next at 2026-12-25 09:00:00", agents: [{id: planner, name: planner, icon: compass, hint: Makes the plan}]}}
+  - {name: Sandbox, props: {kind: sandbox, mode: edit, original: sbx-41, info: {image: "atlas/dev:3", status: ready, agentName: builder, agentIcon: hammer, agentAccent: "#7dcfc1", createdAt: 2026-12-24 14:02}}}
+  - {name: Sandbox that starts, props: {kind: sandbox, mode: edit, original: sbx-42, info: {image: "atlas/dev:3", status: creating, createdAt: 2026-12-24 14:02}}}
+  - {name: No sandbox service, props: {kind: sandbox, mode: edit, original: sbx-41, info: {image: "atlas/dev:3", status: Service unavailable, createdAt: 2026-12-24 14:02}}}
+  - {name: New worktree, props: {kind: worktree, repos: [{id: r1, name: atlas}, {id: r2, name: lantern}], draft: {name: tiles-cache}}}
+  - {name: Edit a worktree, props: {kind: worktree, mode: edit, original: wt-3, draft: {name: tiles-cache, path: /workspace/atlas-wt/tiles-cache}, info: {repoName: atlas}}}
+  - {name: New branch without a repo, props: {kind: branch}}
+  - {name: Edit a branch, props: {kind: branch, mode: edit, original: "r1:tiles-cache"}}
+  - {name: New repo, props: {kind: repo, busy: true, draft: {path: /workspace/lantern}}}

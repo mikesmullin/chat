@@ -1,0 +1,84 @@
+component: repo-panel
+group: Version control
+doc: One repository and what can be changed about it. The bin has to be clicked twice within three seconds.
+source: harness/app/src/components/repo_panel.rs, vcs.rs, agent_editor.rs, target_form.rs
+width: 480px
+props:
+  repo: {type: obj, required: true, doc: "{id, name, path, created_at}"}
+  draft: {type: obj, default: {}, doc: "{description, default_branch}, what is in the two inputs."}
+  saved: {type: bool, doc: "It was just saved, and the button shows a check. The parent takes it back after 0.7 seconds."}
+  error: {type: str, default: "", doc: Why it was refused.}
+emits:
+  draft: "{draft}, with each key."
+  save: "{id, description, default_branch}"
+  remove: "{id}, after the second click."
+state:
+  armed_at: 0
+derive:
+  armed: "armed_at > 0 && $now - armed_at < 3000"
+on:
+  describe: "emit draft {draft: put(draft, 'description', event.value)}"
+  branch: "emit draft {draft: put(draft, 'default_branch', event.value)}"
+  save: "emit save {id: repo.id, description: draft.description ?? '', default_branch: draft.default_branch ?? ''}"
+  remove: |
+    when armed: emit remove {id: repo.id}
+    set armed_at = armed ? 0 : $now
+template: |
+  <div class="agent-editor repo-panel">
+    <PageToolbar>
+      <FormTool title="Save" icon="floppy-disk" variant="primary" saved={saved} @press="save"/>
+      <FormTool title={armed ? 'Click again to untrack' : 'Untrack this repo (the repo on disk is never touched)'} icon="trash" variant="danger" confirm={armed} @press="remove"/>
+    </PageToolbar>
+    <PageTitle label="Edit repository" icon="github-logo" under_toolbar={true}/>
+    <div class="ae-field"><label class="ae-label"><span>Name</span></label><span class="tform-value">{repo.name}</span></div>
+    <div class="ae-field"><label class="ae-label"><span>Path</span><span class="hint">where it lives on this machine</span></label><span class="tform-value"><i class="ph ph-folder-open tform-value-icon"/><span>{repo.path}</span></span></div>
+    <div class="ae-field"><label class="ae-label"><span>Description</span></label><input type="text" placeholder="what lives in this repo" aria-label="Description" value={draft.description} @input="describe"/></div>
+    <div class="ae-field"><label class="ae-label"><span>Default branch</span></label><input type="text" spellcheck="false" placeholder="main" aria-label="Default branch" value={draft.default_branch} @input="branch"/></div>
+    <div class="ae-field"><label class="ae-label"><span>Created</span></label><span class="tform-value">{repo.created_at ? date(repo.created_at, 'MM/DD/YYYY') : ''}</span></div>
+    <ValidationInfo message={error}/>
+    <p class="repol-note">untracking removes this row from the registry — the repository, its branches and its history on disk are never deleted</p>
+  </div>
+css: |
+  .agent-editor {
+    display: flex; flex-direction: column; gap: 14px;
+    font-size: 12px; color: var(--gray);
+  }
+  .ae-field { display: flex; flex-direction: column; gap: 5px; }
+  .ae-label {
+    font-size: 11px; color: var(--gray-dim); line-height: 16px;
+    display: contents;
+  }
+  .ae-label .hint {
+    order: 1; display: block; margin-top: 2px;
+    color: var(--gray-dim); opacity: .7; font-size: 10px;
+  }
+  .ae-field input {
+    width: 100%; box-sizing: border-box;
+    background: var(--panel-2); color: var(--fg);
+    border: 1px solid transparent; border-radius: 8px;
+    padding: 7px 9px; font-size: 12px; font-family: var(--sans); line-height: 1.5;
+  }
+  .ae-field input:focus { outline: none; border-color: var(--gray-dim); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .ae-field input::placeholder { color: var(--gray-dim); opacity: 1; }
+  .tform-value {
+    display: inline-flex; align-items: center;
+    font-size: 12px;
+    color: var(--fg);
+  }
+  .tform-value-icon {
+    font-size: 13px; line-height: 1;
+    color: var(--gray-dim);
+    margin-right: 5px;
+  }
+  .tform-value > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .repol-note {
+    margin: 0; font-size: 11px; color: var(--gray-dim); line-height: 1.5;
+  }
+states:
+  - {name: Filled, props: {saved: false, repo: {id: atlas, name: atlas, path: /home/ann/work/atlas, created_at: "2026-12-19T09:00:00Z"}, draft: {description: The map of everything, default_branch: main}}}
+  - {name: Saved, props: {saved: true, repo: {id: atlas, name: atlas, path: /home/ann/work/atlas, created_at: "2026-12-19T09:00:00Z"}, draft: {description: The map of everything, default_branch: main}}}
+  - {name: Empty and refused, props: {error: The default branch does not exist in this repository., repo: {id: l, name: lantern, path: /home/ann/work/a-very-long-folder-name/that-goes-on/for-a-while/and-then-some-more/lantern}, draft: {}}}

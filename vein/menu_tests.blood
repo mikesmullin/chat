@@ -1,0 +1,44 @@
+namespace vein
+
+const MENU: str = r#"{"rev":"1","units":[
+ {"component":"menu","state":{"open":false},"emits":[],"on":{"flip":"set open = !open","shut":"set open = false"},"template":"<div @outside=\"shut\"><button @click=\"flip\">b</button><p :if=\"open\"><rich of={md('**hi**')}/></p></div>","states":[{"name":"A"}]},
+ {"page":"home","state":{"n":0},"on":{"hit":"set n = n + 1"},"template":"<main><Menu/><Menu/><i @click=\"hit\">{n}</i><u>far</u></main>"}
+],"ops":{}}"#
+
+priv fn dom_of(a: App, tag: str, skip: u64 = 0) -> u32 {
+    let n: u64 = 0
+    for x in a.rt.old.nodes { if same(a.rt.old.of(x.tag), tag) { if n == skip { return x.dom }; n += 1 } }
+    0
+}
+
+priv fn open(a: App) -> bool { dom_of(a, "p") != 0 }
+
+test "a click elsewhere closes a menu, and still does what it does" {
+    let a = App.new()
+    a.load(MENU)?
+    a.open("home")
+    a.draw()
+    for u in a.lib.units { assert "${u.name} ${u.issues}" == "${u.name} []" }
+    assert a.event(dom_of(a, "button"), "click", "{}")
+    a.draw()
+    assert open(a) && dom_of(a, "strong") != 0
+    // Inside of the menu it stays open.
+    let _ = a.event(dom_of(a, "p"), "click", "{}")
+    a.draw()
+    assert open(a)
+    // On something that listens to the click itself, both happen.
+    assert a.event(dom_of(a, "i"), "click", "{}")
+    a.draw()
+    let out = std.bytes.Bytes.new()
+    a.rt.old.html(mut out)
+    assert !open(a) && std.bytes.Bytes.into_str_lossy(move out).contains(">1</i>")
+    // The other menu opens, and the first one is closed by the same click.
+    assert a.event(dom_of(a, "button", 0), "click", "{}")
+    a.draw()
+    assert a.event(dom_of(a, "button", 1), "click", "{}")
+    a.draw()
+    assert open(a)
+    assert a.event(dom_of(a, "u"), "click", "{}")
+    a.draw()
+    assert !open(a)
+}

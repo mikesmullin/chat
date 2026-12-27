@@ -1,0 +1,258 @@
+component: pr-panel
+group: Version control
+doc: One pull request with its files, whether it can be merged, its diff, what was said, and a place to review it. Before that it is the form that opens one.
+source: harness/app/src/components/pr_panel.rs, vcs.rs, agent_editor.rs
+width: 560px
+props:
+  pr: {type: obj, doc: "What PrThread wants, and {number, title, attachments: [{id, name, kind, url, auto}]}. Without it there is no detail."}
+  form_open: {type: bool, doc: The form for a new one is there.}
+  form: {type: obj, default: {}, doc: "What is in the form: {repo_id, source_branch, target_branch, title, description, attachments}. The attachments are one path in each line."}
+  form_error: {type: str, default: "", doc: Why it could not be opened.}
+  repos: {type: list, default: [], doc: "For the form. Each one is {id, name}."}
+  branches: {type: list, default: [], doc: "The branches of the repository in the form, each {name}."}
+  status: {type: obj, default: {}, doc: What MergePanel wants.}
+  checks: {type: list, default: [], doc: "The runs for this pull request, each {run_id, label, state}."}
+  diff: {type: str, default: "", doc: The text that git diff gives.}
+  diff_open: {type: bool}
+  diff_mode: {type: enum, options: [code, preview], default: code}
+  diff_loading: {type: bool}
+  decision: {type: enum, options: [comment, approve, request_changes, reject], default: comment, doc: Of the review.}
+  comment: {type: str, default: "", doc: The text of the review.}
+  agents: {type: obj, default: {}, doc: "How each name looks, as {planner: {icon, accent}}. A person has the icon user and #aaaaaa. Any other name is a robot in violet."}
+emits:
+  form: "{form}, after each change. When the repository changes, the parent loads its branches."
+  create: "{form}"
+  attach: "{}, the plus. The page has to let the person choose a file."
+  detach: "{id}, the attachment to remove."
+  merge: "{}"
+  cleanup: "{}, to delete the source branch and its worktree."
+  open_run: "{run_id}"
+  diff_open: "{diff_open}"
+  diff_mode: "{diff_mode}"
+  decision: "{decision}"
+  comment: "{comment}"
+  review: "{decision, comment}"
+derive:
+  editable: "pr.state != 'merged' && pr.state != 'rejected'"
+  author: "pr.author_name || pr.author || ''"
+  cleaned: "some(pr.events ?? [], e => e.kind == 'worktree_removed' || e.kind == 'branch_deleted')"
+on:
+  field(name): "emit form {form: put(form, name, event.value)}"
+  repo: "emit form {form: merge(form, {repo_id: event.value, source_branch: ''})}"
+  create: "emit create {form: form}"
+  attach: "emit attach {}"
+  detach(id): "emit detach {id: id}"
+  merge: "emit merge {}"
+  cleanup: "emit cleanup {}"
+  run: "emit open_run {run_id: event.run_id}"
+  fold: "emit diff_open {diff_open: event.open}"
+  mode: "emit diff_mode {diff_mode: event.mode}"
+  decide: "emit decision {decision: event.decision}"
+  write: "emit comment {comment: event.comment}"
+  review: "emit review {decision: event.decision, comment: event.comment}"
+template: |
+  <div class="agent-editor pr-panel">
+    <div :if="form_open" class="prp-form">
+      <PageTitle label="Open a pull request" icon="git-pull-request"/>
+      <select aria-label="Repository" @change="repo"><option value="">choose a repo…</option><option :for="r in repos" :key="r.id" value={r.id} selected={form.repo_id == r.id}>{r.name}</option></select>
+      <select aria-label="Source branch" @change="field('source_branch')"><option value="">source branch (the work)…</option><option :for="b in branches" :key="b.name" value={b.name} selected={form.source_branch == b.name}>{b.name}</option></select>
+      <select aria-label="Target branch" @change="field('target_branch')"><option value="">target branch…</option><option :for="b in branches" :key="b.name" value={b.name} selected={form.target_branch == b.name}>{b.name}</option></select>
+      <input type="text" placeholder="title" value={form.title} @input="field('title')"/>
+      <textarea rows="4" placeholder="description (markdown)" value={form.description} @input="field('description')"/>
+      <textarea rows="2" placeholder="attachment paths (one per line) — files ride the description, never the merge" value={form.attachments} @input="field('attachments')"/>
+      <p :if="form_error" class="prp-error">{form_error}</p>
+      <div class="prp-actions"><button type="button" class="prp-submit" @click="create"><i class="ph ph-git-pull-request"/><span>open pull request</span></button></div>
+    </div>
+    <div :if="pr" class="prp-detail">
+      <PageTitle label="Edit pull request" icon="git-pull-request"/>
+      <div class="agent-editor-head"><span class="agent-editor-title">#{pr.number} {pr.title}</span><PrStatePill state={pr.state}/></div>
+      <div class="prp-sub">
+        <code><i class="ph ph-git-branch"/><span>{pr.source_branch}</span></code>
+        <i class="ph ph-arrow-right"/>
+        <code><i class="ph ph-git-branch"/><span>{pr.target_branch}</span></code>
+        <span>opened by</span>
+        <NameTag name={author} icon={agents[author].icon ?? 'robot'} accent={agents[author].accent ?? '#a78bfa'}/>
+      </div>
+      <div :if="len(pr.attachments) || editable" class="prp-attach">
+        <span :for="at in pr.attachments ?? []" :key="at.id" class="prp-file">
+          <a target="_blank" rel="noopener" href={at.url || '/api/vcs/pr-attachment?id=' + at.id} title={at.auto ? 'artifact from this run' : ''}><i class="ph ph-{ {image: 'image', video: 'film-strip', audio: 'waveform'}[at.kind] || 'paperclip' }"/><span>{at.name}</span></a>
+          <button :if="!at.auto && editable" type="button" class="prp-unattach" title="remove {at.name}" @click="detach(at.id)"><i class="ph ph-x"/></button>
+        </span>
+        <button :if="editable" type="button" class="prp-btn" title="attach a file from this machine" @click="attach"><i class="ph ph-plus"/></button>
+      </div>
+      <div class="prp-body">
+        <MergePanel status={status} checks={checks} cleaned={cleaned} @merge="merge" @cleanup="cleanup" @open_run="run"/>
+        <DiffCard diff={diff} open={diff_open} mode={diff_mode} loading={diff_loading} @toggle="fold" @mode="mode"/>
+        <PrThread pr={pr} agents={agents}/>
+        <ReviewForm :if="status.state != 'merged' && status.state != 'rejected'" decision={decision} comment={comment} @decision="decide" @comment="write" @submit="review"/>
+      </div>
+    </div>
+  </div>
+css: |
+  .agent-editor {
+    display: flex; flex-direction: column; gap: 14px;
+    font-size: 12px; color: var(--gray);
+  }
+  .agent-editor-head {
+    display: flex; align-items: center; gap: 8px;
+  }
+  .agent-editor-title {
+    flex: 1; min-width: 0; font-size: 13px; color: var(--fg);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .prp-detail .agent-editor-head { margin-top: 10px; }
+  .pr-panel { display: flex; flex-direction: column; gap: 10px; }
+  .prp-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .prp-title {
+    flex: 1 1 auto; min-width: 0;
+    font-size: 13px; font-weight: 700; color: var(--fg);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .prp-sub {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 11px; color: var(--gray-dim); flex-wrap: wrap;
+    margin-top: 10px;
+    margin-bottom: 10px;
+  }
+  .prp-sub code {
+    display: inline-flex; align-items: center; gap: 4px;
+    line-height: 1; box-sizing: border-box; height: 20px;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px;
+    padding: 0 5px;
+    color: #797c86;
+  }
+  .prp-sub code span { line-height: 1; display: inline-block; white-space: nowrap; }
+  .prp-attach {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .prp-file {
+    display: inline-flex; align-items: center; gap: 2px;
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 0 4px 0 0; font-size: 10.5px; color: var(--gray);
+    background: var(--panel-2);
+  }
+  .prp-file:hover { border-color: var(--accent); }
+  .prp-attach a {
+    display: inline-flex; align-items: center; gap: 5px; align-self: stretch;
+    padding: 2px 4px 2px 10px; border-radius: 999px 0 0 999px;
+    color: inherit; text-decoration: none; cursor: pointer;
+  }
+  .prp-attach a:hover { color: var(--fg); }
+  .prp-unattach {
+    display: inline-flex; align-items: center;
+    border: 0; border-radius: 50%; padding: 2px;
+    font: inherit; color: var(--gray-dim); background: transparent; cursor: pointer;
+  }
+  .prp-unattach:hover { color: var(--danger, #d9534f); }
+  .prp-body { display: flex; flex-direction: column; gap: 10px; }
+  .prp-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 4px 5px; background: var(--panel-2); color: var(--gray);
+    font: inherit; font-size: 11px; cursor: pointer;
+  }
+  .prp-btn:hover { color: var(--fg); border-color: var(--accent); }
+  .prp-form {
+    display: flex; flex-direction: column; gap: 8px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: var(--panel-2); padding: 11px 12px;
+  }
+  .prp-form h3 { margin: 0; font-size: 12px; font-weight: 700; color: var(--fg); }
+  .prp-form select,
+  .prp-form input,
+  .prp-form textarea {
+    width: 100%; box-sizing: border-box;
+    background: var(--panel); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 9px; font: inherit; font-size: 12px;
+  }
+  .prp-form textarea { resize: vertical; }
+  .prp-form select:focus-visible,
+  .prp-form input:focus-visible,
+  .prp-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .prp-error { margin: 0; font-size: 11px; color: var(--danger, #d9534f); }
+  .prp-actions { display: flex; justify-content: flex-end; }
+  .prp-submit {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 0; border-radius: 8px; padding: 6px 13px;
+    background: var(--accent); color: #fff; font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .prp-form input:focus, .prp-form textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .prp-form input::placeholder, .prp-form textarea::placeholder { color: var(--gray-dim); opacity: 1; }
+states:
+  - name: Waits for a review
+    props:
+      form_open: false
+      diff_open: false
+      decision: approve
+      comment: The tiles look right on both maps.
+      pr: {id: 2, repo_id: atlas, number: 8, title: Show the scale of the map, author: builder, state: review, source_branch: map-scale, target_branch: main, description: A bar with the distance is below the map., created_at: "2026-12-26T09:00:00Z", reviews: [], events: [], attachments: [{id: 3, name: demo.mp4, kind: video}, {id: 4, name: snapshot.png, kind: image, auto: true}, {id: 5, name: notes.txt}]}
+      status: {state: review, approvals: 0, min_approvals: 1, approved: false, mergeable: clean}
+      checks: [{run_id: 12, label: "atlas:verify#3", state: running}]
+      agents: {builder: {icon: hammer, accent: "#7dcfc1"}}
+      diff: |
+        diff --git a/tiles/cache.js b/tiles/cache.js
+        index 111612e..87b90b7 100644
+        --- a/tiles/cache.js
+        +++ b/tiles/cache.js
+        @@ -18,6 +18,8 @@
+         const store = new Map()
+        +const DAY = 24 * 60 * 60 * 1000
+        +const keyOf = (z, x, y, style) => [z, x, y, style].join('/')
+        -const keyOf = (z, x, y) => [z, x, y].join('/')
+         export function read(key) {
+        diff --git a/README.md b/README.md
+        index 4dd30d1..9c22ee4 100644
+        --- a/README.md
+        +++ b/README.md
+        @@ -1,3 +1,7 @@
+         # atlas
+        +
+        +## Tiles
+        +
+        +Tiles stay in the cache for a **day**.
+        -Tiles are drawn on each request.
+         The map of everything.
+  - name: Merged, with the diff open
+    props:
+      diff_open: true
+      diff_mode: preview
+      pr: {id: 1, repo_id: atlas, number: 7, title: Keep the tiles for a day, author: planner, state: merged, source_branch: tiles-cache, target_branch: main, merge_commit: 9f2c41ab77de0011, merged_by: ann, created_at: "2026-12-24T09:04:00Z", updated_at: "2026-12-24T12:31:00Z", description: "The tiles are the same for everyone, so keep them for a **day**.\n\n- the key has the style in it\n- a demo is attached", reviews: [{id: 11, reviewer: reviewer, decision: request_changes, comment: The cache key has to have the style in it., created_at: "2026-12-24T10:12:00Z"}, {id: 12, reviewer: reviewer, decision: approve, created_at: "2026-12-24T11:13:00Z"}, {id: 13, reviewer: ann, decision: comment, comment: Nice. The dark map is right too., created_at: "2026-12-24T12:20:00Z"}], events: [{id: 31, kind: worktree_removed, actor: ann, detail: wde0aca0eda856ce, created_at: "2026-12-24T12:40:00Z"}, {id: 32, kind: branch_deleted, actor: ann, detail: tiles-cache, created_at: "2026-12-24T12:40:01Z"}], attachments: [{id: 3, name: demo.mp4, kind: video}]}
+      status: {state: merged, approvals: 1, min_approvals: 1, approved: true, merge_commit: 9f2c41ab77de0011}
+      decision: request_changes
+      agents: {planner: {icon: compass, accent: "#f5d8a6"}, builder: {icon: hammer, accent: "#7dcfc1"}, reviewer: {icon: seal-check, accent: "#f0b8ce"}, ann: {icon: user, accent: "#aaaaaa"}, ben: {icon: user, accent: "#aaaaaa"}}
+      diff: |
+        diff --git a/tiles/cache.js b/tiles/cache.js
+        index 111612e..87b90b7 100644
+        --- a/tiles/cache.js
+        +++ b/tiles/cache.js
+        @@ -18,6 +18,8 @@
+         const store = new Map()
+        +const DAY = 24 * 60 * 60 * 1000
+        +const keyOf = (z, x, y, style) => [z, x, y, style].join('/')
+        -const keyOf = (z, x, y) => [z, x, y].join('/')
+         export function read(key) {
+        diff --git a/README.md b/README.md
+        index 4dd30d1..9c22ee4 100644
+        --- a/README.md
+        +++ b/README.md
+        @@ -1,3 +1,7 @@
+         # atlas
+        +
+        +## Tiles
+        +
+        +Tiles stay in the cache for a **day**.
+        -Tiles are drawn on each request.
+         The map of everything.
+  - name: Rejected, while the diff is computed
+    props:
+      diff_loading: true
+      diff_mode: code
+      decision: reject
+      pr: {id: 3, repo_id: atlas, number: 9, title: "Remove the old projection, and everything that was only there for the customers who never moved to the new one", author: builder, state: rejected, source_branch: old-projection, target_branch: main, created_at: "2026-12-26T09:00:00Z"}
+      status: {state: rejected, approvals: 0, min_approvals: 1, approved: false}
+  - name: New
+    props: {form_open: true, diff_loading: false, decision: comment, repos: [{id: atlas, name: atlas}, {id: lantern, name: lantern}]}
+  - name: New, filled and refused
+    props: {form_open: true, form_error: A branch cannot go into itself., repos: [{id: atlas, name: atlas}], branches: [{name: main}, {name: map-scale}], form: {repo_id: atlas, source_branch: map-scale, target_branch: main, title: Show the scale of the map, description: A bar with the distance., attachments: /home/ann/demo.mp4}}

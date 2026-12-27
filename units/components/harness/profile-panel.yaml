@@ -1,0 +1,72 @@
+component: profile-panel
+group: Global
+doc: The profile of the person who uses the app, with their devices and their access tokens.
+source: harness/app/src/components/profile_panel.rs, agent_editor.rs
+overlay: true
+width: 420px
+height: 400px
+props:
+  devices: {type: list, default: [], doc: "Each one is {id, fingerprint, ip, userAgent, lastSeenAt}."}
+  pats: {type: list, default: [], doc: As in PatSection.}
+  form: {type: bool, default: false, doc: As in PatSection.}
+  token: {type: str, default: "", doc: As in PatSection.}
+  pat_error: {type: str, default: ""}
+  error: {type: str, default: "", doc: What went wrong with the profile.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  expire: "{id}, the device to log out."
+  form: "{form}, to open or to close the dialog for a new token."
+  create: "{alias, weeks}"
+  revoke: "{id}, a token."
+  copy: "{text}, which the page gives to `copy`."
+  done: The new token was read.
+on:
+  expire(id): "emit expire {id: id}"
+  form: "emit form {form: event.form}"
+  create: "emit create {alias: event.alias, weeks: event.weeks}"
+  revoke: "emit revoke {id: event.id}"
+  copy: "emit copy {text: event.text}"
+  done: emit done
+template: |
+  <div class="agent-editor profile-panel">
+    <div class="agent-editor-head"><i class="ph ph-user"/><span class="agent-editor-title">Profile</span></div>
+    <ValidationInfo message={error}/>
+    <Field label="Devices" hint="most recent activity">
+      <div class="ae-devices">
+        <div :for="d in devices" :key="d.id" class="ae-device">
+          <i class="ph ph-bold ph-{contains(d.userAgent ?? '', 'Mobile') ? 'device-mobile' : 'laptop'} ae-device-icon"/>
+          <span class="ae-device-fp">{d.fingerprint}</span>
+          <span class="ae-device-ip">{d.ip}</span>
+          <span class="ae-device-when"><Reltime at={d.lastSeenAt} now={now}/></span>
+          <button type="button" class="ae-device-del" title="Force-expire this device" @click="expire(d.id)"><i class="ph ph-trash"/></button>
+        </div>
+      </div>
+    </Field>
+    <PatSection pats={pats} form={form} token={token} error={pat_error} @form="form" @create="create" @revoke="revoke" @copy="copy" @done="done"/>
+  </div>
+css: |
+  .agent-editor { display: flex; flex-direction: column; gap: 14px; font-size: 12px; color: var(--gray); }
+  .agent-editor-head { display: flex; align-items: center; gap: 8px; }
+  .agent-editor-title { flex: 1; min-width: 0; font-size: 13px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ae-device-icon { color: #fff; font-size: 12px; line-height: 1.6; flex: 0 0 auto; }
+  .ae-devices {
+    display: flex; flex-direction: column; gap: 4px;
+    padding: 8px 10px; border: 1px solid var(--line-soft, var(--line));
+    border-radius: 8px; min-height: 34px;
+  }
+  .ae-device { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .ae-device-fp, .ae-device-ip { font: 400 11px/1.6 var(--mono); color: var(--gray-dim); overflow-wrap: anywhere; }
+  .ae-device-when { display: inline-flex; }
+  .ae-device-del {
+    border: 0; background: transparent; color: var(--gray-dim);
+    cursor: pointer; padding: 2px; border-radius: 6px; font-size: 12px;
+    line-height: 1;
+    opacity: 0; pointer-events: none; transition: opacity 100ms ease;
+  }
+  .ae-device:hover .ae-device-del, .ae-device-del:focus-visible { opacity: 1; pointer-events: auto; }
+  .ae-device-del:hover { color: var(--danger, #f87171); background: var(--panel-2); }
+states:
+  - {name: Profile, props: {now: 1798120920000, devices: [{id: 1, fingerprint: 4f1c-92ab, ip: 192.0.2.14, userAgent: Desktop, lastSeenAt: "2026-12-24T14:01:20Z"}, {id: 2, fingerprint: 77d0-1e5b, ip: 198.51.100.7, userAgent: Mobile, lastSeenAt: "2026-12-21T08:00:00Z"}], pats: [{id: 1, alias: factory, createdAt: "2026-11-18T09:12:00.000Z", expiresAt: null}, {id: 2, alias: old-laptop, createdAt: "2026-08-01T07:05:00.000Z", expiresAt: null, revoked: true}]}}
+  - {name: Error, props: {error: this device is already gone, pat_error: that did not save}}
+  - {name: Dialog, props: {form: true}}
+  - {name: Nothing yet, props: {}}

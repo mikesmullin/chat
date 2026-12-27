@@ -1,0 +1,34 @@
+component: system-card
+group: Inference
+doc: A line between the messages about what happened, such as who joined. A name with an @ becomes a tag.
+source: harness/app/src/components/system_card.rs
+width: 520px
+props:
+  text: {type: str, required: true}
+  people: {type: obj, default: {}, doc: "The icon and the colour for each name: {planner: {icon, accent}}."}
+  when: {type: str, doc: "How long ago, such as `5min ago`. A line about a command has it."}
+derive:
+  word: "'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'"
+  bits: "split(text, '@')"
+  runs: "map(range(len(bits)), i => {b: bits[i], before: i == 0 ? '' : slice(bits[i - 1], len(bits[i - 1]) - 1), first: i == 0})"
+  cuts: "map(runs, r => put(r, 'n', r.first || (r.before != '' && contains(word + '._%+-', r.before)) ? 0 : find(range(len(r.b) + 1), k => k == len(r.b) || !contains(word + '-_', slice(r.b, k, k + 1)))))"
+  marks: "[-1] + filter(range(len(cuts)), i => cuts[i].n > 0)"
+  spans: "map(range(len(marks)), j => {s: marks[j], e: marks[j + 1] ?? len(bits)})"
+  parts: "filter(flat(map(spans, p => p.s < 0 ? [{text: join(slice(bits, 0, p.e), '@')}] : [{who: slice(bits[p.s], 0, cuts[p.s].n)}, {text: join([slice(bits[p.s], cuts[p.s].n)] + slice(bits, p.s + 1, p.e), '@')}])), p => p.who || p.text != '')"
+template: |
+  <div class="bubble-system">
+    <i class="ph ph-info"/>
+    <span class="status-text"><span :for="p, i in parts" :key="i" class="status-fragment"><NameTag :if="p.who" name={p.who} icon={people[p.who].icon ?? 'robot'} accent={people[p.who].accent ?? '#a78bfa'}/><span :else class="status-plain">{p.text}</span></span></span>
+    <span :if="when" class="name-tag-when">· {when}</span>
+  </div>
+css: |
+  .bubble-system { display: flex; gap: 7px; align-items: center; font-size: 12px; color: var(--gray-dim); line-height: 1.6; padding: 2px 0; white-space: pre-wrap; }
+  .bubble-system i { line-height: 19px; }
+  .status-text { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; font-size: 0; }
+  .status-fragment { display: contents; }
+  .status-plain { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+  .name-tag-when { color: var(--gray-dim); }
+states:
+  - {name: Names, props: {text: "@planner handed over to @builder.", people: {builder: {icon: hammer, accent: "#7dcfc1"}}}}
+  - {name: Address, note: This @ is not a name., props: {text: "The weekly mail went to ann@example.com and to @ann-b, 50% @ once.", people: {ann-b: {icon: user, accent: "#aaaaaa"}}}}
+  - {name: Command, props: {text: The model is large now., when: 5min ago}}

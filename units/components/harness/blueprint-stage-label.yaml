@@ -1,0 +1,16 @@
+component: blueprint-stage-label
+group: Factory
+doc: The mark of a stage and its title, in a row of the inspector.
+source: harness/app/src/components/blueprint_inspector.rs
+props:
+  path: {type: str, required: true}
+  title: {type: str, required: true}
+  nodes: {type: list, default: [], doc: All stages of the blueprint.}
+template: |
+  <span class="bp-insp-stage"><BlueprintStageIcon path={path} nodes={nodes}/><span class="bp-insp-node">{title}</span></span>
+css: |
+  .bp-insp-stage { display: inline-flex; flex: none; align-items: center; gap: 5px; }
+  .bp-insp-node { font-weight: 600; }
+states:
+  - {name: Stage, props: {path: triage, title: Triage, nodes: [{path: triage}, {path: build}, {path: review}]}}
+  - {name: End, props: {path: delivery/end, title: End, nodes: [{path: delivery/end, reserved: true}]}}

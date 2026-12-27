@@ -1,0 +1,515 @@
+/// Sessions, agents, projects and artifacts: what needs the disk, or more than a statement can do.
+namespace harness
+
+pub const SESSIONS_FUNS: [str; 18] = [
+    "sessions.tree", "sessions.answer", "sessions.agent", "sessions.agent_save", "sessions.agent_remove", "sessions.project_create", "sessions.project_settings", "sessions.project_rename", "sessions.project_remove",
+    "sessions.folder", "sessions.folder_make", "sessions.folder_git", "sessions.sandboxes", "sessions.mcp", "sessions.mcp_set", "sessions.file", "sessions.upload", "sessions.icons",
+]
+
+pub fn World.sessions(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Process } fails { Stop } {
+    match name {
+        "sessions.tree" => session_tree(mut h, args)?,
+        "sessions.answer" => ask_answer(mut h, args)?,
+        "sessions.agent" => w.agent_one(mut h, args)?,
+        "sessions.agent_save" => w.agent_save(mut h, args)?,
+        "sessions.agent_remove" => w.agent_remove(mut h, args)?,
+        "sessions.project_create" => w.project_create(mut h, args)?,
+        "sessions.project_settings" => w.project_settings(mut h, args)?,
+        "sessions.project_rename" => w.project_rename(mut h, args)?,
+        "sessions.project_remove" => w.project_remove(mut h, args)?,
+        "sessions.folder" => folder(mut h, args)?,
+        "sessions.folder_make" => { let path = root_of(h, args)?; std.sys.Fs.make_dir_all(path) catch { e => fail Stop.Broken { why: "$path: ${e}" } }; folder(mut h, args)? },
+        "sessions.folder_git" => folder_git(mut h, args)?,
+        "sessions.sandboxes" => w.sandboxes(mut h, args)?,
+        "sessions.mcp" => w.mcp(mut h, args)?,
+        "sessions.mcp_set" => w.mcp_set(mut h, args)?,
+        "sessions.file" => w.artifact_file(mut h, args)?,
+        "sessions.upload" => w.artifact_upload(mut h, args)?,
+        "sessions.icons" => { let all = [h.str(n) for n in icon_names(std.sys.Fs.read_text(ICONS) ?? "")]; h.list(all) },
+        _ => fail Stop.Broken { why: "no such host function" },
+    }
+}
+
+const NOW: str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+
+priv fn refuse(code: str) -> Stop { Stop.Refused { code: code.clone() } }
+priv fn ask_rows(sql: str, params: Vec<bsqlite.OwnedVal>) -> Rows needs { Data } fails { Stop } { Data.read(sql, params) catch { e => fail Stop.Broken { why: e.why() } } }
+priv fn tell_rows(steps: Vec<Step>) -> Rows needs { Data } fails { Stop } {
+    Data.write(steps) catch { e => match e { .Must { code } => fail refuse(code), other => fail Stop.Broken { why: other.why() } } }
+}
+priv fn text(s: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(s) }
+
+// ── The tree of a session ───────────────────────────────────────────────────────────────────────
+
+const NODES: str = "SELECT n.id, n.parent_id, n.seq, n.depth, n.kind, n.participant_id, p.handle, n.content, n.role, n.payload, n.meta, n.visible, n.goto_enabled, n.goto_label, n.ts, n.duration_ms, n.tool_name, n.tool_call_id, n.ok, n.denied FROM nodes n LEFT JOIN participants p ON p.id = n.participant_id WHERE n.conversation_id = ? ORDER BY n.seq"
+const NODE_CASTS: [(str, str); 6] = [("payload", "json"), ("meta", "json"), ("visible", "bool"), ("goto_enabled", "bool"), ("ok", "bool"), ("denied", "bool")]
+
+/// The events in their order. A parent is always older than its child, so one walk from the newest finds the branch.
+priv fn session_tree(mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
+    let id = arg_str(h, args, "id")
+    let at = ask_rows("SELECT event_id FROM cursor WHERE conversation_id = ? AND participant_id = 0", [text(id)])?
+    let rows = from_rows(mut h, ask_rows(NODES, [text(id)])?, [c.clone() for c in NODE_CASTS])
+    let want = if at.items.is_empty() { "" } else { let v = from_sql(mut h, at.items[0][0]); h.text_of(v) }
+    let on: Vec<bool> = [false for _ in 0..rows.len()]
+    let i = rows.len()
+    while i > 0 {
+        i -= 1
+        let row = h.at(rows, i)
+        if !want.is_empty() && h.field_str(row, "id") == want { on[i] = true; want = h.field_str(row, "parent_id") }
+    }
+    let only = h.truthy(arg(h, args, "branch"))
+    let k = h.str("on_path")
+    let out: Vec<vein.Val> = []
+    for i in 0..rows.len() { if !only || on[i] { out.push(h.with(h.at(rows, i), k, vein.Val.Bool(on[i]))) } }
+    h.list(out)
+}
+
+// ── Questions ───────────────────────────────────────────────────────────────────────────────────
+
+/// One answer for each question: a choice, or a text where the question allows one.
+priv fn ask_answer(mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
+    let id = arg_str(h, args, "id")
+    let asked = ask_rows("SELECT questions, status, session_id FROM asks WHERE id = ?", [text(id)])?
+    if asked.items.is_empty() { fail refuse("ask_missing") }
+    let ask = h.at(from_rows(mut h, asked, [("questions", "json")]), 0)
+    // The session of the question decides who may answer, and also a session that shows it.
+    if !h.truthy(arg(h, args, "admin")) {
+        let (me, home) = (to_sql(h, arg(h, args, "me")), text(h.field_str(ask, "session_id")))
+        let seated = ask_rows("SELECT 1 FROM participants WHERE kind = 'user' AND active AND handle = ? AND (conversation_id = ? OR conversation_id IN (SELECT session_id FROM ask_mirrors WHERE ask_id = ?))", [text(arg_str(h, args, "me_handle")), home.clone(), text(id)])?
+        let owner = ask_rows("SELECT 1 FROM resource r WHERE r.kind = 'session' AND r.name = ? AND (r.owner_id = ? OR EXISTS (SELECT 1 FROM grant_ g WHERE g.object_id = r.id AND g.grantee = ? AND g.privilege IN ('post', 'steer')))", [home, me.clone(), me])?
+        if seated.items.is_empty() && owner.items.is_empty() { fail refuse("ask_missing") }
+    }
+    if h.field_str(ask, "status") != "pending" { fail refuse("answered") }
+    let questions = h.field(ask, "questions")
+    let given = arg(h, args, "answers")
+    if !(given is .List { .. }) || given.len() != questions.len() { fail refuse("answers_missing") }
+    let out: Vec<vein.Val> = []
+    let said = std.bytes.Bytes.new()
+    for i in 0..questions.len() {
+        let (q, a) = (h.at(questions, i), h.at(given, i))
+        let options = h.field(q, "options")
+        let choice = h.field(a, "choice")
+        let other = h.field_str(a, "other").trim().clone()
+        let free = !h.has(q, "allowOther") || h.truthy(h.field(q, "allowOther"))
+        let one = if choice is .Num(n) && n >= 0.0 && n.to_u64().to_f64() == n && n.to_u64() < options.len() { pack(mut h, [("choice", choice), ("text", h.at(options, n.to_u64()))]) }
+            else if !other.is_empty() && free { let line = h.str(other.split("\n")[0]); pack(mut h, [("other", vein.Val.Bool(true)), ("text", line)]) }
+            else { fail refuse("answer_wrong") }
+        if i > 0 { said.push_str("\n") }
+        said.push_str("You asked:\n> ${h.field_str(q, "question")}\n\nMy answer:\n${h.field_str(one, "text")}")
+        out.push(one)
+    }
+    let all = h.list(out)
+    let done = tell_rows([Step { sql: "UPDATE asks SET answers = ?, status = 'answered', answered_by = ?, answered_at = $NOW WHERE id = ? AND status = 'pending' RETURNING *", params: [text(h.json_str(all)), text(arg_str(h, args, "me_name")), text(id)] }])?
+    if done.items.is_empty() { fail refuse("answered") }
+    let row = h.at(from_rows(mut h, done, [("questions", "json"), ("answers", "json")]), 0)
+    let reply = h.str(std.bytes.Bytes.into_str_lossy(move said))
+    let resume = h.str(if h.field(row, "run_id") is .Null { "chat" } else { "run" })
+    pack(mut h, [("ask", row), ("text", reply), ("resume", resume)])
+}
+
+// ── Agents ──────────────────────────────────────────────────────────────────────────────────────
+
+/// Where the file of an agent or a worker is. Each part was checked as a name before.
+priv fn World.agent_path(w: World, kind: str, team: str, activity: str, name: str) -> str fails { Stop } {
+    if !is_slug(team) || !is_slug(activity) || !is_slug(name) { fail refuse("bad_name") }
+    "${w.files}/teams/$team/$activity/${if kind == "Worker" { "workers" } else { "agents" }}/$name.yaml"
+}
+
+priv fn agent_row(mut h: vein.Heap, name: str) -> vein.Val needs { Data } fails { Stop } {
+    let rows = ask_rows("SELECT * FROM agents WHERE name = ?", [text(name)])?
+    if rows.items.is_empty() { return vein.Val.Null }
+    h.at(from_rows(mut h, rows, [("models", "json"), ("env", "json"), ("mcp", "json"), ("starters", "json"), ("tools_enabled", "json"), ("parallel_tools", "bool")]), 0)
+}
+
+/// One agent, with the document from the disk when there is one.
+priv fn World.agent_one(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let row = agent_row(mut h, arg_str(h, args, "name"))?
+    if row is .Null { fail refuse("agent_missing") }
+    let path = w.agent_path(h.field_str(row, "kind"), h.field_str(row, "team"), h.field_str(row, "activity"), h.field_str(row, "name")) catch { Stop.Refused { .. } => return row, e => fail e }
+    let doc = read_yaml(mut h, path)?
+    let spec = h.field(doc, "spec")
+    for key in ["tools", "bash_allowlist"] { let k = h.str(key); row = h.with(row, k, h.field(spec, key)) }
+    row
+}
+
+/// The inputs that are part of the document, with their names there. The rest of the document stays as it was.
+const AGENT_KEYS: [(str, str); 19] = [
+    ("model", "model"), ("models", "models"), ("reasoning_effort", "reasoning"), ("engagement", "engagement"), ("icon", "icon"), ("accent_color", "accentColor"), ("avatar", "avatar"), ("isolation", "isolation"), ("sandbox", "sandbox"),
+    ("soul", "system"), ("goals", "goals"), ("memory", "memory"), ("starters", "starters"), ("env", "env"), ("mcp", "mcp"), ("max_turns", "maxTurns"), ("context_window", "contextWindow"), ("parallel_tools", "parallelTools"), ("bash_allowlist", "bash_allowlist"),
+]
+
+/// `#ABC` and `aabbcc` become `#aabbcc`. An empty one is no colour.
+pub fn hex_of(raw: str) -> str fails { Stop } {
+    let s = std.text.ascii_lower_str(raw.trim())
+    if s.starts_with("#") { s = s[1..].clone() }
+    if s.is_empty() { return "" }
+    let b: [u8] = s
+    if (b.len() != 3 && b.len() != 6) || !b.all({ c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') }) { fail refuse("bad_color") }
+    let out = std.bytes.Bytes.new()
+    out.push_str("#")
+    for c in b { out.push_byte(c); if b.len() == 3 { out.push_byte(c) } }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+priv fn pick(a: str, b: str) -> str { if a.is_empty() { b.clone() } else { a.clone() } }
+
+/// The settings of an agent that has no file yet, from its row. So its first change loses nothing.
+priv fn spec_of_row(mut h: vein.Heap, row: vein.Val) -> vein.Val {
+    let out: Vec<vein.Val> = []
+    for (column, key) in AGENT_KEYS {
+        let v = h.field(row, if column == "sandbox" { "containerfile" } else { column })
+        let none = match v { .Null => true, .Str { .. } => h.text_of(v).is_empty(), .Obj { .. } | .List { .. } => v.len() == 0, .Bool(b) => b, _ => false }
+        if !none { out.push(h.str(key)); out.push(v) }
+    }
+    let on = h.field(row, "tools_enabled")
+    if on.len() > 0 {
+        let lines = h.field_str(row, "allowlist").split("\n")
+        let tools: Vec<vein.Val> = []
+        for i in 0..on.len() {
+            let tool = h.text_of(h.at(on, i))
+            if tool == "__none__" { continue }
+            tools.push(h.at(on, i))
+            tools.push(h.str(if lines.any({ l => l == tool }) { "always" } else { "ask" }))
+        }
+        let k = h.str("tools")
+        let v = h.obj(tools)
+        out.push(k)
+        out.push(v)
+    }
+    h.obj(out)
+}
+
+/// Writes the document, and then the copy in the database. A new name or a new place moves the file.
+priv fn World.agent_save(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let old = arg_str(h, args, "name")
+    let was = if old.is_empty() { vein.Val.Null } else { agent_row(mut h, old)? }
+    if !old.is_empty() && was is .Null { fail refuse("agent_missing") }
+    let name = pick(arg_str(h, args, "new_name"), old)
+    let team = pick(arg_str(h, args, "team"), h.field_str(was, "team"))
+    let activity = pick(arg_str(h, args, "activity"), h.field_str(was, "activity"))
+    let kind = if was is .Null { pick(arg_str(h, args, "kind"), "Agent") } else { h.field_str(was, "kind") }
+    let path = w.agent_path(kind, team, activity, name)?
+    if name.len() > 64 || name.contains(".") { fail refuse("bad_name") }
+    if name != old && !(agent_row(mut h, name)? is .Null) { fail refuse("agent_exists") }
+    // An agent of a kind without a file has none to start from.
+    let from = if was is .Null { "" } else { match (try w.agent_path(kind, h.field_str(was, "team"), h.field_str(was, "activity"), old)) { .Ok(p) => p, .Err(e) => match e { .Refused { .. } => "", _ => fail e } } }
+    let doc = if from.is_empty() { vein.Val.Null } else { read_yaml(mut h, from)? }
+    let spec = if h.field(doc, "spec") is .Obj { .. } { h.field(doc, "spec") } else { spec_of_row(mut h, was) }
+    for (input, key) in AGENT_KEYS { let v = arg(h, args, input); if !(v is .Null) { let k = h.str(key); spec = h.with(spec, k, v) } }
+    if !(arg(h, args, "accent_color") is .Null) { let (k, v) = (h.str("accentColor"), h.str(hex_of(arg_str(h, args, "accent_color"))?)); spec = h.with(spec, k, v) }
+    let tools = arg(h, args, "tools")
+    if !(tools is .Null) {
+        // A tool that is off is not in the file. A file without any tool still says so, or else it would get all of them.
+        let on: Vec<vein.Val> = []
+        if !(tools is .Obj { .. }) { fail refuse("bad_tools") }
+        for i in 0..tools.len() {
+            let how = h.text_of(h.val_at(tools, i))
+            if !["none", "ask", "always"].any({ x => x == how }) { fail refuse("bad_tools") }
+            if how != "none" { on.push(h.key_at(tools, i)); on.push(h.val_at(tools, i)) }
+        }
+        let (k, v) = (h.str("tools"), h.obj(on))
+        spec = h.with(spec, k, v)
+    }
+    let isolation = pick(h.field_str(spec, "isolation"), "host")
+    let sandbox = h.field_str(spec, "sandbox")
+    if (isolation == "sandbox") == sandbox.is_empty() { fail refuse("bad_isolation") }
+    if !sandbox.is_empty() {
+        let scope: Vec<(str, vein.Val)> = [("team", h.str(team)), ("activity", h.str(activity))]
+        let have = w.sandboxes(mut h, scope)?
+        let found = false
+        for i in 0..have.len() { if h.field_str(h.at(have, i), "name") == sandbox { found = true } }
+        if !found { fail refuse("sandbox_missing") }
+    }
+    let about = arg(h, args, "description")
+    if about is .Null { about = h.field(h.field(doc, "metadata"), "description") }
+    if about is .Null { about = h.field(was, "description") }
+    let meta: Vec<(str, vein.Val)> = [("team", h.str(team)), ("activity", h.str(activity)), ("name", h.str(name))]
+    if !h.text_of(about).is_empty() { meta.push(("description", about)) }
+    let head = pack(mut h, meta)
+    let whole: Vec<(str, vein.Val)> = [("apiVersion", h.str("chat/v1")), ("kind", h.str(kind)), ("metadata", head), ("spec", spec)]
+    let out = pack(mut h, whole)
+    write_yaml(h, path, out)?
+    if !from.is_empty() && from != path { let _ = (try std.sys.Fs.remove(from)).ok() }
+    cache_agent(mut h, out, old)?
+    let key = h.str(name)
+    w.agent_one(mut h, [("name", key)])?
+}
+
+/// A setting as a text for its column: a list or an object as JSON, and `none` when it is not there.
+priv fn col(h: vein.Heap, spec: vein.Val, key: str, none: str) -> bsqlite.OwnedVal {
+    let v = h.field(spec, key)
+    if v is .Null { text(none) } else if v is .Str { .. } { text(h.text_of(v)) } else { text(h.json_str(v)) }
+}
+
+/// The copy of a document in the database, where the lists and the sessions read it.
+pub fn cache_agent(mut h: vein.Heap, doc: vein.Val, old: str) needs { Data } fails { Stop } {
+    let (meta, spec) = (h.field(doc, "metadata"), h.field(doc, "spec"))
+    let name = h.field_str(meta, "name")
+    let tools = h.field(spec, "tools")
+    let bash = h.field(spec, "bash_allowlist")
+    let names: Vec<vein.Val> = []
+    let allow: Vec<str> = []
+    for i in 0..tools.len() {
+        let tool = h.text_of(h.key_at(tools, i))
+        names.push(h.key_at(tools, i))
+        let terminal = tool.starts_with("terminal") || tool.starts_with("term_") || tool.ends_with("__bash") || tool.ends_with("__exec")
+        if terminal && bash.len() > 0 { for k in 0..bash.len() { allow.push("$tool:${h.text_of(h.at(bash, k))}") } }
+        else if h.text_of(h.val_at(tools, i)) == "always" { allow.push(tool) } else { allow.push("# include: $tool") }
+    }
+    if names.is_empty() { names.push(h.str("__none__")) }
+    let enabled = if tools is .Null { bsqlite.OwnedVal.Null } else { let l = h.list(names); text(h.json_str(l)) }
+    let params: Vec<bsqlite.OwnedVal> = [
+        text(name), text(h.field_str(meta, "description")), col(h, spec, "model", ""), col(h, spec, "models", "[]"), col(h, spec, "reasoning", ""), col(h, spec, "engagement", "invoked"), to_sql(h, h.field(spec, "icon")), to_sql(h, h.field(spec, "accentColor")), to_sql(h, h.field(spec, "avatar")), col(h, spec, "isolation", "host"), col(h, spec, "sandbox", ""), col(h, spec, "system", ""), col(h, spec, "goals", ""), col(h, spec, "memory", ""),
+        col(h, spec, "starters", "[]"), col(h, spec, "env", "{}"), col(h, spec, "mcp", "[]"), to_sql(h, h.field(spec, "maxTurns")), to_sql(h, h.field(spec, "contextWindow")), if h.field(spec, "parallelTools") is .Bool(false) { bsqlite.OwnedVal.Int(0) } else { bsqlite.OwnedVal.Int(1) }, enabled, text(std.text.join(allow, "\n")), text(h.field_str(meta, "team")), text(h.field_str(meta, "activity")), text(h.field_str(doc, "kind")),
+    ]
+    let steps: Vec<Step> = []
+    if !old.is_empty() && old != name { steps.push(Step { sql: "UPDATE agents SET name = ? WHERE name = ?", params: [text(name), text(old)] }) }
+    steps.push(Step { sql: "INSERT INTO agents (name, description, model, models, reasoning_effort, engagement, icon, accent_color, avatar, isolation, containerfile, soul, goals, memory, starters, env, mcp, max_turns, context_window, parallel_tools, tools_enabled, allowlist, team, activity, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, $NOW, $NOW) ON CONFLICT (name) DO UPDATE SET description = excluded.description, model = excluded.model, models = excluded.models, reasoning_effort = excluded.reasoning_effort, engagement = excluded.engagement, icon = excluded.icon, accent_color = excluded.accent_color, avatar = excluded.avatar, isolation = excluded.isolation, containerfile = excluded.containerfile, soul = excluded.soul, goals = excluded.goals, memory = excluded.memory, starters = excluded.starters, env = excluded.env, mcp = excluded.mcp, max_turns = excluded.max_turns, context_window = excluded.context_window, parallel_tools = excluded.parallel_tools, tools_enabled = excluded.tools_enabled, allowlist = excluded.allowlist, team = excluded.team, activity = excluded.activity, kind = excluded.kind, updated_at = excluded.updated_at", params })
+    let _ = tell_rows(steps)?
+}
+
+priv fn World.agent_remove(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let name = arg_str(h, args, "name")
+    let was = agent_row(mut h, name)?
+    if was is .Null { fail refuse("agent_missing") }
+    if (try w.agent_path(h.field_str(was, "kind"), h.field_str(was, "team"), h.field_str(was, "activity"), name)).ok() is .Some(path) { let _ = (try std.sys.Fs.remove(path)).ok() }
+    let _ = tell_rows([Step { sql: "DELETE FROM agents WHERE name = ?", params: [text(name)] }])?
+    pack(mut h, [("name", h.field(was, "name"))])
+}
+
+// ── Projects ────────────────────────────────────────────────────────────────────────────────────
+
+const PROJECT_KEYS: [str; 9] = ["purpose", "notes", "routing", "memoryHigh", "workspaceRoot", "worktree", "soul", "participants", "lead"]
+
+/// `Maps/Tiles` is a project inside of another. Spaces around a part do not count.
+pub fn project_name(raw: str) -> str fails { Stop } {
+    let parts: Vec<str> = []
+    for p in raw.split("/") { let t = p.trim().clone(); if !t.is_empty() { parts.push(t) } }
+    let name = std.text.join(parts, "/")
+    let b: [u8] = name
+    if parts.is_empty() || parts.len() > 8 || name.len() > 200 || parts.any({ p => p == "." || p == ".." }) || b.any({ c => c < ' ' || c == 127 }) { fail refuse("bad_name") }
+    name
+}
+
+/// Writes the projects of one activity to their file. Without any, there is no file.
+priv fn World.projects_write(w: World, mut h: vein.Heap, team: str, activity: str) needs { Data, std.sys.Fs } fails { Stop } {
+    if !is_slug(team) || !is_slug(activity) { return }
+    let path = "${w.files}/teams/$team/$activity/projects.yaml"
+    let rows = from_rows(mut h, ask_rows("SELECT name, settings FROM projects WHERE team = ? AND activity = ? ORDER BY name", [text(team), text(activity)])?, [("settings", "json")])
+    if rows.len() == 0 { let _ = (try std.sys.Fs.remove(path)).ok(); return }
+    let list: Vec<vein.Val> = []
+    for i in 0..rows.len() {
+        let row = h.at(rows, i)
+        let one: Vec<(str, vein.Val)> = [("name", h.field(row, "name"))]
+        for key in PROJECT_KEYS { let v = h.field(h.field(row, "settings"), key); if !(v is .Null) { one.push((key.clone(), v)) } }
+        list.push(pack(mut h, one))
+    }
+    let meta: Vec<(str, vein.Val)> = [("team", h.str(team)), ("activity", h.str(activity))]
+    let head = pack(mut h, meta)
+    let all = h.list(list)
+    let spec = pack(mut h, [("projects", all)])
+    let whole: Vec<(str, vein.Val)> = [("apiVersion", h.str("chat/v1")), ("kind", h.str("Project")), ("metadata", head), ("spec", spec)]
+    let doc = pack(mut h, whole)
+    write_yaml(h, path, doc)?
+}
+
+priv fn project_row(mut h: vein.Heap, name: str) -> vein.Val needs { Data } fails { Stop } {
+    let rows = ask_rows("SELECT p.name, p.team, p.activity, p.settings, p.created_at, (SELECT count(*) FROM conversation c WHERE c.project = p.name) AS sessions FROM projects p WHERE p.name = ?", [text(name)])?
+    if rows.items.is_empty() { return vein.Val.Null }
+    h.at(from_rows(mut h, rows, [("settings", "json")]), 0)
+}
+
+priv fn World.project_create(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let name = project_name(arg_str(h, args, "name"))?
+    let (team, activity) = (arg_str(h, args, "team"), arg_str(h, args, "activity"))
+    if !is_slug(team) || !is_slug(activity) { fail refuse("bad_scope") }
+    if !(project_row(mut h, name)? is .Null) { fail refuse("project_exists") }
+    let _ = tell_rows([Step { sql: "INSERT INTO projects (name, created_at, settings, team, activity) VALUES (?, $NOW, '{}', ?, ?)", params: [text(name), text(team), text(activity)] }])?
+    w.projects_write(mut h, team, activity)?
+    project_row(mut h, name)?
+}
+
+/// Changes some settings. One that is null or empty goes away, and one that is not sent stays.
+priv fn World.project_settings(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let row = project_row(mut h, arg_str(h, args, "name"))?
+    if row is .Null { fail refuse("project_missing") }
+    let patch = arg(h, args, "settings")
+    if !(patch is .Obj { .. }) { fail refuse("bad_settings") }
+    for i in 0..patch.len() { let key = h.text_of(h.key_at(patch, i)); if !PROJECT_KEYS.any({ k => k == key }) { fail refuse("bad_settings") } }
+    let was = h.field(row, "settings")
+    let next: Vec<(str, vein.Val)> = []
+    for key in PROJECT_KEYS {
+        let v = if h.has(patch, key) { h.field(patch, key) } else { h.field(was, key) }
+        let gone = match v { .Null => true, .Str { .. } => h.text_of(v).trim().is_empty(), .Obj { .. } | .List { .. } => v.len() == 0, _ => false }
+        if !gone { next.push((key.clone(), v)) }
+    }
+    let all = pack(mut h, next)
+    let _ = tell_rows([Step { sql: "UPDATE projects SET settings = ? WHERE name = ?", params: [text(h.json_str(all)), text(h.field_str(row, "name"))] }])?
+    w.projects_write(mut h, h.field_str(row, "team"), h.field_str(row, "activity"))?
+    project_row(mut h, h.field_str(row, "name"))?
+}
+
+/// The projects below it and the sessions in them move along.
+priv fn World.project_rename(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let from = arg_str(h, args, "name")
+    let to = project_name(arg_str(h, args, "to"))?
+    let row = project_row(mut h, from)?
+    if row is .Null { fail refuse("project_missing") }
+    if to == from { return row }
+    if to.starts_with("$from/") { fail refuse("project_inside") }
+    let below = "substr(name, 1, length(?) + 1) = ? || '/'"
+    let taken = ask_rows("SELECT 1 FROM projects WHERE name = ? OR name IN (SELECT ? || substr(name, length(?) + 1) FROM projects WHERE $below)", [text(to), text(to), text(from), text(from), text(from)])?
+    if !taken.items.is_empty() { fail refuse("project_exists") }
+    let scopes = from_rows(mut h, ask_rows("SELECT DISTINCT team, activity FROM projects WHERE name = ? OR $below", [text(from), text(from), text(from)])?, [])
+    let _ = tell_rows([
+        Step { sql: "UPDATE projects SET name = ? || substr(name, length(?) + 1) WHERE name = ? OR $below", params: [text(to), text(from), text(from), text(from), text(from)] },
+        Step { sql: "UPDATE conversation SET project = ? || substr(project, length(?) + 1) WHERE project = ? OR substr(project, 1, length(?) + 1) = ? || '/'", params: [text(to), text(from), text(from), text(from), text(from)] },
+    ])?
+    for i in 0..scopes.len() { let s = h.at(scopes, i); w.projects_write(mut h, h.field_str(s, "team"), h.field_str(s, "activity"))? }
+    project_row(mut h, to)?
+}
+
+/// Its sessions stay, and are in no project then.
+priv fn World.project_remove(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let name = arg_str(h, args, "name")
+    if project_row(mut h, name)? is .Null { fail refuse("project_missing") }
+    let scopes = from_rows(mut h, ask_rows("SELECT DISTINCT team, activity FROM projects WHERE name = ? OR substr(name, 1, length(?) + 1) = ? || '/'", [text(name), text(name), text(name)])?, [])
+    let free = tell_rows([
+        Step { sql: "DELETE FROM projects WHERE name = ? OR substr(name, 1, length(?) + 1) = ? || '/'", params: [text(name), text(name), text(name)] },
+        Step { sql: "UPDATE conversation SET project = NULL WHERE project = ? OR substr(project, 1, length(?) + 1) = ? || '/' RETURNING id", params: [text(name), text(name), text(name)] },
+    ])?
+    for i in 0..scopes.len() { let s = h.at(scopes, i); w.projects_write(mut h, h.field_str(s, "team"), h.field_str(s, "activity"))? }
+    pack(mut h, [("unfiled", vein.Val.of_u64(free.items.len()))])
+}
+
+// ── Folders ─────────────────────────────────────────────────────────────────────────────────────
+
+priv fn root_of(h: vein.Heap, args: Vec<(str, vein.Val)>) -> str fails { Stop } {
+    let path = arg_str(h, args, "path").trim().clone()
+    let b: [u8] = path
+    if !path.starts_with("/") || path.split("/").any({ p => p == ".." }) || b.any({ c => c < ' ' || c == ':' || c == ',' }) { fail refuse("bad_root") }
+    path
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(path)).ok() is .Some(_) }
+
+priv fn folder(mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs } fails { Stop } {
+    let path = root_of(h, args)?
+    pack(mut h, [("exists", vein.Val.Bool(is_there(path))), ("git", vein.Val.Bool(is_there("$path/.git")))])
+}
+
+priv fn folder_git(mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let path = root_of(h, args)?
+    if !is_there("$path/.git") {
+        std.sys.Fs.make_dir_all(path) catch { e => fail Stop.Broken { why: "$path: ${e}" } }
+        let g = git(path, ["init", "--quiet"])
+        if !g.ok { fail Stop.Broken { why: "git init: ${g.err}" } }
+    }
+    folder(mut h, args)?
+}
+
+// ── What is defined for an activity ─────────────────────────────────────────────────────────────
+
+priv fn World.scope_dir(w: World, h: vein.Heap, args: Vec<(str, vein.Val)>) -> str fails { Stop } {
+    let (team, activity) = (arg_str(h, args, "team"), arg_str(h, args, "activity"))
+    if !is_slug(team) || !is_slug(activity) { fail refuse("bad_scope") }
+    "${w.files}/teams/$team/$activity"
+}
+
+priv fn World.sandboxes(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs } fails { Stop } {
+    let dir = "${w.scope_dir(h, args)?}/sandboxes"
+    let out: Vec<vein.Val> = []
+    for f in files_in(dir, ".yaml") {
+        // As in the source, a file that nobody can read is no sandbox.
+        let .Ok(doc) = (try read_yaml(mut h, "$dir/$f")) else { continue }
+        let (name, image) = (h.field(h.field(doc, "metadata"), "name"), h.field(h.field(doc, "spec"), "image"))
+        if h.field_str(doc, "kind") == "Sandbox" && !h.text_of(name).is_empty() && !h.text_of(image).trim().is_empty() { out.push(pack(mut h, [("name", name), ("image", image)])) }
+    }
+    h.list(out)
+}
+
+/// The servers that an activity uses. Which ones there are, and whether one is connected, only the agent engine knows.
+priv fn World.mcp(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs } fails { Stop } {
+    let dir = w.scope_dir(h, args)?
+    let on = h.field(h.field(read_yaml(mut h, "$dir/mcp.yaml")?, "spec"), "enabled")
+    let list = if on is .List { .. } { on } else { h.list([]) }
+    pack(mut h, [("enabled", list)])
+}
+
+priv fn World.mcp_set(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs } fails { Stop } {
+    let dir = w.scope_dir(h, args)?
+    let name = arg_str(h, args, "name").trim().clone()
+    if name.is_empty() { fail refuse("bad_name") }
+    let doc = read_yaml(mut h, "$dir/mcp.yaml")?
+    let was = h.field(h.field(doc, "spec"), "enabled")
+    let names: Vec<str> = []
+    for i in 0..was.len() { let n = h.text_of(h.at(was, i)); if n != name { names.push(n) } }
+    if h.truthy(arg(h, args, "enabled")) { names.push(name) }
+    names.sort()
+    let items = [h.str(n) for n in names]
+    let (k, v) = (h.str("enabled"), h.list(items))
+    // The rest of the file, such as the picture of a server, stays.
+    let spec = if h.field(doc, "spec") is .Obj { .. } { h.field(doc, "spec") } else { h.obj([]) }
+    let next = h.with(spec, k, v)
+    let meta: Vec<(str, vein.Val)> = [("team", arg(h, args, "team")), ("activity", arg(h, args, "activity"))]
+    let head = pack(mut h, meta)
+    let whole: Vec<(str, vein.Val)> = [("apiVersion", h.str("chat/v1")), ("kind", h.str("McpScope")), ("metadata", head), ("spec", next)]
+    let out = pack(mut h, whole)
+    write_yaml(h, "$dir/mcp.yaml", out)?
+    pack(mut h, [("enabled", v)])
+}
+
+/// The stylesheet decides which icons there are.
+const ICONS: str = "web/public/vendor/phosphor/phosphor.css"
+
+/// The names in rules such as `.ph-gear:before`, sorted and each one once.
+pub fn icon_names(css: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = css.split(".ph-")
+    for i in 1..parts.len() { if parts[i].contains(":before") { let name = parts[i].split(":before")[0]; let b: [u8] = name; if b.len() > 0 && b.all({ c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' }) { out.push(name.clone()) } } }
+    out.sort()
+    out.dedup()
+    out
+}
+
+// ── Files ───────────────────────────────────────────────────────────────────────────────────────
+
+/// The media type of a file name. What a browser would run comes as text or as a download.
+pub fn mime_of(name: str) -> str {
+    let parts = name.split(".")
+    match std.text.ascii_lower_str(parts[parts.len() - 1]) {
+        "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", "svg" => "image/svg+xml",
+        "mp4" => "video/mp4", "webm" => "video/webm", "mov" => "video/quicktime", "mp3" => "audio/mpeg", "wav" => "audio/wav", "ogg" => "audio/ogg", "m4a" => "audio/mp4", "pdf" => "application/pdf",
+        "txt" | "md" | "log" | "json" | "yaml" | "yml" | "csv" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Where the file of an artifact is. The engine sends its bytes.
+priv fn World.artifact_file(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let rows = ask_rows("SELECT path, name FROM artifacts WHERE id = ? AND (session_id = ? OR (owner_kind = 'session' AND owner_id = ?))", [to_sql(h, arg(h, args, "artifact")), text(arg_str(h, args, "id")), text(arg_str(h, args, "id"))])?
+    if rows.items.is_empty() { fail refuse("file_missing") }
+    let row = h.at(from_rows(mut h, rows, []), 0)
+    let .Some(path) = place("${w.files}/artifacts", h.field_str(row, "path")) else { fail refuse("file_missing") }
+    if !is_there(path) { fail refuse("file_missing") }
+    let all: Vec<(str, vein.Val)> = [("path", h.str(path)), ("type", h.str(mime_of(path)))]
+    pack(mut h, all)
+}
+
+/// A picture for a session. The name on the disk is new, so nothing of the caller is part of a path.
+priv fn World.artifact_upload(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let name = arg_str(h, args, "name")
+    let mime = mime_of(name)
+    if !["image/png", "image/jpeg", "image/gif", "image/webp"].any({ m => m == mime }) { fail refuse("no_picture") }
+    let data = std.enc.base64_decode_vec(arg_str(h, args, "data"), std.enc.Base64.Standard) catch { _ => fail refuse("no_picture") }
+    if data.is_empty() { fail refuse("no_picture") }
+    let session = arg_str(h, args, "id")
+    let parts = name.split(".")
+    let rel = "$session/${arg_str(h, args, "new_id")}.${std.text.ascii_lower_str(parts[parts.len() - 1])}"
+    let .Some(path) = place("${w.files}/artifacts", rel) else { fail refuse("no_picture") }
+    std.sys.Fs.make_dir_all("${w.files}/artifacts/$session") catch { e => fail Stop.Broken { why: "${e}" } }
+    let size = data.len()
+    std.sys.Fs.write(path, data) catch { e => fail Stop.Broken { why: "$path: ${e}" } }
+    let rows = tell_rows([Step { sql: "INSERT INTO artifacts (owner_kind, owner_id, session_id, kind, name, mime, size, path, source, created_at) VALUES ('session', ?, ?, 'media', ?, ?, ?, ?, 'upload', $NOW) RETURNING *", params: [text(session), text(session), text(name), text(mime), bsqlite.OwnedVal.Int(size.to_i64()), text(rel)] }])?
+    h.at(from_rows(mut h, rows, []), 0)
+}

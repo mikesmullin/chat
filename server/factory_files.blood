@@ -1,0 +1,91 @@
+/// What the definitions on disk have in common: YAML with many documents, the scope of a file, and one writer at a time.
+namespace harness
+
+/// One document of a YAML file. Its scope is in its metadata, or else in its path: teams/<team>/<activity>.
+pub struct Res { pub path: str, pub doc: vein.Val, pub kind: str, pub team: str, pub activity: str, pub alone: bool }
+
+/// Folders that hold what programs make, and no definitions.
+const NOT_DEFINITIONS: [str; 6] = ["artifacts", "worktrees", "bin", "vcs", "target", "node_modules"]
+
+pub fn low(s: str) -> str { std.text.ascii_lower_str(s.trim()) }
+
+/// The text of a scalar, also of a number or a bool.
+pub fn scalar(h: vein.Heap, v: vein.Val) -> str { match v { .Str { .. } => h.text_of(v), .Num(_) | .Bool(_) => h.json_str(v), _ => "" } }
+pub fn scalar_at(h: vein.Heap, v: vein.Val, key: str) -> str { scalar(h, h.field(v, key)) }
+
+/// A list of texts. One text is a list with one.
+pub fn words(h: vein.Heap, v: vein.Val) -> Vec<str> {
+    match v {
+        .List { .. } => { let out: Vec<str> = []; for i in 0..v.len() { let s = scalar(h, h.at(v, i)); if !s.is_empty() { out.push(s) } }; out },
+        _ => { let s = scalar(h, v); if s.is_empty() { [] } else { [s] } },
+    }
+}
+
+pub fn strs(mut h: vein.Heap, all: Vec<str>) -> vein.Val { let out = [h.str(s) for s in all]; h.list(out) }
+
+/// The value of a key in metadata, or else at the top.
+pub fn meta(h: vein.Heap, doc: vein.Val, key: str) -> vein.Val { let m = h.field(h.field(doc, "metadata"), key); if m is .Null { h.field(doc, key) } else { m } }
+/// The value of a key in spec, or else at the top.
+pub fn spec(h: vein.Heap, doc: vein.Val, key: str) -> vein.Val { let m = h.field(h.field(doc, "spec"), key); if m is .Null { h.field(doc, key) } else { m } }
+
+/// The files below a folder, without links and without what starts with a dot.
+pub fn tree(root: str) -> Vec<str> needs { std.sys.Fs } { let out: Vec<str> = []; branch(root, "", 0, mut out); out }
+
+priv fn branch(root: str, rel: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    if depth > 12 { return }
+    for e in std.sys.Fs.list(if rel.is_empty() { root.clone() } else { "$root/$rel" }) ?? [] {
+        if e.name.starts_with(".") || NOT_DEFINITIONS.any({ n => n == e.name }) { continue }
+        let path = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
+        match e.kind { .Dir => branch(root, path, depth + 1, mut out), .File => out.push(path), _ => {} }
+    }
+}
+
+pub fn is_yaml(path: str) -> bool { path.ends_with(".yaml") || path.ends_with(".yml") }
+
+/// The documents of a file. One that is no YAML is left out, and its reason is in the second list.
+pub fn docs_of(mut h: vein.Heap, text: str) -> (Vec<vein.Val>, Vec<str>) {
+    let (out, bad): (Vec<vein.Val>, Vec<str>) = ([], [])
+    let part = ""
+    let parts: Vec<str> = []
+    for line in text.lines() { if line.trim() == "---" && !line.starts_with(" ") { parts.push(part.clone()); part = "" } else { part.push(line); part.push("\n") } }
+    parts.push(part)
+    for p in parts {
+        if p.trim().is_empty() { continue }
+        match (try h.yaml(p)) { .Ok(v) => if !(v is .Null) { out.push(v) }, .Err(e) => bad.push(e.why.clone()) }
+    }
+    (out, bad)
+}
+
+/// Every document of one kind.
+pub fn resources(mut h: vein.Heap, root: str, kind: str) -> Vec<Res> needs { std.sys.Fs } {
+    let out: Vec<Res> = []
+    for path in tree(root) {
+        if !is_yaml(path) { continue }
+        let text = std.sys.Fs.read_text("$root/$path") ?? continue
+        if !text.contains("kind:") || !text.contains(kind) { continue }
+        let (docs, _) = docs_of(mut h, text)
+        for d in docs {
+            if h.field_str(d, "kind") != kind || h.field_str(d, "apiVersion") != "chat/v1" { continue }
+            let (team, activity) = scope_of(path)
+            let (t, a) = (scalar(h, meta(h, d, "team")), scalar(h, meta(h, d, "activity")))
+            out.push(Res { path: path.clone(), doc: d, kind: kind.clone(), team: low(if t.is_empty() { team } else { t }), activity: low(if a.is_empty() { activity } else { a }), alone: docs.len() == 1 })
+        }
+    }
+    out
+}
+
+/// teams/<team>/<activity>/… says where a file belongs.
+pub fn scope_of(path: str) -> (str, str) {
+    let p = path.split("/")
+    if p.len() < 3 || p[0] != "teams" { return ("", "") }
+    (p[1].clone(), if p.len() > 3 { p[2].clone() } else { "" })
+}
+
+/// One thing that is wrong with what the caller sent.
+pub fn wrong_input(path: str, why: str) -> Stop { Stop.Bad { issues: [hyper.Issue { path: path.clone(), code: "invalid", message: why.clone() }] } }
+
+pub fn ask(sql: str, params: Vec<bsqlite.OwnedVal>) -> Vec<Vec<bsqlite.OwnedVal>> needs { Data } fails { Stop } { let r = Data.read(sql, params) catch { e => fail Stop.Broken { why: e.why() } }; r.items }
+pub fn put(steps: Vec<Step>) -> Rows needs { Data } fails { Stop } { Data.write(steps) catch { e => fail Stop.Broken { why: e.why() } } }
+pub fn t(s: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(s) }
+pub fn cell_str(v: bsqlite.OwnedVal) -> str { match v { .Text(b) => std.text.from_utf8_lossy(b), .Int(n) => "$n", _ => "" } }
+pub fn cell_num(v: bsqlite.OwnedVal) -> f64 { match v { .Int(n) => n.to_f64(), .Real(x) => x, _ => 0.0 } }

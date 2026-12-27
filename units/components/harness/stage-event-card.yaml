@@ -1,0 +1,64 @@
+component: stage-event-card
+group: Inference
+doc: The end of a stage, with the messages that its worker sent. A click opens the session of the worker.
+source: harness/app/src/components/stage_event_card.rs
+width: 560px
+props:
+  event: {type: obj, required: true, doc: "{stage, stageTitle, worker, session, state, ms, error, messages: [{summary, detail}]}. The state is success or something else."}
+  running: {type: bool, doc: The stage goes on. Then only its title and its time are there.}
+  started: {type: num, doc: "Milliseconds since 1970, for the clock."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+  open: {type: bool, default: true, doc: The messages are open.}
+emits:
+  open: "{session}"
+  toggle: "{open}, after a click on the messages."
+derive:
+  count: "len(event.messages ?? [])"
+  ok: "event.state == 'success'"
+  secs: "floor((event.ms ?? 0) / 1000)"
+  length: "secs < 60 ? secs + 's' : floor(secs / 60) + 'min ' + secs % 60 + 's'"
+  stage: "event.stage ?? ''"
+  slug: "join(map(range(len(stage)), i => contains('abcdefghijklmnopqrstuvwxyz0123456789', lower(slice(stage, i, i + 1))) ? lower(slice(stage, i, i + 1)) : '-'), '')"
+  session: "event.session"
+on:
+  open: "emit open {session: session}"
+  toggle: "emit toggle {open: event.open}"
+template: |
+  <div class="stage-event">
+    <FoldCard :if="count > 0 && !running" icon="envelope-simple" heading="Received {count} {count == 1 ? 'message' : 'messages'} from {event.worker} worker" open={open} @toggle="toggle"><div class="fold-body"><div :for="m, i in event.messages" :key="i" class="stage-msg"><span class="stage-msg-summary">{m.summary}</span><span class="stage-msg-detail">{m.detail}</span></div></div></FoldCard>
+    <button :if="running" class="stage-done" type="button" @click="open"><i class="ph ph-cube"/><span class="stage-done-title">{event.stageTitle}</span><span class="stage-done-when">Running</span><UiDuration start={started} now={now} text="0s"/></button>
+    <button :else class="stage-done" type="button" title="Open the {event.worker} session" @click="open">
+      <i class="ph ph-cube stage-done-cube" aria-hidden="true" style="color: var(--stage-{slug}, var(--mjs-accent, var(--accent)))"/>
+      <span class="stage-done-title">{event.stageTitle}</span>
+      <span class="stage-done-when">{ok ? 'Completed in' : 'Failed after'} {length}</span>
+      <i class="ph ph-{ok ? 'check-circle' : 'x-circle'} stage-done-mark is-{ok ? 'success' : 'fail'}" aria-hidden="true"/>
+      <span :if="!ok && event.error" class="stage-done-err">{event.error}</span>
+    </button>
+  </div>
+css: |
+  .fold-body { font-size: 13px; line-height: 1.5; word-break: break-word; }
+  .fold-card.is-collapsed .fold-body { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: none; }
+  .stage-event { line-height: normal; }
+  .stage-msg { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; }
+  .stage-msg + .stage-msg { margin-top: 6px; }
+  .stage-msg-summary { font-weight: 600; }
+  .fold-card.is-collapsed .stage-msg, .fold-card.is-collapsed .stage-msg-summary, .fold-card.is-collapsed .stage-msg-detail { display: inline; margin: 0; padding: 0; white-space: inherit; border: 0; background: transparent; }
+  .stage-done {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    margin: 2px 0 8px; padding: 6px 8px; border-radius: 8px; border: 0;
+    background: transparent; color: var(--fg); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  }
+  .stage-done:hover { background: var(--panel-2); }
+  .stage-done:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .stage-done-cube { font-size: 15px; flex: none; }
+  .stage-done-title { font-weight: 600; }
+  .stage-done-when { color: var(--gray-dim); }
+  .stage-done-mark { flex: none; font-size: 15px; }
+  .stage-done-mark.is-success { color: var(--pastel-green, #22c55e); }
+  .stage-done-mark.is-fail { color: var(--danger, #d9534f); }
+  .stage-done-err { color: var(--danger, #d9534f); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+states:
+  - {name: Completed, props: {event: {stage: build/code, stageTitle: Build, worker: builder, session: s2, state: success, ms: 540000, messages: [{summary: The key has the style in it now., detail: Two styles had the same tile before.}, {summary: The tests are green., detail: 214 of them.}]}}}
+  - {name: Closed, props: {open: false, event: {stage: build/code, stageTitle: Build, worker: builder, session: s2, state: success, ms: 42000, messages: [{summary: Done., detail: Nothing else.}]}}}
+  - {name: Failed, props: {event: {stage: review, stageTitle: Review, worker: reviewer, session: s3, state: fail, ms: 72000, error: "The sandbox was gone before the review was over, and nobody started another one", messages: []}}}
+  - {name: Running, props: {running: true, started: 1798120620000, now: 1798120920000, event: {stageTitle: Review, session: s3}}}

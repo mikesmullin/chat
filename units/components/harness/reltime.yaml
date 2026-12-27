@@ -1,0 +1,32 @@
+component: reltime
+group: Global
+doc: How long ago something was, in one unit. It counts by itself.
+source: harness/app/src/components/reltime.rs
+props:
+  at: {type: any, doc: "The time, as ISO text or in milliseconds. Without one it shows three dots."}
+  title: {type: str, doc: What the pointer shows.}
+  suffix: {type: str, doc: "Text behind a time, such as ` ago`."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+derive:
+  text: "at == null || at == '' ? '…' : since(at, now ?? $now)"
+template: |
+  <span class="ui-reltime" title={title}>{text}{text != '…' && text != '—' ? suffix : ''}</span>
+css: |
+  .ui-reltime {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    flex: 0 0 auto;
+    white-space: nowrap;
+    min-width: 4ch;
+  }
+  .ptree-time .ui-reltime { min-width: 0; font: inherit; color: inherit; }
+  .ae-device-when .ui-reltime { font: 400 11px/1.6 var(--mono); color: var(--gray-dim); }
+states:
+  - {name: Seconds, props: {at: "2026-12-24T14:01:48Z", now: 1798120920000}}
+  - {name: Minutes, props: {at: "2026-12-24T13:42:00Z", now: 1798120920000}}
+  - {name: Hours, props: {at: "2026-12-24T09:02:00+02:00", now: 1798120920000, title: created Thu Dec 24}}
+  - {name: Days, props: {at: 1797775320000, now: 1798120920000, suffix: " ago"}}
+  - {name: Months, props: {at: "2026-09-01", now: 1798120920000}}
+  - {name: No time yet, props: {}}
+  - {name: Not a time, props: {at: soon, suffix: " ago"}}

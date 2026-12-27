@@ -135,6 +135,12 @@ pub fn Heap.truthy(_h: Heap, v: Val) -> bool {
 }
 
 pub fn Heap.eq(h: Heap, a: Val, b: Val) -> bool {
+    // The same place is the same value, because nothing in the heap ever changes.
+    match a {
+        .List { off, len } => if b is .List { off: o, len: n } && o == off && n == len { return true },
+        .Obj { off, len } => if b is .Obj { off: o, len: n } && o == off && n == len { return true },
+        _ => {},
+    }
     match a {
         .Null => b is .Null,
         .Bool(x) => if b is .Bool(y) { x == y } else { false },

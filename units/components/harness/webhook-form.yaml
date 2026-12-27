@@ -1,0 +1,141 @@
+component: webhook-form
+group: Automation
+doc: The form of a webhook. The parent keeps the draft. A new webhook has no `original`, and then it asks for the name. A saved one also shows what it starts and what came in.
+source: harness/app/src/components/webhook_form.rs
+width: 640px
+props:
+  draft: {type: obj, required: true, doc: "{original, path, name, url, authMode, signatureScheme, deliveryIdHeader, enabled}. `authMode` is token, url_token or signature."}
+  secret: {type: obj, doc: "{secretName, secret} right after the secret was made. It is shown only this once."}
+  copied: {type: bool, doc: The secret was copied.}
+  automations: {type: list, default: [], doc: "What it starts, each {name, displayName, stage, worker}."}
+  deliveries: {type: list, default: [], doc: "Each one is {deliveryId, status, outcome, runId, bytes, createdAt}."}
+  error: {type: str}
+  saved: {type: bool, doc: The save button shows a check for a moment.}
+  confirm: {type: bool, doc: The bin was pressed once at first.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  draft: "{draft}, all of it, with each change."
+  save: "{}"
+  remove: "{name}, from the second click on the bin."
+  copy: "{text}, the secret, which the page gives to `copy`."
+  dismiss: "{}, when the secret can go."
+  open: "{name} of an automation."
+  new_automation: "{webhook}"
+state:
+  armed: "=confirm"
+on:
+  set(key): "emit draft {draft: put(draft, key, event.value)}"
+  enable: "emit draft {draft: put(draft, 'enabled', event.checked)}"
+  save: "emit save {}"
+  remove: |
+    when armed: emit remove {name: draft.original}
+    set armed = !armed
+  copy: "emit copy {text: secret.secret}"
+  dismiss: "emit dismiss {}"
+  open(name): "emit open {name: name}"
+  new_automation: "emit new_automation {webhook: draft.original}"
+template: |
+  <div class="whf">
+    <FormToolbar>
+      <FormTool title="Save" icon="floppy-disk" variant="primary" saved={saved} @press="save"/>
+      <FormTool :if="draft.original" title={armed ? 'Really delete?' : 'Delete'} icon="trash" variant="danger" confirm={armed} @press="remove"/>
+    </FormToolbar>
+    <PageTitle label={draft.original ? 'Webhook ' + draft.original : 'New webhook'} icon="webhooks-logo" under_toolbar={true}><span :if="draft.path" class="whf-path">{draft.path}</span></PageTitle>
+    <p :if="error" class="whf-error">{error}</p>
+    <div :if="secret.secret" class="whf-secret">
+      <div class="whf-label">Secret {secret.secretName}</div>
+      <div class="whf-row">
+        <code class="whf-code">{secret.secret}</code>
+        <button type="button" class="whf-btn" @click="copy"><i class="ph ph-copy"/><span>{copied ? 'Copied' : 'Copy'}</span></button>
+        <button type="button" class="whf-btn" @click="dismiss">Done</button>
+      </div>
+      <p class="whf-note">Copy it now: it will not be shown again.</p>
+    </div>
+    <div :if="!draft.original" class="whf-field"><div class="whf-label">name (its file under webhooks/)</div><TextInput label="name" value={draft.name} placeholder="ci-builds" @change="set('name')"/></div>
+    <div :else class="whf-field"><div class="whf-label">url</div><code class="whf-code">{draft.url}</code></div>
+    <div class="whf-pair">
+      <div class="whf-field">
+        <div class="whf-label">auth</div>
+        <select class="whf-select" aria-label="auth" @change="set('authMode')">
+          <option value="token" selected={(draft.authMode ?? 'token') == 'token'}>token header</option>
+          <option value="url_token" selected={draft.authMode == 'url_token'}>token in URL</option>
+          <option value="signature" selected={draft.authMode == 'signature'}>signature</option>
+        </select>
+      </div>
+      <div :if="draft.authMode == 'signature'" class="whf-field"><div class="whf-label">signature scheme</div><TextInput label="signature scheme" value={draft.signatureScheme} placeholder="standard-webhooks" @change="set('signatureScheme')"/></div>
+      <div class="whf-field"><div class="whf-label">delivery id header (optional)</div><TextInput label="delivery id header" value={draft.deliveryIdHeader} placeholder="X-Delivery-Id" @change="set('deliveryIdHeader')"/></div>
+    </div>
+    <Switch checked={draft.enabled ?? false} label="enabled" @change="enable"/>
+    <div :if="draft.original" class="whf-section">
+      <div class="whf-section-head">Automations it triggers</div>
+      <button :for="a in automations" :key="a.name" type="button" class="whf-automation" @click="open(a.name)"><i class="ph ph-lightning"/><span>{a.displayName ? a.displayName : a.name}</span><span class="whf-automation-meta">{a.stage ? 'stage ' + a.stage : a.worker ? 'worker ' + a.worker : 'blueprint'}</span></button>
+      <p :if="!len(automations)" class="whf-note">No automation subscribes to this webhook yet, so its deliveries are only recorded.</p>
+      <button type="button" class="whf-btn" @click="new_automation"><i class="ph ph-plus"/><span>New automation on this webhook</span></button>
+    </div>
+    <div :if="draft.original" class="whf-section">
+      <div class="whf-section-head">Recent deliveries</div>
+      <div :for="x in deliveries" :key="x.deliveryId" class="whf-delivery">
+        <span class="whf-delivery-id">{x.deliveryId}</span>
+        <span>{x.status}</span>
+        <span>{x.outcome}</span>
+        <span :if="x.runId">run {x.runId}</span>
+        <span>{x.bytes} B</span>
+        <Reltime at={x.createdAt} now={now}/>
+      </div>
+      <p :if="!len(deliveries)" class="whf-note">No deliveries yet.</p>
+    </div>
+  </div>
+css: |
+  .whf { display: flex; flex-direction: column; gap: 10px; }
+  .whf-path { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; color: var(--gray-dim); }
+  .whf-field { display: flex; flex-direction: column; gap: 4px; }
+  .whf-label { font-size: 11px; color: var(--gray-dim); }
+  .whf-pair { display: flex; gap: 8px; }
+  .whf-pair > .whf-field { flex: 1 1 0; min-width: 0; }
+  .whf-select {
+    padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--fg); font: inherit; font-size: 12px;
+  }
+  .whf-code {
+    padding: 6px 8px; border-radius: 8px; background: var(--panel-2); color: var(--fg);
+    font-family: var(--mono, ui-monospace, monospace); font-size: 12px;
+    overflow-x: auto; white-space: nowrap; user-select: all;
+  }
+  .whf-error { margin: 0; font-size: 11.5px; color: var(--danger, #d9534f); }
+  .whf-note { margin: 0; font-size: 11px; color: var(--gray-dim); }
+  .whf-secret {
+    display: flex; flex-direction: column; gap: 6px; padding: 10px;
+    border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border)); border-radius: 10px;
+    background: var(--panel-2);
+  }
+  .whf-row { display: flex; align-items: center; gap: 8px; }
+  .whf-row > .whf-code { flex: 1 1 auto; min-width: 0; }
+  .whf-btn {
+    display: inline-flex; align-items: center; gap: 5px; align-self: flex-start;
+    padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--gray); font: inherit; font-size: 11.5px; cursor: pointer;
+  }
+  .whf-btn:hover { color: var(--fg); border-color: var(--accent); }
+  .whf-section {
+    display: flex; flex-direction: column; gap: 6px;
+    padding-top: 12px; border-top: 1px solid var(--border);
+  }
+  .whf-section-head {
+    font-size: 11px; font-weight: 700; color: var(--gray-dim);
+    text-transform: uppercase; letter-spacing: .04em;
+  }
+  .whf-automation {
+    display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px;
+    border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 12.5px;
+    text-align: left; cursor: pointer;
+  }
+  .whf-automation:hover { background: var(--panel-2); }
+  .whf-automation-meta { font-size: 11px; color: var(--gray-dim); }
+  .whf-delivery { display: flex; gap: 10px; font-size: 11px; color: var(--gray); }
+  .whf-delivery-id { font-family: var(--mono, ui-monospace, monospace); color: var(--fg); }
+states:
+  - {name: "New", props: {"draft":{"name":"","authMode":"token","enabled":true},"now":1798120920000}}
+  - {name: "Just made", props: {"draft":{"original":"ci-builds","path":"webhooks/ci-builds.yaml","url":"https://atlas.example/hooks/ci-builds","authMode":"token","enabled":true},"secret":{"secretName":"WEBHOOK_CI_BUILDS","secret":"an-example-of-a-secret"},"now":1798120920000}}
+  - {name: "Copied", props: {"draft":{"original":"ci-builds","path":"webhooks/ci-builds.yaml","url":"https://atlas.example/hooks/ci-builds","authMode":"token","enabled":true},"secret":{"secretName":"WEBHOOK_CI_BUILDS","secret":"an-example-of-a-secret"},"copied":true,"saved":true,"now":1798120920000}}
+  - {name: "In use", props: {"draft":{"original":"ci-builds","path":"webhooks/ci-builds.yaml","url":"https://atlas.example/hooks/ci-builds","authMode":"signature","signatureScheme":"standard-webhooks","deliveryIdHeader":"X-Delivery-Id","enabled":true},"automations":[{"name":"ci-failure","displayName":"CI failure intake","stage":"build"},{"name":"recap","worker":"planner"},{"name":"sweep"}],"deliveries":[{"deliveryId":"d-1042","status":"accepted","outcome":"started","runId":42,"bytes":1840,"createdAt":"2026-12-24T13:40:00Z"},{"deliveryId":"d-1041","status":"accepted","outcome":"ignored","bytes":212,"createdAt":"2026-12-24T09:12:00Z"}],"confirm":true,"now":1798120920000}}
+  - {name: "Error", props: {"draft":{"name":"CI builds","authMode":"url_token","enabled":false},"error":"The name may only have small letters, digits and dashes.","now":1798120920000}}

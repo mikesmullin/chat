@@ -1,0 +1,153 @@
+component: tool-access
+group: Inference
+doc: The functions that an agent may call, by server. A button goes from none to always to ask, and "all" does it for a server.
+source: harness/app/src/components/tool_access.rs
+width: 560px
+props:
+  groups: {type: list, default: [], doc: "Each one is {group, tools}, and a tool is {name, description, params}. `params` is a JSON schema."}
+  acl: {type: obj, default: {}, doc: "The access of each tool by its name: always, ask or none."}
+  enabled_only: {type: bool, doc: At first it shows only the tools that are always or ask.}
+  descriptions: {type: bool, doc: At first it shows what each tool does.}
+  params: {type: bool, doc: At first it shows the schema of each tool. It needs the descriptions.}
+  search: {type: str, default: "", doc: The search at first.}
+emits:
+  acl: "{acl}, all of it, after a click."
+  flags: "{enabled_only, descriptions, params}, after a click on one."
+state:
+  query: "=search"
+  only: "=enabled_only"
+  desc: "=descriptions"
+  schema: "=params"
+derive:
+  q: "lower(trim(query))"
+  names: "flat(map(groups, g => map(g.tools, t => t.name)))"
+  lost: "len(groups) ? filter(keys(acl), n => !contains(names, n)) : []"
+  hits: "filter(groups, g => some(g.tools, t => q == '' || contains(lower(t.name), q) || contains(lower(t.description ?? ''), q)))"
+  shown: "filter(hits, g => !only || some(g.tools, t => (acl[t.name] || 'none') != 'none'))"
+on:
+  type: set query = event.value
+  only: |
+    set only = !only
+    emit flags {enabled_only: !!only, descriptions: !!desc, params: !!schema}
+  desc: |
+    set desc = !desc
+    emit flags {enabled_only: !!only, descriptions: !!desc, params: !!schema}
+  schema: |
+    set schema = !schema
+    emit flags {enabled_only: !!only, descriptions: !!desc, params: !!schema}
+  step(name): "emit acl {acl: put(acl, name, acl[name] == 'always' ? 'ask' : acl[name] == 'ask' ? 'none' : 'always')}"
+  all(tools): "emit acl {acl: merge(acl, parse('{' + join(map(tools, t => json(t.name) + ':' + json(every(tools, x => (acl[x.name] || 'none') == 'none') ? 'ask' : every(tools, x => acl[x.name] == 'always') ? 'none' : 'always')), ',') + '}'))}"
+template: |
+  <div class="tool-access">
+    <div class="ta-flags">
+      <label class="ta-search"><i class="ph ph-magnifying-glass"/><input type="text" placeholder="Search fns…" aria-label="Search functions" value={query} @input="type"/></label>
+      <label class="ta-flag" title="show only tools that are always or ask"><input type="checkbox" checked={only} @change="only"/><span>enabled</span></label>
+      <label class="ta-flag" title="show what each tool does"><input type="checkbox" checked={desc} @change="desc"/><span>descriptions</span></label>
+      <label class="ta-flag" title="show the tool's parameter schema"><input type="checkbox" checked={schema} @change="schema"/><span>params</span></label>
+    </div>
+    <div :if="len(lost)" class="ta-warn"><i class="ph ph-warning"/><span>{len(lost)} tools missing MCP: {join(uniq(map(lost, n => split(n, '__')[0])), ', ')}</span></div>
+    <div class="ta-groups">
+      <div :for="g in shown" :key="g.group" class="ta-group">
+        <div class="ta-group-head"><span class="ta-group-name">{g.group}</span><button class="ta-all" type="button" title="cycle every tool in this group: none → ask → always" @click="all(g.tools)">all</button></div>
+        <div class="ta-table"><div class="ta-rows">
+          <div :for="t in filter(g.tools, t => (!only || (acl[t.name] || 'none') != 'none') && (q == '' || contains(lower(t.name), q) || contains(lower(t.description ?? ''), q)))" :key="t.name" class="ta-row">
+            <div class="ta-fn">
+              <code class="ta-name" title={t.description}>{reverse(split(t.name, '__'))[0]}</code>
+              <div :if="desc" class="ta-desc"><blockquote :if="trim(t.description ?? '')"><rich of={md(trim(t.description))}/></blockquote></div>
+              <div :if="desc && schema" class="ta-params-wrap"><pre class="ta-params"><rich of={code(json(t.params ?? {}, 1), 'json')}/></pre></div>
+            </div>
+            <div class="ta-access"><button class="ta-acl is-{acl[t.name] || 'none'}" type="button" title="none hides the tool from the model · always lets it run · ask holds each call for approval" @click="step(t.name)"><i class="ph ph-{acl[t.name] == 'always' ? 'check-circle' : acl[t.name] == 'ask' ? 'question' : 'circle'}"/><span>{acl[t.name] || 'none'}</span></button></div>
+          </div>
+        </div></div>
+      </div>
+      <p :if="len(groups) == 0" class="ta-empty">No tools available.</p>
+      <p :if="len(groups) && len(hits) == 0" class="ta-empty">No matching fns.</p>
+    </div>
+  </div>
+css: |
+  .tool-access { display: flex; flex-direction: column; gap: 10px; }
+  .ta-flags { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+  .ta-search { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel-2); padding: 2px 7px; min-width: 190px; }
+  .ta-search:focus-within { border-color: var(--accent); }
+  .ta-search .ph { font-size: 12px; color: var(--gray-dim); }
+  .ta-search input {
+    flex: 1 1 auto; min-width: 0; min-height: 30px; border: 0; border-radius: 9px; background: transparent; color: var(--fg);
+    font: inherit; font-size: 11px; outline: none; padding: 2px 0;
+  }
+  .ta-search input:focus { box-shadow: 0 0 0 3px var(--accent-tint); }
+  .ta-search input::placeholder { color: var(--gray-dim); opacity: 1; }
+  .ta-warn { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--pastel-amber, #f0b072); }
+  .ta-flag { display: inline-flex; align-items: center; gap: 6px; color: var(--gray-dim); font-size: 11px; line-height: 18px; cursor: pointer; }
+  .ta-flag:hover { color: var(--fg); }
+  .ta-flag input {
+    appearance: none; width: 15px; height: 15px; margin: 0; border: 1px solid var(--gray-dim); border-radius: 4px;
+    background: var(--panel-2); cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .ta-flag input:focus { box-shadow: 0 0 0 3px var(--accent-tint); }
+  .ta-flag input:checked { border-color: var(--accent); background: var(--accent); }
+  .ta-flag input:checked::after {
+    content: ""; width: 7px; height: 4px; border-left: 2px solid var(--panel); border-bottom: 2px solid var(--panel);
+    transform: translateY(-1px) rotate(-45deg);
+  }
+  .ta-groups { display: flex; flex-direction: column; gap: 12px; }
+  .ta-group { display: flex; flex-direction: column; gap: 5px; }
+  .ta-group-head { display: flex; align-items: center; gap: 6px; }
+  .ta-group-name { font: 600 10px/1.5 var(--mono, monospace); letter-spacing: .08em; text-transform: uppercase; color: var(--gray-dim); }
+  .ta-all {
+    border: 0; background: transparent; padding: 0 2px; cursor: pointer; color: var(--gray-dim); font: 500 10px/1.5 var(--mono, monospace);
+    text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  }
+  .ta-all:hover { color: var(--accent); }
+  .ta-table { display: flex; flex-direction: column; border: 1px solid var(--line, var(--border)); border-radius: 8px; overflow: hidden; }
+  .ta-rows { column-width: 300px; column-gap: 8px; padding: 6px; }
+  .ta-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 8px; align-items: start; break-inside: avoid;
+    border: 1px solid var(--line-soft, var(--line, var(--border))); border-radius: 7px; margin: 0 0 6px; padding: 6px 8px; background: var(--panel-2);
+  }
+  .ta-fn { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .ta-name { font: 400 11px/1.6 var(--mono, monospace); color: var(--fg); overflow-wrap: anywhere; }
+  .ta-desc blockquote { margin: 0; padding: 2px 0 2px 9px; border-left: 2px solid var(--line, var(--border)); color: var(--gray); font-size: 11px; line-height: 1.55; }
+  .ta-desc p { margin: 0.3em 0; }
+  .ta-desc blockquote > :first-child { margin-top: 0; }
+  .ta-desc blockquote > :last-child { margin-bottom: 0; }
+  .ta-desc code { font-family: var(--mono, monospace); font-size: 0.9em; background: var(--panel); border: 1px solid var(--line, var(--border)); border-radius: 4px; padding: 0.05em 0.3em; }
+  .ta-params {
+    margin: 0; padding: 7px 9px; background: var(--panel); border: 1px solid var(--line, var(--border));
+    border-radius: 7px; overflow-x: auto; font: 400 10.5px/1.55 var(--mono, monospace); color: var(--gray);
+  }
+  .ta-params .js-k { color: #c792ea; }
+  .ta-params .js-key { color: #82aaff; }
+  .ta-params .js-s { color: #a5d6a7; }
+  .ta-params .js-n { color: #f0b072; }
+  .ta-params .js-c { color: #6e7a8a; font-style: italic; }
+  .ta-access { display: flex; justify-content: flex-end; }
+  .ta-acl {
+    display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line, var(--border)); border-radius: 7px;
+    background: transparent; color: var(--gray-dim); padding: 3px 7px; cursor: pointer; font: 500 10px/1.5 var(--mono, monospace); letter-spacing: .03em;
+  }
+  .ta-acl:hover { color: var(--fg); background: var(--panel); }
+  .ta-acl i { font-size: 12px; line-height: 1; }
+  .ta-acl.is-always { color: #4ade80; border-color: currentColor; }
+  .ta-acl.is-ask { color: var(--pastel-amber, #f0b072); border-color: currentColor; }
+  .ta-acl.is-none { color: var(--gray-dim); }
+  .ta-empty { margin: 0; color: var(--gray-dim); font-size: 11px; }
+states:
+  - name: Names
+    props:
+      acl: &acl {chat__sessions_list: always, sandbox__bash: ask}
+      groups: &groups
+        - group: chat
+          tools:
+            - {name: chat__sessions_list, description: "List the conversations with their id, title and `status`.", params: {type: object, properties: {query: {type: string, description: a part of the title}}}}
+            - {name: chat__sessions_prompt, description: Send a prompt into another conversation. This turn does not wait for the answer., params: {type: object, properties: {sessionId: {type: string}, content: {type: string}}, required: [sessionId, content]}}
+        - group: sandbox
+          tools:
+            - {name: sandbox__bash, description: Run a command in the sandbox., params: {type: object, properties: {command: {type: string}, timeout: {type: integer, description: seconds}}, required: [command]}}
+            - {name: sandbox__reset}
+  - {name: Descriptions, props: {descriptions: true, acl: *acl, groups: *groups}}
+  - {name: Schemas, props: {descriptions: true, params: true, acl: *acl, groups: *groups}}
+  - {name: Only enabled, props: {enabled_only: true, acl: *acl, groups: *groups}}
+  - {name: Search, props: {search: prompt, acl: *acl, groups: *groups}}
+  - {name: Nothing found, props: {search: deploy, acl: *acl, groups: *groups}}
+  - {name: Server is gone, props: {acl: {tickets__list: always, tickets__add: ask, mail__send: ask, sandbox__bash: always}, groups: *groups}}
+  - {name: Empty, props: {groups: []}}

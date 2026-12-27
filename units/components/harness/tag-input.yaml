@@ -1,0 +1,64 @@
+component: tag-input
+group: Controls
+doc: A list of short words, each one a chip. Enter, a space or a click elsewhere adds what is typed. Backspace takes the last one away.
+source: harness/app/src/components/tag_input.rs
+width: 320px
+props:
+  value: {type: str, default: "", doc: "The words with commas between them, such as `read,bash`."}
+  placeholder: {type: str, default: add…}
+  prefix: {type: str, default: "", doc: "Is before each word, such as `#`. It is not in the value."}
+  label: {type: str, default: add, doc: What a screen reader says.}
+emits:
+  change: "{value}"
+state:
+  pending: ""
+  word: ""
+derive:
+  items: "uniq(filter(map(map(map(split(value, ','), t => trim(t)), t => slice(t, find(range(len(t) + 1), i => slice(t, i, i + 1) != '#'))), t => slice(t, find(range(len(t) + 1), i => slice(t, i, i + 1) != '@'))), t => t != ''))"
+on:
+  type: |
+    set pending = event.value
+    set word = ends(pending, ' ') ? trim(pending) : ''
+    set word = slice(word, find(range(len(word) + 1), i => slice(word, i, i + 1) != '#'))
+    set word = slice(word, find(range(len(word) + 1), i => slice(word, i, i + 1) != '@'))
+    when word != '': set pending = ''
+    when word != '' && !contains(items, word): emit change {value: join(items + [word], ',')}
+  add: |
+    set word = trim(pending)
+    set word = slice(word, find(range(len(word) + 1), i => slice(word, i, i + 1) != '#'))
+    set word = slice(word, find(range(len(word) + 1), i => slice(word, i, i + 1) != '@'))
+    set pending = ''
+    when word != '' && !contains(items, word): emit change {value: join(items + [word], ',')}
+  key: |
+    set word = event.key == 'Enter' ? trim(pending) : ''
+    set word = slice(word, find(range(len(word) + 1), i => slice(word, i, i + 1) != '#'))
+    set word = slice(word, find(range(len(word) + 1), i => slice(word, i, i + 1) != '@'))
+    when event.key == 'Enter': set pending = ''
+    when word != '' && !contains(items, word): emit change {value: join(items + [word], ',')}
+    when (event.key == 'Backspace' || event.key == 'Delete') && pending == '' && len(items): emit change {value: join(slice(items, 0, len(items) - 1), ',')}
+  drop(i): "emit change {value: join(slice(items, 0, i) + slice(items, i + 1), ',')}"
+template: |
+  <div class="field">
+    <label class="chips">
+      <input class="chip-in" type="text" autocomplete="off" placeholder={placeholder} value={pending} aria-label={label} data-keys="Enter" @input="type" @keydown="key" @focusout="add"/>
+      <span :for="c, i in items" :key="c" class="chip"><span class="chip-t">{prefix}{c}</span><button type="button" class="chip-x" aria-label="remove" @click="drop(i)">×</button></span>
+    </label>
+  </div>
+css: |
+  .field { display: grid; gap: 3px; min-width: 0; align-content: start; }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 30px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel-2); cursor: text; }
+  .chips:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .chip-in {
+    order: 1; flex: 1 1 90px; width: 100%; min-width: 90px; min-height: 0; height: 22px; padding: 3px 2px; border: 0; outline: none;
+    background: transparent; color: var(--text); font: 13px/1.5 var(--sans);
+  }
+  .chip-in:focus { box-shadow: 0 0 0 3px var(--accent-tint); }
+  .chip-in::placeholder { color: var(--gray-dim); opacity: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 4px 2px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); font: 11.5px/1.5 var(--mono); color: var(--text); }
+  .chip-t { white-space: nowrap; }
+  .chip-x { border: 0; background: transparent; color: #5c7288; cursor: pointer; font-size: 13px; line-height: 1; padding: 0 3px; }
+  .chip-x:hover { color: var(--err); }
+states:
+  - {name: Empty, props: {placeholder: "read, bash…"}}
+  - {name: Some, props: {value: "read,bash,edit"}}
+  - {name: Many, props: {value: "read,bash,edit,write,grep,glob,web_fetch,web_search", prefix: "#"}}

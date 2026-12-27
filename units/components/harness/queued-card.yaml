@@ -1,0 +1,48 @@
+component: queued-card
+group: Inference
+doc: Messages that wait until the agent can take them. Each one can go back to the composer.
+source: harness/app/src/components/queued_card.rs
+width: 520px
+props:
+  items: {type: list, required: true, doc: "The messages, each {id, text}. Without one the card is not there."}
+  reason: {type: str, doc: What they wait for.}
+  waiting: {type: num, default: 0, doc: How many calls wait in the gateway.}
+  models: {type: obj, default: {}, doc: "How many of them wait for each model. The card names the first with the most."}
+emits:
+  dequeue: "{id}"
+derive:
+  most: "max(0, max(map(keys(models), k => num(models[k]))))"
+  top: "find(keys(models), k => most > 0 && models[k] == most)"
+on:
+  dequeue(id): "emit dequeue {id: id}"
+template: |
+  <div :if="len(items) > 0" class="bubble-queued queue-card">
+    <i class="ph ph-hourglass"/>
+    <div class="queue-lines">
+      <div class="queued-text">{reason || 'waiting to run'}</div>
+      <div :if="waiting > 0" class="queue-aigw"><i class="ph ph-hourglass"/><span>waiting in aigw: {waiting} ({top ? top + ': ' + most : ''})</span></div>
+      <div :for="q in items" :key="q.id" class="queue-item"><span class="queue-text">{q.text}</span><button class="queue-dequeue" type="button" title="Dequeue — this message goes back to the composer" @click="dequeue(q.id)"><i class="ph ph-x"/><span>Dequeue</span></button></div>
+    </div>
+  </div>
+css: |
+  .bubble-queued { display: flex; gap: 7px; align-items: center; font-size: 12px; color: var(--gray-dim); line-height: 1.6; padding: 2px 0; white-space: pre-wrap; }
+  .bubble-queued i { line-height: 19px; }
+  .queued-text { overflow-wrap: anywhere; min-width: 0; }
+  .queue-aigw { display: flex; gap: 6px; align-items: baseline; font-size: 11px; color: var(--gray-dim); }
+  .queue-aigw i { line-height: 17px; }
+  .queue-card { align-items: flex-start; }
+  .queue-card > i { line-height: 19px; margin-top: 1px; }
+  .queue-lines { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+  .queue-item { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+  .queue-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--fg); opacity: .85; }
+  .queue-dequeue {
+    flex: none; display: inline-flex; align-items: center; gap: 4px;
+    border: 0; background: transparent; color: var(--gray-dim);
+    font: inherit; font-size: 11px; line-height: 16px; cursor: pointer; padding: 1px 5px; border-radius: 6px;
+  }
+  .queue-dequeue:hover { color: var(--mjs-err, var(--pastel-red)); background: var(--panel-2); }
+  .queue-dequeue:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+states:
+  - {name: One message, props: {items: [{id: a, text: And measure it after that.}]}}
+  - {name: Gateway, props: {reason: waiting for the turn that runs, waiting: 3, models: {large: 2, small: 1}, items: [{id: a, text: And measure it after that.}, {id: b, text: "The second one is longer than the card is wide, so it goes on in the next line, and its button stays at the end."}]}}
+  - {name: Nothing waits, props: {items: []}}

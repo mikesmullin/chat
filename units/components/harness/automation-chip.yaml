@@ -1,0 +1,27 @@
+component: automation-chip
+group: Automation
+doc: The automation that started a run. A click opens it.
+source: harness/app/src/components/automation_chip.rs
+props:
+  name: {type: str, required: true}
+emits:
+  open: "{name}"
+on:
+  open: "emit open {name: name}"
+template: |
+  <button type="button" class="automation-chip" title="Triggered by automation {name}" @click="open"><i class="ph ph-lightning"/><span>{name}</span></button>
+css: |
+  .automation-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 0 8px; border-radius: 999px; height: 18px;
+    font: inherit; font-size: 10.5px; font-weight: 600; line-height: 1;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent); cursor: pointer; white-space: nowrap;
+  }
+  .automation-chip:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .automation-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .automation-chip .ph { font-size: 11px; }
+states:
+  - {name: "Webhook", props: {"name":"ci-webhook"}}
+  - {name: "Schedule", props: {"name":"nightly-sweep"}}

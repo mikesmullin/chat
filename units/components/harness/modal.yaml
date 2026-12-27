@@ -1,0 +1,54 @@
+component: modal
+group: Layout
+doc: A dialog over the page. The body is what stands between its tags. A click beside the card closes it.
+source: harness/app/src/components/modal.rs
+overlay: true
+width: 560px
+height: 260px
+props:
+  title: {type: str, required: true}
+  open: {type: bool, default: true, doc: "The parent keeps this, and sets it to false after `close`."}
+  actions: {type: list, default: [], doc: "The buttons at the bottom. Each one is {name, label, primary, disabled}."}
+  error: {type: str, doc: A line in red at the end of the body.}
+  width: {type: str, default: 440px, doc: "How wide the card is, if there is room."}
+emits:
+  close: "The cross, or a click beside the card."
+  action: "{name}, the button that was clicked."
+on:
+  close: emit close
+  keep: ""
+  act(name): "emit action {name: name}"
+template: |
+  <div :if="open" class="md-overlay" @click="close">
+    <div class="md-card" style="--md-w:{width}" role="dialog" aria-modal="true" aria-label={title} @click="keep">
+      <div class="md-head">
+        <h2 class="md-title">{title}</h2>
+        <button type="button" class="md-close" aria-label="Close" @click="close"><i class="ph ph-x"/></button>
+      </div>
+      <div class="md-body"><slot/><p :if="error" class="md-error">{error}</p></div>
+      <div class="md-actions"><ModalButton :for="a, i in actions" :key="a.name ?? i" label={a.label} primary={a.primary ?? false} disabled={a.disabled ?? false} @press="act(a.name ?? a.label)"/></div>
+    </div>
+  </div>
+css: |
+  .md-overlay {
+    position: fixed; inset: 0; z-index: 210; display: flex; align-items: center; justify-content: center;
+    padding: 16px; background: rgba(0, 0, 0, .62);
+  }
+  .md-card {
+    width: min(var(--md-w, 440px), 100%); max-height: calc(100vh - 32px); overflow: auto;
+    display: flex; flex-direction: column; gap: 14px; padding: 18px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--panel);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .55);
+  }
+  .md-head { display: flex; align-items: center; gap: 8px; }
+  .md-title { flex: 1 1 auto; margin: 0; font: 600 14px/1.4 var(--sans); color: var(--text); }
+  .md-close { border: 0; border-radius: 6px; padding: 3px; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; }
+  .md-close:hover { background: var(--panel-2); color: var(--text); }
+  .md-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .md-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .md-error { margin: 0; font: 400 12px/1.4 var(--sans); color: var(--err); }
+states:
+  - {name: Open, props: {title: Judge past runs, error: Dialog body goes here., actions: [{name: cancel, label: Cancel}, {name: confirm, label: Confirm, primary: true}]}}
+  - {name: Busy, props: {title: Judge past runs, actions: [{name: cancel, label: Cancel}, {name: run, label: Starting…, primary: true, disabled: true}]}}
+  - {name: Narrow, props: {title: A title that is too long for one line of a card that is only three hundred pixels wide, width: 300px, actions: [{name: ok, label: Close}]}}
+  - {name: Closed, props: {title: Judge past runs, open: false}}

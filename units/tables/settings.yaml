@@ -1,0 +1,8 @@
+table: settings
+group: Settings
+doc: A setting of the chat engine.
+source: harness, conversations.db
+columns:
+  key: {type: text, pk: true, doc: Its name.}
+  value: {type: text, not_null: true, doc: Its value.}
+  updated_at: {type: time, not_null: true, doc: When it last changed.}

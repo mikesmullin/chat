@@ -1,0 +1,20 @@
+component: pr-chip
+group: Inference
+doc: The number of a pull request, as a link to it.
+source: harness/app/src/components/tool_vcs_pr_card.rs
+props:
+  number: {type: any, required: true}
+  href: {type: str, required: true}
+template: |
+  <a class="pr-chip" href={href} title="Open this pull request"><i class="ph ph-git-pull-request"/><span>#{number}</span></a>
+css: |
+  .pr-chip {
+    flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
+    padding: 0 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; line-height: 18px; text-decoration: none;
+    color: #fff; background: #166534; cursor: pointer;
+  }
+  .pr-chip:hover { filter: brightness(1.15); }
+  .pr-chip .ph { font-size: 12px; }
+states:
+  - {name: Open, props: {number: 14, href: /prs/atlas/14}}

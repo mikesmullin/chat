@@ -1,0 +1,73 @@
+component: workers-grid
+group: Factory
+doc: The workers of a factory, each on a card, and the button to define one.
+source: harness/app/src/components/workers_grid.rs
+width: 700px
+props:
+  workers: {type: list, default: [], doc: "Each one is {name, icon, accentColor, description, model, runner, inBlueprint}."}
+  selected: {type: str, doc: The name of the worker whose form is open.}
+emits:
+  create: "{}, from New worker."
+  open: "{name}, from a card."
+on:
+  create: emit create
+  open(name): "emit open {name: name}"
+template: |
+  <div class="workers">
+    <div class="workers-head">
+      <span class="workers-title">Workers</span>
+      <button class="workers-new" type="button" @click="create"><i class="ph ph-plus"/><span>New worker</span></button>
+    </div>
+    <div class="workers-grid">
+      <div :for="a in workers" :key="a.name" class="worker-card {selected == a.name ? 'is-selected' : ''}" style="--agent-accent:{a.accentColor || '#a78bfa'}" @click="open(a.name)">
+        <div class="worker-card-name"><i class="ph ph-{a.icon || 'robot'}"/><span>{a.name}</span></div>
+        <div :if="a.description" class="worker-card-desc">{a.description}</div>
+        <div class="worker-card-meta">
+          <span :if="a.model" class="worker-card-chip">{a.model}</span>
+          <span :if="a.runner" class="worker-card-chip">runner {a.runner}</span>
+          <span :if="!a.inBlueprint" class="worker-card-chip" title="no blueprint stage uses this worker">unused</span>
+        </div>
+      </div>
+      <p :if="len(workers) == 0" class="workers-grid-empty">No workers defined in this factory yet.</p>
+    </div>
+  </div>
+css: |
+  .workers { font-size: 16px; line-height: normal; }
+  .workers-head { display: flex; align-items: center; gap: 8px; padding: 4px 4px 8px; }
+  .workers-title { flex: 1 1 auto; font-size: 15px; font-weight: 700; color: var(--fg); }
+  .workers-new {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 5px 12px; border-radius: 8px; font: inherit; font-size: 12px; cursor: pointer;
+    border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+    background: var(--panel-2); color: var(--accent);
+  }
+  .workers-new:hover { border-color: var(--accent); }
+  .workers-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; padding: 4px; }
+  .worker-card {
+    display: flex; flex-direction: column; gap: 6px; text-align: left;
+    padding: 12px; border: 1px solid var(--border); border-radius: 12px;
+    background: var(--panel); color: var(--fg); cursor: pointer; font: inherit;
+    border-left: 3px solid var(--agent-accent, var(--accent));
+  }
+  .worker-card:hover { background: var(--panel-2); }
+  .worker-card.is-selected { border-color: var(--accent); }
+  .worker-card-name { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; }
+  .worker-card-desc { font-size: 11.5px; color: var(--gray-dim); }
+  .worker-card-meta { display: flex; flex-wrap: wrap; gap: 4px; }
+  .worker-card-chip { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--gray); white-space: nowrap; }
+  .workers-grid-empty { grid-column: 1 / -1; font-size: 12px; color: var(--gray-dim); }
+states:
+  - name: Workers
+    props:
+      workers:
+        - {name: planner, icon: compass, accentColor: "#c9bde0", description: Writes the plan of a change and splits it., model: "muse:opus", runner: local, inBlueprint: true}
+        - {name: builder, icon: hammer, accentColor: "#7dcfc1", description: Writes the code and runs the tests., model: "muse:sonnet", inBlueprint: true}
+        - {name: reviewer, icon: seal-check, accentColor: "#f0b8ce", description: Reads the change and asks for fixes.}
+        - {name: scout, inBlueprint: true}
+  - name: Form is open
+    props:
+      selected: builder
+      workers:
+        - {name: planner, icon: compass, accentColor: "#c9bde0", description: Writes the plan of a change and splits it., model: "muse:opus", inBlueprint: true}
+        - {name: builder, icon: hammer, accentColor: "#7dcfc1", description: Writes the code and runs the tests., model: "muse:sonnet", inBlueprint: true}
+  - {name: Empty, props: {workers: []}}

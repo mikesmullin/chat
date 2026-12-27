@@ -1,0 +1,57 @@
+component: approval-card
+group: Inference
+doc: A call that waits for a person. It is open until somebody decides, and then it says what they decided.
+source: harness/app/src/components/approval_card.rs
+width: 520px
+props:
+  name: {type: str, required: true, doc: The tool.}
+  command: {type: str, doc: "What it wants to run. Without it the card shows args."}
+  args: {type: obj}
+  status: {type: enum, options: [pending, allow, always, deny], default: pending}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+emits:
+  decide: "{verdict}: allow, always or deny."
+  level: "{level}, after a click on the head."
+on:
+  decide(verdict): "emit decide {verdict: verdict}"
+  level: "emit level {level: event.level}"
+template: |
+  <Card look="approval" icon="shield-warning" heading="Approval" note={name} pending={status == 'pending'} failed={status == 'deny'} head_only={true} default={status == 'pending' ? 'expanded' : 'collapsed'} level={level} advanced={advanced} nested={nested} @level="level">
+    <div class="fold-body">
+      <FoldPre text={command || (args ? json(args, 1) : '')}/>
+      <div :if="status == 'pending'" class="approval-actions">
+        <button type="button" class="btn-allow" @click="decide('allow')"><i class="ph ph-check"/><span>Allow once</span></button>
+        <button type="button" class="btn-always" @click="decide('always')"><i class="ph ph-push-pin"/><span>Always</span></button>
+        <button type="button" class="btn-deny" @click="decide('deny')"><i class="ph ph-prohibit"/><span>Deny</span></button>
+      </div>
+      <div :else class="approval-verdict {status == 'deny' ? 'is-denied' : 'is-allowed'}"><i class="ph ph-{status == 'deny' ? 'prohibit' : 'check-circle'}"/><span>{status == 'always' ? "Allowed — and added to this session's rules" : status == 'allow' ? 'Allowed once' : 'Denied'}</span></div>
+    </div>
+  </Card>
+css: |
+  .fold-body { font-size: 13px; line-height: 1.5; word-break: break-word; }
+  .fold-card.is-collapsed .fold-body { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: none; }
+  .approval-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .approval-actions button {
+    appearance: none; border-radius: 8px; padding: 5px 12px;
+    font: 600 11.5px/1.5 var(--sans, ui-sans-serif, system-ui, sans-serif);
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  .approval-actions button:focus-visible { outline: 2px solid #fb923c; outline-offset: 2px; }
+  .btn-allow { border: 1px solid color-mix(in srgb, #fb923c 40%, transparent); background: color-mix(in srgb, #fb923c 14%, transparent); color: #fb923c; }
+  .btn-allow:hover { background: color-mix(in srgb, #fb923c 22%, transparent); border-color: color-mix(in srgb, #fb923c 60%, transparent); }
+  .btn-always { border: 1px solid var(--border); background: transparent; color: var(--muted); }
+  .btn-always:hover { color: var(--text); border-color: color-mix(in srgb, #fb923c 55%, transparent); }
+  .btn-deny { border: 1px solid var(--border); background: transparent; color: var(--muted); }
+  .btn-deny:hover { color: var(--danger, #d9534f); border-color: var(--danger, #d9534f); }
+  .approval-verdict { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .approval-verdict .ph { color: #fb923c; }
+states:
+  - {name: Pending, props: {name: bash, command: git push origin tiles-cache}}
+  - {name: Pending with arguments, props: {name: write_file, nested: true, args: {path: /etc/tiles.conf, text: life=24h}}}
+  - {name: Allowed once, props: {name: bash, command: git push origin tiles-cache, status: allow, level: expanded}}
+  - {name: Allowed always, props: {name: bash, command: git push origin tiles-cache, status: always, level: partial}}
+  - {name: Denied, props: {name: bash, command: rm -rf tiles, status: deny, level: expanded}}
+  - {name: Decided and closed, props: {name: bash, command: git push origin tiles-cache, status: allow, level: collapsed, advanced: true}}

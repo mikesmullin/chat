@@ -1,0 +1,21 @@
+component: prompt-card
+group: Inference
+doc: What the model got before it answered, the system prompt or the prompt of the turn.
+source: harness/app/src/components/prompt_card.rs
+width: 520px
+props:
+  kind: {type: enum, options: [system, user], default: system}
+  text: {type: str, required: true}
+  prior: {type: num, default: 0, doc: How many turns came before. Only the prompt of a turn shows it.}
+  open: {type: bool}
+emits:
+  toggle: "{open}, after a click."
+on:
+  toggle: "emit toggle {open: event.open}"
+template: |
+  <FoldCard look="quiet" icon={kind == 'system' ? 'scroll' : 'arrow-line-right'} heading={kind == 'system' ? 'System prompt' : 'User prompt'} note={kind == 'user' && prior ? prior + ' prior' : null} open={open} @toggle="toggle"><FoldPre text={text} font="sans"/></FoldCard>
+states:
+  - {name: System prompt, props: {text: "You are planner. You answer about this project from its files, not from memory."}}
+  - {name: System prompt open, props: {open: true, text: "You are planner.\nYou answer about this project from its files, not from memory."}}
+  - {name: User prompt, props: {kind: user, prior: 4, text: Keep the tiles for a day.}}
+  - {name: First user prompt, props: {kind: user, open: true, text: Keep the tiles for a day.}}

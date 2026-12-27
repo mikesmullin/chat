@@ -1,0 +1,22 @@
+component: decision-card
+group: Inference
+doc: Whether an agent answers a message, and why.
+source: harness/app/src/components/decision_card.rs
+width: 520px
+props:
+  speak: {type: bool, doc: It answers.}
+  reason: {type: str}
+  confidence: {type: num, doc: "From 0 to 1. The card shows it when there is no reason."}
+  verdict: {type: any, doc: Everything that the judge said.}
+  open: {type: bool}
+emits:
+  toggle: "{open}, after a click."
+on:
+  toggle: "emit toggle {open: event.open}"
+template: |
+  <FoldCard icon="funnel" heading="Engagement" note={(speak ? 'will reply' : 'stays quiet') + ' · ' + (reason || (confidence ? round(confidence * 100) + '%' : '?'))} open={open} @toggle="toggle"><FoldPre text={verdict == null ? '' : json(verdict, 1)}/></FoldCard>
+states:
+  - {name: Will reply, props: {speak: true, reason: addressed by name, verdict: {speak: true, reason: addressed by name}}}
+  - {name: Stays quiet, props: {confidence: 0.12, verdict: {speak: false, confidence: 0.12}}}
+  - {name: Open, props: {speak: true, open: true, confidence: 0.92, verdict: {speak: true, confidence: 0.92, model: small}}}
+  - {name: Unknown, props: {}}

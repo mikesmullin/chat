@@ -1,0 +1,12 @@
+component: inbox-menu
+group: Factory
+doc: The page of the queues. There are no queues yet, and it says so.
+source: harness/app/src/components/inbox_menu.rs
+width: 420px
+template: |
+  <div class="inbox-menu"><PageTitle label="Queues" icon="tray"/><p class="queues-placeholder">Queues are not defined yet.</p></div>
+css: |
+  .inbox-menu { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .queues-placeholder { margin: 0; padding: 10px 0; color: var(--gray-dim); font-size: 11px; }
+states:
+  - {name: No queues, props: {}}

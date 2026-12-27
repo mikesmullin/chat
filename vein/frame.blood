@@ -26,6 +26,9 @@ pub struct VNode {
     pub on: Cut = Cut { off: 0, len: 0 }
     pub dom: u32 = 0
     pub svg: bool = false
+    /// The node of the last frame that this one is a copy of, and how many nodes came along. Then there is nothing to compare.
+    pub from: u32 = 0
+    pub span: u32 = 0
 }
 
 pub struct Frame {
@@ -141,6 +144,10 @@ priv fn patch_node(old: Frame, a: u32, mut new: Frame, b: u32, mut ids: Ids, mut
     let x = old.nodes[a.to_u64()]
     let y = new.nodes[b.to_u64()]
     new.nodes[b.to_u64()].dom = x.dom
+    if y.span > 0 && y.from == a {
+        for i in 1..y.span.to_u64() { new.nodes[b.to_u64() + i].dom = old.nodes[a.to_u64() + i].dom }
+        return
+    }
     if y.tag.len == 0 {
         if !same(old.of(x.text), new.of(y.text)) { out.push_byte(OP_SET_TEXT); out.push_u32_le(x.dom); op_text(mut out, new.of(y.text)) }
         return
@@ -156,8 +163,7 @@ priv fn patch_node(old: Frame, a: u32, mut new: Frame, b: u32, mut ids: Ids, mut
     }
     for j in 0..x.attrs.len.to_u64() {
         let p = old.attrs[x.attrs.off.to_u64() + j]
-        let kept = false
-        for i in 0..y.attrs.len.to_u64() { if same(old.of(p.name), new.of(new.attrs[y.attrs.off.to_u64() + i].name)) { kept = true; break } }
+        let kept = for i in 0..y.attrs.len.to_u64() { if same(old.of(p.name), new.of(new.attrs[y.attrs.off.to_u64() + i].name)) { break true } } else { false }
         if !kept { out.push_byte(OP_NO_ATTR); out.push_u32_le(x.dom); op_text(mut out, old.of(p.name)) }
     }
     patch_kids(old, mut new, a, b, mut ids, mut out)

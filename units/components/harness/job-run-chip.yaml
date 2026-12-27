@@ -1,0 +1,39 @@
+component: job-run-chip
+group: Jobs
+doc: The state of a job run as a chip with an icon and its name. The icon turns while something runs.
+source: harness/app/src/components/job_run_chip.rs
+props:
+  state: {type: enum, options: [queued, pending, provisioning, running, blocked, posting, stopping, success, failure, aborted, skipped], default: queued}
+derive:
+  icons: "{queued: 'inbox', pending: 'circle', provisioning: 'cube run-chip-spin', running: 'circle-notch run-chip-spin', blocked: 'pause-circle', posting: 'paper-plane-tilt', stopping: 'stop-circle', success: 'seal-check', failure: 'x-circle', aborted: 'prohibit', skipped: 'minus-circle'}"
+template: |
+  <span class="run-chip rc-{state || 'queued'}" title="job run — {state || 'queued'}"><i class="ph ph-{icons[state] || 'question'}"/><span>{state || 'unknown'}</span></span>
+css: |
+  .run-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 1px 8px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel);
+    color: var(--gray); white-space: nowrap;
+  }
+  .run-chip .ph { font-size: 10.5px; line-height: 1; }
+  .run-chip.rc-queued, .run-chip.rc-pending { color: var(--gray-dim); }
+  .run-chip.rc-running, .run-chip.rc-provisioning, .run-chip.rc-posting, .run-chip.rc-stopping { color: var(--mjs-yellow); }
+  .run-chip.rc-blocked { color: var(--pastel-amber, #f5d8a6); }
+  .run-chip.rc-success { color: var(--pastel-green, #22c55e); border-color: color-mix(in srgb, var(--pastel-green, #22c55e) 40%, transparent); }
+  .run-chip.rc-failure, .run-chip.rc-aborted { color: var(--danger, #d9534f); border-color: color-mix(in srgb, var(--danger, #d9534f) 38%, transparent); }
+  .run-chip.rc-skipped { color: var(--gray-dim); opacity: .7; }
+  .run-chip-spin { animation: run-chip-spin 1s linear infinite; }
+  @keyframes run-chip-spin { to { transform: rotate(360deg); } }
+states:
+  - {name: Queued, props: {state: queued}}
+  - {name: Pending, props: {state: pending}}
+  - {name: Provisioning, props: {state: provisioning}}
+  - {name: Running, props: {state: running}}
+  - {name: Blocked, props: {state: blocked}}
+  - {name: Posting, props: {state: posting}}
+  - {name: Stopping, props: {state: stopping}}
+  - {name: Success, props: {state: success}}
+  - {name: Failure, props: {state: failure}}
+  - {name: Aborted, props: {state: aborted}}
+  - {name: Skipped, props: {state: skipped}}

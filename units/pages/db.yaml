@@ -6,6 +6,7 @@ state:
   tab: Schema
   sel: null
   find: ""
+  area: "= $route.query.group ?? 'All'"
   look: {sort: "", desc: false, offset: 0, find: ""}
   schema: {}
   data: {}
@@ -21,9 +22,14 @@ derive:
   tables: "schema.data.tables ?? []"
   drift: "schema.data.drift ?? []"
   groups: "uniq(map(tables, t => t.group ?? 'Other'))"
-  sized: "map(tables, t => merge(t, {x: t.level * 380, h: 36 + 24 * len(t.columns)}))"
-  cards: "map(range(len(sized)), i => merge(sized[i], {y: sum(filter(slice(sized, 0, i), b => b.level == sized[i].level), b => b.h + 36)}))"
-  links: "flat(map(cards, t => map(filter(range(len(t.columns)), k => t.columns[k].ref), k => {from: t.name, column: t.columns[k].name, to: split(t.columns[k].ref, '.')[0], x: t.x, y: t.y + 47 + 24 * k, end: find(cards, c => c.name == split(t.columns[k].ref, '.')[0])})))"
+  in_group: "group(tables, t => t.group ?? 'Other')"
+  # Each group is a frame of its own, and the frames are side by side. In a frame, a table is to the right of what it points to.
+  areas: "area == 'All' ? groups : [area]"
+  steps: "map(areas, g => sort(uniq(map(in_group[g], t => t.level)), n => n))"
+  lefts: "map(range(len(areas)), i => sum(slice(steps, 0, i), s => len(s) * 380))"
+  cards: "flat(map(range(len(areas)), i => map(range(len(in_group[areas[i]])), k => merge(in_group[areas[i]][k], {x: lefts[i] + 380 * index(steps[i], n => n == in_group[areas[i]][k].level), y: 48 + sum(filter(slice(in_group[areas[i]], 0, k), b => b.level == in_group[areas[i]][k].level), b => 72 + 24 * len(b.columns)), h: 36 + 24 * len(in_group[areas[i]][k].columns)}))))"
+  at: "group(cards, c => c.name)"
+  links: "flat(map(cards, t => map(filter(range(len(t.columns)), k => t.columns[k].ref && at[split(t.columns[k].ref, '.')[0]]), k => {from: t.name, column: t.columns[k].name, to: split(t.columns[k].ref, '.')[0], x: t.x, y: t.y + 47 + 24 * k, end: at[split(t.columns[k].ref, '.')[0]][0]})))"
   wide: "max(map(cards, c => c.x + 262)) + 40"
   high: "max(map(cards, c => c.y + c.h)) + 40"
   cur: "sel ? find(tables, t => t.name == sel.table) : null"
@@ -40,6 +46,7 @@ on:
     when event.topic != 'comments' && cur && view == 'Rows': call db_rows {table: cur.name, sort: look.sort || null, desc: look.desc, offset: look.offset, find: look.find || null} -> data
     when event.topic != 'data': call studio_comments -> comments
   find: set find = event.value
+  area: set area = event.value
   view: |
     set view = event.value
     when view == 'Rows' && !sel && len(tables): set sel = {table: tables[0].name}
@@ -98,9 +105,10 @@ template: |
     <div class="body">
       <aside class="left">
         <input class="find" type="search" placeholder="Find a table or a column" value={find} @input="find"/>
-        <div :for="g in groups" :key={g}>
+        <TabBar tabs={['All'] + groups} value={area} @pick="area"/>
+        <div :for="g in areas" :key={g}>
           <TreeRow label={g} tone="head"/>
-          <div :for="t in filter(tables, t => (t.group ?? 'Other') == g && (find == '' || contains(t.name, lower(find)) || some(t.columns, c => contains(c.name, lower(find)))))" :key="t.name">
+          <div :for="t in filter(in_group[g], t => find == '' || contains(t.name, lower(find)) || some(t.columns, c => contains(c.name, lower(find))))" :key="t.name">
             <TreeRow label={t.name} icon="table" selected={sel.table == t.name && !sel.column} tone={some(t.issues, i => i.level == 'error') ? 'error' : len(t.issues) ? 'warn' : some(drift, d => d.table == t.name) ? 'warn' : 'plain'} note={str(t.rows)} @pick="show(t.name)"/>
             <TreeRow :for="c in filter(t.columns, c => sel.table == t.name || (find != '' && contains(c.name, lower(find))))" :key="c.name" label={c.name} icon={c.pk ? 'key' : c.ref ? 'arrow-bend-up-right' : 'dot-outline'} depth={1} note={c.type} selected={sel.table == t.name && sel.column == c.name} @pick="pick(t.name, c.name)"/>
           </div>
@@ -119,6 +127,7 @@ template: |
         <div :if="view == 'Diagram'" class="canvas" :canvas>
           <div class="board" style="width:{wide}px;height:{high}px">
             <svg width={wide} height={high}><path :for="l in links" :key="l.from + l.column" class="{sel.table == l.from || sel.table == l.to ? 'on' : ''}" d="M {l.x} {l.y} C {l.x - 60} {l.y}, {l.end.x + 320} {l.end.y + 47}, {l.end.x + 262} {l.end.y + 47}"/></svg>
+            <h2 :for="i in range(len(areas))" :key="areas[i]" style="left:{lefts[i]}px">{areas[i]}</h2>
             <div :for="t in cards" :key="t.name" class="at" style="left:{t.x}px;top:{t.y}px"><TableCard table={t} selected={sel.table == t.name} column={sel.column} gaps={len(filter(drift, d => d.table == t.name))} @pick="pick(t.name, null)" @column="column(t.name)"/></div>
           </div>
         </div>
@@ -185,6 +194,7 @@ css: |
   .narrow { width: 220px; }
   .canvas { flex: 1; min-height: 0; background-color: #0b0b0d; background-image: radial-gradient(#242428 1px, transparent 1px); background-size: 22px 22px; cursor: grab; }
   .board { position: relative; margin: 36px; }
+  .board h2 { position: absolute; top: 0; margin: 0; font-size: 22px; font-weight: 700; }
   .at { position: absolute; }
   svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
   path { fill: none; stroke: #4a4a55; stroke-width: 1.5; }

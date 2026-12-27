@@ -1,0 +1,25 @@
+component: notification-toggle
+group: Inference
+doc: The bell that says whether the app tells you when a turn is complete. The parent remembers it.
+source: harness/app/src/components/notification_toggle.rs
+props:
+  enabled: {type: bool, default: true}
+emits:
+  toggle: "{enabled}, what it has to become."
+on:
+  toggle: "emit toggle {enabled: !enabled}"
+template: |
+  <button type="button" class="notify-toggle {enabled ? 'is-on' : ''}" aria-pressed="{enabled ? 'true' : 'false'}" aria-label="Turn completion notifications" title="{enabled ? 'Disable turn notifications' : 'Enable turn notifications'}" @click="toggle"><i class="ph ph-{enabled ? 'bell-ringing' : 'bell-slash'}"/></button>
+css: |
+  .notify-toggle {
+    width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; color: var(--muted); cursor: pointer;
+  }
+  .notify-toggle:hover { color: var(--text); background: var(--panel-2); }
+  .notify-toggle.is-on { color: var(--mjs-yellow); }
+  .notify-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .notify-toggle .ph { font-size: 16px; }
+states:
+  - {name: "On", props: {}}
+  - {name: "Off", props: {enabled: false}}

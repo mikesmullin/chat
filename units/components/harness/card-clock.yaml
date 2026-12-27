@@ -1,0 +1,22 @@
+component: card-clock
+group: Inference
+doc: How long something runs already, or how long ago it was, in one unit. It has the size and the colour of the text around it. A page with one draws every second, so a card has it only when it needs it.
+source: harness/app/src/components/ui_duration.rs, slack_tool_card.rs
+props:
+  start: {type: any, required: true, doc: "Milliseconds since 1970. The long form also takes ISO text."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+  form: {type: enum, options: [span, ago, long], default: span, doc: "5m, 5m ago or 5min ago."}
+derive:
+  secs: "floor(((now ?? $now) - start) / 1000)"
+  s: "max(secs, 0)"
+  span: "s < 60 ? s + 's' : s < 3600 ? floor(s / 60) + 'm' : s < 86400 ? floor(s / 3600) + 'h' : floor(s / 86400) + 'd'"
+template: |
+  <span class="card-clock">{form == 'long' ? ago(start, now ?? $now) : form == 'ago' && secs < 0 ? 'just now' : span + (form == 'ago' ? ' ago' : '')}</span>
+css: |
+  .card-clock { font-variant-numeric: tabular-nums; white-space: nowrap; }
+states:
+  - {name: Seconds, props: {start: 1798120907600, now: 1798120920000}}
+  - {name: Days, props: {start: 1797861720000, now: 1798120920000}}
+  - {name: Ago, props: {start: 1798120620000, now: 1798120920000, form: ago}}
+  - {name: Long, props: {start: "2026-12-24T13:57:00Z", now: 1798120920000, form: long}}
+  - {name: In the future, note: The clock of the other side is ahead., props: {start: 1798120980000, now: 1798120920000, form: ago}}

@@ -1,0 +1,73 @@
+component: slack-tool-card
+group: Inference
+doc: A message that an agent sent to Slack, as Slack shows it. It starts open.
+source: harness/app/src/components/slack_tool_card.rs
+width: 520px
+props:
+  name: {type: str, default: slack__speak}
+  args: {type: obj, doc: "{channel, thread_ts, text}"}
+  status: {type: enum, options: [running, ok, failed], default: ok}
+  result: {type: str, doc: What the tool answered.}
+  took: {type: num, doc: Milliseconds.}
+  started: {type: num, doc: "Milliseconds since 1970, for the clock of a call that runs."}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+  avatar: {type: str, doc: The address of the picture of the bot.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  level: "{level}, after a click."
+derive:
+  text: "args.text ?? ''"
+  chunks: "split(text, '```')"
+  broken: "join(map(range(len(chunks)), i => i % 2 == 1 ? chunks[i] : i > 0 && starts(chunks[i], '\n') ? '\n' + replace(slice(chunks[i], 1), '\n', '  \n') : replace(chunks[i], '\n', '  \n')), '```')"
+  posted: "num(split(split(result ?? '', 'posted ')[1] ?? '', ' ')[0]) * 1000"
+  failed: "status == 'failed'"
+on:
+  level: "emit level {level: event.level}"
+template: |
+  <Card icon="slack-logo" heading="slack message sent" summary={text} note={failed ? 'failed' : null} note_failed={true} default="expanded" running={status == 'running'} failed={failed} level={level} advanced={advanced} nested={nested} @level="level">
+    <div class="tool-body">
+      <div class="slack-msg">
+        <img :if="avatar" class="slack-avatar" src={avatar} alt=""/>
+        <span :else class="slack-avatar"/>
+        <div class="slack-main">
+          <div class="slack-name-row"><span class="slack-name">SCV</span><span class="slack-app-badge">APP</span><span class="slack-meta"><CardClock :if="posted > 0" start={posted} now={now} form="ago"/></span></div>
+          <div class="slack-bubble {text ? '' : 'is-empty'}"><rich :if="text" of={md(broken)}/><span :else>(no message text)</span></div>
+          <div class="slack-foot"><span :if="failed && result" class="is-failed">{result}</span></div>
+        </div>
+      </div>
+    </div>
+  </Card>
+css: |
+  .tool-body { display: flex; flex-direction: column; gap: 6px; }
+  .slack-msg { display: flex; gap: 10px; padding: 10px 12px; }
+  .slack-avatar { flex: 0 0 36px; width: 36px; height: 36px; border-radius: 8px; object-fit: cover; background: transparent; }
+  .slack-main { flex: 1 1 auto; min-width: 0; }
+  .slack-name-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .slack-name { font-weight: 800; font-size: 15px; }
+  .slack-app-badge { font-size: 10px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 4px; padding: 0 4px; opacity: .8; }
+  .slack-meta { font-size: 12px; opacity: .7; }
+  .slack-bubble {
+    margin-top: 4px; border: 1px solid color-mix(in srgb, #36c5f0 30%, transparent);
+    border-radius: 8px; padding: 8px 10px; font-size: 14px; line-height: 1.45; word-break: break-word;
+    background: color-mix(in srgb, #36c5f0 6%, transparent); color: #fff;
+  }
+  .slack-bubble.is-empty { opacity: .6; font-style: italic; }
+  .slack-bubble p { margin: 0 0 8px; }
+  .slack-bubble ul, .slack-bubble ol { margin: 0 0 8px; padding-left: 20px; }
+  .slack-bubble code { background: rgba(255,255,255,.08); border-radius: 4px; padding: 0 4px; }
+  .slack-bubble pre { background: rgba(0,0,0,.3); border-radius: 6px; padding: 8px; overflow-x: auto; }
+  .slack-bubble pre code { background: none; padding: 0; }
+  .slack-bubble > :first-child { margin-top: 0; }
+  .slack-bubble > :last-child { margin-bottom: 0; }
+  .slack-foot { margin-top: 6px; font-size: 11px; opacity: .75; display: flex; gap: 12px; flex-wrap: wrap; }
+  .slack-foot .is-failed { color: #e8908c; opacity: 1; }
+states:
+  - {name: Sent, props: {now: 1798120920000, result: posted 1798120740.809759 in C0ATLAS, args: {channel: C0ATLAS, text: "The tiles are in the cache **for a day** now. Say so here if a map looks old:\n\n- `atlas`\n- `lantern`"}}}
+  - {name: Collapsed, props: {level: collapsed, args: {text: The tiles are in the cache for a day now. Say so in this thread if a map looks old to you.}}}
+  - {name: Partial, props: {level: partial, now: 1798120920000, result: posted 1798034520.1 in C0ATLAS, args: {text: The tiles are in the cache for a day now.}}}
+  - {name: Expanded in a group, props: {level: expanded, nested: true, args: {text: Merged.}}}
+  - {name: Running, props: {status: running, advanced: true, args: {text: The weekly mail is ready.}}}
+  - {name: Failed, props: {status: failed, result: "channel_not_found: the bot is not in this channel", args: {text: The weekly mail is ready.}}}
+  - {name: No text, props: {}}

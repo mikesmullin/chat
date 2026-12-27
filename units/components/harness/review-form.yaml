@@ -1,0 +1,67 @@
+component: review-form
+group: Version control
+doc: Where a person says what they think of a pull request. The parent keeps the decision and the text, and it empties the text after a review.
+source: harness/app/src/components/review_form.rs
+width: 420px
+props:
+  decision: {type: enum, options: [comment, approve, request_changes, reject], default: comment}
+  comment: {type: str, default: ""}
+emits:
+  decision: "{decision}, the one that was clicked."
+  comment: "{comment}, with each key."
+  submit: "{decision, comment}"
+derive:
+  choices: "[{key: 'comment', label: 'Comment', icon: 'chat-circle-text'}, {key: 'approve', label: 'Approve', icon: 'seal-check'}, {key: 'request_changes', label: 'Request changes', icon: 'pencil-simple'}, {key: 'reject', label: 'Reject', icon: 'prohibit'}]"
+on:
+  pick(key): "emit decision {decision: key}"
+  write: "emit comment {comment: event.value}"
+  submit: "emit submit {decision: decision, comment: comment}"
+template: |
+  <div class="review-form">
+    <h3><i class="ph ph-chat-circle-text"/><span>Add review</span></h3>
+    <div class="review-decisions"><button :for="c in choices" :key="c.key" type="button" class="review-dec {decision == c.key ? 'on' : ''}" @click="pick(c.key)"><i class="ph ph-{c.icon}"/><span>{c.label}</span></button></div>
+    <textarea rows="4" maxlength="5000" placeholder="optional — say what you saw" value={comment} @input="write"/>
+    <div class="review-form-actions"><button type="button" class="review-submit" @click="submit"><i class="ph ph-paper-plane-tilt"/><span>submit review</span></button></div>
+  </div>
+css: |
+  .review-form {
+    display: flex; flex-direction: column; gap: 8px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: var(--panel-2); padding: 11px 12px;
+  }
+  .review-form h3 {
+    margin: 0; font-size: 12px; font-weight: 700; letter-spacing: .01em;
+    display: flex; align-items: center; gap: 6px; color: var(--fg);
+  }
+  .review-form textarea {
+    width: 100%; box-sizing: border-box;
+    min-height: 64px; resize: vertical;
+    background: var(--panel); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 9px; font: inherit; font-size: 12px;
+  }
+  .review-form textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .review-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .review-form textarea::placeholder { color: var(--gray-dim); opacity: 1; }
+  .review-decisions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .review-dec {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--panel);
+    color: var(--gray); font-size: 11.5px; cursor: pointer;
+  }
+  .review-dec:hover { color: var(--fg); border-color: var(--accent); }
+  .review-dec.on { color: var(--accent-soft); border-color: var(--accent); background: var(--accent-tint); }
+  .review-form-actions { display: flex; justify-content: flex-end; }
+  .review-submit {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 0; border-radius: 8px; padding: 6px 13px;
+    background: var(--accent); color: #fff; font: inherit; font-size: 12px;
+    cursor: pointer;
+  }
+  .review-submit:disabled { opacity: .5; cursor: default; }
+states:
+  - {name: Comment, props: {decision: comment}}
+  - {name: Approve, props: {decision: approve, comment: The tiles look right on both maps.}}
+  - {name: Request changes, props: {decision: request_changes, comment: "The cache key has to have the style in it.\n\nWithout it, the dark map shows tiles of the light one."}}
+  - {name: Reject, props: {decision: reject, comment: Two customers still use it.}}

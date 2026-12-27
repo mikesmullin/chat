@@ -1,0 +1,106 @@
+api: agents
+base: /api/agents
+doc: "The agents and the workers. Each one is a YAML file of its activity, and the database has a copy."
+needs: user
+errors:
+  agent_missing: {status: 404, message: There is no such agent., fix: "Read the names from GET /api/agents."}
+  agent_exists: {status: 409, message: An agent or a worker has this name already., fix: Choose another name.}
+  bad_name: {status: 422, message: "A name has 1 to 64 letters, digits, `-` and `_`. A team and an activity can have a `.` too."}
+  bad_tools: {status: 422, message: "Each tool is `ask`, `always` or `none`."}
+  bad_color: {status: 422, message: "A colour has 3 or 6 hex digits."}
+  sandbox_missing: {status: 422, message: The activity has no such sandbox., fix: "Read the names from GET /api/workspace/sandboxes."}
+  bad_isolation: {status: 422, message: "An agent in a sandbox needs the name of one, and an agent on the host has none."}
+routes:
+  list:
+    get: ""
+    doc: "The agents and the workers, by name."
+    tool: true
+    in:
+      kind: {type: enum, options: [Agent, Worker]}
+      team: {type: str, example: platform}
+      activity: {type: str, example: maps}
+    sql: |
+      SELECT id, name, kind, description, team, activity, model, icon, accent_color, avatar, engagement, isolation, containerfile AS sandbox, updated_at FROM agents
+      WHERE (:kind IS NULL OR kind = :kind) AND (:team IS NULL OR team = :team) AND (:activity IS NULL OR activity = :activity) ORDER BY name
+    out: [{id: int, name: str, kind: str, description: str, team: str, activity: str, model: str, icon: str, accent_color: str, avatar: str, engagement: str, isolation: str, sandbox: str, updated_at: time}]
+  one:
+    get: /{name}
+    doc: "One agent with its prompt, and with the tools from its file."
+    tool: true
+    in:
+      name: {type: str, example: planner}
+    run: sessions.agent
+  create:
+    post: ""
+    doc: Makes an agent or a worker and writes its file.
+    needs: agent.create
+    status: 201
+    in:
+      new_name: {type: str, required: true, min: 1, max: 100, example: tester}
+      kind: {type: enum, options: [Agent, Worker], default: Agent}
+      description: {type: str, max: 2000, example: Writes the change}
+      team: {type: str, example: platform}
+      activity: {type: str, example: maps}
+      model: {type: str}
+      models: {type: any, doc: A list of names.}
+      reasoning_effort: {type: str}
+      engagement: {type: enum, options: [invoked, relevant, engaged], doc: When it answers.}
+      icon: {type: str, max: 60, example: hammer}
+      accent_color: {type: str, max: 9, example: "#2dd4bf"}
+      avatar: {type: str, max: 500}
+      isolation: {type: enum, options: [host, sandbox]}
+      sandbox: {type: str, max: 200, doc: The sandbox of the activity that it runs in. Only with the isolation `sandbox`.}
+      soul: {type: str, max: 200000, doc: The system prompt.}
+      goals: {type: str, max: 50000}
+      memory: {type: str, max: 50000}
+      starters: {type: any, doc: A list of prompts.}
+      env: {type: any, doc: Names with their values.}
+      mcp: {type: any, doc: A list of servers.}
+      tools: {type: any, doc: "Each tool with `ask`, `always` or `none`.", example: {web_search: ask}}
+      bash_allowlist: {type: any, doc: A list of command patterns that need no approval.}
+      max_turns: {type: int, min: 1, max: 10000}
+      context_window: {type: int, min: 1}
+      parallel_tools: {type: bool}
+    run: sessions.agent_save
+    touches: [agents]
+  update:
+    patch: /{name}
+    doc: "Changes an agent. What is not sent stays. A new name, team or activity moves its file."
+    needs: agent.create
+    in:
+      name: {type: str, example: builder}
+      new_name: {type: str, min: 1, max: 100}
+      description: {type: str, max: 2000, example: Writes the change}
+      team: {type: str, example: platform}
+      activity: {type: str, example: maps}
+      model: {type: str}
+      models: {type: any, doc: A list of names.}
+      reasoning_effort: {type: str}
+      engagement: {type: enum, options: [invoked, relevant, engaged], doc: When it answers.}
+      icon: {type: str, max: 60, example: hammer}
+      accent_color: {type: str, max: 9, example: "#2dd4bf"}
+      avatar: {type: str, max: 500}
+      isolation: {type: enum, options: [host, sandbox]}
+      sandbox: {type: str, max: 200, doc: The sandbox of the activity that it runs in. Only with the isolation `sandbox`.}
+      soul: {type: str, max: 200000, doc: The system prompt.}
+      goals: {type: str, max: 50000}
+      memory: {type: str, max: 50000}
+      starters: {type: any, doc: A list of prompts.}
+      env: {type: any, doc: Names with their values.}
+      mcp: {type: any, doc: A list of servers.}
+      tools: {type: any, doc: "Each tool with `ask`, `always` or `none`.", example: {web_search: ask}}
+      bash_allowlist: {type: any, doc: A list of command patterns that need no approval.}
+      max_turns: {type: int, min: 1, max: 10000}
+      context_window: {type: int, min: 1}
+      parallel_tools: {type: bool}
+    run: sessions.agent_save
+    touches: [agents]
+  remove:
+    delete: /{name}
+    doc: Deletes an agent and its file. What it said in sessions stays.
+    needs: agent.create
+    in:
+      name: {type: str, example: tester}
+    run: sessions.agent_remove
+    out: {name: str}
+    touches: [agents]

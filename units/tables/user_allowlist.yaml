@@ -1,0 +1,11 @@
+table: user_allowlist
+group: People
+doc: Commands that a person needs no approval for.
+source: harness, conversations.db
+key: [user_id, kind, pattern]
+columns:
+  user_id: {type: int, not_null: true, ref: principal.id, doc: The person.}
+  kind: {type: text, not_null: true, doc: Which kind it is.}
+  pattern: {type: text, not_null: true, doc: Which ones.}
+seed:
+  - {user_id: 1, kind: bash, pattern: git status}

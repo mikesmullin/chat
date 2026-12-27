@@ -1,0 +1,38 @@
+component: cron-field
+group: Automation
+doc: The schedule of a job as cron text. Below it stands what the text means and when it runs next.
+source: harness/app/src/components/cron_field.rs
+width: 360px
+props:
+  value: {type: str, default: ""}
+  label: {type: str, default: Schedule}
+  description: {type: str, default: "", doc: "The schedule in words, or what is wrong with it. The server knows it."}
+  next: {type: str, default: "", doc: When it runs next.}
+  wide: {type: bool, doc: It takes two columns of a grid.}
+emits:
+  change: "{value}, with each key."
+  submit: "{value}, after Enter."
+on:
+  change: "emit change {value: event.value}"
+  submit: "emit submit {value: event.value}"
+template: |
+  <div class="field cron-field {wide ? 'wide' : ''}">
+    <label class="ae-label"><span>{label}</span></label>
+    <div class="cron-field-input"><i class="ph ph-clock"/><span><TextInput label={label} value={value} placeholder="m h d M W" @change="change" @submit="submit"/></span></div>
+    <span class="field-hint cron-field-hint"><span class="cron-field-line">{description}</span><span class="cron-field-line cron-field-epoch">{next}</span></span>
+  </div>
+css: |
+  .cron-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .ae-label { font-size: 11px; color: var(--gray-dim); line-height: 16px; display: contents; }
+  .cron-field-input { display: flex; align-items: center; gap: 8px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 9px; padding: 5px 10px; }
+  .cron-field-input > .ph { color: var(--gray-dim); font-size: 14px; line-height: 1; flex: 0 0 auto; }
+  .cron-field-input > span { flex: 1 1 auto; min-width: 0; display: block; }
+  .cron-field-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .cron-field-hint { display: flex; flex-direction: column; gap: 3px; margin-top: 2px; }
+  .cron-field-line { display: block; font: 11px/1.4 var(--sans); font-style: italic; white-space: pre-wrap; color: var(--text); }
+  .cron-field-line.cron-field-epoch { font-family: var(--sans); font-style: normal; color: var(--gray-dim); opacity: .7; font-size: 10.5px; }
+states:
+  - {name: Empty, props: {}}
+  - {name: Every day, props: {value: "0 9 * * *", description: "At 09:00 AM", next: "Next at 2026-12-25 09:00:00"}}
+  - {name: Wide, props: {label: Cron, wide: true, value: "*/15 * * * *", description: Every 15 minutes, next: "Next at 2026-12-24 14:15:00"}}
+  - {name: Wrong, props: {value: "0 9 * *", description: "expected 5 fields: m h d M W"}}

@@ -1,0 +1,43 @@
+component: state-tabs
+group: Controls
+doc: Two rows of filters for a list of runs, by state and by kind.
+source: harness/app/src/components/state_tabs.rs
+width: 640px
+props:
+  tab: {type: enum, options: [all, running, blocked, complete, failed], default: all, doc: The state that is shown.}
+  kind: {type: enum, options: [all, runs, tasks, improvement, benchmark, judge], default: all, doc: The kind that is shown.}
+emits:
+  tab: "{tab}"
+  kind: "{kind}"
+derive:
+  tabs: "[['all', 'All'], ['running', 'Running'], ['blocked', 'Blocked'], ['complete', 'Complete'], ['failed', 'Failed']]"
+  kinds: "[['all', 'All'], ['runs', 'Cycles'], ['tasks', 'Task sessions'], ['improvement', 'Self-improvement'], ['benchmark', 'Benchmarks'], ['judge', 'Judges']]"
+on:
+  tab(t): "emit tab {tab: t}"
+  kind(k): "emit kind {kind: k}"
+template: |
+  <div class="state-tabs">
+    <button :for="t in tabs" :key="t[0]" type="button" class="st-tab {tab == t[0] ? 'is-active' : ''}" @click="tab(t[0])">{t[1]}</button>
+    <div class="st-sep"/>
+    <button :for="k in kinds" :key="k[0]" type="button" class="st-tab {kind == k[0] ? 'is-active' : ''}" @click="kind(k[0])">{k[1]}</button>
+  </div>
+css: |
+  .state-tabs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .st-sep { flex: 0 0 auto; width: 8px; }
+  .st-tab {
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 2px 10px; background: transparent; color: var(--gray);
+    font-size: 11px; cursor: pointer;
+  }
+  .st-tab:hover { color: var(--fg); }
+  .st-tab.is-active {
+    color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+states:
+  - {name: All, props: {}}
+  - {name: Running cycles, props: {tab: running, kind: runs}}
+  - {name: Blocked tasks, props: {tab: blocked, kind: tasks}}
+  - {name: Complete, props: {tab: complete, kind: improvement}}
+  - {name: Failed, props: {tab: failed, kind: benchmark}}
+  - {name: Judges, props: {kind: judge}}

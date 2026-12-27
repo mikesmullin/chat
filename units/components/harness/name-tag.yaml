@@ -1,33 +1,43 @@
 component: name-tag
-group: Status
-doc: Who said it, in their colour. With `link` it is a button.
+group: Inference
+doc: Who said it, in their colour. With `link` it is a button. What is inside of the tag follows the time, such as the actions of a message.
 source: harness/app/src/components/name_tag.rs
+width: 190px
 props:
   name: {type: str, required: true}
-  icon: {type: icon, default: robot}
-  accent: {type: str, default: "#a78bfa", doc: The colour of the agent.}
-  when: {type: str, doc: "How long ago, such as `5m`."}
+  icon: {type: icon, default: robot, doc: A person has `user`.}
+  accent: {type: str, default: "#a78bfa", doc: The colour of the agent. A person has `#aaaaaa`.}
+  when: {type: str, doc: "How long ago, such as `5min ago`."}
+  at: {type: any, doc: The exact time. The pointer shows it over `when`.}
   link: {type: bool}
+  clip: {type: bool, doc: "It may get narrower than its name, and then it cuts the name."}
 emits:
   open: "{name}"
 on:
   open: "emit open {name: name}"
 template: |
-  <span>
+  <span class="name-tag-root {clip ? 'is-clip' : ''}">
     <button :if="link" type="button" class="name-tag" style="--agent-accent: {accent}" @click="open"><span class="name-tag-who"><i class="ph ph-{icon}"/><span>{name}</span></span></button>
     <span :else class="name-tag" style="--agent-accent: {accent}" title={name}>
       <span class="name-tag-who"><i class="ph ph-{icon}"/><span>{name}</span></span>
-      <span :if="when" class="name-tag-when">· {when}</span>
+      <span :if="when" class="name-tag-when" title={at ? date(at) : ''}>· {when}</span>
+      <slot/>
     </span>
   </span>
 css: |
+  .name-tag-root { display: inline-flex; max-width: 100%; }
   .name-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; line-height: 18px; color: var(--agent-accent, #a78bfa); }
   .name-tag-who { display: inline-flex; align-items: center; gap: 5px; }
   .name-tag i { font-size: 13px; line-height: 18px; }
   .name-tag-when { color: var(--gray-dim); }
+  .is-clip, .is-clip .name-tag { min-width: 0; overflow: hidden; }
+  .is-clip .name-tag-who { min-width: 0; }
+  .is-clip .name-tag-who span { overflow: hidden; text-overflow: ellipsis; }
   button.name-tag { background: transparent; border: 0; padding: 0; font-family: inherit; text-align: left; cursor: pointer; }
   button.name-tag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 states:
-  - {name: Agent, props: {name: planner, when: 5m ago}}
-  - {name: Person, props: {name: you, icon: user, accent: "#7dcfc1", when: just now}}
+  - {name: Agent, props: {name: planner, when: 5min ago, at: "2026-12-24T14:02:00Z"}}
+  - {name: Only the name, props: {name: builder, icon: hammer, accent: "#7dcfc1"}}
+  - {name: Person, props: {name: you, icon: user, accent: "#aaaaaa", when: just now}}
   - {name: Link, props: {name: reviewer, icon: seal-check, accent: "#f0b8ce", link: true}}
+  - {name: Cut, note: The place is too narrow for the name., props: {name: averylongagentnamewithoutanygapinit, clip: true}}

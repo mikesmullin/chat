@@ -1,0 +1,18 @@
+table: asks
+group: Sessions
+doc: "Questions of an agent to a person, and the answers."
+source: harness, conversations.db
+columns:
+  id: {type: text, pk: true, doc: The id of the question.}
+  session_id: {type: text, not_null: true, doc: The chat session.}
+  run_id: {type: int, doc: The run.}
+  questions: {type: json, not_null: true, doc: "The questions, as JSON."}
+  answers: {type: json, doc: "The answers, as JSON."}
+  status: {type: text, not_null: true, default: "pending", doc: How far it is.}
+  answered_by: {type: text, doc: Who answered.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+  answered_at: {type: time, doc: When the answer came.}
+indexes:
+  idx_asks_session: [session_id, status]
+seed:
+  - {id: q-1, session_id: s-zoom, questions: "[{\"question\":\"Which levels have tiles?\",\"options\":[\"0 to 18\",\"0 to 20\"]}]", created_at: "2026-12-21T08:20:00Z"}

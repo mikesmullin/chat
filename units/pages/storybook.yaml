@@ -3,9 +3,9 @@ doc: Every component in every state on one canvas. The tree is what the engine d
 live: [comments]
 state:
   sel: null
-  group: All
+  group: "= $route.query.group ?? 'All'"
   tab: Props
-  find: ""
+  find: "= $route.query.find ?? ''"
   over: {}
   log: []
   cites: []
@@ -18,10 +18,13 @@ derive:
   all: "filter($units, u => u.component)"
   groups: "uniq(map(all, u => u.group ?? 'Other'))"
   shown: "filter(all, u => (group == 'All' || (u.group ?? 'Other') == group) && (find == '' || contains(u.component, lower(find))))"
-  cols: "filter(groups, g => some(shown, u => (u.group ?? 'Other') == g))"
-  plan: "flat(map(cols, g => flat(map(filter(shown, u => (u.group ?? 'Other') == g), u => map(u.states, s => {unit: u.component, state: s.name})))))"
+  in_group: "group(shown, u => u.group ?? 'Other')"
+  cols: "filter(groups, g => in_group[g])"
+  plan: "flat(map(cols, g => flat(map(in_group[g], u => map(u.states, s => {unit: u.component, state: s.name})))))"
   tops: "filter($tree, t => t.depth == 0)"
   specs: "map(range(len(tops)), i => merge(tops[i], {state: plan[i].state, unit: plan[i].unit}))"
+  spec_of: "group(specs, s => s.unit)"
+  below: "group(filter($tree, t => t.depth > 0), t => t.root)"
   cur: "sel ? find(all, u => u.component == sel.name) : null"
   row: "find($tree, t => t.id == sel.id)"
   key: "sel.unit + '/' + sel.state"
@@ -80,13 +83,13 @@ template: |
         <div class="tree">
           <div :for="g in cols" :key="g" class="branch">
             <TreeRow label={g} tone="head"/>
-            <div :for="u in filter(shown, u => (u.group ?? 'Other') == g)" :key="u.component" class="branch">
+            <div :for="u in in_group[g]" :key="u.component" class="branch">
               <TreeRow label={u.component} icon="diamonds-four" selected={sel.name == u.component && sel.unit != u.component}
                 tone={some(u.issues, i => i.level == 'error') ? 'error' : len(u.issues) ? 'warn' : 'plain'}
                 note={len(u.issues) ? plural(len(u.issues), 'issue') : str(len(u.states))} @pick="unit(u.component)"/>
-              <div :for="s in filter(specs, s => s.unit == u.component)" :key="s.id" class="branch">
+              <div :for="s in spec_of[u.component]" :key="s.id" class="branch">
                 <TreeRow label={s.state} icon="rectangle" depth={1} selected={sel.id == s.id} @pick="row(s, s)"/>
-                <TreeRow :for="t in filter($tree, t => t.root == s.id && t.depth > 0)" :key="t.id" label={t.name} icon="diamond" depth={1 + t.depth} selected={sel.id == t.id} @pick="row(t, s)"/>
+                <TreeRow :for="t in below[s.id]" :key="t.id" label={t.name} icon="diamond" note={t.shown ? '' : 'draws nothing'} depth={1 + t.depth} selected={sel.id == t.id} @pick="row(t, s)"/>
               </div>
             </div>
           </div>
@@ -96,12 +99,12 @@ template: |
         <div class="board">
           <div :for="g in cols" :key="g" class="col">
             <h2>{g}</h2>
-            <article :for="u in filter(shown, u => (u.group ?? 'Other') == g)" :key="u.component">
+            <article :for="u in in_group[g]" :key="u.component">
               <h3>{u.component}</h3>
               <div class="states">
                 <figure :for="s in u.states" :key="s.name" class="{sel.unit == u.component && sel.state == s.name ? 'on' : ''}" @pick="pick(u.component, s.name)">
                   <figcaption title={s.note}>{s.name}<i :if="s.note" class="ph ph-info"/></figcaption>
-                  <div class="stage" style="width:{u.width ?? 'max-content'}"><component :is="u.component" :props="merge(s.props, over[u.component + '/' + s.name])" @any="heard(u.component, s.name)"/></div>
+                  <div class="stage" style="width:{u.width ?? 'max-content'};{u.height ? 'height:' + u.height + ';' : ''}{u.overlay ? 'transform:translateZ(0);overflow:hidden;' : ''}"><component :is="u.component" :props="merge(s.props, over[u.component + '/' + s.name])" @any="heard(u.component, s.name)"/></div>
                 </figure>
               </div>
             </article>
@@ -154,6 +157,8 @@ css: |
   .col { display: flex; flex-direction: column; gap: 34px; }
   h2 { margin: 0; font-size: 22px; font-weight: 700; }
   h3 { margin: 0 0 10px; font: 600 12px var(--mono); color: var(--accent-soft); }
+  /* The browser lays out only what is in sight. */
+  article { content-visibility: auto; contain-intrinsic-size: auto 1180px auto 360px; }
   .states { display: flex; flex-wrap: wrap; gap: 14px; max-width: 1180px; align-items: flex-start; }
   figure { margin: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); cursor: default; }
   figure:hover { border-color: var(--line-2); }

@@ -1,0 +1,23 @@
+component: validation-info
+group: Controls
+doc: What is wrong with a form, or what went well. Without a message it is not there.
+source: harness/app/src/components/validation_info.rs
+width: 420px
+props:
+  message: {type: str, doc: The parent takes it away after a minute.}
+  tone: {type: enum, options: [error, ok], default: error}
+template: |
+  <div :if="message" class="validation-info {tone}" role="status"><i class="ph ph-{tone == 'error' ? 'x-circle' : 'check-circle'} vi-icon"/><span>{message}</span></div>
+css: |
+  .validation-info {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border-radius: 8px;
+    font-family: var(--mono); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
+  }
+  .validation-info.ok { background: #dcfce7; color: #052e16; }
+  .validation-info.error { background: #fee2e2; color: #450a0a; }
+  .vi-icon { display: inline-flex; align-items: center; font-size: 14px; line-height: 1; }
+states:
+  - {name: Error, props: {message: Name is required}}
+  - {name: Ok, props: {tone: ok, message: "Queued nightly-docs · 0 9 * * *"}}
+  - {name: Long, props: {message: "a project name cannot contain . or .. segments: atlas/../../a-path-without-any-space-in-it-that-is-much-too-long-for-one-line"}}
+  - {name: Nothing, note: It is not there., props: {message: ""}}

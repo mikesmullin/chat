@@ -1,0 +1,14 @@
+component: counter
+group: Global
+doc: A small number beside a name.
+source: harness/app/src/components/counter.rs
+props:
+  value: {type: num, default: 0}
+template: |
+  <span class="counter">{value}</span>
+css: |
+  .counter { font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; flex: 0 0 auto; }
+states:
+  - {name: Zero, props: {}}
+  - {name: Some, props: {value: 12}}
+  - {name: Many, props: {value: 1204}}

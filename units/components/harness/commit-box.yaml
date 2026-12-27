@@ -1,0 +1,79 @@
+component: commit-box
+group: Version control
+doc: A message for a commit, whether to push it, and what came of it. Enter commits and Escape closes the row.
+source: harness/app/src/components/commit_box.rs
+width: 720px
+props:
+  open: {type: bool, default: true, doc: The row with the message is there. The result and the problems stay without it.}
+  message: {type: str, default: ""}
+  push: {type: bool}
+  busy: {type: bool, doc: The commit is on its way.}
+  result: {type: str, default: "", doc: What the last commit said.}
+  problems: {type: list, default: [], doc: "Why it was refused. Each one is {key, path, message}."}
+emits:
+  message: "{message}, with each key."
+  push: "{push}"
+  commit: "{message, push}"
+  close: "{}"
+derive:
+  ready: "trim(message) != '' && !busy"
+on:
+  type: "emit message {message: event.value}"
+  push: "emit push {push: event.checked}"
+  commit: "when ready: emit commit {message: message, push: push}"
+  close: "emit close {}"
+  key: |
+    when event.key == 'Enter' && ready: emit commit {message: message, push: push}
+    when event.key == 'Escape': emit close {}
+template: |
+  <div class="commit">
+    <div :if="open" class="commit-box">
+      <input class="commit-msg" type="text" spellcheck="false" placeholder="Commit message (required)" value={message} data-keys="Enter Escape" @input="type" @keydown="key"/>
+      <label class="commit-push"><input type="checkbox" checked={push} @change="push"/><span>push</span></label>
+      <button type="button" class="commit-btn primary" disabled={!ready} @click="commit">{busy ? 'Committing…' : 'Commit'}</button>
+      <button type="button" class="commit-btn" @click="close">Cancel</button>
+    </div>
+    <p :if="result" class="commit-result">{result}</p>
+    <div :for="p in problems" :key="p.key" class="commit-problem"><span :if="p.path" class="commit-problem-path">{p.path}</span><span>{p.message}</span></div>
+  </div>
+css: |
+  .commit { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .commit-box {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+    border-radius: 10px; background: var(--panel-2);
+  }
+  .commit-msg {
+    flex: 1 1 280px; min-width: 0; padding: 5px 8px;
+    border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--fg); font: inherit; font-size: 12px;
+  }
+  .commit-msg:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .commit-msg::placeholder { color: var(--gray-dim); opacity: 1; }
+  .commit-push {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11.5px; color: var(--gray); cursor: pointer;
+  }
+  .commit-btn {
+    padding: 4px 12px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel); color: var(--gray); font: inherit; font-size: 11.5px; cursor: pointer;
+  }
+  .commit-btn:hover { color: var(--fg); border-color: var(--accent); }
+  .commit-btn.primary {
+    color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  }
+  .commit-btn[disabled] { opacity: .5; cursor: default; }
+  .commit-result { margin: 0; font-size: 11.5px; color: var(--gray); }
+  .commit-problem {
+    display: flex; gap: 8px; font-size: 11px; color: var(--danger, #d9534f);
+    border: 1px solid color-mix(in srgb, var(--danger, #d9534f) 30%, transparent);
+    background: color-mix(in srgb, var(--danger, #d9534f) 8%, transparent);
+    border-radius: 8px; padding: 4px 8px;
+  }
+  .commit-problem-path { font-family: var(--mono, ui-monospace, monospace); color: var(--fg); }
+states:
+  - {name: No message, props: {open: true, push: false, busy: false}}
+  - {name: Ready, props: {message: Keep the tiles for a day, push: true}}
+  - {name: Busy, props: {message: Keep the tiles for a day, busy: true}}
+  - {name: Refused, props: {message: New stages, result: The commit was refused., problems: [{key: p0, path: automations/issue-intake/automation.md, message: "stage 'triage' is not in the blueprint"}, {key: p1, message: there is nothing to commit}]}}
+  - {name: Done, note: The row is closed and the result stays., props: {open: false, result: Committed 9f2c41a and pushed it to main.}}

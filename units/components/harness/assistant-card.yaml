@@ -1,0 +1,54 @@
+component: assistant-card
+group: Inference
+doc: A message of an agent, with who said it, how it ended and a way to answer only this agent.
+source: harness/app/src/components/assistant_card.rs, session.rs
+width: 520px
+props:
+  text: {type: str, required: true}
+  name: {type: str, required: true, doc: The agent.}
+  icon: {type: icon, default: robot}
+  accent: {type: str, default: "#a78bfa", doc: The colour of the agent.}
+  when: {type: str, doc: "How long ago, such as `5min ago`."}
+  at: {type: any, doc: The exact time.}
+  finish: {type: str, doc: "Why the model stopped: stop, length, content_filter, error or another word."}
+  byline: {type: bool, default: true, doc: "The line with the name. A message that goes on in the next one has none."}
+  reply: {type: bool, default: true, doc: The Reply button.}
+  target: {type: bool, doc: The next message goes to this agent only.}
+emits:
+  reply: "{}, the person wants to answer this agent only."
+derive:
+  end: "finish == 'stop' ? 'check-circle is-stop' : finish == 'length' ? 'warning-circle is-length' : finish == 'content_filter' || finish == 'error' ? 'x-circle is-error' : 'circle is-other'"
+on:
+  reply: "emit reply {}"
+template: |
+  <div class="bubble-assistant" style="--agent-accent: {accent}">
+    <Markdown text={text}/>
+    <div :if="byline" class="byline"><NameTag name={name} icon={icon} accent={accent} when={when} at={at}>
+      <i :if="finish" class="finish-icon ph ph-{end}" title={finish == 'length' ? 'Finished: cut off at the token limit' : 'Finished: ' + finish}/>
+      <button :if="reply" class="byline-reply {target ? 'is-target' : ''}" type="button" title="Enter direct reply — messages go to this agent only until you exit" aria-label="Reply to this agent" @click="reply"><i class="ph ph-arrow-elbow-left"/><span>Reply</span></button>
+    </NameTag></div>
+  </div>
+css: |
+  .bubble-assistant { width: 100%; padding: 4px 2px; line-height: 1.55; font-size: 13px; word-wrap: break-word; overflow-wrap: anywhere; }
+  .byline { display: flex; margin-top: 4px; }
+  .finish-icon { font-size: 13px; line-height: 18px; }
+  .finish-icon.is-stop { color: #5fbf73; }
+  .finish-icon.is-length { color: #e0a84a; }
+  .finish-icon.is-error { color: #e8908c; }
+  .finish-icon.is-other { color: var(--gray-dim); }
+  .byline-reply {
+    display: inline-flex; align-items: center; gap: 4px;
+    border: 0; background: transparent; cursor: pointer;
+    font: inherit; font-size: 11px; line-height: 18px;
+    color: var(--gray-dim); padding: 0 4px; border-radius: 6px;
+  }
+  .byline-reply i { font-size: 12px; line-height: 18px; }
+  .byline-reply:hover { color: var(--agent-accent, var(--accent)); background: var(--panel-2); }
+  .byline-reply:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .byline-reply.is-target { color: var(--agent-accent, var(--accent)); }
+states:
+  - {name: Message, props: {name: planner, when: 5min ago, at: "2026-12-24T14:02:00Z", finish: stop, text: "The tiles stay in the cache **for a day** now.\n\n- the key has the style in it\n- nothing else changed"}}
+  - {name: Cut off, props: {name: builder, icon: hammer, accent: "#7dcfc1", when: just now, finish: length, target: true, text: And the last thing that I wanted to say is}}
+  - {name: Refused, props: {name: reviewer, icon: seal-check, accent: "#f0b8ce", when: 2h ago, finish: content_filter, text: I looked at it.}}
+  - {name: Another end, props: {name: planner, when: 2h ago, finish: tool_calls, reply: false, text: I look at it.}}
+  - {name: Without a line, props: {name: planner, byline: false, text: This one goes on in the next message.}}

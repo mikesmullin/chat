@@ -1,0 +1,13 @@
+component: hint-text
+group: Controls
+doc: What a field wants, in small text below it.
+source: harness/app/src/components/hint_text.rs
+props:
+  text: {type: str, required: true}
+template: |
+  <span class="field-hint">{text}</span>
+css: |
+  .field-hint { font: 11px/1.4 var(--mono); color: var(--muted); }
+states:
+  - {name: Word, props: {text: crontab}}
+  - {name: Words, props: {text: absolute path}}

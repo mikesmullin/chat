@@ -1,0 +1,274 @@
+component: judge-detail
+group: Factory
+doc: A judge, with how many runs pass over time, the runs that it judged, and its settings in a second tab. It can also judge runs of the past.
+source: harness/app/src/components/judge_detail.rs
+width: 820px
+overlay: true
+props:
+  judge: {type: obj, required: true, doc: "{slug, name, description, scopeMode, workers: [name], stages: [name], rubric, model, passingScore, samplingRate: 0 to 1, selfImprovement, labels: [{value, description, score}]}. `scopeMode` is worker, task or stage."}
+  draft: {type: obj, doc: "The changed settings, as `draft` gave them. Without it the form shows the judge. The parent drops it after a save."}
+  agents: {type: list, default: [], doc: "The agents of the factory, each {name, icon, accent}."}
+  judge_model: {type: str, default: "", doc: The model that judges when the judge names none.}
+  models: {type: list, default: [], doc: The models to pick from.}
+  cost: {type: str, default: $0.00, doc: "What the judge cost so far, as text."}
+  trend: {type: obj, default: {}, doc: "{labels, passRate: [0 to 100], cost, range, through}, with a value for each day."}
+  workers: {type: list, default: [], doc: The agents with judged runs. A click on one filters by it.}
+  worker: {type: str, default: "", doc: The agent that the trend and the runs are filtered by.}
+  judgements: {type: list, default: [], doc: "Each one is {id, when, worker, sourceTitle, sourceSession, judgingSession, passed, result, scoreText, classification, runTime, costText}."}
+  batch: {type: obj, doc: "{done, total}, while past runs are judged."}
+  note: {type: str, doc: "A line under the tabs, such as `Saving…`."}
+  tab: {type: enum, options: [details, config], default: details, doc: The tab at first.}
+  metric: {type: enum, options: [passRate, cost], default: passRate, doc: What the trend shows at first.}
+  backfill: {type: obj, doc: "The dialog for past runs is open while this is there: {from, to, rejudge, preview: {eligible, total, judged}, busy, error}. Without a preview it says that it counts."}
+  today: {type: str, required: true, doc: "Such as `2026-12-24`."}
+emits:
+  tab: "{tab}"
+  draft: "{draft}, all of it, with each change. It has `samplingPct`, 0 to 100."
+  save: "{draft}"
+  worker: "{worker}, or an empty text for all."
+  session: "{id}"
+  rejudge: "{judge, session}"
+  backfill: "{backfill}: {from, to, rejudge} when it opens and with each change, and then the parent counts. Null when it closes."
+  judge_past: "{from, to, rejudge}"
+state:
+  shown: "=tab"
+  seen: "=metric"
+  page: 0
+derive:
+  d: "draft ?? {slug: judge.slug, rubric: judge.rubric ?? '', model: judge.model ?? '', scopeMode: judge.scopeMode, workers: judge.workers ?? [], stages: judge.stages ?? [], labels: judge.labels ?? [], passingScore: judge.passingScore ?? 0, samplingPct: round((judge.samplingRate ?? 0) * 100), selfImprovement: judge.selfImprovement ?? false}"
+  pages: "max(ceil(len(judgements) / 50), 1)"
+  at: "min(page, pages - 1)"
+  rows: "slice(judgements, at * 50, at * 50 + 50)"
+  rest: "filter(agents, a => !contains(d.workers, a.name))"
+  b: "backfill ?? {}"
+  eligible: "b.preview ? b.preview.eligible : 0"
+on:
+  tab(key): |
+    set shown = key
+    emit tab {tab: key}
+  metric(key): "set seen = key"
+  worker(name): |
+    set page = 0
+    emit worker {worker: name}
+  page(way): "set page = max(at + way, 0)"
+  session(id): "emit session {id: id}"
+  act(run): |
+    when event.name == 'worker': emit session {id: run.sourceSession}
+    when event.name == 'judging': emit session {id: run.judgingSession}
+    when event.name == 'rejudge': emit rejudge {judge: judge.slug, session: run.sourceSession}
+  save: "emit save {draft: d}"
+  set(key): "emit draft {draft: put(d, key, event.value)}"
+  number(key): "emit draft {draft: put(d, key, num(event.value) ?? 0)}"
+  improve: "emit draft {draft: put(d, 'selfImprovement', event.checked)}"
+  add_worker: "emit draft {draft: put(d, 'workers', d.workers + [event.name])}"
+  drop_worker(name): "emit draft {draft: put(d, 'workers', filter(d.workers, w => w != name))}"
+  label(n, key): "emit draft {draft: put(d, 'labels', map(range(len(d.labels)), i => i == n ? put(d.labels[i], key, event.value) : d.labels[i]))}"
+  add_label: "emit draft {draft: put(d, 'labels', d.labels + [{value: '', description: '', score: 0}])}"
+  drop_label(n): "emit draft {draft: put(d, 'labels', slice(d.labels, 0, n) + slice(d.labels, n + 1))}"
+  open_past: "emit backfill {backfill: {from: date(time(today) - 29 * 86400000, 'YYYY-MM-DD'), to: today, rejudge: false}}"
+  close_past: "emit backfill {backfill: null}"
+  days: "emit backfill {backfill: {from: event.from, to: event.to, rejudge: b.rejudge ?? false}}"
+  again: "emit backfill {backfill: {from: b.from, to: b.to, rejudge: event.checked}}"
+  past: |
+    when event.name == 'cancel': emit backfill {backfill: null}
+    when event.name == 'judge': emit judge_past {from: b.from, to: b.to, rejudge: b.rejudge ?? false}
+template: |
+  <div>
+    <div class="sd-page">
+      <div class="sd-head">
+        <div class="sd-titles"><h1 class="sd-name">{judge.name}</h1><p class="sd-desc">{judge.description}</p></div>
+        <button :if="shown == 'details'" type="button" class="sd-btn" @click="open_past"><i class="ph ph-clock-counter-clockwise"/><span>Judge past runs</span></button>
+        <button :else type="button" class="sd-btn" @click="save">Save</button>
+      </div>
+      <div class="sd-tabs"><button type="button" class="sd-tab {shown == 'details' ? 'is-on' : ''}" @click="tab('details')">Details</button><button type="button" class="sd-tab {shown == 'config' ? 'is-on' : ''}" @click="tab('config')">Config</button></div>
+      <p :if="note" class="sd-note">{note}</p>
+      <p :if="batch" class="sd-note">Judging past runs: {batch.done} of {batch.total} done</p>
+      <div :if="shown == 'details'" class="sd-page">
+        <div class="vp">
+          <div class="sd-cost"><span class="vp-sub">All-time judge cost</span><b>{cost}</b></div>
+          <div class="sd-trend">
+            <div><div>Judge trend · last 30 days</div><div class="vp-sub">{trend.range ?? ''}</div></div>
+            <div class="sd-metrics"><button type="button" class="sd-metric {seen == 'passRate' ? 'is-on' : ''}" @click="metric('passRate')">Pass rate</button><button type="button" class="sd-metric {seen == 'cost' ? 'is-on' : ''}" @click="metric('cost')">Daily cost</button></div>
+          </div>
+          <TimeChart part="plot" kind="line" dots="isolated" bridge={true} unit={seen == 'cost' ? 'usd' : 'pct'} labels={trend.labels ?? []} series={[{key: 'trend', name: seen == 'cost' ? 'Daily cost' : 'Pass rate', slot: '0', values: (seen == 'cost' ? trend.cost : trend.passRate) ?? []}]}/>
+          <span class="vp-sub">{trend.through ?? ''}</span>
+          <div class="sd-chips">
+            <button :for="w in workers" :key="w" type="button" class="sd-chip {worker == w ? 'is-on' : ''}" @click="worker(worker == w ? '' : w)"><span>{w}</span><i :if="worker == w" class="ph ph-x"/></button>
+            <button :if="worker" type="button" class="sd-clear" @click="worker('')">Clear selection</button>
+          </div>
+        </div>
+        <div class="vp">
+          <div>
+            <div class="sd-row head"><span>Run</span><span>Result</span><span>Score</span><span class="sd-wide">Classification</span><span class="sd-wide">Run time</span><span class="sd-wide">Cost</span><span/></div>
+            <div :for="r in rows" :key="r.id" class="sd-row">
+              <button type="button" class="sd-run" title={r.sourceTitle} @click="session(r.sourceSession)"><b>{r.when}</b><small>{r.worker ? 'Agent: ' + r.worker : 'Run session'}{r.sourceTitle ? ' · ' + r.sourceTitle : ''}</small></button>
+              <span class="{r.passed ? 'sd-pass' : 'sd-fail'}" title={r.result}>{r.passed ? 'Pass' : 'Fail'}</span>
+              <span>{r.scoreText}</span>
+              <span class="sd-wide sd-cap">{r.classification}</span>
+              <span class="sd-wide">{r.runTime}</span>
+              <span class="sd-wide">{r.costText}</span>
+              <ActionMenu items={[{name: 'worker', label: 'View worker run', hint: 'the judged subject'}] + (r.judgingSession ? [{name: 'judging', label: 'View judging run', hint: 'the judge'}] : []) + [{name: 'rejudge', label: 'Re-judge', hint: 'run this judge against the worker run again'}]} @pick="act(r)"><button type="button" class="sd-more" aria-label="Open menu"><i class="ph ph-dots-three-vertical"/></button></ActionMenu>
+            </div>
+            <p :if="!len(rows)" class="vp-empty">No judging runs yet.</p>
+          </div>
+          <div class="sd-foot"><span>Showing up to 50 judging runs</span><button type="button" class="sd-btn" disabled={at == 0} @click="page(-1)">Previous</button><button type="button" class="sd-btn" disabled={at + 1 >= pages} @click="page(1)">Next</button></div>
+        </div>
+      </div>
+      <div :else class="sd-form">
+        <div class="sd-field">
+          <span class="sd-label">Scope*</span><span class="sd-hint">Which runs this judge applies to.</span>
+          <select class="sd-input" aria-label="Scope" @change="set('scopeMode')">
+            <option value="worker" selected={d.scopeMode == 'worker'}>Workers</option>
+            <option value="task" selected={d.scopeMode == 'task'}>Every run session</option>
+            <option value="stage" selected={d.scopeMode == 'stage'} disabled={!len(d.stages ?? [])}>Stages (edit in the file)</option>
+          </select>
+          <div :if="d.scopeMode == 'worker'" class="sd-box">
+            <div :for="w in d.workers" :key="w" class="sd-item-row"><span><NameTag name={w} icon={(find(agents, a => a.name == w) ?? {}).icon ?? 'robot'} accent={(find(agents, a => a.name == w) ?? {}).accent ?? '#a78bfa'}/></span><button type="button" class="sd-more" aria-label="Remove worker" @click="drop_worker(w)"><i class="ph ph-trash"/></button></div>
+            <div class="sd-left"><ActionMenu align="left" items={len(rest) ? map(rest, a => {name: a.name, label: a.name, tag: {icon: a.icon, accent: a.accent}}) : [{note: 'Every worker is already listed.'}]} @pick="add_worker"><button type="button" class="sd-add"><i class="ph ph-plus"/><span>Add worker</span></button></ActionMenu></div>
+          </div>
+        </div>
+        <div class="sd-field"><span class="sd-label">Judge instructions*</span><span class="sd-hint">Tell the judge how to evaluate the run.</span><textarea class="sd-input" aria-label="Judge instructions" value={d.rubric} @input="set('rubric')"></textarea></div>
+        <div class="sd-field">
+          <span class="sd-label">Classifications*</span><span class="sd-hint">The criteria that give a run a passing or failing score.</span>
+          <div class="sd-box">
+            <div :for="l, i in d.labels" :key="i" class="sd-cls {num(l.score) >= d.passingScore ? 'passes' : ''}" title="{num(l.score) >= d.passingScore ? 'passes current threshold' : 'fails current threshold'}">
+              <div class="sd-cls-main">
+                <div class="sd-cls-top">
+                  <input class="sd-cls-score" type="number" min="0" max="1" step="0.1" aria-label="Score" value={l.score} @input="label(i, 'score')"/>
+                  <input class="sd-cls-name" placeholder="name" aria-label="Classification name" value={l.value} @input="label(i, 'value')"/>
+                </div>
+                <input class="sd-cls-desc" placeholder="when does it apply?" aria-label="Criteria" value={l.description} @input="label(i, 'description')"/>
+              </div>
+              <button type="button" class="sd-more" aria-label="Remove classification" @click="drop_label(i)"><i class="ph ph-trash"/></button>
+            </div>
+            <button type="button" class="sd-add" @click="add_label"><i class="ph ph-plus"/><span>Add classification</span></button>
+          </div>
+        </div>
+        <div class="sd-field"><span class="sd-label">Judge model</span><span class="sd-hint">The decision model that judges each run.</span><div class="sd-left"><Dropdown icon="cpu" value={d.model} fallback="default: {judge_model}" options={[{value: '', label: 'default'}] + models} @pick="set('model')"/></div></div>
+        <div class="sd-field"><span class="sd-label">Pass threshold*</span><span class="sd-hint">The score that counts as a pass, from 0 to 1.</span><div class="sd-slide"><input type="range" min="0" max="1" step="0.05" aria-label="Pass threshold" value={d.passingScore} @input="number('passingScore')"/><input class="sd-input" type="number" min="0" max="1" step="0.05" aria-label="Pass threshold" value={d.passingScore} @input="number('passingScore')"/></div></div>
+        <div class="sd-field"><span class="sd-label">Sample rate*</span><span class="sd-hint">Percentage of eligible runs judged automatically. 0 pauses automatic judging.</span><div class="sd-slide"><input type="range" min="0" max="100" step="1" aria-label="Sample rate" value={d.samplingPct} @input="number('samplingPct')"/><input class="sd-input" type="number" min="0" max="100" step="1" aria-label="Sample rate" value={d.samplingPct} @input="number('samplingPct')"/></div></div>
+        <div class="sd-field"><div class="sd-inline"><span class="sd-label">Self-improvement*</span><ToggleButton label="Enabled" checked={d.selfImprovement} @change="improve"/></div><span class="sd-hint">Analyze failing runs to suggest improvements to this factory.</span></div>
+      </div>
+    </div>
+    <Modal :if="backfill" title="Judge past runs" error={b.error ?? ''} actions={[{name: 'cancel', label: 'Cancel'}, {name: 'judge', label: b.busy ? 'Starting…' : 'Judge ' + plural(eligible, 'run'), primary: true, disabled: b.busy || !(eligible > 0)}]} @close="close_past" @action="past">
+      <p class="sd-hint">Judge the finished runs in this judge's scope that started within a date range.</p>
+      <DateRange from={b.from} to={b.to} today={today} @change="days"/>
+      <ToggleButton label="Re-judge runs that already have a judgement" checked={b.rejudge ?? false} @change="again"/>
+      <span class="sd-hint">Turn this on after changing the judge instructions or classifications.</span>
+      <p class="sd-count">{b.preview ? b.preview.eligible + ' of ' + b.preview.total + ' runs in scope will be judged' + (b.preview.judged ? ' · ' + b.preview.judged + ' already judged' : '') : 'Counting runs…'}</p>
+    </Modal>
+  </div>
+css: |
+  .vp {
+    min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: color-mix(in srgb, var(--bg) 55%, var(--panel));
+  }
+  .vp-sub { font-size: 11.5px; color: var(--gray-dim); }
+  .vp-empty { margin: 0; font-size: 12px; color: var(--gray-dim); }
+  .sd-left { align-self: flex-start; display: inline-flex; max-width: 100%; }
+  .sd-page { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 920px; margin: 0 auto; min-width: 0; container-type: inline-size; }
+  .sd-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .sd-titles { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .sd-name { margin: 0; font-size: 22px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+  .sd-desc { margin: 0; font-size: 13px; color: var(--muted); }
+  .sd-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .sd-btn:hover { border-color: var(--accent); }
+  .sd-btn[disabled] { opacity: .45; cursor: default; border-color: var(--border); }
+  .sd-tabs { display: flex; gap: 4px; }
+  .sd-tab { padding: 6px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .sd-tab:hover { color: var(--text); }
+  .sd-tab.is-on { color: var(--text); background: var(--panel-2); }
+  .sd-note { margin: 0; font-size: 12px; color: var(--warn); }
+  .sd-cost { display: flex; flex-direction: column; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .sd-cost b { font-size: 22px; color: var(--text); }
+  .sd-trend { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .sd-metrics { display: flex; gap: 4px; }
+  .sd-metric { padding: 4px 6px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+  .sd-metric.is-on { color: var(--text); border-bottom-color: var(--text); }
+  .sd-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .sd-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; }
+  .sd-chip.is-on { background: var(--panel-2); color: var(--text); }
+  .sd-clear { border: 0; background: transparent; color: var(--gray-dim); font: inherit; font-size: 11.5px; cursor: pointer; }
+  .sd-clear:hover { color: var(--text); }
+  .sd-row {
+    display: grid; grid-template-columns: minmax(0, 2.2fr) repeat(5, minmax(0, 1fr)) 28px; gap: 10px;
+    align-items: center; padding: 9px 0; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted);
+  }
+  .sd-row.head { border-top: 0; padding-top: 0; font-size: 11px; color: var(--gray-dim); }
+  .sd-run { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+  .sd-run b { color: var(--text); font-weight: 600; }
+  .sd-run small { color: var(--gray-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  .sd-run:hover b { color: var(--accent); }
+  .sd-pass { color: var(--ok); }
+  .sd-fail { color: var(--err); }
+  .sd-cap { text-transform: capitalize; overflow: hidden; text-overflow: ellipsis; }
+  .sd-more { border: 0; border-radius: 6px; padding: 3px; background: transparent; color: var(--muted); cursor: pointer; font-size: 16px; }
+  .sd-more:hover { background: var(--panel-2); color: var(--text); }
+  .sd-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 10px; font-size: 11.5px; color: var(--gray-dim); }
+  .sd-foot span { flex: 1 1 auto; }
+  @container (max-width: 640px) {
+    .sd-row { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 28px; }
+    .sd-row > .sd-wide { display: none; }
+  }
+  .sd-form { display: flex; flex-direction: column; gap: 22px; max-width: 720px; width: 100%; margin: 0 auto; }
+  .sd-field { display: flex; flex-direction: column; gap: 6px; }
+  .sd-label { font-size: 13px; font-weight: 600; color: var(--text); }
+  .sd-hint { font-size: 11.5px; color: var(--gray-dim); }
+  .sd-input {
+    box-sizing: border-box; width: 100%; margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel); color: var(--text); font: inherit; font-size: 13px;
+  }
+  textarea.sd-input { min-height: 110px; resize: vertical; line-height: 1.5; }
+  .sd-box {
+    display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid #2a2a2a; border-radius: 12px;
+    background: color-mix(in srgb, var(--bg) 35%, var(--panel));
+  }
+  .sd-item-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 13px; color: var(--text); }
+  .sd-item-row > span { flex: 1 1 auto; }
+  .sd-cls {
+    --cls-ink: rgba(255, 255, 255, .3);
+    display: grid; grid-template-columns: minmax(0, 1fr) 28px; gap: 8px; align-items: center;
+    min-height: 56px; padding: 6px 10px 6px 9px; border-radius: 5px; background: #460809;
+  }
+  .sd-cls.passes { background: #032e15; }
+  .sd-cls-main { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 7px; row-gap: 3px; min-width: 0; }
+  .sd-cls-top { display: contents; }
+  .sd-cls input {
+    box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 4px; background: transparent; font-family: var(--sans);
+    min-width: 0; min-height: 0; outline: none;
+  }
+  .sd-cls input:focus-visible { outline: 1px solid rgba(255, 255, 255, .28); outline-offset: 2px; }
+  .sd-cls input::placeholder { color: var(--cls-ink); opacity: .7; }
+  .sd-cls input.sd-cls-score {
+    flex: 0 0 auto; width: 22px; min-width: 22px; height: 22px; padding: 0 3px; text-align: center; border: 1px solid rgba(255, 255, 255, .1);
+    border-radius: 4px; background: rgba(0, 0, 0, .25); color: var(--cls-ink); font: 400 11px/1 var(--mono);
+    -moz-appearance: textfield; appearance: textfield;
+  }
+  .sd-cls input.sd-cls-score::-webkit-inner-spin-button, .sd-cls input.sd-cls-score::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  @supports (field-sizing: content) {
+    .sd-cls input.sd-cls-score { width: auto; field-sizing: content; }
+  }
+  .sd-cls input.sd-cls-name { flex: 1 1 auto; font-size: 16px; line-height: 24px; color: rgba(255, 255, 255, .88); }
+  .sd-cls input.sd-cls-desc { grid-column: 2; width: 100%; padding-left: 4px; font-size: 12px; line-height: 17px; color: var(--cls-ink); }
+  .sd-cls .sd-more { color: var(--cls-ink); font-size: 16px; }
+  .sd-cls .sd-more:hover { color: rgba(255, 255, 255, .8); background: rgba(255, 255, 255, .08); }
+  .sd-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; padding: 10px 12px; border: 0; background: transparent; color: var(--gray-dim); font: inherit; font-size: 15px; cursor: pointer; }
+  .sd-add i { font-size: 14px; }
+  .sd-add:hover { color: var(--text); }
+  .sd-count { margin: 0; font-size: 12.5px; color: var(--text); }
+  .sd-slide { display: flex; align-items: center; gap: 12px; }
+  .sd-slide input[type=range] { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); }
+  .sd-slide .sd-input { width: 82px; flex: 0 0 auto; }
+  .sd-inline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .sd-inline .sd-label { flex: 0 0 auto; }
+states:
+  - {name: "Details", props: {"agents":[{"name":"builder","icon":"hammer","accent":"#38bdf8"},{"name":"planner","icon":"compass","accent":"#a78bfa"},{"name":"reviewer","icon":"eye","accent":"#34d399"}],"workers":["builder"],"judge":{"slug":"pr-quality","name":"PR quality","description":"Whether a run opens a small pull request with tests.","scopeMode":"worker","workers":["builder"],"stages":[],"rubric":"Return `pass` when the change is small and has a test.","model":"","passingScore":0.7,"samplingRate":1,"selfImprovement":true,"labels":[{"value":"pass","description":"Small and tested.","score":1},{"value":"untested","description":"Small, but without a test.","score":0.5},{"value":"fail","description":"Several things at once.","score":0}]},"cost":"$0.04","trend":{"labels":["Dec 14","Dec 15","Dec 16","Dec 17","Dec 18","Dec 19","Dec 20","Dec 21"],"passRate":[100,75,null,80,50,null,90,100],"cost":[0.004,0.006,0,0.009,0.005,0,0.011,0.007],"range":"2026-12-14 – 2026-12-21","through":"Data through Dec 21"},"today":"2026-12-24","judgements":[{"id":3,"when":"12/21 at 5:08 PM","worker":"builder","sourceTitle":"Fix the legend of a map without layers","sourceSession":"s-31","judgingSession":"j-31","passed":false,"scoreText":"0.0","classification":"fail","runTime":"2min 0sec","costText":"$0.01","result":"fail"},{"id":2,"when":"12/21 at 10:36 AM","worker":"builder","sourceTitle":"Keep the tiles of atlas for a day","sourceSession":"s-30","judgingSession":"","passed":true,"scoreText":"1.0","classification":"pass","runTime":"268ms","costText":"$0.00","result":"pass"},{"id":1,"when":"12/20 at 9:00 AM","worker":"","sourceTitle":"Sort the search results of lantern","sourceSession":"s-28","judgingSession":"j-28","passed":true,"scoreText":"1.0","classification":"pass","runTime":"1.2sec","costText":"$0.00","result":"pass"}]}}
+  - {name: "Daily cost of one agent", props: {"agents":[{"name":"builder","icon":"hammer","accent":"#38bdf8"},{"name":"planner","icon":"compass","accent":"#a78bfa"},{"name":"reviewer","icon":"eye","accent":"#34d399"}],"workers":["builder","reviewer"],"judge":{"slug":"pr-quality","name":"PR quality","description":"Whether a run opens a small pull request with tests.","scopeMode":"worker","workers":["builder"],"stages":[],"rubric":"Return `pass` when the change is small and has a test.","model":"","passingScore":0.7,"samplingRate":1,"selfImprovement":true,"labels":[{"value":"pass","description":"Small and tested.","score":1},{"value":"untested","description":"Small, but without a test.","score":0.5},{"value":"fail","description":"Several things at once.","score":0}]},"cost":"$0.04","trend":{"labels":["Dec 14","Dec 15","Dec 16","Dec 17","Dec 18","Dec 19","Dec 20","Dec 21"],"passRate":[100,75,null,80,50,null,90,100],"cost":[0.004,0.006,0,0.009,0.005,0,0.011,0.007],"range":"2026-12-14 – 2026-12-21","through":"Data through Dec 21"},"today":"2026-12-24","judgements":[{"id":100,"when":"12/20 at 9:00 AM","worker":"reviewer","sourceTitle":"Review 53","sourceSession":"s-0","passed":false,"scoreText":"0.0","classification":"fail","runTime":"1.1sec","costText":"$0.00","result":"fail"},{"id":99,"when":"12/20 at 8:00 AM","worker":"reviewer","sourceTitle":"Review 52","sourceSession":"s-1","passed":true,"scoreText":"1.0","classification":"pass","runTime":"1.1sec","costText":"$0.00","result":"pass"},{"id":98,"when":"12/20 at 7:00 AM","worker":"reviewer","sourceTitle":"Review 51","sourceSession":"s-2","passed":true,"scoreText":"1.0","classification":"pass","runTime":"1.1sec","costText":"$0.00","result":"pass"}],"worker":"reviewer","metric":"cost","batch":{"done":4,"total":9}}}
+  - {name: "No runs", props: {"judge":{"slug":"pr-quality","name":"PR quality","description":"Whether a run opens a small pull request with tests.","scopeMode":"worker","workers":["builder"],"stages":[],"rubric":"Return `pass` when the change is small and has a test.","model":"","passingScore":0.7,"samplingRate":1,"selfImprovement":true,"labels":[{"value":"pass","description":"Small and tested.","score":1},{"value":"untested","description":"Small, but without a test.","score":0.5},{"value":"fail","description":"Several things at once.","score":0}]},"today":"2026-12-24","note":"Judging queued. The result appears here when the judge answers."}}
+  - {name: "Config", props: {"agents":[{"name":"builder","icon":"hammer","accent":"#38bdf8"},{"name":"planner","icon":"compass","accent":"#a78bfa"},{"name":"reviewer","icon":"eye","accent":"#34d399"}],"workers":["builder"],"judge":{"slug":"pr-quality","name":"PR quality","description":"Whether a run opens a small pull request with tests.","scopeMode":"worker","workers":["builder"],"stages":[],"rubric":"Return `pass` when the change is small and has a test.","model":"","passingScore":0.7,"samplingRate":1,"selfImprovement":true,"labels":[{"value":"pass","description":"Small and tested.","score":1},{"value":"untested","description":"Small, but without a test.","score":0.5},{"value":"fail","description":"Several things at once.","score":0}]},"cost":"$0.04","trend":{"labels":["Dec 14","Dec 15","Dec 16","Dec 17","Dec 18","Dec 19","Dec 20","Dec 21"],"passRate":[100,75,null,80,50,null,90,100],"cost":[0.004,0.006,0,0.009,0.005,0,0.011,0.007],"range":"2026-12-14 – 2026-12-21","through":"Data through Dec 21"},"today":"2026-12-24","tab":"config","judge_model":"local/small-3","models":["local/small-3","local/large-2"]}}
+  - {name: "Every run", props: {"agents":[{"name":"builder","icon":"hammer","accent":"#38bdf8"},{"name":"planner","icon":"compass","accent":"#a78bfa"},{"name":"reviewer","icon":"eye","accent":"#34d399"}],"workers":["builder"],"judge":{"slug":"pr-quality","name":"PR quality","description":"Whether a run opens a small pull request with tests.","scopeMode":"worker","workers":["builder"],"stages":[],"rubric":"Return `pass` when the change is small and has a test.","model":"","passingScore":0.7,"samplingRate":1,"selfImprovement":true,"labels":[{"value":"pass","description":"Small and tested.","score":1},{"value":"untested","description":"Small, but without a test.","score":0.5},{"value":"fail","description":"Several things at once.","score":0}]},"cost":"$0.04","trend":{"labels":["Dec 14","Dec 15","Dec 16","Dec 17","Dec 18","Dec 19","Dec 20","Dec 21"],"passRate":[100,75,null,80,50,null,90,100],"cost":[0.004,0.006,0,0.009,0.005,0,0.011,0.007],"range":"2026-12-14 – 2026-12-21","through":"Data through Dec 21"},"today":"2026-12-24","tab":"config","judge_model":"local/small-3","models":["local/small-3","local/large-2"],"note":"Saved to the judge file.","draft":{"slug":"pr-quality","rubric":"Return `pass` when the change is small.","model":"local/large-2","scopeMode":"task","workers":[],"stages":[],"labels":[{"value":"pass","description":"","score":1}],"passingScore":0.5,"samplingPct":25,"selfImprovement":false}}}
+  - {name: "Judge past runs", props: {"agents":[{"name":"builder","icon":"hammer","accent":"#38bdf8"},{"name":"planner","icon":"compass","accent":"#a78bfa"},{"name":"reviewer","icon":"eye","accent":"#34d399"}],"workers":["builder"],"judge":{"slug":"pr-quality","name":"PR quality","description":"Whether a run opens a small pull request with tests.","scopeMode":"worker","workers":["builder"],"stages":[],"rubric":"Return `pass` when the change is small and has a test.","model":"","passingScore":0.7,"samplingRate":1,"selfImprovement":true,"labels":[{"value":"pass","description":"Small and tested.","score":1},{"value":"untested","description":"Small, but without a test.","score":0.5},{"value":"fail","description":"Several things at once.","score":0}]},"cost":"$0.04","trend":{"labels":["Dec 14","Dec 15","Dec 16","Dec 17","Dec 18","Dec 19","Dec 20","Dec 21"],"passRate":[100,75,null,80,50,null,90,100],"cost":[0.004,0.006,0,0.009,0.005,0,0.011,0.007],"range":"2026-12-14 – 2026-12-21","through":"Data through Dec 21"},"today":"2026-12-24","judgements":[{"id":3,"when":"12/21 at 5:08 PM","worker":"builder","sourceTitle":"Fix the legend of a map without layers","sourceSession":"s-31","judgingSession":"j-31","passed":false,"scoreText":"0.0","classification":"fail","runTime":"2min 0sec","costText":"$0.01","result":"fail"},{"id":2,"when":"12/21 at 10:36 AM","worker":"builder","sourceTitle":"Keep the tiles of atlas for a day","sourceSession":"s-30","judgingSession":"","passed":true,"scoreText":"1.0","classification":"pass","runTime":"268ms","costText":"$0.00","result":"pass"},{"id":1,"when":"12/20 at 9:00 AM","worker":"","sourceTitle":"Sort the search results of lantern","sourceSession":"s-28","judgingSession":"j-28","passed":true,"scoreText":"1.0","classification":"pass","runTime":"1.2sec","costText":"$0.00","result":"pass"}],"backfill":{"from":"2026-11-25","to":"2026-12-24","rejudge":false,"preview":{"total":14,"judged":5,"eligible":9}}}}

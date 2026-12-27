@@ -1,0 +1,28 @@
+component: settings-menu-item
+group: Layout
+doc: A quiet button with an icon that opens the settings.
+source: harness/app/src/components/settings_menu_item.rs
+props:
+  label: {type: str, default: Settings}
+  icon: {type: icon, default: gear}
+emits:
+  press: The button was clicked.
+on:
+  press: emit press
+template: |
+  <button type="button" class="btn btn-settings" aria-label={label} @click="press"><i class="ph ph-{icon}"/><span>{label}</span></button>
+css: |
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+    font: inherit; font-size: 15px; font-weight: 500; color: var(--text);
+    background: transparent; border: none; border-radius: 0; padding: 0;
+    cursor: pointer; transition: color .13s, transform .13s;
+  }
+  .btn:hover { color: var(--accent-soft); }
+  .btn:active { transform: scale(0.98); }
+  .btn .ph { font-size: 16px; line-height: 1; color: var(--muted); transition: color .13s; }
+  .btn:hover .ph { color: var(--accent-soft); }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+states:
+  - {name: Settings, props: {}}
+  - {name: Own label, props: {label: Profile, icon: user}}

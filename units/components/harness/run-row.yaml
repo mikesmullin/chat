@@ -1,0 +1,76 @@
+component: run-row
+group: Jobs
+doc: One cycle or session in the list of runs. A click selects a cycle and opens anything else, and a click on the title always opens it. The button to retry shows under the pointer.
+source: harness/app/src/components/run_row.rs
+width: 420px
+props:
+  run: {type: obj, required: true, doc: "{key, kind, run_id, session_id, title, prompt, phase, status, run_state, current_stage, updated_at}. The kind is run or session, and the phase is running, blocked, complete or failed."}
+  selected: {type: bool, default: false}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  select: "{key, mode}. The mode is range (with shift), toggle (with ctrl), none (it was selected) or one."
+  open: "{session_id, run_id}"
+  retry: "{prompt}, start a new cycle with the same prompt."
+derive:
+  tone: "{running: 'working', blocked: 'working', failed: 'error'}[run.phase] || 'done'"
+on:
+  click: |
+    when run.kind == 'run': emit select {key: run.key, mode: event.shift ? 'range' : event.ctrl ? 'toggle' : selected ? 'none' : 'one'}
+    when run.kind != 'run': emit open {session_id: run.session_id, run_id: run.run_id}
+  open: "emit open {session_id: run.session_id, run_id: run.run_id}"
+  retry: "emit retry {prompt: run.prompt || run.title}"
+template: |
+  <div class="run-row {selected && run.kind == 'run' ? 'is-selected' : ''}" @click="click">
+    <i class="ph ph-fan rr-cycle-icon"/>
+    <span :if="run.run_id" class="rr-id">{run.run_id}</span>
+    <span class="rr-title" title="open run" @click="open">{run.title}</span>
+    <div class="rr-spacer"/>
+    <button class="rr-clone" type="button" title="Retry this prompt in a new cycle" @click="retry"><i class="ph ph-arrow-u-up-right"/><span>Retry</span></button>
+    <span :if="run.current_stage || run.run_state" class="rr-chip"><SessionState tone={tone} title={run.status}/><span>{run.run_state}{run.current_stage ? ' · ' + run.current_stage : ''}</span></span>
+    <Reltime at={run.updated_at} now={now}/>
+  </div>
+css: |
+  .run-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 8px; border-radius: 8px; cursor: pointer;
+  }
+  .run-row:hover { background: var(--panel-2); }
+  .run-row.is-selected {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .run-row.is-selected:hover {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+  .rr-cycle-icon {
+    flex: none; font-size: 13px; line-height: 1; color: var(--gray-dim);
+  }
+  .rr-id {
+    flex: none; font-family: var(--mono, ui-monospace, monospace);
+    font-size: 10.5px; color: var(--gray-dim);
+  }
+  .rr-title {
+    flex: 0 1 auto; min-width: 0;
+    font-size: 12.5px; color: var(--fg);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    cursor: pointer;
+  }
+  .rr-spacer { flex: 1 1 0; }
+  .rr-chip {
+    flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10.5px; padding: 1px 6px;
+    border-radius: 6px; border: 1px solid var(--border); color: var(--gray);
+  }
+  .rr-clone {
+    display: none; align-items: center; gap: 4px; flex: none;
+    border: 1px solid transparent; border-radius: 6px; background: transparent;
+    color: var(--gray-dim); font: inherit; font-size: 10.5px; cursor: pointer;
+    padding: 1px 5px;
+  }
+  .run-row:hover .rr-clone { display: inline-flex; }
+  .rr-clone:hover { color: var(--accent); background: var(--panel-2); border-color: var(--border); }
+  .rr-clone .ph { font-size: 12px; }
+states:
+  - {name: Running, props: {now: 1798120920000, run: {key: "run:31", kind: run, run_id: 31, title: Draw the tiles of a zoom level at once, phase: running, status: running, run_state: running, current_stage: implement, updated_at: "2026-12-24T14:00:00Z"}}}
+  - {name: Selected, props: {now: 1798120920000, selected: true, run: {key: "run:30", kind: run, run_id: 30, title: Round the total of an order once and not per line, phase: blocked, status: blocked, run_state: blocked, current_stage: review, updated_at: "2026-12-24T12:00:00Z"}}}
+  - {name: Failed, props: {now: 1798120920000, run: {key: "run:29", kind: run, run_id: 29, title: Send an alert once, phase: failed, status: error, run_state: failure, updated_at: "2026-12-23T09:00:00Z"}}}
+  - {name: A session, props: {now: 1798120920000, run: {key: "session:a1", kind: session, session_id: a1, title: Read the logs of the import, phase: complete, status: ready, updated_at: "2026-12-22T09:00:00Z"}}}

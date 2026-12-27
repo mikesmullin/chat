@@ -1,0 +1,29 @@
+component: sandbox-chip-state
+group: Inference
+doc: The state of a sandbox, as a chip with its icon.
+source: harness/app/src/components/sandbox_chip_state.rs
+props:
+  state: {type: enum, options: [provisioning, ready, running, error, dead], default: ready}
+  sandbox: {type: str, default: "", doc: The id of the sandbox. The pointer shows it.}
+derive:
+  icons: "{provisioning: 'cube', ready: 'check-fat', running: 'circle-notch', error: 'x-circle', dead: 'prohibit'}"
+template: |
+  <span class="sbx-chip sc-{state || 'ready'}" title="sandbox {sandbox}"><i class="ph ph-{icons[state] ?? 'cube'}"/><span>{state || 'ready'}</span></span>
+css: |
+  .sbx-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 1px 8px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 600; line-height: normal;
+    border: 1px solid var(--border); background: var(--panel);
+    color: var(--gray); white-space: nowrap;
+  }
+  .sbx-chip .ph { font-size: 10.5px; line-height: 1; }
+  .sbx-chip.sc-ready { color: var(--pastel-green, #22c55e); border-color: color-mix(in srgb, var(--pastel-green, #22c55e) 40%, transparent); }
+  .sbx-chip.sc-running { color: var(--mjs-yellow); }
+  .sbx-chip.sc-error, .sbx-chip.sc-dead { color: var(--danger, #d9534f); border-color: color-mix(in srgb, var(--danger, #d9534f) 38%, transparent); }
+states:
+  - {name: Provisioning, props: {state: provisioning, sandbox: sbox-1f4c}}
+  - {name: Ready, props: {state: ready, sandbox: sbox-1f4c}}
+  - {name: Running, props: {state: running, sandbox: sbox-1f4c}}
+  - {name: Error, props: {state: error, sandbox: sbox-1f4c}}
+  - {name: Dead, props: {state: dead, sandbox: sbox-1f4c}}

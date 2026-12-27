@@ -1,0 +1,118 @@
+component: metrics-heatmap
+group: Metrics
+doc: One square for each day, week by week. The darker, the more tokens. A click picks a day, and a second click lets it go.
+source: harness/app/src/components/metrics_heatmap.rs
+width: 200px
+props:
+  days: {type: list, default: [], doc: "From a Monday on, each {key, label, level, tokensDisplay, costDisplay, sessions, selected}. The level is 0 to 4."}
+  weeks: {type: num, default: 8}
+  months: {type: list, default: [], doc: "The names below, each {key, label, col}, where col is the week it starts in."}
+emits:
+  hover: "{key, text}, the day below the pointer and what to say about it. Both are empty when the pointer leaves."
+  day: "{day}, the key of the day, or an empty text to show all days."
+on:
+  enter(d): "emit hover {key: d.key, text: d.label + ' · ' + d.tokensDisplay + ' tokens · ' + d.costDisplay + ' · ' + d.sessions + ' sessions'}"
+  leave: "emit hover {key: '', text: ''}"
+  pick(d): "emit day {day: d.selected ? '' : d.key}"
+template: |
+  <div>
+    <div class="mh-scroll"><div class="mh-grid"><button :for="d in days" :key="d.key" type="button" class="mh-day mh-l{d.level} {d.selected ? 'is-on' : ''}" aria-label="{d.label} · {d.tokensDisplay} tokens · {d.sessions} sessions" @enter="enter(d)" @leave="leave" @click="pick(d)"/></div></div>
+    <div class="mh-months" style="--mh-weeks:{weeks}"><span :for="m in months" :key="m.key" class="mh-month" style="grid-column:{m.col + 1}">{m.label}</span></div>
+  </div>
+css: |
+  .mh-months {
+    display: grid; grid-template-columns: repeat(var(--mh-weeks, 8), 14px); column-gap: 3px;
+    height: 12px; margin-top: 3px;
+  }
+  .mh-month { font-size: 10px; line-height: 12px; color: var(--gray-dim); white-space: nowrap; justify-self: start; }
+  .mh-scroll { overflow-x: auto; padding-bottom: 2px; }
+  .mh-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 14px); grid-auto-columns: 14px; gap: 3px; width: max-content; }
+  .mh-day { width: 14px; height: 14px; border: 1px solid transparent; border-radius: 3px; padding: 0; background: var(--panel-2); cursor: pointer; }
+  .mh-l0 { background: color-mix(in srgb, var(--panel-2) 70%, transparent); }
+  .mh-l1 { background: color-mix(in srgb, var(--accent) 22%, var(--panel-2)); }
+  .mh-l2 { background: color-mix(in srgb, var(--accent) 42%, var(--panel-2)); }
+  .mh-l3 { background: color-mix(in srgb, var(--accent) 68%, var(--panel-2)); }
+  .mh-l4 { background: var(--accent); }
+  .mh-day:hover { border-color: var(--accent); }
+  .mh-day.is-on { border-color: var(--text); }
+states:
+  - name: Eight weeks
+    props:
+      months: &months [{key: m0, label: Nov, col: 0}, {key: m5, label: Dec, col: 5}]
+      days:
+        - {key: "2026-11-02", label: Nov 2, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-11-03", label: Nov 3, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-11-04", label: Nov 4, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-11-05", label: Nov 5, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-11-06", label: Nov 6, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-11-07", label: Nov 7, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-11-08", label: Nov 8, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-11-09", label: Nov 9, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-11-10", label: Nov 10, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-11-11", label: Nov 11, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-11-12", label: Nov 12, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-11-13", label: Nov 13, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-11-14", label: Nov 14, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-11-15", label: Nov 15, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-11-16", label: Nov 16, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-11-17", label: Nov 17, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-11-18", label: Nov 18, level: 4, tokensDisplay: "168M", costDisplay: "$4.80", sessions: 8, selected: false}
+        - {key: "2026-11-19", label: Nov 19, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-11-20", label: Nov 20, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-11-21", label: Nov 21, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-11-22", label: Nov 22, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-11-23", label: Nov 23, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-11-24", label: Nov 24, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-11-25", label: Nov 25, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-11-26", label: Nov 26, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-11-27", label: Nov 27, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-11-28", label: Nov 28, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-11-29", label: Nov 29, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-11-30", label: Nov 30, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-12-01", label: Dec 1, level: 4, tokensDisplay: "168M", costDisplay: "$4.80", sessions: 8, selected: false}
+        - {key: "2026-12-02", label: Dec 2, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-12-03", label: Dec 3, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-12-04", label: Dec 4, level: 4, tokensDisplay: "168M", costDisplay: "$4.80", sessions: 8, selected: false}
+        - {key: "2026-12-05", label: Dec 5, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-12-06", label: Dec 6, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-12-07", label: Dec 7, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-12-08", label: Dec 8, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-12-09", label: Dec 9, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-12-10", label: Dec 10, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-12-11", label: Dec 11, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-12-12", label: Dec 12, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-12-13", label: Dec 13, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-12-14", label: Dec 14, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-12-15", label: Dec 15, level: 4, tokensDisplay: "168M", costDisplay: "$4.80", sessions: 8, selected: false}
+        - {key: "2026-12-16", label: Dec 16, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-12-17", label: Dec 17, level: 4, tokensDisplay: "168M", costDisplay: "$4.80", sessions: 8, selected: false}
+        - {key: "2026-12-18", label: Dec 18, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-12-19", label: Dec 19, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-12-20", label: Dec 20, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-12-21", label: Dec 21, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-12-22", label: Dec 22, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-12-23", label: Dec 23, level: 4, tokensDisplay: "168M", costDisplay: "$4.80", sessions: 8, selected: false}
+        - {key: "2026-12-24", label: Dec 24, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-12-25", label: Dec 25, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-12-26", label: Dec 26, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-12-27", label: Dec 27, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+  - name: A day is picked
+    props:
+      weeks: 2
+      months: [{key: m0, label: Dec, col: 0}]
+      days:
+        - {key: "2026-12-07", label: Dec 7, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-12-08", label: Dec 8, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-12-09", label: Dec 9, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-12-10", label: Dec 10, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-12-11", label: Dec 11, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-12-12", label: Dec 12, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-12-13", label: Dec 13, level: 0, tokensDisplay: "0", costDisplay: "$0.00", sessions: 0, selected: false}
+        - {key: "2026-12-14", label: Dec 14, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-12-15", label: Dec 15, level: 4, tokensDisplay: "168M", costDisplay: "$4.80", sessions: 8, selected: true}
+        - {key: "2026-12-16", label: Dec 16, level: 2, tokensDisplay: "84M", costDisplay: "$2.40", sessions: 4, selected: false}
+        - {key: "2026-12-17", label: Dec 17, level: 4, tokensDisplay: "168M", costDisplay: "$4.80", sessions: 8, selected: false}
+        - {key: "2026-12-18", label: Dec 18, level: 3, tokensDisplay: "126M", costDisplay: "$3.60", sessions: 6, selected: false}
+        - {key: "2026-12-19", label: Dec 19, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+        - {key: "2026-12-20", label: Dec 20, level: 1, tokensDisplay: "42M", costDisplay: "$1.20", sessions: 2, selected: false}
+  - {name: Nothing yet, props: {}}

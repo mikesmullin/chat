@@ -1,0 +1,28 @@
+component: tool-browser-open-card
+group: Inference
+doc: A page that an agent opened in its browser.
+source: harness/app/src/components/tool_browser_open_card.rs
+width: 520px
+props:
+  name: {type: str, default: sandbox__browser_open}
+  args: {type: obj, required: true, doc: "{url}"}
+  status: {type: enum, options: [running, ok, failed], default: ok}
+  result: {type: str, doc: What the tool answered.}
+  took: {type: num, doc: Milliseconds.}
+  started: {type: num, doc: "Milliseconds since 1970, for the clock of a call that runs."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+emits:
+  level: "{level}, after a click."
+on:
+  level: "emit level {level: event.level}"
+template: |
+  <ToolCallCard name={name} args={args} status={status} result={result} took={took} started={started} now={now} level={level} advanced={advanced} nested={nested} icon="globe-hemisphere-east" doing="opening" done="opened" subject={args.url ?? ''} call={args.url ?? ''} single={true} @level="level"/>
+states:
+  - {name: Collapsed, props: {level: collapsed, args: {url: "http://localhost:8130/atlas.html"}, took: 640, result: "opened http://localhost:8130/atlas.html"}}
+  - {name: Partial, props: {level: partial, args: {url: "http://localhost:8130/atlas.html"}, took: 640, result: "opened http://localhost:8130/atlas.html"}}
+  - {name: Expanded, props: {level: expanded, args: {url: "http://localhost:8130/atlas.html"}, took: 640, result: "opened http://localhost:8130/atlas.html"}}
+  - {name: Running, props: {status: running, advanced: true, args: {url: "http://localhost:8130/lantern.html"}, started: 1798120907600, now: 1798120920000}}
+  - {name: Failed, props: {status: failed, nested: true, args: {url: "http://localhost:9999/"}, took: 30, result: "connection refused"}}

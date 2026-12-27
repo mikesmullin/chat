@@ -1,0 +1,16 @@
+component: group-item
+group: Inference
+doc: One card in a group-card. It hides when the group is partial and has more than five.
+source: harness/app/src/components/group_card.rs
+width: 520px
+on:
+  hold: ""
+template: |
+  <div class="group-item" @click="hold"><slot/></div>
+css: |
+  .group-card.is-partial > .group-body.has-more > .group-item { max-height: calc(var(--lh) * 9); overflow: hidden; }
+  .group-card.is-partial > .group-body > .group-item:nth-child(n+6) { display: none; }
+  .group-card.is-partial.is-running > .group-body > .group-item:nth-child(n+6) { display: block; }
+  .group-card.is-partial.is-running > .group-body > .group-item:nth-last-child(n+7) { display: none; }
+states:
+  - {name: Alone, note: "It has no look of its own. The groups show it with a card in it.", props: {}}

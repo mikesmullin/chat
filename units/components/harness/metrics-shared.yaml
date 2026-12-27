@@ -1,0 +1,81 @@
+component: metrics-shared
+group: Metrics
+doc: The card that the metrics pages are made of. A click on its head folds it. The content stands between its tags, and what the pointer is on is said in the head.
+source: harness/app/src/components/metrics_shared.rs
+width: 420px
+props:
+  title: {type: str, required: true}
+  icon: {type: icon}
+  sub: {type: str}
+  readout: {type: str, doc: "What the pointer is on. An empty text keeps its line free, and without one there is no line."}
+  tools: {type: list, default: [], doc: "The pills at the right of the head, each {key, label, on, title, slot}. A slot is a colour, 0 to 7."}
+  collapsed: {type: bool, doc: Whether it is folded at first. Then the card keeps that itself.}
+emits:
+  toggle: "{collapsed}, after a click on the head."
+  tool: "{key}, a click on a pill."
+state:
+  folded: =collapsed
+on:
+  toggle: |
+    set folded = !folded
+    emit toggle {collapsed: folded}
+  tool(key): "emit tool {key: key}"
+template: |
+  <div class="mc-card {folded ? 'is-collapsed' : ''}">
+    <div class="mc-card-head">
+      <div class="mc-card-titles" @click="toggle">
+        <span class="mc-card-title"><i :if="icon" class="ph ph-{icon}"/><span>{title}</span></span>
+        <span :if="sub != null" class="mc-card-sub">{sub}</span>
+        <span :if="readout != null" class="mc-readout">{readout}</span>
+      </div>
+      <div :if="len(tools)" class="mc-card-tools {some(tools, t => t.slot != null) ? 'is-tight' : ''}">
+        <button :for="t in tools" :key="t.key" type="button" title={t.title} class="mc-pill {t.slot == null ? '' : 'has-c mc-c' + t.slot} {t.on ? 'is-on' : ''}" aria-pressed={t.slot == null ? null : t.on ? 'true' : 'false'} @click="tool(t.key)">{t.label}</button>
+      </div>
+    </div>
+    <div class="mc-card-body"><slot/></div>
+  </div>
+css: |
+  .mc-c0 { --c: #3b82f6; } .mc-c1 { --c: #00a888; } .mc-c2 { --c: #d28e05; } .mc-c3 { --c: #e24d8b; }
+  .mc-c4 { --c: #338ced; } .mc-c5 { --c: #7c7ef8; } .mc-c6 { --c: #e76624; } .mc-c7 { --c: #14b8a6; }
+  .mc-card {
+    min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: color-mix(in srgb, var(--bg) 55%, var(--panel));
+  }
+  .mc-card-head { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+  .mc-card-titles { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 2px; cursor: pointer; user-select: none; }
+  .mc-card-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .mc-card-title .ph { font-size: 14px; color: var(--accent); }
+  .mc-card-title::before {
+    content: "\e136"; font-family: "Phosphor" !important; font-style: normal; font-weight: normal;
+    font-size: 14px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+    flex: 0 0 auto; align-self: center; width: 14px; height: 14px; margin-right: -1.5px;
+    color: var(--gray-dim); transition: transform .15s, color .15s;
+  }
+  .is-collapsed .mc-card-title::before { transform: rotate(-90deg); }
+  .mc-card-titles:hover .mc-card-title { color: var(--text); }
+  .mc-card-titles:hover .mc-card-title::before { color: var(--text); }
+  .mc-card-sub { font-size: 11.5px; color: var(--gray-dim); overflow: hidden; text-overflow: ellipsis; }
+  .mc-readout {
+    min-height: 14px; font-size: 11.5px; line-height: 14px; color: var(--gray-dim); font-variant-numeric: tabular-nums;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .mc-card-tools { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .mc-card-tools.is-tight { gap: 4px; }
+  .mc-pill {
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--border); background: transparent; color: var(--muted);
+    font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap;
+  }
+  .mc-pill:hover { color: var(--text); border-color: var(--accent); }
+  .mc-pill.is-on { color: var(--bg); background: var(--text); border-color: var(--text); }
+  .mc-pill.has-c { border-color: color-mix(in srgb, var(--c) 45%, var(--border)); }
+  .mc-pill.has-c.is-on { color: var(--bg); background: var(--c); border-color: var(--c); }
+  .mc-card-body { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  .mc-card-body:empty, .is-collapsed .mc-card-body { display: none; }
+states:
+  - {name: Open, props: {title: Token Stats, icon: chart-donut, sub: 5.3B tokens across the selected range, readout: Tool Results · 2.3B · 43.4%}}
+  - {name: Collapsed, props: {title: Token Stats, icon: chart-donut, sub: 5.3B tokens across the selected range, readout: "", collapsed: true}}
+  - {name: Pills, props: {title: Execution Performance, icon: wrench, sub: "Calls, elapsed time, failures and slow runs (≥10s)", tools: [{key: tools, label: Tool Calls, on: true}, {key: commands, label: Commands}]}}
+  - {name: Coloured pills, props: {title: Context Browser, icon: cube, sub: Turn 36 · Step 3 of 3 · 12 items, tools: [{key: system, label: System Prompt 1, slot: "0", title: System Prompt · 19k tokens — click to filter}, {key: assistant, label: Assistant Messages 7, slot: "5", on: true, title: Assistant Messages · 207k tokens — click to filter}, {key: tool_results, label: Tool Results 4, slot: "7", title: Tool Results · 262k tokens — click to filter}]}}
+  - {name: Only a title, props: {title: Tool Calls}}

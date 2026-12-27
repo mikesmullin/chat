@@ -1,0 +1,23 @@
+table: factories
+group: Factory
+doc: "A workflow of a team, from a definition on disk."
+source: harness, conversations.db
+unique:
+  - [team_id, slug]
+columns:
+  id: {type: text, pk: true, doc: The id of the factory.}
+  team_id: {type: text, not_null: true, doc: The team.}
+  name: {type: text, not_null: true, doc: The name that people see.}
+  slug: {type: text, not_null: true, doc: The name in addresses.}
+  description: {type: text, not_null: true, default: "", doc: What it is for.}
+  source_kind: {type: text, not_null: true, options: [path, inline], doc: Where the definition is.}
+  source_path: {type: text, doc: The folder of the definition.}
+  source_sha: {type: text, not_null: true, default: "", doc: The hash of the definition on disk.}
+  schema_version: {type: text, not_null: true, default: "v1alpha2", doc: The version of the definition.}
+  enabled: {type: bool, not_null: true, default: true, doc: Whether it may start.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+  updated_at: {type: time, not_null: true, doc: When it last changed.}
+indexes:
+  idx_factories_team: [team_id]
+seed:
+  - {id: f-maps, team_id: platform, name: Maps, slug: maps, description: From an idea to a pull request, source_kind: path, source_path: teams/platform/maps, created_at: "2026-12-19T09:00:00Z", updated_at: "2026-12-19T09:00:00Z"}

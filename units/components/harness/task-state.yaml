@@ -1,0 +1,20 @@
+component: task-state
+group: Inference
+doc: How the work of a worker goes, as one word in its colour.
+source: harness/app/src/components/task_card.rs
+props:
+  state: {type: enum, options: [idle, running, blocked, success, fail], default: idle}
+template: |
+  <span class="task-state is-{state}">{state == 'success' ? 'Done' : state == 'fail' ? 'Failed' : state == 'blocked' ? 'Blocked' : state == 'running' ? 'Running' : 'Starting'}</span>
+css: |
+  .task-state { flex: none; font-size: 11px; font-weight: 600; text-transform: none; letter-spacing: 0; }
+  .task-state.is-running, .task-state.is-idle { color: var(--pastel-amber, #f5d8a6); }
+  .task-state.is-blocked { color: var(--pastel-amber, #f5d8a6); }
+  .task-state.is-success { color: var(--pastel-green, #22c55e); }
+  .task-state.is-fail { color: var(--danger, #d9534f); }
+states:
+  - {name: Starting, props: {}}
+  - {name: Running, props: {state: running}}
+  - {name: Blocked, props: {state: blocked}}
+  - {name: Done, props: {state: success}}
+  - {name: Failed, props: {state: fail}}

@@ -1,0 +1,34 @@
+component: page-action
+group: Layout
+doc: A button in the heading of a page.
+source: harness/app/src/components/page.rs
+props:
+  label: {type: str, default: "", doc: Without one the button is only its icon.}
+  icon: {type: icon, default: ""}
+  variant: {type: enum, options: ["", primary], default: ""}
+  tip: {type: str, default: "", doc: What the pointer shows. Without one it is the label.}
+  disabled: {type: bool, default: false}
+emits:
+  press: The button was clicked.
+on:
+  press: emit press
+template: |
+  <button type="button" class="page-action {variant}" title="{tip || label}" aria-label="{tip || label}" disabled={disabled} @click="press"><i :if="icon" class="ph ph-{icon}"/><span :if="label">{label}</span></button>
+css: |
+  .page-action {
+    flex: 0 0 auto;
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--muted); font: inherit; font-size: 12px;
+    cursor: pointer; white-space: nowrap;
+  }
+  .page-action:hover { color: var(--text); border-color: var(--accent); }
+  .page-action.primary { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+  .page-action[disabled] { opacity: .5; cursor: default; }
+  .page-action .ph { font-size: 13px; line-height: 1; }
+states:
+  - {name: Plain, props: {label: New Group, icon: folder-plus, tip: Create a new project group}}
+  - {name: Primary, props: {label: New thing, icon: plus, variant: primary, tip: create one}}
+  - {name: Only an icon, props: {icon: plus, tip: New project}}
+  - {name: Only text, props: {label: Save}}
+  - {name: Disabled, props: {label: Refreshing…, icon: arrows-clockwise, disabled: true}}

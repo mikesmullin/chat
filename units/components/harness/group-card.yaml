@@ -1,0 +1,48 @@
+component: group-card
+group: Inference
+doc: A card that holds other cards, one group-item for each. A partial group shows five of them, the last five while it runs.
+source: harness/app/src/components/group_card.rs
+width: 520px
+props:
+  icon: {type: icon, default: stack}
+  heading: {type: any, required: true, doc: "Text, or {is, …}: the name of a component and its props."}
+  clock: {type: obj, doc: "How long, behind the heading: {start, text, now}, where start is for something that runs."}
+  summary: {type: any, doc: "What the collapsed group says behind its heading. Text, or {is, …}."}
+  count: {type: num, default: 0, doc: How many items are in it.}
+  running: {type: bool}
+  default: {type: enum, options: [collapsed, partial, expanded], default: collapsed}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  has_partial: {type: bool, default: true}
+  advanced: {type: bool}
+  nested: {type: bool}
+emits:
+  level: "{level}, after a click."
+derive:
+  more: "max(count - 5, 0)"
+on:
+  level: "emit level {level: event.level}"
+template: |
+  <Card group={true} icon={icon} heading={heading} clock={clock} summary={summary} digest={true} shimmer={running} running={running} default={default} level={level} has_partial={has_partial} whole={more == 0} advanced={advanced} nested={nested} @level="level">
+    <div class="group-body {count == 1 ? 'is-single' : ''} {more > 0 ? 'has-more' : ''}">
+      <slot/>
+      <div :if="more > 0" class="group-more">... ({more} more, click to expand)</div>
+    </div>
+  </Card>
+css: |
+  .group-body { margin: 4px 0 0 7px; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--agent-accent, #a78bfa) 75%, transparent); }
+  .group-body.is-single { margin-left: 0; padding-left: 0; border-left: 0; }
+  .group-card.is-partial.is-running > .group-body { display: flex; flex-direction: column; }
+  .group-more { font-size: 11px; opacity: .75; margin-top: 2px; cursor: pointer; }
+  .group-more:hover { opacity: 1; }
+  .group-card.is-partial.is-running > .group-body > .group-more { order: -1; }
+  .group-card.is-expanded > .group-body > .group-more { display: none; }
+states:
+  - {name: Collapsed, props: {icon: hammer, heading: Worked for, clock: {text: 2m}, summary: ", thought for 8s, 3 cmds", count: 4}}
+  - {name: Partial, props: {heading: "7 cmds, 1 eval", count: 8, level: partial}}
+  - {name: Partial and running, props: {heading: "7 cmds, 1 eval", count: 8, running: true, advanced: true}}
+  - {name: Expanded, props: {heading: "2 cmds", icon: terminal-window, count: 2, level: expanded}}
+  - {name: Starts partial, props: {heading: "6 evals", icon: code, count: 6, default: partial}}
+  - {name: Starts open, props: {heading: "1 ask, 1 cmd", count: 2, default: expanded}}
+  - {name: Closed by hand, props: {heading: "1 ask, 1 cmd", count: 2, default: expanded, level: collapsed}}
+  - {name: Nested with one item, props: {heading: "1 cmd", icon: terminal-window, count: 1, nested: true}}
+  - {name: Two levels, props: {heading: "2 cmds", icon: terminal-window, count: 2, has_partial: false}}

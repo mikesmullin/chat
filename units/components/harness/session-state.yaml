@@ -1,0 +1,44 @@
+component: session-state
+group: Inference
+doc: The ball that says how a session is doing. It bounces while the session works, and it is a ring while the session is blocked. A run is `working`, a success is `done` and a failure is `error`.
+source: harness/app/src/components/session_state.rs
+props:
+  tone: {type: enum, options: [done, working, idle, error, blocked], default: done}
+  title: {type: str, default: "", doc: What the pointer shows.}
+template: |
+  <span class="ui-state-root {tone}" title={title}><span class="state-ball"></span></span>
+css: |
+  .ui-state-root {
+    position: relative; display: inline-flex; align-items: flex-end; justify-content: center;
+    width: 14px; height: 14px; flex: 0 0 auto;
+  }
+  .ui-state-root::after {
+    content: ""; position: absolute; bottom: 1px; left: 2px; right: 2px; height: 1.5px;
+    border-radius: 1px; background: currentColor; opacity: .32;
+  }
+  .ui-state-root.working::after { content: none; }
+  .ui-state-root.done { color: var(--pastel-green, #22c55e); }
+  .ui-state-root.working { color: var(--pastel-amber); }
+  .ui-state-root.idle { color: var(--gray-dim); }
+  .ui-state-root.error { color: var(--danger, #d9534f); }
+  .ui-state-root.blocked { color: var(--pastel-amber, #f5d8a6); }
+  .state-ball {
+    position: relative; z-index: 1;
+    width: 9px; height: 9px; border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+    margin-bottom: 2px;
+  }
+  .ui-state-root.blocked .state-ball { background: transparent; box-shadow: inset 0 0 0 2px currentColor; }
+  .ui-state-root.working .state-ball { animation: state-bounce 0.755s ease-in-out infinite; }
+  @keyframes state-bounce {
+    0%, 100% { transform: translateY(0) scale(1.18, 0.82); }
+    42%      { transform: translateY(-6px) scale(0.9, 1.1); }
+  }
+  @media (prefers-reduced-motion: reduce) { .ui-state-root.working .state-ball { animation: none; } }
+states:
+  - {name: Done, props: {tone: done, title: success}}
+  - {name: Working, props: {tone: working, title: running}}
+  - {name: Idle, props: {tone: idle, title: idle}}
+  - {name: Error, props: {tone: error, title: fail}}
+  - {name: Blocked, props: {tone: blocked, title: blocked}}

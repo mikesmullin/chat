@@ -103,9 +103,13 @@ template: |
             <IssueList items={cur.issues}/>
             <h5>Gives {type(cur.out) == 'list' ? 'a list of' : ''} {type(shape) == 'str' ? shape : ''}</h5>
             <dl><div :for="k in keys(fields)" :key={k}><dt>{k}</dt><dd>{type(fields[k]) == 'obj' ? fields[k].type : fields[k]}</dd></div></dl>
+            <h5>Who may</h5>
+            <p :for="n in cur.needs" :key={n} class="where">{n == 'anyone' ? 'everybody, also without signing in' : n == 'user' ? 'everybody who is signed in' : n == 'admin' ? 'an admin' : 'who has the right ' + n + ', or an admin'}</p>
+            <p :if="len(cur.guard)" class="where">and only what the guard {join(cur.guard, ' and ')} lets through, see Source</p>
             <h5 :if="len(cur.check)">Checks</h5>
             <p :for="c, i in cur.check" :key={i} class="where">{c.if} → {c.error}</p>
-            <CodeBlock :if="cur.sql" title="SQL" text={type(cur.sql) == 'list' ? join(cur.sql, ';\n') : cur.sql} @copy="copy"/>
+            <CodeBlock :if="cur.sql" title="SQL" text={type(cur.sql) == 'list' ? join(map(cur.sql, s => type(s) == 'obj' ? '-- finds a row, or it is ' + s.error + '\n' + trim(s.must) : trim(s)), ';\n\n') : cur.sql} @copy="copy"/>
+            <CodeBlock :for="k in keys(cur.parts ?? {})" :key={k} title={'SQL of ' + k} text={cur.parts[k]} @copy="copy"/>
             <p :if="cur.run" class="where">host function {cur.run}</p>
             <p :if="len(cur.touches)" class="where">tells every page: {join(cur.touches, ', ')}</p>
             <p :if="cur.tool" class="where">MCP tool {cur.id}</p>

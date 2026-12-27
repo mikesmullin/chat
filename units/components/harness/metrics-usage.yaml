@@ -1,0 +1,64 @@
+component: metrics-usage
+group: Metrics
+doc: Tokens and cost of each day, as two bars side by side. Each kind has its own scale.
+source: harness/app/src/components/metrics_usage.rs
+width: 460px
+props:
+  days: {type: list, default: [], doc: "In order, each {key, label, tokensDisplay, tokensFrac, costDisplay, costFrac, sessions}. A frac is 0 to 1 of the largest day."}
+emits:
+  hover: "{key, text}, the day below the pointer and what to say about it. Both are empty when the pointer leaves."
+state:
+  over: ""
+on:
+  enter(d): |
+    set over = d.key
+    emit hover {key: d.key, text: d.label + ' · Tokens ' + d.tokensDisplay + ' · Cost ' + d.costDisplay + ' · ' + d.sessions + ' sessions'}
+  leave: |
+    set over = ''
+    emit hover {key: '', text: ''}
+template: |
+  <div>
+    <div class="mu-bars">
+      <div :for="d in days" :key="d.key" class="mu-day {over == d.key ? 'is-hover' : ''}" @enter="enter(d)" @leave="leave">
+        <div class="mu-pair"><span class="mu-bar mu-tokens" style="height:{max(2, d.tokensFrac * 100)}%"/><span class="mu-bar mu-cost" style="height:{max(2, d.costFrac * 100)}%"/></div>
+      </div>
+    </div>
+    <div class="mu-axis"><span>{days[0].label}</span><span>{days[len(days) - 1].label}</span></div>
+    <div class="mc-legend">
+      <span class="mu-key"><span class="mc-swatch mc-c0"/><span>Tokens</span></span>
+      <span class="mu-key"><span class="mc-swatch mc-c1"/><span>Cost</span></span>
+    </div>
+  </div>
+css: |
+  .mc-c0 { --c: #3b82f6; } .mc-c1 { --c: #00a888; }
+  .mu-bars { display: flex; align-items: flex-end; gap: 4px; height: 34px; padding-top: 0; }
+  .mu-day { flex: 1 1 0; min-width: 4px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 2px; border-radius: 3px; }
+  .mu-day:hover, .mu-day.is-hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+  .mu-pair { display: flex; align-items: flex-end; justify-content: center; gap: 2px; height: 100%; }
+  .mu-bar { flex: 1 1 0; max-width: 10px; border-radius: 2px 2px 0 0; min-height: 1px; }
+  .mu-tokens { background: var(--accent); }
+  .mu-cost { background: #00a888; }
+  .mu-axis { display: flex; justify-content: space-between; gap: 6px; font-size: 10px; color: var(--gray-dim); margin-top: 4px; }
+  .mu-key { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+  .mc-legend { display: flex; gap: 8px 16px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+  .mc-swatch { width: 8px; height: 8px; border-radius: 999px; background: var(--c); flex: 0 0 auto; }
+states:
+  - name: Two weeks
+    props:
+      days:
+        - {key: "2026-12-12", label: Dec 12, tokensDisplay: "152M", tokensFrac: 0.4, costDisplay: "$1.80", costFrac: 0.3, sessions: 4}
+        - {key: "2026-12-13", label: Dec 13, tokensDisplay: "76M", tokensFrac: 0.2, costDisplay: "$0.90", costFrac: 0.15, sessions: 9}
+        - {key: "2026-12-14", label: Dec 14, tokensDisplay: "266M", tokensFrac: 0.7, costDisplay: "$4.80", costFrac: 0.8, sessions: 14}
+        - {key: "2026-12-15", label: Dec 15, tokensDisplay: "133M", tokensFrac: 0.35, costDisplay: "$2.40", costFrac: 0.4, sessions: 8}
+        - {key: "2026-12-16", label: Dec 16, tokensDisplay: "209M", tokensFrac: 0.55, costDisplay: "$3.60", costFrac: 0.6, sessions: 13}
+        - {key: "2026-12-17", label: Dec 17, tokensDisplay: "57M", tokensFrac: 0.15, costDisplay: "$0.60", costFrac: 0.1, sessions: 7}
+        - {key: "2026-12-18", label: Dec 18, tokensDisplay: "380M", tokensFrac: 1, costDisplay: "$5.70", costFrac: 0.95, sessions: 12}
+        - {key: "2026-12-19", label: Dec 19, tokensDisplay: "236M", tokensFrac: 0.62, costDisplay: "$3.00", costFrac: 0.5, sessions: 6}
+        - {key: "2026-12-20", label: Dec 20, tokensDisplay: "114M", tokensFrac: 0.3, costDisplay: "$2.04", costFrac: 0.34, sessions: 11}
+        - {key: "2026-12-21", label: Dec 21, tokensDisplay: "182M", tokensFrac: 0.48, costDisplay: "$2.40", costFrac: 0.4, sessions: 5}
+        - {key: "2026-12-22", label: Dec 22, tokensDisplay: "304M", tokensFrac: 0.8, costDisplay: "$4.32", costFrac: 0.72, sessions: 10}
+        - {key: "2026-12-23", label: Dec 23, tokensDisplay: "103M", tokensFrac: 0.27, costDisplay: "$1.80", costFrac: 0.3, sessions: 4}
+        - {key: "2026-12-24", label: Dec 24, tokensDisplay: "38M", tokensFrac: 0.1, costDisplay: "$0.48", costFrac: 0.08, sessions: 9}
+        - {key: "2026-12-25", label: Dec 25, tokensDisplay: "251M", tokensFrac: 0.66, costDisplay: "$4.20", costFrac: 0.7, sessions: 14}
+  - {name: One day, props: {days: [{key: 2026-12-25, label: Dec 25, tokensDisplay: 251M, tokensFrac: 1, costDisplay: $4.20, costFrac: 1, sessions: 7}]}}
+  - {name: Nothing yet, props: {}}

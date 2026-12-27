@@ -1,0 +1,35 @@
+component: run-state-badge
+group: Jobs
+doc: The state of a run as one icon, with the name of the state in its tooltip.
+source: harness/app/src/components/run_state_badge.rs
+props:
+  state: {type: enum, options: [queued, pending, provisioning, running, blocked, posting, stopping, success, failure, aborted, skipped], default: queued}
+derive:
+  icons: "{queued: 'inbox', pending: 'circle', provisioning: 'cube', running: 'circle-notch', blocked: 'pause-circle', posting: 'paper-plane-tilt', stopping: 'stop-circle', success: 'seal-check', failure: 'x-circle', aborted: 'prohibit', skipped: 'minus-circle'}"
+template: |
+  <span class="run-badge rs-{state || 'queued'}" title={state}><i class="ph ph-{icons[state] || 'question'}"/></span>
+css: |
+  .run-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    white-space: nowrap;
+  }
+  .run-badge .ph { font-size: 12px; line-height: 1; }
+  .run-badge.rs-queued, .run-badge.rs-pending { color: var(--gray-dim); }
+  .run-badge.rs-provisioning, .run-badge.rs-posting, .run-badge.rs-stopping { color: var(--mjs-yellow); }
+  .run-badge.rs-running { color: var(--accent-soft); }
+  .run-badge.rs-blocked { color: var(--pastel-amber, #f5d8a6); }
+  .run-badge.rs-success { color: var(--pastel-green, #22c55e); }
+  .run-badge.rs-failure, .run-badge.rs-aborted { color: var(--danger, #d9534f); }
+  .run-badge.rs-skipped { color: var(--gray-dim); opacity: .7; }
+states:
+  - {name: Queued, props: {state: queued}}
+  - {name: Pending, props: {state: pending}}
+  - {name: Provisioning, props: {state: provisioning}}
+  - {name: Running, props: {state: running}}
+  - {name: Blocked, props: {state: blocked}}
+  - {name: Posting, props: {state: posting}}
+  - {name: Stopping, props: {state: stopping}}
+  - {name: Success, props: {state: success}}
+  - {name: Failure, props: {state: failure}}
+  - {name: Aborted, props: {state: aborted}}
+  - {name: Skipped, props: {state: skipped}}

@@ -1,0 +1,8 @@
+table: ask_mirrors
+group: Sessions
+doc: Other sessions that show the same question.
+source: harness, conversations.db
+key: [ask_id, session_id]
+columns:
+  ask_id: {type: text, not_null: true, doc: The question.}
+  session_id: {type: text, not_null: true, doc: The chat session.}

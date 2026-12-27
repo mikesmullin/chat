@@ -1,0 +1,46 @@
+component: tool-codemode-card
+group: Inference
+doc: "A script that an agent ran to call several tools. The console, what it returned and the rest have their own part."
+source: harness/app/src/components/tool_codemode_card.rs
+width: 520px
+props:
+  name: {type: str, default: codemode}
+  args: {type: obj, required: true, doc: "{code, timeout_ms}"}
+  status: {type: enum, options: [running, ok, failed], default: ok}
+  result: {type: str, doc: What the tool answered.}
+  took: {type: num, doc: Milliseconds.}
+  started: {type: num, doc: "Milliseconds since 1970, for the clock of a call that runs."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+emits:
+  level: "{level}, after a click."
+on:
+  level: "emit level {level: event.level}"
+derive:
+  text: "result ?? ''"
+  console_cut: "split(text, '<console_output>')"
+  has_console: "len(console_cut) > 1 && contains(console_cut[1], '</console_output>')"
+  console_raw: "has_console ? split(console_cut[1], '</console_output>')[0] : ''"
+  console: "slice(console_raw, starts(console_raw, '\n') ? 1 : 0, len(console_raw) - (ends(console_raw, '\n') ? 1 : 0))"
+  rest: "has_console ? replace(text, '<console_output>' + console_raw + '</console_output>', '') : text"
+  return_cut: "split(rest, '<return>')"
+  has_return: "len(return_cut) > 1 && contains(return_cut[1], '</return>')"
+  return_raw: "has_return ? split(return_cut[1], '</return>')[0] : ''"
+  returned: "slice(return_raw, starts(return_raw, '\n') ? 1 : 0, len(return_raw) - (ends(return_raw, '\n') ? 1 : 0))"
+  parsed: "parse(returned)"
+  left: "has_return ? replace(rest, '<return>' + return_raw + '</return>', '') : rest"
+  other: "replace(replace(trim(join(filter(split(left, '\n'), l => !contains(['Script completed', 'Script failed', 'Output:'], trim(l)) && !starts(trim(l), 'Wall time ')), '\n')), '\n\n\n', '\n\n'), '\n\n\n', '\n\n')"
+  view: "join(filter([console, returned, other], p => p != ''), '\n')"
+  sections: "filter([{label: 'console', text: console}, {label: 'return', text: parsed == null ? returned : json(parsed, 1), lang: parsed == null ? '' : 'json'}, {label: 'output', text: other}], p => p.text != '')"
+  outcome: "status != 'running' && starts(text, 'Script failed') ? 'failed' : status"
+template: |
+  <ToolCallCard name={name} args={args} status={outcome} result={result} took={took} started={started} now={now} level={level} advanced={advanced} nested={nested} icon="play-circle" doing="running" done="ran" subject={args.code ?? args.script ?? ''} call={args.code ?? args.script ?? ''} lang="js" facts={['Timeout ' + (args.timeout_ms ?? 60000) / 1000 + 's']} view={view == '' ? text : view} sections={sections} @level="level"/>
+states:
+  - {name: Collapsed, props: {level: collapsed, args: {code: "const hit = await tools.fetch({url: '/tiles/14/8500/5600'})\nreturn hit"}, took: 52200, result: "Script completed\nWall time 52.2 seconds\nOutput:\n\n<return>\n{\"ok\":true}\n</return>"}}
+  - {name: Partial, props: {level: partial, args: {code: "return await tools.fetch({url: '/tiles'})", timeout_ms: 30000}, took: 52200, result: "Script completed\nWall time 52.2 seconds\nOutput:\n\n<console_output>\none\ntwo\nthree\nfour\n</console_output>\n\n<return>\n{\"tiles\":37}\n</return>\nand one line more"}}
+  - {name: Expanded, props: {level: expanded, args: {code: "const hit = await tools.browser_evaluate({expression: 'map.state()'})\n// look at it twice\nconsole.log('hit', JSON.stringify(hit))\nreturn { hit, frames: 12, ok: true }", timeout_ms: 30000}, took: 52200, result: "Script completed\nWall time 52.2 seconds\nOutput:\n\n<console_output>\nhit {\"zoom\":14}\n</console_output>\n\n<return>\n{\"hit\":{\"zoom\":14},\"frames\":12,\"ok\":true}\n</return>\nThe browser is still open."}}
+  - {name: Running, props: {status: running, advanced: true, args: {code: "await tools.browser_open({})"}, started: 1798120907600, now: 1798120920000}}
+  - {name: Failed, note: "The answer says so itself.", props: {nested: true, args: {code: "return tools.nothing()"}, took: 40, result: "Script failed\nWall time 0.0 seconds\nOutput:\n\nTypeError: tools.nothing is not a function"}}
+  - {name: Failed call, props: {status: failed, args: {code: "return 1"}, took: 60000, result: "timed out"}}

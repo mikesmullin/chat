@@ -1,0 +1,24 @@
+component: metrics-kpi
+group: Metrics
+doc: One number of a metrics page in a small tile, with its name above and a detail below.
+source: harness/app/src/components/metrics_shared.rs, and kpi() in the three metrics pages
+width: 150px
+props:
+  label: {type: str, required: true}
+  value: {type: any, required: true}
+  sub: {type: str}
+template: |
+  <div class="mc-stat">
+    <span class="mc-stat-label">{label}</span>
+    <span class="mc-stat-value">{value}</span>
+    <span :if="sub" class="mc-stat-sub">{sub}</span>
+  </div>
+css: |
+  .mc-stat { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--bg) 40%, var(--panel)); min-width: 0; }
+  .mc-stat-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--gray-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mc-stat-value { font-size: 18px; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mc-stat-sub { font-size: 11px; color: var(--gray-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+states:
+  - {name: With a detail, props: {label: Sessions, value: "179", sub: across 2 groups}}
+  - {name: Plain, props: {label: Turns, value: "36"}}
+  - {name: Too long, props: {label: Input and output together, value: 5.1B / 142M tokens, sub: 5.3B total in every session}}

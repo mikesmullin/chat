@@ -1,0 +1,19 @@
+table: artifacts
+group: Sessions
+doc: A file that a session or a cycle made.
+source: harness, conversations.db
+columns:
+  id: {type: int, pk: true, auto: true, doc: The number of the row.}
+  owner_kind: {type: text, not_null: true, options: [session, cycle], doc: What it belongs to.}
+  owner_id: {type: text, not_null: true, doc: The id of its owner.}
+  session_id: {type: text, not_null: true, default: "", doc: The chat session.}
+  kind: {type: text, not_null: true, default: "file", doc: A file or media.}
+  name: {type: text, not_null: true, default: "", doc: The name that people see.}
+  mime: {type: text, not_null: true, default: "", doc: The media type of the file.}
+  size: {type: int, not_null: true, default: 0, doc: The size in bytes.}
+  path: {type: text, not_null: true, unique: true, doc: "Where it is, below the data folder."}
+  source: {type: text, not_null: true, default: "", doc: What made it.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+indexes:
+  idx_artifacts_owner: [owner_kind, owner_id, created_at desc]
+  idx_artifacts_session: [session_id]

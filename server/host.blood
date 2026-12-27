@@ -1,15 +1,18 @@
 /// The functions of the host: what an API unit can `run` when a statement is not enough. This list is the whole surface.
 namespace harness
 
-pub const HOST_FUNS: [str; 9] = ["db.schema", "db.rows", "db.query", "api.list", "units.source", "units.save", "reviews.list", "reviews.add", "reviews.close"]
+/// Each area has its own list and its own file.
+const CORE_FUNS: [str; 9] = ["db.schema", "db.rows", "db.query", "api.list", "units.source", "units.save", "reviews.list", "reviews.add", "reviews.close"]
+
+pub fn is_host_fun(name: str) -> bool { CORE_FUNS.any({ f => f == name }) || VCS_FUNS.any({ f => f == name }) || JOBS_FUNS.any({ f => f == name }) || FACTORY_FUNS.any({ f => f == name }) || SESSIONS_FUNS.any({ f => f == name }) }
 
 /// The most rows that one answer of the browser has.
 const MOST: u64 = 500
 
-priv fn arg(h: vein.Heap, args: Vec<(str, vein.Val)>, name: str) -> vein.Val { match args.find({ a => a.0 == name }) { .Some(a) => a.1, .None => vein.Val.Null } }
-priv fn arg_str(h: vein.Heap, args: Vec<(str, vein.Val)>, name: str) -> str { h.text_of(arg(h, args, name)) }
+pub fn arg(h: vein.Heap, args: Vec<(str, vein.Val)>, name: str) -> vein.Val { match args.find({ a => a.0 == name }) { .Some(a) => a.1, .None => vein.Val.Null } }
+pub fn arg_str(h: vein.Heap, args: Vec<(str, vein.Val)>, name: str) -> str { h.text_of(arg(h, args, name)) }
 
-priv fn pack(mut h: vein.Heap, pairs: Vec<(str, vein.Val)>) -> vein.Val {
+pub fn pack(mut h: vein.Heap, pairs: Vec<(str, vein.Val)>) -> vein.Val {
     let row: Vec<vein.Val> = []
     for (k, v) in pairs { row.push(h.str(k)); row.push(v) }
     h.obj(row)
@@ -17,7 +20,8 @@ priv fn pack(mut h: vein.Heap, pairs: Vec<(str, vein.Val)>) -> vein.Val {
 
 priv fn issues_val(mut h: vein.Heap, issues: Vec<vein.Issue>) -> vein.Val { let all = [issue_val(mut h, i) for i in issues]; h.list(all) }
 
-pub fn World.call(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+pub fn World.call(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Process } fails { Stop } {
+    match name.split(".")[0] { "vcs" => return w.vcs(name, mut h, args)?, "jobs" => return w.jobs(name, mut h, args)?, "factory" => return w.factory(name, mut h, args)?, "sessions" => return w.sessions(name, mut h, args)?, _ => {} }
     match name {
         "db.schema" => w.db_schema(mut h) catch { e => fail Stop.Broken { why: e.why() } },
         "db.rows" => w.db_rows(mut h, args)?,
@@ -132,7 +136,7 @@ priv fn World.api_list(w: World, mut h: vein.Heap) -> vein.Val {
         let f: Vec<(str, vein.Val)> = [
             ("id", h.str(r.id())), ("api", h.str(r.api)), ("name", h.str(r.name)), ("file", h.str(r.file)), ("method", h.str(r.verb)), ("path", h.str(r.path)), ("doc", h.field(unit, "doc")),
             ("in", h.list(ins)), ("out", h.field(unit, "out")), ("errors", h.list(errors)), ("sql", h.field(unit, "sql")), ("run", h.field(unit, "run")), ("check", h.field(unit, "check")), ("set", h.field(unit, "set")),
-            ("touches", h.field(unit, "touches")), ("tool", vein.Val.Bool(r.tool)), ("status", vein.Val.of_u64(r.status.to_u64())), ("issues", issues_val(mut h, r.issues)),
+            ("needs", h.list([h.str(n) for n in r.needs])), ("guard", h.field(unit, "guard")), ("parts", h.field(unit, "parts")), ("touches", h.field(unit, "touches")), ("tool", vein.Val.Bool(r.tool)), ("status", vein.Val.of_u64(r.status.to_u64())), ("issues", issues_val(mut h, r.issues)),
         ]
         list.push(pack(mut h, f))
     }

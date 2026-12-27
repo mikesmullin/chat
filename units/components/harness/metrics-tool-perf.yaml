@@ -1,0 +1,257 @@
+component: metrics-tool-perf
+group: Metrics
+doc: How the tools and the commands ran. It counts calls, failures, time and slow runs, and what is picked at the left narrows the calls at the right.
+source: harness/app/src/components/metrics_tool_perf.rs
+width: 1000px
+props:
+  tools: {type: obj, doc: "The tool calls: {noun, summary, attention, functions, calls}. The summary can have lenses, which are the same numbers for failures and slow."}
+  commands: {type: obj, doc: "The commands, in the same form."}
+  kind: {type: enum, options: [tools, commands], default: tools, doc: What it shows at first. Then the card keeps that itself.}
+  lens: {type: enum, options: [all, failures, slow], default: all, doc: "Which runs it shows at first."}
+  find: {type: str, default: "", doc: What the calls are filtered by at first.}
+state:
+  shows: =kind
+  only: =lens
+  fn_query: ""
+  call_query: =find
+derive:
+  data: "(shows == 'commands' ? commands : tools) ?? {}"
+  sums: "data.summary.lenses[only] ?? data.summary ?? {}"
+  pills: "[{key: 'all', text: 'All ' + (data.summary.totalCallsDisplay ?? '')}, {key: 'failures', text: 'Failed ' + (data.summary.failuresDisplay ?? '')}, {key: 'slow', text: 'Slow ' + (data.summary.slowDisplay ?? '')}]"
+  tiles: |
+    [{label: 'Total Runs', value: sums.totalCallsDisplay, sub: (sums.uniqueDisplay ?? '') + ' unique', lens: 'all'},
+     {label: 'Unique', value: sums.uniqueDisplay, sub: data.noun, lens: 'all'},
+     {label: 'Failures', value: sums.failuresDisplay, sub: sums.failureRate, lens: 'failures'},
+     {label: 'Total Time', value: sums.totalDisplay, sub: (sums.avgDisplay ?? '') + ' avg', lens: 'all'},
+     {label: 'Average', value: sums.avgDisplay, sub: 'per ' + (data.noun ?? ''), lens: 'all'},
+     {label: 'Slow ≥10s', value: sums.slowDisplay, sub: (sums.totalCallsDisplay ?? '') + ' runs', lens: 'slow'}]
+  notable: |
+    [{label: 'Slowest call', slot: 2, at: data.attention.slowest, show: only != 'failures', pick: true},
+     {label: 'Most failures', slot: 6, at: data.attention.mostFailed, show: only != 'slow', pick: true},
+     {label: 'Most repeated', slot: 0, at: data.attention.mostRepeated, show: only == 'all', pick: true},
+     {label: 'Most backgrounded', slot: 5, at: data.attention.mostBackgrounded, show: only == 'all', pick: false}]
+  functions: "filter(data.functions ?? [], r => (only != 'failures' || r.failures > 0) && (only != 'slow' || r.slowCount > 0) && contains(lower(r.label), lower(fn_query)))"
+  calls: "filter(data.calls ?? [], c => (only != 'failures' || c.status == 'error') && (only != 'slow' || c.durationMs >= 10000) && contains(lower(c.name + ' ' + c.input + ' ' + c.output), lower(call_query)))"
+on:
+  kind: set shows = event.key
+  lens(key): "set only = key == only ? 'all' : key"
+  notable(r): |
+    when r.pick && r.at.name: set fn_query = fn_query == r.at.name ? '' : r.at.name
+    when r.pick && r.at.name: set call_query = fn_query
+  fn(name): "when name: set call_query = call_query == name ? '' : name"
+  find_fn: set fn_query = event.value
+  find_call: set call_query = event.value
+  clear_fn: set fn_query = ''
+  clear_call: set call_query = ''
+template: |
+  <MetricsShared title="Execution Performance" icon="wrench" sub="Calls, elapsed time, failures and slow runs (≥10s)" tools={[{key: 'tools', label: 'Tool Calls', on: shows == 'tools'}, {key: 'commands', label: 'Commands', on: shows == 'commands'}]} @tool="kind">
+    <div class="tp-body">
+      <div class="tp-lens-bar"><button :for="p in pills" :key="p.key" type="button" class="mc-pill {only == p.key ? 'is-on' : ''}" @click="lens(p.key)">{p.text}</button></div>
+      <div class="tp-cols">
+        <div class="tp-col">
+          <div class="tp-section">
+            <div class="tp-section-head"><span class="tp-section-title">Summary</span></div>
+            <div class="tp-summary">
+              <button :for="t in tiles" :key="t.label" type="button" class="mc-stat tp-tile {t.lens != 'all' && only == t.lens ? 'is-on' : ''}" @click="lens(t.lens)">
+                <span class="mc-stat-label">{t.label}</span>
+                <span class="tp-tile-line"><span class="mc-stat-value">{t.value}</span><span class="mc-stat-sub">{t.sub}</span></span>
+              </button>
+            </div>
+          </div>
+          <div class="tp-section">
+            <div class="tp-section-head"><span class="tp-section-title">Attention</span></div>
+            <div class="tp-attn-list">
+              <button :for="r in notable" :key="r.label" type="button" class="tp-attn-row mc-c{r.slot} {r.at ? '' : 'is-empty'}" style={r.show ? null : 'display:none'} @click="notable(r)">
+                <span class="mc-swatch mc-c{r.slot}"/>
+                <span class="tp-attn-label">{r.label}</span>
+                <span class="tp-attn-name" title={trim(r.at.detail ?? '') || r.at.name || ''}>{r.at.name || '—'}</span>
+                <span class="tp-attn-value">{r.at.value || '—'}</span>
+                <span class="tp-attn-sub">{r.at.sub}</span>
+              </button>
+            </div>
+          </div>
+          <div class="tp-section">
+            <div class="tp-section-head">
+              <span class="tp-section-title">Functions</span>
+              <div class="tp-filter-wrap">
+                <input class="tp-filter" type="text" placeholder="Filter functions…" value={fn_query} @input="find_fn"/>
+                <button :if="fn_query" type="button" class="tp-filter-clear" aria-label="Clear filter" @click="clear_fn"><i class="ph ph-x"/></button>
+              </div>
+            </div>
+            <div class="tp-scroll tp-fn-scroll"><div class="tp-table">
+              <div class="tp-row tp-head"><span>Name</span><span class="tp-num">Calls</span><span class="tp-num">Failures</span><span class="tp-num">Avg</span><span class="tp-num">Total</span><span class="tp-num">Slowest</span><span class="tp-num">Slow ≥10s</span></div>
+              <div :for="r in functions" :key="r.key" class="tp-row tp-row-click" @click="fn(r.label)">
+                <span class="tp-name"><span class="mc-swatch mc-c{r.slot || 0}"/><span title="{r.label} · last {r.lastDisplay}">{r.label}</span></span>
+                <span class="tp-num">{r.callsDisplay}</span>
+                <span class="tp-num tp-fail {r.failures > 0 ? 'has-err' : ''}" title="{r.failureRate} failed">{r.failuresDisplay}</span>
+                <span class="tp-num">{r.avgDisplay}</span>
+                <span class="tp-num">{r.totalDisplay}</span>
+                <span class="tp-num">{r.slowestDisplay}</span>
+                <span class="tp-num tp-slow {r.slowCount > 0 ? 'has-slow' : ''}">{r.slowDisplay}</span>
+              </div>
+              <p :if="len(functions) == 0" class="mc-empty">No matching functions.</p>
+            </div></div>
+          </div>
+        </div>
+        <div class="tp-col">
+          <div class="tp-section">
+            <div class="tp-section-head">
+              <span class="tp-section-title">Calls</span>
+              <div class="tp-filter-wrap">
+                <input class="tp-filter" type="text" placeholder="Filter calls…" value={call_query} @input="find_call"/>
+                <button :if="call_query" type="button" class="tp-filter-clear" aria-label="Clear filter" @click="clear_call"><i class="ph ph-x"/></button>
+              </div>
+            </div>
+            <div class="tp-calls">
+              <details :for="c in calls" :key="c.key" class="tp-call">
+                <summary>
+                  <i class="ph ph-caret-right tp-call-chev"/>
+                  <i class="ph tp-call-status {c.status == 'error' ? 'ph-x-circle error' : 'ph-check-circle ok'}" title={c.status}/>
+                  <span class="tp-call-name" title={c.name}>{c.name}</span>
+                  <span class="tp-call-dur">{c.durationDisplay}</span>
+                  <span class="tp-call-when">{c.atLabel}</span>
+                  <span class="tp-call-sess">#{c.sessionShort}</span>
+                </summary>
+                <div class="tp-call-body">
+                  <div class="tp-call-meta">{c.sessionTitle} · {c.status} · {c.atLabel}</div>
+                  <div><span class="tp-call-lbl">Input</span><pre class="tp-pre">{c.input}</pre></div>
+                  <div><span class="tp-call-lbl">Output</span><pre class="tp-pre">{c.output || '(no output)'}</pre></div>
+                </div>
+              </details>
+              <p :if="len(calls) == 0" class="mc-empty">No matching calls.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </MetricsShared>
+css: |
+  .mc-c0 { --c: #3b82f6; } .mc-c1 { --c: #00a888; } .mc-c2 { --c: #d28e05; } .mc-c3 { --c: #e24d8b; }
+  .mc-c4 { --c: #338ced; } .mc-c5 { --c: #7c7ef8; } .mc-c6 { --c: #e76624; } .mc-c7 { --c: #14b8a6; }
+  .mc-stat { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--bg) 40%, var(--panel)); min-width: 0; }
+  .mc-stat-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--gray-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mc-stat-value { font-size: 18px; font-weight: 700; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mc-stat-sub { font-size: 11px; color: var(--gray-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mc-pill {
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--border); background: transparent; color: var(--muted);
+    font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap;
+  }
+  .mc-pill:hover { color: var(--text); border-color: var(--accent); }
+  .mc-pill.is-on { color: var(--bg); background: var(--text); border-color: var(--text); }
+  .mc-swatch { width: 8px; height: 8px; border-radius: 999px; background: var(--c); flex: 0 0 auto; }
+  .mc-empty { margin: 0; font-size: 12px; color: var(--gray-dim); }
+  .tp-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .tp-lens-bar { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .tp-cols { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-width: 0; }
+  .tp-col { flex: 1 1 0%; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+  @media (max-width: 980px) {
+    .tp-cols { flex-direction: column; align-items: stretch; }
+    .tp-col { width: 100%; }
+  }
+  .tp-section { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+  .tp-section-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .tp-section-title { font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--gray-dim); }
+  .tp-filter-wrap { position: relative; flex: 1 1 180px; min-width: 140px; max-width: 320px; margin-left: auto; display: flex; align-items: center; }
+  .tp-filter {
+    width: 100%; padding: 4px 26px 4px 8px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
+    color: var(--text); font: inherit; font-size: 12px;
+  }
+  .tp-filter:focus { outline: none; border-color: var(--accent); }
+  .tp-filter-clear {
+    position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+    width: 18px; height: 18px; padding: 0; border: 0; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; color: var(--gray-dim); cursor: pointer;
+  }
+  .tp-filter-clear:hover { color: var(--text); background: transparent; }
+  .tp-filter-clear .ph { font-size: 12px; line-height: 1; }
+  .tp-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; }
+  .tp-tile { font: inherit; color: inherit; text-align: left; cursor: pointer; gap: 3px; }
+  .tp-tile:hover { border-color: var(--accent); }
+  .tp-tile.is-on { border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent) inset; }
+  .tp-tile .mc-stat-value { font-size: 17px; }
+  .tp-tile-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .tp-tile-line .mc-stat-sub { flex: 1 1 auto; min-width: 0; font-size: 10.5px; }
+  .tp-attn-list { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+  .tp-attn-row {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px;
+    border: 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+    background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+    white-space: nowrap; min-width: 0;
+  }
+  .tp-attn-row:last-child { border-bottom: 0; }
+  .tp-attn-row:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+  .tp-attn-row.is-empty { cursor: default; opacity: .62; }
+  .tp-attn-label { flex: 0 0 auto; font-size: 9.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--gray-dim); }
+  .tp-attn-name { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 650; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tp-attn-value { flex: 0 0 auto; font-size: 13px; font-weight: 700; color: var(--c); font-variant-numeric: tabular-nums; }
+  .tp-attn-sub { flex: 0 0 auto; font-size: 10.5px; color: var(--gray-dim); white-space: nowrap; }
+  .tp-scroll { overflow-x: auto; min-width: 0; }
+  .tp-fn-scroll { max-height: 200px; overflow-y: scroll; }
+  .tp-table { display: flex; flex-direction: column; gap: 2px; min-width: 680px; }
+  .tp-row {
+    display: grid; grid-template-columns: minmax(170px, 2fr) 72px 86px 86px 86px 90px 90px;
+    gap: 8px; align-items: center; font-size: 12px; color: var(--muted);
+    padding: 4px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  }
+  .tp-row-click { cursor: pointer; }
+  .tp-row-click:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+  .tp-head { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--gray-dim); }
+  .tp-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); }
+  .tp-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tp-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tp-fail.has-err { color: var(--err); }
+  .tp-slow.has-slow { color: var(--warn); }
+  .tp-calls { display: flex; flex-direction: column; gap: 4px; max-height: 460px; overflow-y: auto; padding-right: 2px; }
+  .tp-call { border: 1px solid color-mix(in srgb, var(--border) 65%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--bg) 35%, var(--panel)); }
+  .tp-call > summary {
+    display: flex; align-items: center; gap: 7px; padding: 5px 8px; cursor: pointer; list-style: none;
+    font-size: 11.5px; color: var(--text);
+  }
+  .tp-call > summary::-webkit-details-marker { display: none; }
+  .tp-call-chev { flex: none; font-size: 11px; color: var(--gray-dim); transition: transform .15s; }
+  .tp-call[open] .tp-call-chev { transform: rotate(90deg); }
+  .tp-call-status { flex: none; font-size: 14px; line-height: 1; }
+  .tp-call-status.ok { color: var(--ok); }
+  .tp-call-status.error { color: var(--err); }
+  .tp-call-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tp-call-dur { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tp-call-when { flex: none; color: var(--gray-dim); font-size: 10px; }
+  .tp-call-sess { flex: none; color: var(--accent); font-family: var(--mono); font-size: 10px; }
+  .tp-call-body { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 6px; }
+  .tp-call-meta { font-size: 10.5px; color: var(--gray-dim); }
+  .tp-call-lbl { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--gray-dim); margin-bottom: 2px; }
+  .tp-pre { margin: 0; padding: 7px; border-radius: 7px; background: var(--bg); border: 1px solid var(--border); color: var(--muted); font: 11px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+  .tp-filter:focus { box-shadow: 0 0 0 3px var(--accent-tint); }
+  .tp-filter::placeholder { color: var(--gray-dim); opacity: 1; }
+states:
+  - name: Tool calls
+    props:
+      tools: &tools
+        noun: tools
+        summary: {totalCallsDisplay: "518", uniqueDisplay: "3", failuresDisplay: "4", failureRate: "0.8%", totalDisplay: "4h2m", avgDisplay: "28s", slowDisplay: "6", lenses: {failures: {totalCallsDisplay: "4", uniqueDisplay: "2", failuresDisplay: "4", failureRate: "100%", totalDisplay: "5m12s", avgDisplay: "1m18s", slowDisplay: "1"}, slow: {totalCallsDisplay: "6", uniqueDisplay: "2", failuresDisplay: "1", failureRate: "16.7%", totalDisplay: "14m3s", avgDisplay: "2m20s", slowDisplay: "6"}}}
+        attention: {slowest: {name: web__search, value: "4m5s", sub: "ok · Dec 25 15:38", detail: tile cache headers}, mostFailed: {name: web__search, value: "3 failures", sub: "1.6% · 188 calls"}, mostRepeated: {name: sandbox__bash, value: "320 calls", sub: "16m32s total"}, mostBackgrounded: null}
+        functions:
+          - {key: fn-0, label: sandbox__bash, slot: "1", callsDisplay: "320", failures: 1, failuresDisplay: "1", failureRate: "0.3%", avgDisplay: "3.1s", totalDisplay: "16m32s", slowestDisplay: "2m14s", slowCount: 2, slowDisplay: "2", lastDisplay: "Dec 25 14:42"}
+          - {key: fn-1, label: web__search, slot: "0", callsDisplay: "188", failures: 3, failuresDisplay: "3", failureRate: "1.6%", avgDisplay: "1m12s", totalDisplay: "3h45m", slowestDisplay: "4m5s", slowCount: 4, slowDisplay: "4", lastDisplay: "Dec 25 15:38"}
+          - {key: fn-2, label: vcs_pr, slot: "5", callsDisplay: "10", failures: 0, failuresDisplay: "0", failureRate: "0.0%", avgDisplay: "240ms", totalDisplay: "2.4s", slowestDisplay: "610ms", slowCount: 0, slowDisplay: "0", lastDisplay: "Dec 23 17:44"}
+        calls:
+          - {key: call-1, durationMs: 245000, name: web__search, sessionShort: "9fd439", sessionTitle: How the map keeps its tiles, durationDisplay: "4m5s", atLabel: "Dec 25 15:38", status: ok, input: tile cache headers, output: "## Short summary\n\nMost map servers send an ETag with each tile."}
+          - {key: call-2, durationMs: 3100, name: sandbox__bash, sessionShort: "99dc63", sessionTitle: One draw in each frame, durationDisplay: "3.1s", atLabel: "Dec 25 14:42", status: error, input: ls -la /srv/tiles, output: "error: permission denied"}
+          - {key: call-3, durationMs: 240, name: vcs_pr, sessionShort: "99dc63", sessionTitle: One draw in each frame, durationDisplay: "240ms", atLabel: "Dec 23 17:44", status: ok, input: "{\"action\": \"create\", \"title\": \"Keep the tiles for a day\"}", output: ""}
+      commands: &commands
+        noun: programs
+        summary: {totalCallsDisplay: "1,936", uniqueDisplay: "2", failuresDisplay: "2", failureRate: "0.1%", totalDisplay: "2h4m", avgDisplay: "3.8s", slowDisplay: "12"}
+        attention: {slowest: {name: sleep, value: "30s", sub: "ok · Dec 17 01:51", detail: sleep 30}, mostFailed: {name: cargo, value: "2 failures", sub: "0.1% · 1,604 runs"}, mostRepeated: {name: cargo, value: "1,604 calls", sub: "1h12m total"}, mostBackgrounded: {name: cargo, value: "9 calls", sub: "48m in the background"}}
+        functions:
+          - {key: fn-0, label: cargo, slot: "2", callsDisplay: "1,604", failures: 2, failuresDisplay: "2", failureRate: "0.1%", avgDisplay: "2.7s", totalDisplay: "1h12m", slowestDisplay: "8s", slowCount: 0, slowDisplay: "0", lastDisplay: "Dec 17 02:06"}
+          - {key: fn-1, label: sleep, slot: "3", callsDisplay: "332", failures: 0, failuresDisplay: "0", failureRate: "0.0%", avgDisplay: "9.4s", totalDisplay: "52m", slowestDisplay: "30s", slowCount: 12, slowDisplay: "12", lastDisplay: "Dec 17 01:51"}
+        calls:
+          - {key: call-c1, durationMs: 1200, name: cargo, sessionShort: "99dc63", sessionTitle: One draw in each frame, durationDisplay: "1.2s", atLabel: "Dec 17 02:06", status: ok, input: cargo check --workspace, output: Finished in 1.2s}
+  - {name: Commands, props: {kind: commands, tools: *tools, commands: *commands}}
+  - {name: Failures, props: {lens: failures, tools: *tools, commands: *commands}}
+  - {name: Slow runs, props: {lens: slow, tools: *tools, commands: *commands}}
+  - {name: No match, props: {find: nothing has this name, tools: *tools, commands: *commands}}
+  - {name: Nothing yet, props: {}}

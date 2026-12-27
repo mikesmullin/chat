@@ -13,10 +13,17 @@ step server server --release
 
 # The pages, on a port and a database of their own.
 dir="$(mktemp -d)"
-HARNESS_PORT=3049 HARNESS_DATA="$dir/app.db" .build/server > "$dir/log" 2>&1 & app=$!
+HARNESS_PORT=3049 HARNESS_DATA="$dir/app.db" HARNESS_FILES="$dir/files" .build/server > "$dir/log" 2>&1 & app=$!
 trap 'kill $app 2>/dev/null || true; rm -rf "$dir"' EXIT
 for _ in $(seq 50); do curl -fs -o /dev/null http://127.0.0.1:3049/api/vcs/repos && break; sleep 0.1; done
 # A line in the log about a unit is an error in that unit.
 if grep '^units/' "$dir/log"; then exit 1; fi
+clicks() {
+  curl -fs http://127.0.0.1:3049/_vein/bundle > "$dir/bundle.json"
+  for group in Controls Inference Metrics Factory "Version control" Jobs Layout Tool Global Automation; do node scripts/clicks.mjs web/public/vein.wasm "$dir/bundle.json" "{\"group\":\"$group\"}" "$RANDOM" 300 & done > "$dir/clicks"
+  local bad=0; for job in $(jobs -rp); do [[ "$job" == "$app" ]] || wait "$job" || bad=1; done
+  cat "$dir/clicks"; return $bad
+}
+step clicks clicks
 sed "s/127.0.0.1:3041/127.0.0.1:3049/" scripts/e2e.js > "$dir/e2e.js"
 step pages blood-browser run "$dir/e2e.js" --allow-private-networks

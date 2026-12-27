@@ -1,5 +1,6 @@
 api: studio
 base: /api/studio
+needs: admin
 doc: The unit files, and the comments beside them.
 errors:
   unit_missing: {status: 404, message: There is no such unit file.}

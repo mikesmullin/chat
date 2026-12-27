@@ -1,0 +1,110 @@
+component: sandboxes-menu
+group: Jobs
+doc: The page of the sandboxes. First the images that are defined, then the containers of each image. The first click on the bin arms it, and the second one destroys the container.
+source: harness/app/src/components/sandboxes_menu.rs
+width: 460px
+props:
+  definitions: {type: list, default: [], doc: "Each one is {name, image}."}
+  sandboxes: {type: list, default: [], doc: "The containers. Each one is {id, image}."}
+  up: {type: bool, default: true, doc: The sandbox service answers.}
+  error: {type: str, doc: Why the last container could not be destroyed.}
+  confirm: {type: str, doc: The id of the container whose bin is armed at first.}
+  closed: {type: list, default: [], doc: The images that are folded at first.}
+emits:
+  open: "{id}, from a container."
+  remove: "{id}, from the second click on its bin."
+  closed: "{closed}, the images that are folded, after a click on one."
+state:
+  armed: "=confirm"
+  shut: "=closed"
+derive:
+  groups: "map(uniq(map(sandboxes, r => r.image || 'unknown')), g => {image: g, rows: filter(sandboxes, r => (r.image || 'unknown') == g)})"
+on:
+  open(id): "emit open {id: id}"
+  fold(image): |
+    set shut = contains(shut, image) ? filter(shut, x => x != image) : shut + [image]
+    emit closed {closed: shut}
+  remove(id): |
+    when armed == id: emit remove {id: id}
+    set armed = armed == id ? '' : id
+template: |
+  <div class="sandboxes-menu">
+    <PageTitle label="Sandboxes" icon="cube"/>
+    <div>
+      <h3>Sandbox images</h3>
+      <p :if="len(definitions) == 0" class="sandbox-empty">No sandbox definitions yet.</p>
+      <div :for="box in definitions" :key="box.name" class="sandbox-definition"><i class="ph ph-cube"/><strong>{box.name}</strong><span class="sandbox-image"><i class="ph ph-shipping-container"/><span>{box.image}</span></span></div>
+      <h3>Sandbox containers</h3>
+      <p :if="error" class="sandbox-error"><i class="ph ph-warning-circle"/><span>{error}</span></p>
+      <p :if="!up" class="sandbox-empty">The sandbox service is not answering.</p>
+      <p :if="up && len(groups) == 0" class="sandbox-empty">No sandboxes yet.</p>
+      <div :for="g in groups" :key="g.image" class="sandbox-group">
+        <div class="ptree-row {contains(shut, g.image) ? '' : 'is-open'}" title={g.image} @click="fold(g.image)">
+          <i class="ph ph-caret-right ptree-caret"/><i class="ph ph-shipping-container ptree-icon"/><span class="ptree-name">{g.image}</span>
+        </div>
+        <ul :if="!contains(shut, g.image)" class="item-list">
+          <li :for="r in g.rows" :key="r.id" class="item-row" @click="open(r.id)">
+            <i class="ph ph-desktop"/>
+            <span class="item-name">{starts(r.id, 'sandbox2-') ? slice(r.id, 9) : r.id}</span>
+            <button type="button" class="sandbox-del {armed == r.id ? 'is-confirm' : ''}" title={armed == r.id ? 'Click again to destroy' : 'Destroy this container'} aria-label={armed == r.id ? 'Click again to destroy' : 'Destroy this container'} @click="remove(r.id)"><i class="ph ph-trash" aria-hidden="true"/></button>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </div>
+css: |
+  .sandboxes-menu { display: flex; flex-direction: column; gap: 12px; min-width: 0; font-size: 16px; line-height: normal; }
+  .item-list { list-style: none; margin: 0; padding: 0; padding-left: 24px; display: flex; flex-direction: column; gap: 2px; }
+  .sandbox-group { max-width: 180px; }
+  .item-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-radius: 8px; color: var(--text); transition: background .13s; cursor: pointer; }
+  .item-row:hover { background: var(--accent-glow); }
+  .item-name { font-size: 12px; font-weight: 400; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item-row > i { font-size: 13px; color: var(--gray-dim); }
+  .sandbox-del {
+    flex: 0 0 auto; border: 0; background: transparent; color: var(--gray-dim);
+    cursor: pointer; padding: 3px; border-radius: 6px; font-size: 12px; line-height: 1;
+    opacity: 0; pointer-events: none; transition: opacity 100ms ease, color 100ms ease, background 100ms ease;
+  }
+  .item-row:hover .sandbox-del, .item-row:focus-within .sandbox-del { opacity: 1; pointer-events: auto; }
+  .sandbox-del:hover { color: var(--gray, #d1d5db); }
+  .sandbox-del.is-confirm {
+    opacity: 1; pointer-events: auto; color: var(--danger, #f87171);
+    background: color-mix(in srgb, var(--danger, #f87171) 14%, transparent);
+  }
+  .sandbox-definition { display: flex; gap: 12px; align-items: center; padding: 6px 0; font-size: 12px; }
+  .sandbox-image { display: inline-flex; align-items: center; gap: 4px; color: var(--gray-dim); overflow-wrap: anywhere; }
+  .sandbox-empty { font-size: 12px; color: var(--gray-dim); padding: 6px 0; line-height: 1.5; }
+  .sandbox-error {
+    display: flex; align-items: flex-start; gap: 6px; font-size: 12px; color: var(--danger, #f87171);
+    border: 1px solid color-mix(in srgb, var(--danger, #f87171) 30%, transparent);
+    background: color-mix(in srgb, var(--danger, #f87171) 8%, transparent);
+    border-radius: 8px; padding: 6px 0; line-height: 1.5;
+  }
+  .sandbox-error .ph { flex: 0 0 auto; font-size: 13px; line-height: 1.5; margin-top: 0.5px; }
+  .ptree-row {
+    display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px; border-radius: 7px; border: 1px solid transparent;
+    color: var(--gray); font-size: 12px; line-height: 18px; cursor: pointer; user-select: none;
+  }
+  .ptree-row:hover { background: var(--panel-2); color: var(--fg); }
+  .ptree-caret { flex: 0 0 auto; width: 12px; font-size: 10px; color: var(--gray-dim); transition: transform .13s; }
+  .ptree-row.is-open .ptree-caret { transform: rotate(90deg); }
+  .ptree-icon { flex: 0 0 auto; font-size: 13px; color: var(--gray-dim); }
+  .ptree-name { flex: 0 1 auto; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+states:
+  - name: Containers
+    props:
+      definitions: [{name: lab, image: "atlas/dev:3"}, {name: desk, image: "lantern/desktop:1"}]
+      closed: ["lantern/desktop:1"]
+      sandboxes: [{id: sandbox2-a41f, image: "atlas/dev:3"}, {id: sandbox2-77c0-with-a-long-name, image: "atlas/dev:3"}, {id: sandbox2-09be, image: "lantern/desktop:1"}, {id: old-one}]
+  - name: Bin is armed
+    props:
+      confirm: sandbox2-77c0
+      definitions: [{name: lab, image: "atlas/dev:3"}]
+      sandboxes: [{id: sandbox2-a41f, image: "atlas/dev:3"}, {id: sandbox2-77c0, image: "atlas/dev:3"}]
+  - name: Error
+    props:
+      error: That sandbox could not be destroyed.
+      definitions: [{name: lab, image: "atlas/dev:3"}]
+      sandboxes: [{id: sandbox2-a41f, image: "atlas/dev:3"}]
+  - {name: Empty, props: {}}
+  - {name: No service, props: {up: false, definitions: [{name: lab, image: "atlas/dev:3"}]}}

@@ -1,0 +1,15 @@
+namespace vein
+
+test "what is written as YAML reads back the same" {
+    for src in [
+        r#"{"name":"nightly build","on":true,"n":3,"none":null,"cron":"0 3 * * *","text":"a\nb\n","odd":"a\n\n","lead":"  x\n","yes":"yes","num":"12","empty":[],"o":{},"s":""}"#,
+        r##"{"a b":[1,[2,[]],{"x":{"y":"- z"},"#":": q"}],"date":"2026-12-19","ver":"1.10","t":"it's","u":"é — ok","tab":"a\tb\n","dash":"-","colon":"a: b","hash":"a #b","trail":"a "}"##,
+        r#"[]"#, r#""x""#, r#"[{"run":"npm ci\n\nnpm test\n","deps":["a","b"]}]"#,
+    ] {
+        let h = Heap.new()
+        let v = h.parse(src)?
+        let text = h.yaml_str(v)
+        let back = h.yaml(text)?
+        assert h.json_str(back) == h.json_str(v)
+    }
+}

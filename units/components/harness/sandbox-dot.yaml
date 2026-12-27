@@ -1,0 +1,27 @@
+component: sandbox-dot
+group: Jobs
+doc: A dot in the colour of the state of a sandbox. The name of the state is in the text that the pointer shows.
+source: harness/app/src/components/sandbox_dot.rs, jobs.rs
+props:
+  id: {type: str, default: ""}
+  state: {type: str, default: "", doc: "What the sandbox says of itself, such as `ready` or `cloning`. Empty is unknown."}
+derive:
+  tone: "get({ready: 'ready', running: 'ready', creating: 'busy', cloning: 'busy', starting: 'busy', provisioning: 'busy', restarting: 'busy', pending: 'busy', error: 'error', failed: 'error', exited: 'error', dead: 'error', stopped: 'stopped', deleted: 'deleted'}, state) ?? 'unknown'"
+  says: "'sandbox ' + id + ' — ' + (state || 'unknown')"
+template: |
+  <i class="ph ph-fill ph-circle sbx-dot sbx-{tone}" title={says} aria-label={says}/>
+css: |
+  .sbx-dot { display: inline-block; font-size: 9px; line-height: 1; vertical-align: middle; color: var(--gray-dim); }
+  .sbx-dot.sbx-ready { color: #6faa84; }
+  .sbx-dot.sbx-busy { color: var(--pastel-amber, #f5d8a6); }
+  .sbx-dot.sbx-error { color: var(--pastel-red, #f2adab); }
+  .sbx-dot.sbx-stopped { color: var(--muted); }
+  .sbx-dot.sbx-deleted { color: var(--gray-dim); opacity: .55; }
+  .sbx-dot.sbx-unknown { color: var(--gray-dim); }
+states:
+  - {name: Ready, props: {id: sb-1, state: ready}}
+  - {name: Busy, props: {id: sb-2, state: creating}}
+  - {name: Error, props: {id: sb-3, state: error}}
+  - {name: Stopped, props: {id: sb-4, state: stopped}}
+  - {name: Deleted, props: {id: sb-5, state: deleted}}
+  - {name: Unknown, props: {id: sb-6}}

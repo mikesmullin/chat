@@ -1,11 +1,11 @@
 component: pr-state-badge
-group: Status
+group: Version control
 doc: The state of a pull request, in a line of text.
 source: harness/app/src/components/pr_state_badge.rs
 props:
   state: {type: enum, options: [open, review, approved, merged, rejected], default: open}
 template: |
-  <span class="pr-badge st-{state}" title={state}><i class="ph ph-{ {open: 'git-pull-request', review: 'eye', approved: 'seal-check', merged: 'git-merge', rejected: 'prohibit'}[state] }"/><span>{state}</span></span>
+  <span class="pr-badge st-{state}" title={state}><i class="ph ph-{ {open: 'git-pull-request', review: 'eye', approved: 'seal-check', merged: 'git-merge', rejected: 'prohibit'}[state] || 'question' }"/><span>{state}</span></span>
 css: |
   .pr-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .02em; border: 1px solid transparent; white-space: nowrap; }
   .pr-badge .ph { font-size: 11px; line-height: 1; }

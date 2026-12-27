@@ -1,0 +1,9 @@
+table: session_outcomes
+group: Sessions
+doc: How the work of a session ended.
+source: harness, conversations.db
+columns:
+  session_id: {type: text, pk: true, doc: The chat session.}
+  state: {type: text, not_null: true, doc: How it ended.}
+  error: {type: text, doc: Why it failed.}
+  at: {type: time, not_null: true, doc: When it ended.}

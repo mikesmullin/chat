@@ -23,7 +23,7 @@ The engine checks each unit when it is saved. A unit that breaks its contract sh
       - {name: On, props: {checked: true}}
       - {name: Off, props: {checked: false}}
 
-Also: `state` (its own values), `derive` (values computed from others), `width` (of its stage in the storybook), `source` (where it was ported from).
+Also: `state` (its own values), `derive` (values computed from others), `width` and `height` (of its stage in the storybook), `source` (where it was ported from), and `overlay: true` for a dialog, which may then use `position: fixed`. The storybook keeps it inside of its stage.
 
 What a component **can** do: read its props, its state and what it derives, set its own state, and emit.
 
@@ -44,13 +44,33 @@ What the contract refuses:
 
 `:if` `:else` `:for="x, i in list"` `:key` `:is` `:props`, `attr="text {expression}"`, `attr={expression}`, `@event="handler(args)"`, `<slot/>`. A tag in PascalCase is a component.
 
+`<rich of={md(text)}/>` and `<rich of={code(text, 'rust')}/>` draw Markdown and coloured code. It is a tree of elements and never HTML text, so nothing in it can run.
+
+**Events** of an element: `click dblclick input change keydown submit focusin focusout`, and
+
+- `outside`: a click anywhere else. A menu closes with it.
+- `enter leave move`: the pointer, with `event.x`, `y`, `w` and `h` in pixels of the element
+- `wheel`: the same, with `event.dy`
+- `drag`: the same, with `event.phase` (`start`, `move`, `end`), `dx` and `dy`
+- `event.value` is the text of an input or whether a box is checked, and `event.key` is the key
+
+**Attributes that the host helps with:**
+
+- `data-keys="Enter ArrowUp"`: the component takes these keys over. Shift and Enter is still a new line.
+- `data-grow` on a text area: it is as high as its text. Give it a `max-height`.
+- `data-stick` on a list: it stays at its end until the reader scrolls up
+- `autofocus`: it gets the focus when it appears. Not on a canvas, where many components are open at once.
+- `data-view`: it scrolls into sight when it appears
+
 ### Statements
 
 `set path = expression`, `emit name {…}`, `when condition: statement`. One per line.
 
 ### Functions
 
-len upper lower trim round floor ceil min max abs sum join split contains starts ends slice fixed str num json keys values map filter find some every sort reverse range merge get replace type bytes ms plural index parse put uniq flat hash
+len upper lower trim round floor ceil min max abs sum join split contains starts ends slice fixed str num json keys values map filter find some every sort reverse range merge get replace type bytes ms plural index parse put uniq group flat hash sqrt sin cos pow
+
+`md(text)` `code(text, language)` for `<rich>`. For times, which are milliseconds or ISO text: `time(x)`, `date(x, form, shift)`, `ago(x, now)` ("5min ago"), `since(x, now)` ("5m"). `count(n)` is "41.0k". `group(list, x => key)` splits a list into `{key: [..]}` in one walk: use it in place of a `filter` inside of a loop, which takes the square of the time. A component has no clock: the page gives it `now`.
 
 ## Page
 
@@ -58,7 +78,10 @@ A page is a component with effects. It has `page:` in place of `component:`, and
 
 - `load` runs when it opens, `live` when another client changed something (`event.topic`), and `<state>_done` after an answer
 - an answer is `{ok, status, data, loading}`
-- `$units` are all units, and `$tree` is what is on the canvas
+- `$units` are all units, and `$tree` is what is on the canvas. `shown` is false for a component that draws nothing at the moment.
+- `key`, a handler with this name, gets each key that no field takes, such as Escape
+
+**What it costs.** A component whose props, state and slot are what they were is not drawn again: the engine copies its part of the last frame. When a second goes by, only what reads `$now` is drawn. So give `now` only to what shows a time.
 
 ## Table
 
@@ -72,6 +95,8 @@ A page is a component with effects. It has `page:` in place of `component:`, and
       prs_by_number: {on: [repo_id, number], unique: true}
       prs_by_state: [repo_id, state, number desc]
     seed: [{…}]
+
+Also: `key: [a, b]` (a primary key of many columns), `unique: [[a, b]]`, `checks: [expression]`, `auto: true` (a number is never used again), `nocase: true`, and `where` in an index.
 
 At the start the server compares the units with the database. It **adds** what is missing by itself. It never drops or changes anything: `/db` shows the difference with the SQL, and a person decides.
 
@@ -93,6 +118,18 @@ At the start the server compares the units with the database. It **adds** what i
           pr_missing: {status: 404, message: …, fix: …}
         out: prs                                          # a table, [table], or {name: type}
 
-Also: `check` (a condition and its error), `set` (computed values), `unique` and `foreign` (which error a refused write is), `touches` (which topic other clients hear about), a list of `sql` statements (all or none), and `run` (a function of the host, for what a statement cannot do).
+Also: `check` (a condition and its error), `set` (computed values), `unique` and `foreign` (which error a refused write is), `touches` (which topic other clients hear about), a list of `sql` statements (all or none; the last one is the answer), `parts` (lists that an answer with `one` also has, each from its own statement), and `run` (a function of the host, for what a statement cannot do).
+
+**Who may call it** is in `needs`: `anyone`, `user`, `admin`, or a capability such as `pr.merge`. It can stand at the top for all routes. The engine checks it, so no route does that by itself. A route that changes something and has no `needs` is a warning.
+
+A check inside of the statements is `{must: SELECT …, error: code}`. When it finds no row, nothing of the write stays.
+
+What several routes check is a **guard**. The API names it once in `guards: {read: {must: SELECT …, error: code}}`, and a route says `guard: read`. It runs before the statements, and also before a function of the host. A guard that needs an input that its route does not have is an error.
+
+Every rule and statement also knows `:now` (milliseconds), `:new_id`, `:me` (the id of the person), `:me_name`, `:me_handle` (their name in a mention), `:admin` and `:device`. A route with `token: pat_` makes a new token: the statement gets `:token_hash` and `:token_hint`, and the answer has `token`, or `cookie: set` puts it in the cookie.
 
 Inputs are always parameters and never text in the statement. SQLite prepares each statement at the start, so a wrong column is an error of the unit and not of a caller. A route with an error does not start, and the others do. The same definition serves HTTP, `/openapi.json` and `/mcp`.
+
+`out` also says which columns are a bool or JSON. `{..: conversation, events: int, asks: [asks]}` has the columns of a table, one more, and a part with the shape of another table.
+
+A route with `run` can answer with a file (`file: true`): the function gives its `path` and `type`. The browser gets it in a sandbox, and downloads what is no picture, sound, video, PDF or text. A route that takes a file raises its limit of 1 MB with `max_body`.

@@ -22,8 +22,19 @@ pub struct Route {
     pub set: Vec<(str, u32)> = []
     /// Statements with `?`, and the name behind each one.
     pub sql: Vec<(str, Vec<str>)> = []
+    /// For each statement, the error when it finds no row. Empty for one that is no check.
+    pub must: Vec<str> = []
+    /// Lists that the answer has besides its own fields, each from a question of its own.
+    pub parts: Vec<(str, str, Vec<str>)> = []
+    /// Who may call it: `anyone`, `user`, `admin`, or a capability.
+    pub needs: Vec<str> = []
+    /// How a new token starts, for a route that makes one, and what happens to the cookie: `set` or `clear`.
+    pub token: Option<str> = .None
+    pub cookie: str = ""
     /// A function of the host, in place of statements.
     pub run: str = ""
+    /// The host function answers with a `path` and a `type`, and the caller gets the bytes of that file.
+    pub file_out: bool = false
     pub one: bool = false
     pub none: str = ""
     pub unique: str = ""
@@ -32,12 +43,26 @@ pub struct Route {
     pub touches: Vec<str> = []
     /// The columns that SQLite keeps as another type: `bool` and `json`.
     pub casts: Vec<(str, str)> = []
+    /// The same for each of the parts.
+    pub part_casts: Vec<Vec<(str, str)>> = []
     pub status: u16 = 200
+    /// The most bytes of a request, for a route that takes a file.
+    pub max_body: u64 = 1_000_000
     pub tool: bool = false
     pub issues: Vec<vein.Issue> = []
 }
 
+/// What the server takes at most.
+pub const MAX_BODY: u64 = 17_000_000
+
 pub fn Route.id(r: Route) -> str { "${r.api}_${r.name}" }
+
+/// What the unit says about an error. Any route can answer `signed_out`, also one that does not name it.
+pub fn Route.failure(r: Route, code: str) -> Option<Failure> {
+    let all = r.failures.clone()
+    for f in needs_failures() { all.push(f.clone()) }
+    all.find({ f => f.code == code })
+}
 
 /// `:name` becomes `?`. Text in quotes stays.
 pub fn named_params(src: str) -> (str, Vec<str>) {
@@ -89,13 +114,17 @@ pub fn read_api(h: vein.Heap, unit: vein.Val, file: str) -> Vec<Route> {
         let u = h.copy_into(h.val_at(routes, i), mut own)
         let (verb, method, tail) = method_of(own, u)
         let r = Route { api: api.clone(), name: name.clone(), file: file.clone(), method, verb: verb.clone(), path: "$base$tail", unit: u }
+        read_needs(own, h.field(unit, "needs"), h, mut r)
         if verb.is_empty() { r.issues.push(bad(name, "needs get, post, put, patch or delete with its path")) }
         if own.field_str(u, "doc").is_empty() { r.issues.push(vein.Issue { level: .Warning, at: "doc", why: "say what it does" }) }
         read_inputs(own, mut r)
         read_failures(h, h.field(unit, "errors"), mut r.failures, mut r.issues)
         read_failures(own, own.field(u, "errors"), mut r.failures, mut r.issues)
-        r.failures = r.failures.filter { f => own.has(own.field(u, "errors"), f.code) || route_names(own, u, f.code) }
+        let guards = read_guards(h, h.field(unit, "guards"), own, mut r)
+        r.failures = r.failures.filter { f => guards.any({ g => g.1 == f.code }) || own.has(own.field(u, "errors"), f.code) || route_names(own, u, f.code) }
+        if r.needs.any({ n => n != "anyone" }) { for f in needs_failures() { if n_is(r.needs, "user") && f.code == "not_allowed" { continue }; r.failures.push(f.clone()) } }
         let names = read_rules(mut own, mut code, mut r)
+        for g in guards { r.must.push(g.1.clone()); let (text, params) = named_params(g.0); for p in params { if !names.contains(p) { r.issues.push(bad("guard", "it needs `:$p`, and that is no input of this route")) } }; r.sql.push((text, params)) }
         read_work(own, names, mut r)
         read_answers(own, mut r)
         let touches = own.field(u, "touches")
@@ -109,6 +138,37 @@ pub fn read_api(h: vein.Heap, unit: vein.Val, file: str) -> Vec<Route> {
     }
     out
 }
+
+/// Who may call it. A route has its own, or else the one of its API.
+priv fn read_needs(own: vein.Heap, shared: vein.Val, world: vein.Heap, mut r: Route) {
+    let mine = own.field(r.unit, "needs")
+    let all: Vec<str> = if !(mine is .Null) { texts(own, mine) } else { texts(world, shared) }
+    for n in all {
+        if n != "anyone" && n != "user" && n != "admin" && !CAPABILITIES.any({ c => c == n }) { r.issues.push(bad("needs", "`$n` is no right: use anyone, user, admin, or one of ${std.text.join([c.clone() for c in CAPABILITIES], ", ")}")) }
+    }
+    if all.is_empty() && r.verb != "GET" { r.issues.push(vein.Issue { level: .Warning, at: "needs", why: "it changes something, so say who may call it" }) }
+    r.needs = all
+    r.cookie = own.field_str(r.unit, "cookie")
+    if !["", "set", "clear"].any({ c => c == r.cookie }) || (r.cookie == "set" && !own.has(r.unit, "token")) { r.issues.push(bad("cookie", "is `set`, with a `token`, or `clear`")) }
+}
+
+/// The checks that routes of one API share, such as who may read a session. A route names them in `guard`, and they come before everything that it does.
+priv fn read_guards(world: vein.Heap, all: vein.Val, own: vein.Heap, mut r: Route) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for name in texts(own, own.field(r.unit, "guard")) {
+        let g = world.field(all, name)
+        let code = world.field_str(g, "error")
+        if !world.has(g, "must") { r.issues.push(bad("guard", "`guards` has no `$name` with a `must`")); continue }
+        if !r.failures.any({ f => f.code == code }) { r.issues.push(bad("guard", "the error `$code` of `$name` is not in `errors`")) }
+        out.push((world.field_str(g, "must"), code))
+    }
+    out
+}
+
+/// Whether that is all it needs.
+priv fn n_is(needs: Vec<str>, one: str) -> bool { needs.len() == 1 && needs[0] == one }
+
+priv fn texts(h: vein.Heap, v: vein.Val) -> Vec<str> { match v { .Null => [], .List { .. } => [h.text_of(h.at(v, i)) for i in 0..v.len()], _ => [h.text_of(v)] } }
 
 priv fn method_of(h: vein.Heap, u: vein.Val) -> (str, http.Method, str) {
     for (key, verb, method) in [("get", "GET", http.Method.Get), ("post", "POST", http.Method.Post), ("put", "PUT", http.Method.Put), ("patch", "PATCH", http.Method.Patch), ("delete", "DELETE", http.Method.Delete)] {
@@ -142,7 +202,8 @@ priv fn read_inputs(own: vein.Heap, mut r: Route) {
 /// The checks and the computed values. Returns every name that a statement can use.
 priv fn read_rules(mut own: vein.Heap, mut code: vein.Code, mut r: Route) -> Vec<str> {
     let u = r.unit
-    let names: Vec<str> = ["now", "new_id"]
+    let names: Vec<str> = [n.clone() for n in GIVEN]
+    if own.has(u, "token") { r.token = .Some(own.field_str(u, "token")); for n in ["token_hash", "token_hint"] { names.push(n.clone()) } }
     for x in r.inputs { names.push(x.name.clone()) }
     let checks = own.field(u, "check")
     for k in 0..checks.len() {
@@ -172,16 +233,37 @@ priv fn read_rules(mut own: vein.Heap, mut code: vein.Code, mut r: Route) -> Vec
 priv fn read_work(own: vein.Heap, names: Vec<str>, mut r: Route) {
     let (u, name) = (r.unit, r.name.clone())
     let s = own.field(u, "sql")
-    let sources: Vec<str> = []
-    if s is .List { .. } { for k in 0..s.len() { sources.push(own.text_of(own.at(s, k))) } } else if s is .Str { .. } { sources.push(own.text_of(s)) }
-    for src in sources {
+    let sources: Vec<(str, str)> = []
+    if s is .List { .. } {
+        for k in 0..s.len() {
+            let x = own.at(s, k)
+            if !(x is .Obj { .. }) { sources.push((own.text_of(x), "")); continue }
+            let code = own.field_str(x, "error")
+            if !r.failures.any({ f => f.code == code }) { r.issues.push(bad("sql", "the error `$code` is not in `errors`")) }
+            if !own.has(x, "must") || k + 1 == s.len() { r.issues.push(bad("sql", "a check has `must` and `error`, and a statement comes after it")) }
+            sources.push((own.field_str(x, "must"), code))
+        }
+    } else if s is .Str { .. } { sources.push((own.text_of(s), "")) }
+    let parts = own.field(u, "parts")
+    for k in 0..parts.len() {
+        let (text, params) = named_params(own.text_of(own.val_at(parts, k)))
+        for p in params { if !names.contains(p) { r.issues.push(bad("parts", "`:$p` is no input of this route")) } }
+        r.parts.push((own.text_of(own.key_at(parts, k)), text, params))
+    }
+    if parts.len() > 0 && !own.truthy(own.field(u, "one")) { r.issues.push(bad("parts", "only an answer with `one: true` has parts")) }
+    for (src, code) in sources {
+        r.must.push(code.clone())
         let (text, params) = named_params(src)
         for p in params { if !names.contains(p) { r.issues.push(bad("sql", "`:$p` is no input of this route")) } }
         r.sql.push((text, params))
     }
     r.run = own.field_str(u, "run")
-    if r.sql.is_empty() == r.run.is_empty() { r.issues.push(bad(name, "needs `sql` or `run`, and not both")) }
-    if !r.run.is_empty() && !HOST_FUNS.any({ f => f == r.run }) { r.issues.push(bad("run", "the host has no function `${r.run}`")) }
+    if own.field(u, "max_body") is .Num(n) { r.max_body = n.to_u64() }
+    if r.max_body > MAX_BODY { r.issues.push(bad("max_body", "the server takes $MAX_BODY bytes at most")) }
+    r.file_out = own.truthy(own.field(u, "file"))
+    if r.file_out && r.run.is_empty() { r.issues.push(bad("file", "only a route with `run` answers with a file")) }
+    if (sources.is_empty()) == r.run.is_empty() { r.issues.push(bad(name, "needs `sql` or `run`, and not both")) }
+    if !r.run.is_empty() && !is_host_fun(r.run) { r.issues.push(bad("run", "the host has no function `${r.run}`")) }
 }
 
 /// Which error it is when there is no row, or when the database refuses.
@@ -195,9 +277,13 @@ priv fn read_answers(own: vein.Heap, mut r: Route) {
 
 /// Whether the route uses an error that the whole API shares.
 priv fn route_names(h: vein.Heap, u: vein.Val, code: str) -> bool {
+    // What a function of the host refuses is not in the unit, so such a route has every shared error.
+    if h.has(u, "run") { return true }
     if h.field_str(u, "none") == code || h.field_str(u, "unique") == code || h.field_str(u, "foreign") == code { return true }
     let checks = h.field(u, "check")
     for k in 0..checks.len() { if h.field_str(h.at(checks, k), "error") == code { return true } }
+    let sql = h.field(u, "sql")
+    if sql is .List { .. } { for k in 0..sql.len() { if h.field_str(h.at(sql, k), "error") == code { return true } } }
     false
 }
 
@@ -205,26 +291,45 @@ priv fn unknown(code: vein.Code, e: u32, names: Vec<str>, at: str, mut issues: V
     for n in code.free_names(e) { if !names.contains(n) { issues.push(vein.Issue { level: .Error, at: at.clone(), why: "`$n` is no input of this route" }) } }
 }
 
-/// Reads from `out` which columns are a bool or JSON, because SQLite has neither.
+/// The columns that an `out` names, with their types. It is a table, or an object that has its own.
+priv fn columns_of(h: vein.Heap, world: vein.Heap, tables: Vec<Table>, out: vein.Val) -> Vec<(str, str)> {
+    let shape = if out is .List { .. } { h.at(out, 0) } else { out }
+    let all: Vec<(str, str)> = []
+    if shape is .Obj { .. } { for k in 0..shape.len() { all.push((h.text_of(h.key_at(shape, k)), h.text_of(h.val_at(shape, k)))) } }
+    else if tables.find({ t => t.name == h.text_of(shape) }) is .Some(t) {
+        let columns = world.field(t.unit, "columns")
+        for k in 0..columns.len() { all.push((world.text_of(world.key_at(columns, k)), world.field_str(world.val_at(columns, k), "type"))) }
+    }
+    all
+}
+
+priv fn casts_of(columns: Vec<(str, str)>) -> Vec<(str, str)> { let all = columns.clone(); all.filter { c => c.1 == "bool" || c.1 == "json" } }
+
+/// Reads from `out` which columns are a bool or JSON, because SQLite has neither. `..: table` in it becomes the columns of that table.
 pub fn cast_routes(world: vein.Heap, tables: Vec<Table>, mut routes: Vec<Route>) {
     for i in 0..routes.len() {
-        let r = routes[i]
-        let out = r.heap.field(r.unit, "out")
-        if out is .List { .. } { out = r.heap.at(out, 0) }
-        let casts: Vec<(str, str)> = []
-        if out is .Obj { .. } { for k in 0..out.len() { casts.push((r.heap.text_of(r.heap.key_at(out, k)), r.heap.text_of(r.heap.val_at(out, k)))) } }
-        else if tables.find({ t => t.name == r.heap.text_of(out) }) is .Some(t) {
-            let columns = world.field(t.unit, "columns")
-            for k in 0..columns.len() { casts.push((world.text_of(world.key_at(columns, k)), world.field_str(world.val_at(columns, k), "type"))) }
+        let h = routes[i].heap.clone()
+        let out = h.field(routes[i].unit, "out")
+        if h.has(out, "..") {
+            let whole: Vec<vein.Val> = []
+            for (name, ty) in columns_of(h, world, tables, h.field(out, "..")) { if !h.has(out, name) { whole.push(h.str(name)); whole.push(h.str(ty)) } }
+            for k in 0..out.len() { if h.text_of(h.key_at(out, k)) != ".." { whole.push(h.key_at(out, k)); whole.push(h.val_at(out, k)) } }
+            out = h.obj(whole)
+            let k = h.str("out")
+            routes[i].unit = h.with(routes[i].unit, k, out)
         }
-        routes[i].casts = casts.filter { c => c.1 == "bool" || c.1 == "json" }
+        routes[i].casts = casts_of(columns_of(h, world, tables, out))
+        for p in 0..routes[i].parts.len() { let shape = h.field(out, routes[i].parts[p].0); routes[i].part_casts.push(casts_of(columns_of(h, world, tables, shape))) }
+        routes[i].heap = h
     }
 }
 
 /// Prepares every statement, so a wrong column is found now and not by a caller.
 pub fn check_sql(mut routes: Vec<Route>) needs { Data } {
     for i in 0..routes.len() {
-        for (text, _) in routes[i].sql.clone() {
+        let all = [x.0.clone() for x in routes[i].sql]
+        for p in routes[i].parts { all.push(p.1.clone()) }
+        for text in all {
             if (try Data.check(text)).err() is .Some(e) { routes[i].issues.push(vein.Issue { level: .Error, at: "sql", why: "SQLite refuses it: ${e.why()}" }) }
         }
     }
@@ -325,15 +430,30 @@ pub fn Route.inputs_of(r: Route, c: hyper.Ctx, mut h: vein.Heap) -> Vec<(str, ve
     out
 }
 
+/// The checks of a route that reads.
+priv fn Route.checks(_r: Route, steps: Vec<Step>) needs { Data } fails { Stop } {
+    for s in steps {
+        if s.must.is_empty() { continue }
+        let rows = Data.read(s.sql, s.params) catch { e => fail Stop.Broken { why: e.why() } }
+        if rows.items.is_empty() { fail Stop.Refused { code: s.must.clone() } }
+    }
+}
+
+/// The checks of a route that a function of the host does.
+pub fn Route.guarded(r: Route, h: vein.Heap, args: Vec<(str, vein.Val)>) needs { Data } fails { Stop } {
+    let steps: Vec<Step> = []
+    for k in 0..r.sql.len() { let (text, names) = r.sql[k]; steps.push(Step { sql: text.clone(), params: bind(h, args, names), must: r.must[k].clone() }) }
+    r.checks(steps)?
+}
+
+priv fn bind(h: vein.Heap, args: Vec<(str, vein.Val)>, names: Vec<str>) -> Vec<bsqlite.OwnedVal> { [match args.find({ a => a.0 == n }) { .Some(a) => to_sql(h, a.1), .None => bsqlite.OwnedVal.Null } for n in names] }
+
 /// Runs the statements, all or none, and shapes the last answer.
 pub fn Route.statements(r: Route, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
     let steps: Vec<Step> = []
-    for (text, names) in r.sql {
-        let params: Vec<bsqlite.OwnedVal> = []
-        for n in names { params.push(match args.find({ a => a.0 == n }) { .Some(a) => to_sql(h, a.1), .None => bsqlite.OwnedVal.Null }) }
-        steps.push(Step { sql: text.clone(), params })
-    }
-    let done = if r.verb == "GET" && steps.len() == 1 { try Data.read(steps[0].sql, steps[0].params) } else { try Data.write(steps) }
+    for k in 0..r.sql.len() { let (text, names) = r.sql[k]; steps.push(Step { sql: text.clone(), params: bind(h, args, names), must: r.must[k].clone() }) }
+    // A route that only reads never waits for one that writes.
+    let done = if r.verb == "GET" { r.checks(steps)?; let last = steps[steps.len() - 1]; try Data.read(last.sql, last.params) } else { try Data.write(steps) }
     let rows = match done {
         .Ok(v) => v,
         .Err(e) => match e {
@@ -341,12 +461,22 @@ pub fn Route.statements(r: Route, mut h: vein.Heap, args: Vec<(str, vein.Val)>) 
             .Foreign if !r.foreign.is_empty() => fail Stop.Refused { code: r.foreign.clone() },
             .Unique => fail Stop.Broken { why: "a unique column has this value already" },
             .Foreign => fail Stop.Broken { why: "a row that this one needs is missing" },
+            .Must { code } => fail Stop.Refused { code: code.clone() },
             .Other { why } => fail Stop.Broken { why: why.clone() },
         },
     }
     let last = from_rows(mut h, rows, r.casts)
     if !r.one { return last }
-    if last.len() > 0 { return h.at(last, 0) }
+    if last.len() > 0 {
+        let row = h.at(last, 0)
+        for i in 0..r.parts.len() {
+            let (name, text, names) = r.parts[i]
+            let rows = Data.read(text, bind(h, args, names)) catch { e => fail Stop.Broken { why: e.why() } }
+            let (k, v) = (h.str(name), from_rows(mut h, rows, r.part_casts[i]))
+            row = h.with(row, k, v)
+        }
+        return row
+    }
     if !r.none.is_empty() { fail Stop.Refused { code: r.none.clone() } }
     vein.Val.Null
 }
@@ -426,7 +556,7 @@ pub fn Route.endpoint(r: Route, world: vein.Heap, id: u32, tables: Vec<Table>, m
         e.body = hyper.Payload { media: "application/json", ty: .Ref { name } }
     }
     let out = h.field(r.unit, "out")
-    e.reply = hyper.Payload { media: "application/json", ty: if out is .Null { .Any } else { answer_type(h, world, out, "${r.id()}_output", tables, mut defs) } }
+    e.reply = hyper.Payload { media: if r.file_out { "application/octet-stream" } else { "application/json" }, ty: if out is .Null { .Any } else { answer_type(h, world, out, "${r.id()}_output", tables, mut defs) } }
     for f in r.failures { e.failures.push(hyper.FailureSpec { status: f.status, code: f.code.clone(), message: f.message.clone(), fix: f.fix.clone() }) }
     e
 }

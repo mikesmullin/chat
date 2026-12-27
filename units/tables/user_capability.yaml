@@ -1,0 +1,11 @@
+table: user_capability
+group: People
+doc: Something that a person may do everywhere.
+source: harness, conversations.db
+key: [user_id, capability]
+columns:
+  user_id: {type: int, not_null: true, ref: principal.id, doc: The person.}
+  capability: {type: text, not_null: true, doc: "What it is, such as `pr.merge`."}
+seed:
+  - {user_id: 1, capability: pr.merge}
+  - {user_id: 1, capability: job.manage}

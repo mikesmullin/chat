@@ -1,0 +1,48 @@
+component: tool-label-card
+group: Inference
+doc: A checkpoint that an agent gave a name to. It starts open, as a tag.
+source: harness/app/src/components/tool_label_card.rs
+width: 520px
+props:
+  name: {type: str, default: chat__label}
+  args: {type: obj, required: true, doc: "{label}"}
+  status: {type: enum, options: [running, ok, failed], default: ok}
+  result: {type: str, doc: What the tool answered.}
+  took: {type: num, doc: Milliseconds.}
+  started: {type: num, doc: "Milliseconds since 1970, for the clock of a call that runs."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+emits:
+  level: "{level}, after a click."
+on:
+  level: "emit level {level: event.level}"
+template: |
+  <div>
+    <ErrorCard :if="status == 'failed'" text={result ?? ''}/>
+    <Card :else look="label" icon="tag" heading="Labeled" summary={args.label} default="expanded" has_partial={false} running={status == 'running'} level={level} advanced={advanced} nested={nested} @level="level">
+      <div class="label-tag-line"><span class="label-tag" title={args.label}><span class="label-tag-in"><span class="label-tag-hole"/><span class="label-tag-text">{args.label}</span></span></span></div>
+    </Card>
+  </div>
+css: |
+  .label-tag-line { display: flex; align-items: center; padding: 2px 0; }
+  .label-tag {
+    display: inline-flex; padding: 1px; background: #8a6a18;
+    clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%);
+    border-radius: 2px 0 0 2px;
+  }
+  .label-tag-in {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 11px 2px 7px; background: #f5d76e; color: #3d3006;
+    clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%);
+    font: 600 12px/18px var(--mono, monospace);
+  }
+  .label-tag-hole { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: #3d3006; opacity: .55; }
+states:
+  - {name: Open, props: {args: {label: start}}}
+  - {name: Collapsed, props: {args: {label: before-the-cache}, level: collapsed}}
+  - {name: Expanded in a group, props: {args: {label: a-name-that-says-everything-about-this-checkpoint}, level: expanded, nested: true}}
+  - {name: Running, note: "In the advanced mode it is partial while it runs, which looks the same.", props: {args: {label: start}, status: running, advanced: true}}
+  - {name: Failed, props: {args: {label: start}, status: failed, result: There is already a label with this name.}}
+  - {name: Partial, props: {args: {label: start}, level: partial}}

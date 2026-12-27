@@ -58,3 +58,29 @@ test "a parameter is a parameter, and not a cast or a text" {
     assert names == ["one", "two", "one"]
     assert text.contains("':no'") && !text.contains(":one")
 }
+
+test "a path or a name of a caller stays where it belongs" {
+    for bad in ["", "/etc/passwd", "../a", "a/../b", "a//b", "./a", "a\\b", "a\nb"] { assert place("/r", bad) is .None }
+    assert place("/r", "teams/a/x.yaml") == .Some("/r/teams/a/x.yaml")
+    for bad in ["", "-x", ".git", "a/b", "a b"] { assert !is_slug(bad) }
+    for bad in ["", "--upload-pack=x", "a..b", "a b", "a:b", "x.lock", "a@{1}"] { assert !is_ref(bad) }
+    assert is_ref("feat/map-scale") && slug(" Map Tiles ") == "map-tiles"
+}
+
+test "a right has to be one that exists, and a check needs its error" {
+    let cases: Vec<(str, str)> = [
+        ("get: /a\n    needs: root\n    sql: SELECT 1", "is no right"),
+        ("post: /a\n    sql: SELECT 1", "say who may call it"),
+        ("post: /a\n    needs: user\n    sql: [{must: SELECT 1, error: gone}, SELECT 1]", "is not in `errors`"),
+        ("post: /a\n    needs: user\n    cookie: set\n    sql: SELECT 1", "with a `token`"),
+        ("get: /a\n    sql: SELECT 1\n    parts: {b: SELECT 2}", "has parts"),
+        ("get: /a\n    guard: nobody\n    sql: SELECT 1", "guard"),
+        ("get: /a\n    file: true\n    sql: SELECT 1", "answers with a file"),
+        ("post: /a\n    needs: user\n    max_body: 99000000\n    sql: SELECT 1", "at most"),
+    ]
+    for (src, want) in cases {
+        let h = vein.Heap.new()
+        let unit = h.yaml("api: x\nbase: /api/x\nroutes:\n  one:\n    doc: x\n    $src")?
+        assert read_api(h, unit, "x.yaml")[0].issues.any({ i => i.why.contains(want) })
+    }
+}

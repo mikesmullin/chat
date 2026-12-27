@@ -1,0 +1,50 @@
+component: tool-card
+group: Inference
+doc: A call of any tool. It picks the card that this tool has, and the general one for all others.
+source: harness/app/src/components/tool_card.rs
+width: 520px
+props:
+  row: {type: obj, required: true, doc: "{id, kind, name, …} and the props of its card. The kind wins over the name."}
+  advanced: {type: bool}
+  cards:
+    type: obj
+    doc: "The card for each kind and for each name of a tool. A new card gets its line here."
+    default:
+      ask: ask-card
+      approval: approval-card
+      tool_slack: slack-tool-card
+      slack__webhook_reply: slack-tool-card
+      slack__speak: slack-tool-card
+      scv__slack_speak: slack-tool-card
+      tool_label: tool-label-card
+      chat__label: tool-label-card
+      tool_bash: tool-bash-card
+      bash: tool-bash-card
+      term_local__bash: tool-bash-card
+      sandbox__bash: tool-bash-card
+      tool_codemode: tool-codemode-card
+      codemode: tool-codemode-card
+      tool_browser_evaluate: tool-browser-evaluate-card
+      sandbox__browser_evaluate: tool-browser-evaluate-card
+      tool_browser_open: tool-browser-open-card
+      sandbox__browser_open: tool-browser-open-card
+      tool_vcs_open_pr: tool-vcs-pr-card
+      chat__vcs_open_pr: tool-vcs-pr-card
+emits:
+  act: "{id, name, value}, what its card says: name is the event, such as level, decide or submit."
+on:
+  act: "emit act {id: row.id, name: event.name, value: event.value}"
+template: |
+  <component :is={cards[row.kind] ?? cards[row.name] ?? 'tool-call-card'} :props={row} advanced={advanced} @any="act"/>
+states:
+  - {name: Any tool, props: {row: {id: a, name: grep, args: {pattern: projection}, took: 40, result: "tiles/cache.js:12"}}}
+  - {name: Bash, props: {row: {id: b, name: bash, args: {command: ls tiles}, took: 40, level: partial, result: "cache.js\nconfig.yaml"}}}
+  - {name: Script, props: {row: {id: c, name: codemode, args: {code: return 1}, took: 40, result: "<return>\n1\n</return>"}}}
+  - {name: Evaluate, props: {row: {id: d, name: sandbox__browser_evaluate, args: {expression: map.zoom}, took: 40, result: "14"}}}
+  - {name: Open, props: {row: {id: e, name: sandbox__browser_open, args: {url: "http://localhost:8130/atlas.html"}, took: 640}}}
+  - {name: Pull request, props: {row: {id: f, name: chat__vcs_open_pr, args: {repo: atlas, sourceBranch: tiles-cache, title: Keep the tiles for a day}, took: 900, result: "{\"number\":14}"}}}
+  - {name: Label, props: {row: {id: g, name: chat__label, args: {label: start}}}}
+  - {name: Slack, props: {row: {id: h, name: slack__speak, args: {text: Merged.}}}}
+  - {name: Approval, props: {row: {id: i, kind: approval, name: bash, command: git push origin tiles-cache, status: pending}}}
+  - {name: Question, props: {row: {id: j, kind: ask, ask: q1, from: planner, questions: [{question: Which life?, options: [24h, 7 days]}]}}}
+  - {name: Running in the advanced mode, props: {advanced: true, row: {id: k, name: bash, status: running, args: {command: blood test vein}, started: 1798120907600, now: 1798120920000}}}

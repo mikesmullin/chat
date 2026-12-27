@@ -1,5 +1,5 @@
 component: pr-avatar
-group: Status
+group: Version control
 doc: A round picture from a name. The same name always has the same colours.
 source: harness/app/src/components/pr_avatar.rs
 props:
@@ -16,8 +16,8 @@ css: |
   .pr-av.av-bot { background: var(--panel-2); color: var(--gray); border: 1px solid var(--border); }
   .pr-av .ph { font-size: calc(var(--s, 20px) * .55); }
 states:
-  - {name: Person, props: {name: Bob}}
-  - {name: Large, props: {name: Alice, size: 28}}
-  - {name: Bot, props: {name: ajcs-bot}}
-  - {name: Two parts, props: {name: mary.jones, size: 28}}
+  - {name: Person, props: {name: ben}}
+  - {name: Large, props: {name: ann, size: 28}}
+  - {name: Bot, props: {name: build-bot}}
+  - {name: Two parts, props: {name: map.team, size: 28}}
   - {name: No name, props: {name: ""}}

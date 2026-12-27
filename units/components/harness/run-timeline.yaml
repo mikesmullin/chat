@@ -1,0 +1,283 @@
+component: run-timeline
+group: Jobs
+doc: Who worked on a run and when, with a row for each worker. A drag over the rows zooms to that range, a double click shows everything again, and the bar at the bottom moves the range. A click on a bar opens the session of the worker. It keeps the range itself, so another run needs another key.
+source: harness/app/src/components/run_timeline.rs
+width: 820px
+props:
+  visits: {type: list, default: [], doc: "Each one is {stage, path, worker, state, start, end, session, visit, scope, coordinator, usage: [{model, input_tokens, output_tokens}]}. Without an end it still runs. A scope is a group of stages, and the coordinator is the run itself."}
+  agents: {type: obj, default: {}, doc: "The icon and colour of each worker, such as {planner: {icon: compass, accent: '#7dcfc1'}}."}
+  colors: {type: obj, default: {}, doc: The colour of each stage by its path.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  open_session: "{id}"
+state:
+  zoom: null
+  want: []
+  wide: 0
+  part: ""
+  held: []
+  from: null
+  moved: false
+  brush: null
+  hair: null
+  tip: ""
+  tip_at: null
+derive:
+  clock: floor((now ?? $now) / 1000) * 1000
+  seen: "map(filter(visits, v => v.start), v => merge(v, {from: time(v.start), to: v.end ? time(v.end) : max(clock, time(v.start))}))"
+  t0: "min(map(seen, v => v.from))"
+  total: "max(1, max(map(seen, v => v.to)) - t0)"
+  least: min(total, max(200, total / 2000))
+  zoomed: "zoom != null && zoom[1] > 1 && zoom[1] < total - 1"
+  w0: "zoomed ? zoom[0] : 0"
+  span: "zoomed ? zoom[1] : total"
+  texts: "map([total, span, hair ? w0 + hair.f * span : 0], d => d < 1000 ? round(d) + 'ms' : d < 60000 ? fixed(d / 1000, 1) + 's' : round(d / 1000) < 3600 ? floor(round(d / 1000) / 60) + 'm ' + round(d / 1000) % 60 + 's' : floor(round(d / 1000) / 3600) + 'h ' + floor(round(d / 1000) % 3600 / 60) + 'm')"
+  bars: |
+    map(range(len(seen)), i => merge(seen[i], {i: i, key: 'b' + i, agent: !seen[i].scope && seen[i].worker ? true : false, label: !seen[i].scope && seen[i].worker ? seen[i].worker : seen[i].stage,
+      mood: !seen[i].state || (!seen[i].end && seen[i].state != 'blocked') ? 'running' : seen[i].state, color: get(colors, seen[i].path ?? '') ?? 'var(--accent)',
+      place: '--a: ' + fixed((seen[i].from - t0) / total, 8) + '; --b: ' + fixed((seen[i].to - t0) / total, 8),
+      long: map([seen[i].to - seen[i].from, seen[i].from - t0, seen[i].to - t0], d => d < 1000 ? round(d) + 'ms' : d < 60000 ? fixed(d / 1000, 1) + 's' : round(d / 1000) < 3600 ? floor(round(d / 1000) / 60) + 'm ' + round(d / 1000) % 60 + 's' : floor(round(d / 1000) / 3600) + 'h ' + floor(round(d / 1000) % 3600 / 60) + 'm')}))
+  icons: "{success: 'check', failure: 'x', aborted: 'prohibit', blocked: 'pause', skipped: 'minus'}"
+  labels: "{success: 'Completed', failure: 'Failed', aborted: 'Aborted', blocked: 'Blocked', skipped: 'Skipped'}"
+  rows: "map(uniq(map(bars, b => b.label)), l => {label: l, bars: filter(bars, b => b.label == l)})"
+  step: "find([100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 7200000, 10800000, 21600000, 43200000, 86400000, 172800000], s => s >= span / 6) ?? 172800000"
+  tick0: ceil(max(0, w0 - span) / step)
+  ticks: "len(seen) == 0 ? [] : map(map(range(floor(min(total, w0 + span * 2) / step) - tick0 + 1), i => (tick0 + i) * step), t => {t: t, label: t < 1 ? '0' : step < 1000 ? replace(fixed(t / 1000, 1), '.0', '') + 's' : trim((t >= 3600000 ? floor(t / 3600000) + 'h ' : '') + (floor(t % 3600000 / 60000) > 0 ? floor(t % 3600000 / 60000) + 'm ' : '') + (floor(t % 60000 / 1000) > 0 ? floor(t % 60000 / 1000) + 's' : ''))})"
+  about: "find(bars, b => b.key == tip)"
+  about_row: "index(rows, r => r.label == about.label)"
+  used: "map(about.usage ?? [], u => {model: u.model, tokens: join(map([u.input_tokens ?? 0, u.output_tokens ?? 0], n => n >= 1000000 ? replace(fixed(n / 1000000, 1), '.0', '') + 'M' : n >= 1000 ? replace(fixed(n / 1000, 1), '.0', '') + 'k' : str(floor(n))), ' in · ') + ' out'})"
+on:
+  drag: |
+    when event.phase == 'start': set moved = false
+    when event.phase == 'start': set from = event.x >= 132 && event.x <= event.w ? event.x : null
+    when event.phase == 'move' && from != null && abs(event.dx) > 3: set moved = true
+    when event.phase == 'move' && moved: set tip = ''
+    when event.phase == 'move' && moved: set brush = [min(from, max(132, min(event.w, event.x))), max(from, max(132, min(event.w, event.x)))]
+    when event.phase == 'move' && moved: set hair = {x: max(132, min(event.w, event.x)), f: (max(132, min(event.w, event.x)) - 132) / max(1, event.w - 132)}
+    when event.phase == 'end' && brush != null: set want = [w0 + (brush[0] - 132) / max(1, event.w - 132) * span, w0 + (brush[1] - 132) / max(1, event.w - 132) * span]
+    when event.phase == 'end' && brush != null: set wide = max(least, min(total, want[1] - want[0]))
+    when event.phase == 'end' && brush != null: set zoom = [max(0, min(total - wide, want[0])), wide]
+    when event.phase == 'end': set brush = null
+  hover: |
+    set hair = event.x >= 132 && event.x < event.w ? {x: event.x, f: (event.x - 132) / max(1, event.w - 132)} : null
+    when tip && tip_at.top == null && tip_at.y != null: set tip_at = {top: event.y - tip_at.y + tip_at.h + 8}
+  leave: set hair = null
+  reset: |
+    set zoom = null
+    set tip = ''
+  hold: set part = ''
+  over(k): |
+    set tip = k
+    set tip_at = {y: event.y, h: event.h}
+  focus(k): |
+    set tip_at = null
+    set tip = k
+  out: set tip = ''
+  open(b): "when b.session && !moved: emit open_session {id: b.session}"
+  range: |
+    when event.phase == 'start': set part = abs(event.x - (w0 + span) / total * event.w) <= 7 ? 'right' : abs(event.x - w0 / total * event.w) <= 7 ? 'left' : event.x > w0 / total * event.w && event.x < (w0 + span) / total * event.w ? 'thumb' : 'track'
+    when event.phase == 'start' && part == 'track': set zoom = [max(0, min(total - span, event.x / event.w * total - span / 2)), span]
+    when event.phase == 'start': set held = zoomed ? [zoom[0], zoom[0] + zoom[1]] : [0, total]
+    when event.phase == 'move': set want = [held[0] + (part == 'right' ? 0 : event.dx / event.w * total), held[1] + (part == 'left' ? 0 : event.dx / event.w * total)]
+    when event.phase == 'move': set wide = max(least, min(total, want[1] - want[0]))
+    when event.phase == 'move': set zoom = [max(0, min(total - wide, want[0])), wide]
+template: |
+  <div class="tl-root">
+    <div class="tl">
+      <div class="tl-view" style="--w0: {fixed(w0 / total, 8)}; --z: {fixed(total / span, 6)}">
+        <div class="tl-wrap">
+          <div class="tl-scroll" @drag="drag" @move="hover" @leave="leave">
+            <div class="tl-row is-head">
+              <div class="tl-cell tl-head-cell" title="Wheel scrolls rows · Drag to zoom to a range · Double-click resets">
+                <span class="tl-head-text">{len(seen) == 0 ? '' : (zoomed ? texts[1] + ' / ' : '') + texts[0]}</span>
+                <button :if="zoomed" class="tl-reset" type="button" title="Reset zoom" aria-label="Reset zoom" @click="reset"><i class="ph ph-arrows-in-line-horizontal"/></button>
+              </div>
+              <div class="tl-track tl-ruler" @dblclick="reset"><div :for="k in ticks" :key="k.t" class="tl-tick {k.t > total - span * 0.12 ? 'is-end' : ''} {k.t < 1 ? 'is-zero' : ''}" style="--t: {fixed(k.t / total, 8)}"><span>{k.label}</span></div></div>
+            </div>
+            <div class="tl-row is-stages">
+              <div class="tl-cell"><span>Stages</span></div>
+              <div class="tl-track" @dblclick="reset"><span :for="b in filter(bars, b => !b.scope && !b.coordinator)" :key="b.key" class="tl-span tl-seg" style="{b.place}; --c: {b.color}" title="{b.stage} · {b.long[0]}"/></div>
+            </div>
+            <div class="tl-rows">
+              <div :for="r in rows" :key="r.label" class="tl-row">
+                <div class="tl-cell"><NameTag name={r.label} icon={r.bars[0].agent ? (get(agents, r.label).icon ?? 'robot') : 'cube'} accent={r.bars[0].agent ? (get(agents, r.label).accent ?? '#a78bfa') : r.bars[0].color} clip={true}/></div>
+                <div class="tl-track" @dblclick="reset">
+                  <button :for="b in r.bars" :key="b.key" type="button" class="tl-span tl-bar is-{b.mood} {b.session ? 'has-session' : ''}" style={b.place} @click="open(b)" @dblclick="hold" @enter="over(b.key)" @leave="out" @focusin="focus(b.key)" @focusout="out"><i class="ph ph-{icons[b.mood] ?? 'circle-notch'}"/><span>{b.coordinator ? 'run' : b.stage}</span></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div :if="brush" class="tl-brush" style="left: {brush[0]}px; width: {brush[1] - brush[0]}px"/>
+          <div :if="hair" class="tl-hair" style="left: {hair.x}px"/>
+          <div :if="hair" class="tl-pill" style="left: {hair.x}px">{w0 + hair.f * span < 50 ? '0s' : texts[2]}</div>
+        </div>
+        <div class="tl-ov">
+          <div class="tl-cell"/>
+          <div class="tl-ov-cell"><div class="tl-ov-track" @drag="range"><div class="tl-ov-thumb"/><div class="tl-ov-handle is-left" title="Drag to zoom"/><div class="tl-ov-handle is-right" title="Drag to zoom"/></div></div>
+        </div>
+      </div>
+    </div>
+    <div :if="about" class="tl-tip" style="left: max(0px, min(100% - 300px, 144px + (100% - 156px) * {fixed(max(0, (about.from - t0 - w0) / span), 6)})); top: {tip_at.top ?? 88 + about_row * 32}px">
+      <span class="tl-tip-title">{about.coordinator ? about.label + ' · run' : about.visit > 1 ? about.label + ' · ' + about.stage + ' · visit ' + about.visit : about.agent ? about.label + ' · ' + about.stage : about.stage}</span>
+      <div class="tl-tip-sub">
+        <span class="tl-tip-state is-{about.mood}"><i class="ph ph-{icons[about.mood] ?? 'circle-notch'}"/><span>{labels[about.mood] ?? 'Running'}</span></span>
+        <span>· {about.from - t0 < 50 ? '0s' : about.long[1]} → {!about.end ? 'now' : about.to - t0 < 50 ? '0s' : about.long[2]}</span>
+        <span>· {about.long[0]}</span>
+      </div>
+      <div class="tl-tip-body">
+        <span :if="len(used) == 0" class="tl-tip-none">No model usage recorded for this stage</span>
+        <div :for="u in used" :key="u.model" class="tl-tip-use"><b title={u.model}>{u.model}</b><span>{u.tokens}</span></div>
+        <span class="tl-tip-hint">{date(about.from, 'HH:mm:ss')} – {about.end ? date(about.to, 'HH:mm:ss') : 'now'}</span>
+        <span :if="about.session" class="tl-tip-hint">Click to open the worker session</span>
+      </div>
+    </div>
+  </div>
+css: |
+  .tl-root { position: relative; }
+  .tl {
+    position: relative; margin: 0 12px 8px; border: 0; border-radius: 10px; overflow: hidden;
+    background: var(--bg, #121212); color: var(--muted); font-size: 11.5px; user-select: none; -webkit-user-select: none;
+  }
+  .tl-view { contain: content; }
+  .tl-wrap { position: relative; }
+  .tl-scroll { touch-action: pan-y; max-height: 232px; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+  .tl-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); min-height: 32px; border-top: 1px solid #2a2a2a; }
+  .tl-row.is-head { position: sticky; top: 0; z-index: 4; min-height: 30px; border-top: 0; border-bottom: 1px solid #2a2a2a; background: var(--bg, #121212); }
+  .tl-row.is-stages { min-height: 24px; }
+  .tl-rows > .tl-row:nth-child(even) { background: color-mix(in srgb, #ffffff 3.5%, transparent); }
+  .tl-cell {
+    display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 8px 0 10px;
+    border-right: 1px solid #2a2a2a; color: var(--gray); white-space: nowrap;
+  }
+  .tl-head-cell { justify-content: space-between; color: var(--gray-dim); font-variant-numeric: tabular-nums; }
+  .tl-head-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .tl-reset {
+    display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
+    border: 0; border-radius: 4px; background: transparent; color: var(--gray); cursor: pointer;
+  }
+  .tl-reset:hover { background: var(--panel-2); color: var(--text); }
+  .tl-track { position: relative; min-width: 0; overflow: hidden; overflow: clip; cursor: crosshair; }
+  .tl-span {
+    --l: calc((var(--a) - var(--w0)) * var(--z) * 100%);
+    --r: calc((var(--b) - var(--w0)) * var(--z) * 100%);
+    --x: max(var(--l), min(0%, var(--r) - 12px));
+    position: absolute; top: 50%; left: var(--x); width: max(.2%, min(100%, var(--r)) - var(--x));
+  }
+  .tl-tick {
+    position: absolute; top: 0; bottom: 0; left: calc((var(--t) - var(--w0)) * var(--z) * 100%); width: 0;
+    border-left: 1px solid #2a2a2a;
+  }
+  .tl-tick > span {
+    position: absolute; top: 8px; left: 5px; font-size: 11px; line-height: 14px; color: var(--gray-dim);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .tl-tick.is-end > span { left: auto; right: 5px; }
+  .tl-tick.is-zero { border-left-color: transparent; }
+  .tl-seg {
+    height: 4px; min-width: 3px; margin-top: -2px; border-radius: 99px;
+    background: var(--c, var(--accent));
+  }
+  .tl-bar {
+    height: 20px; min-width: 4px; margin-top: -10px;
+    display: flex; align-items: center; gap: 4px; padding: 0 5px; overflow: hidden;
+    border: 0; border-radius: 2px; background: var(--c, #6d6f7a); color: #fff; opacity: .8;
+    font: inherit; font-size: 10.5px; line-height: 1; white-space: nowrap; text-align: left; cursor: default;
+    transition: opacity .12s;
+  }
+  .tl-bar:hover, .tl-bar:focus-visible { opacity: 1; outline: 0; }
+  .tl-bar.has-session { cursor: pointer; }
+  .tl-bar > i { flex: 0 0 auto; font-size: 11px; }
+  .tl-bar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .tl-bar.is-success { --c: #13875c; }
+  .tl-bar.is-failure { --c: #c8374f; }
+  .tl-bar.is-running { --c: #5b5ee0; }
+  .tl-bar.is-running > i { animation: tl-spin 1s linear infinite; }
+  .tl-bar.is-blocked { --c: #b27a08; }
+  .tl-bar.is-aborted { --c: #6d6f7a; }
+  .tl-bar.is-skipped { --c: #4a4c55; }
+  @keyframes tl-spin { to { transform: rotate(360deg); } }
+  .tl-brush {
+    position: absolute; top: 0; bottom: 0; z-index: 6; pointer-events: none;
+    border-left: 1px solid var(--accent); border-right: 1px solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+  .tl-hair {
+    position: absolute; top: 0; bottom: 0; z-index: 5; width: 2px; margin-left: -1px;
+    pointer-events: none; background: #4a4de0;
+  }
+  .tl-pill {
+    position: absolute; top: 5px; z-index: 7; padding: 1px 8px; border-radius: 99px; transform: translateX(-50%);
+    pointer-events: none; background: #4a4de0; color: #fff; font-size: 11px; line-height: 16px; white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .tl-ov { display: grid; grid-template-columns: 132px minmax(0, 1fr); border-top: 1px solid #2a2a2a; }
+  .tl-ov-cell { min-width: 0; padding: 6px 0 5px; }
+  .tl-ov-track { position: relative; height: 16px; cursor: pointer; touch-action: none; }
+  .tl-ov-track::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px; border-radius: 99px;
+    background: color-mix(in srgb, #ffffff 10%, transparent);
+  }
+  .tl-ov-thumb {
+    position: absolute; top: 50%; left: calc(var(--w0) * 100%); width: calc(100% / var(--z));
+    height: 4px; margin-top: -2px; border-radius: 99px; background: var(--gray-dim);
+    cursor: grab; touch-action: none;
+  }
+  .tl-ov-thumb::after { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
+  .tl-ov-handle {
+    position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box;
+    border: 0; border-radius: 50%; background: transparent; cursor: ew-resize; touch-action: none;
+  }
+  .tl-ov-handle.is-left { left: calc(var(--w0) * 100%); }
+  .tl-ov-handle.is-right { left: calc(var(--w0) * 100% + 100% / var(--z)); }
+  .tl-tip {
+    position: absolute; z-index: 100000; font-size: 11.5px; width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 12px;
+    border: 1px solid #2a2a2a; border-radius: 8px; background: #121212; color: var(--text);
+    box-shadow: 0 12px 16px -4px rgba(0, 0, 0, .55), 0 4px 6px -2px rgba(0, 0, 0, .4); pointer-events: none;
+  }
+  .tl-tip-title { display: block; font-size: 13px; font-weight: 600; line-height: 1.3; }
+  .tl-tip-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 4px; font-weight: 500; color: var(--gray-dim); }
+  .tl-tip-state { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--c); }
+  .tl-tip-state.is-success { --c: #3ecf8e; }
+  .tl-tip-state.is-failure { --c: #ff6b81; }
+  .tl-tip-state.is-running { --c: #8f91ff; }
+  .tl-tip-state.is-blocked { --c: #e0a526; }
+  .tl-tip-state.is-aborted, .tl-tip-state.is-skipped { --c: #9a9ca6; }
+  .tl-tip-body { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #2a2a2a; font-size: 12px; }
+  .tl-tip-none { color: var(--gray-dim); font-size: 12.5px; }
+  .tl-tip-use { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .tl-tip-use > b { font-weight: 500; font-family: var(--mono, monospace); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tl-tip-use > span { color: var(--gray-dim); }
+  .tl-tip-hint { color: var(--gray-dim); font-size: 11px; }
+  @media (pointer: coarse) {
+    .tl-row { min-height: 42px; }
+    .tl-row.is-head { min-height: 38px; }
+    .tl-row.is-stages { min-height: 30px; }
+    .tl-bar { height: 30px; margin-top: -15px; min-width: 10px; font-size: 11.5px; }
+    .tl-reset { width: 34px; height: 34px; }
+    .tl-ov-cell { padding: 8px 0; }
+    .tl-ov-track { height: 32px; }
+    .tl-ov-handle { width: 32px; height: 32px; margin: -16px 0 0 -16px; }
+    .tl-ov-thumb { height: 6px; margin-top: -3px; }
+    .tl-ov-thumb::after { top: -13px; bottom: -13px; }
+  }
+states:
+  - name: A run with three workers
+    props:
+      now: 1798120920000
+      agents: {planner: {icon: compass, accent: "#7dcfc1"}, builder: {icon: hammer, accent: "#7c7ef8"}, reviewer: {icon: seal-check, accent: "#f0b8ce"}}
+      colors: {plan: "#7dcfc1", implement: "#7c7ef8", review: "#f0b8ce", checks: "#f5d8a6"}
+      visits:
+        - {stage: run, worker: planner, coordinator: true, state: running, start: "2026-12-24T13:50:00Z", session: planner-7}
+        - {stage: plan, path: plan, worker: planner, state: success, start: "2026-12-24T13:50:02Z", end: "2026-12-24T13:51:20Z", session: planner-8, usage: [{model: claude-opus-5-6, input_tokens: 18200, output_tokens: 940}]}
+        - {stage: implement, path: implement, worker: builder, state: failure, start: "2026-12-24T13:51:20Z", end: "2026-12-24T13:55:02Z", session: builder-3, usage: [{model: claude-sonnet-5-6, input_tokens: 402100, output_tokens: 7900}, {model: claude-haiku-5-5, input_tokens: 10700, output_tokens: 310}]}
+        - {stage: implement, path: implement, worker: builder, visit: 2, state: success, start: "2026-12-24T13:55:10Z", end: "2026-12-24T13:58:17Z", session: builder-4}
+        - {stage: checks, path: checks, state: success, start: "2026-12-24T13:58:18Z", end: "2026-12-24T13:59:02Z"}
+        - {stage: review, path: review, worker: reviewer, state: blocked, start: "2026-12-24T13:59:05Z", session: reviewer-2}
+  - name: Every state
+    props:
+      visits:
+        - {stage: success, state: success, start: "2026-12-24T13:00:00Z", end: "2026-12-24T13:00:01Z"}
+        - {stage: failure, state: failure, start: "2026-12-24T13:00:01Z", end: "2026-12-24T13:00:02Z"}
+        - {stage: aborted, state: aborted, start: "2026-12-24T13:00:02Z", end: "2026-12-24T13:00:03Z"}
+        - {stage: skipped, state: skipped, start: "2026-12-24T13:00:03Z", end: "2026-12-24T13:00:03.400Z"}
+  - {name: Nothing yet, props: {}}

@@ -4,6 +4,8 @@ namespace harness
 
 pub struct World {
     pub dir: str
+    /// Where the definitions are that people edit as files: teams, agents, jobs and the rest.
+    pub files: str = "data/files"
     pub heap: vein.Heap
     pub tables: Vec<Table>
     pub routes: Vec<Route>

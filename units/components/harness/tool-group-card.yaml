@@ -1,0 +1,59 @@
+component: tool-group-card
+group: Inference
+doc: Calls of tools that came after each other. It starts open when one of them has something to read or waits for an answer.
+source: harness/app/src/components/tool_group_card.rs
+width: 520px
+props:
+  rows: {type: list, required: true, doc: "The rows of its cards, see tool-card."}
+  level: {type: enum, options: [collapsed, partial, expanded]}
+  advanced: {type: bool}
+  nested: {type: bool}
+  icons:
+    type: obj
+    doc: "The icon for each kind and for each name of a tool. The group has it when all calls are of one kind."
+    default:
+      ask: question
+      approval: shield-warning
+      tool_slack: slack-logo
+      slack__webhook_reply: slack-logo
+      slack__speak: slack-logo
+      scv__slack_speak: slack-logo
+      tool_label: tag
+      chat__label: tag
+      tool_bash: terminal-window
+      bash: terminal-window
+      term_local__bash: terminal-window
+      sandbox__bash: terminal-window
+      tool_codemode: play-circle
+      codemode: play-circle
+      tool_browser_evaluate: code
+      sandbox__browser_evaluate: code
+      tool_browser_open: globe-hemisphere-east
+      sandbox__browser_open: globe-hemisphere-east
+      tool_vcs_open_pr: git-branch
+      chat__vcs_open_pr: git-branch
+emits:
+  level: "{level}, after a click on the group."
+  act: "{id, name, value}, what one of its cards says."
+derive:
+  kinds: "uniq(map(rows, r => icons[r.kind] ?? icons[r.name] ?? 'wrench'))"
+  open: "some(rows, r => r.kind == 'approval' ? r.status == 'pending' : r.kind == 'ask' ? !r.answered : contains(['slack-logo', 'tag'], icons[r.kind] ?? icons[r.name] ?? ''))"
+  heading: "{is: 'tool-count', rows: rows}"
+on:
+  level: "emit level {level: event.level}"
+  act: "emit act {id: event.id, name: event.name, value: event.value}"
+template: |
+  <GroupCard icon={len(kinds) == 1 ? kinds[0] : 'stack'} heading={heading} running={some(rows, r => r.status == 'running')} default={open ? 'expanded' : 'collapsed'} count={len(rows)} level={level} advanced={advanced} nested={nested} @level="level">
+    <GroupItem :for="r in rows" :key="r.id"><ToolCard row={r} advanced={advanced} @act="act"/></GroupItem>
+  </GroupCard>
+states:
+  - name: Open because of a message
+    props:
+      rows:
+        - {id: a, name: slack__speak, args: {text: The tiles are in the cache for a day now.}}
+        - {id: b, name: bash, args: {command: git status --short}, took: 900, result: " M tiles/cache.js"}
+  - {name: Collapsed, props: {level: collapsed, rows: [{id: a, name: bash, args: {command: ls}, took: 40, result: a}, {id: b, name: codemode, args: {code: return 1}, took: 40, result: "1"}]}}
+  - {name: Partial, note: Five of seven., props: {level: partial, rows: [{id: a, name: bash, args: {command: ls}, took: 40}, {id: b, name: bash, args: {command: pwd}, took: 40}, {id: c, name: bash, args: {command: git status}, took: 40}, {id: d, name: bash, args: {command: git diff}, took: 40}, {id: e, name: bash, args: {command: blood test vein}, took: 40}, {id: f, name: bash, args: {command: git add .}, took: 40}, {id: g, name: bash, args: {command: git commit}, took: 40}]}}
+  - {name: Running, note: The last five of seven., props: {advanced: true, rows: [{id: a, name: bash, args: {command: ls}, took: 40}, {id: b, name: bash, args: {command: pwd}, took: 40}, {id: c, name: grep, args: {pattern: tile}, took: 40}, {id: d, name: bash, args: {command: git diff}, took: 40}, {id: e, name: bash, args: {command: blood test vein}, took: 40}, {id: f, name: bash, args: {command: git add .}, took: 40}, {id: g, name: bash, args: {command: git push}, status: running, started: 1798120907600, now: 1798120920000}]}}
+  - {name: In another group, props: {nested: true, rows: [{id: a, name: grep, args: {pattern: tile}, took: 40}, {id: b, name: grep, args: {pattern: cache}, took: 40, status: failed, result: no such folder}]}}
+  - {name: Expanded with one, props: {level: expanded, rows: [{id: a, name: grep, args: {pattern: tile}, took: 40}]}}

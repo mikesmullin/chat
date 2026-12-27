@@ -1,0 +1,83 @@
+component: scope-switcher
+group: Layout
+doc: The team and the activity that the app shows, with a search to change them.
+source: harness/app/src/components/scope_switcher.rs, scope.rs
+width: 300px
+height: 250px
+props:
+  team: {type: str, default: "", doc: The short name of the team. Without one it says so.}
+  slug: {type: str, default: "", doc: The short name of the activity.}
+  teams: {type: list, default: [], doc: "Each one is {slug, name, activities: [{id, slug, name}]}."}
+  open: {type: bool, default: false, doc: Whether the list is open at first. Then the component keeps this itself.}
+  query: {type: str, default: "", doc: What the search holds at first.}
+  narrow: {type: bool, default: false, doc: "Only the icon, for a side column that is too small for words."}
+emits:
+  open: "The list was opened, so the parent can load the teams again."
+  pick: "{team, slug}, the activity that was clicked."
+state:
+  own: null
+  text: null
+derive:
+  shown: own ?? open
+  find: lower(text ?? query)
+  rows: "filter(map(teams, t => contains(lower(t.name), find) ? t : merge(t, {activities: filter(t.activities ?? [], a => contains(lower(a.name), find) || contains(lower(a.slug), find))})), t => contains(lower(t.name), find) || len(t.activities))"
+on:
+  toggle: |
+    when !shown: emit open
+    set own = !shown
+  search: set text = event.value
+  pick(team, slug): |
+    set own = false
+    emit pick {team: team, slug: slug}
+template: |
+  <div class="ss {narrow ? 'narrow' : ''}">
+    <button type="button" class="ss-btn" aria-label="Switch team or activity" aria-expanded="{shown ? 'true' : 'false'}" @click="toggle"><i class="ph ph-stack"/><span class="ss-name">{team ? (slug ? team + ' · ' + slug : team) : 'no team'}</span><span class="ss-caret">▾</span></button>
+    <div :if="shown" class="ss-pop">
+      <TextInput value={text ?? query} placeholder="Search teams and activities" @change="search"/>
+      <div :for="t in rows" :key="t.slug">
+        <div class="ss-team">{t.name}</div>
+        <div :for="a in t.activities ?? []" :key="a.id"><button type="button" class="ss-activity {team == t.slug && slug == a.slug ? 'is-on' : ''}" @click="pick(t.slug, a.slug)"><i class="ph ph-cube"/><span>{a.name}</span></button></div>
+      </div>
+      <p :if="!len(rows)" class="ss-empty">No teams or activities match your search.</p>
+    </div>
+  </div>
+css: |
+  .ss { position: relative; padding: 0 6px; }
+  .ss-btn {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 7px 8px; border: 1px solid transparent; border-radius: 8px;
+    background: transparent; color: var(--fg); font: inherit; font-size: 13px;
+    text-align: left; cursor: pointer; min-width: 0;
+  }
+  .ss-btn:hover { background: var(--panel-2); border-color: var(--border); }
+  .ss-name { flex: 1 1 auto; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ss-caret { color: var(--gray-dim); font-size: 11px; }
+  .ss-pop {
+    position: absolute; z-index: 70; top: 100%; left: 6px; right: 6px;
+    margin-top: 4px; padding: 6px;
+    border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel); box-shadow: 0 16px 40px rgba(0,0,0,.45);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .ss-team { font-size: 10.5px; color: var(--gray-dim); padding: 6px 6px 2px; text-transform: uppercase; letter-spacing: .04em; }
+  .ss-activity {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    padding: 5px 8px; border: 0; border-radius: 7px;
+    background: transparent; color: var(--fg); font: inherit; font-size: 12px;
+    text-align: left; cursor: pointer; min-width: 0;
+  }
+  .ss-activity:hover { background: var(--panel-2); }
+  .ss-activity.is-on { background: var(--panel-2); color: var(--accent); }
+  .ss-empty { font-size: 11.5px; color: var(--gray-dim); padding: 4px 6px; }
+  .ss.narrow { padding: 0 4px; }
+  .ss.narrow .ss-btn { justify-content: center; gap: 0; padding: 9px 0; }
+  .ss.narrow .ss-name, .ss.narrow .ss-caret { display: none; }
+  .ss.narrow .ss-btn > i { font-size: 17px; }
+  .ss.narrow .ss-pop { left: 46px; right: auto; top: 0; width: 240px; }
+states:
+  - {name: Closed, props: {team: platform, slug: maps}}
+  - {name: Open, props: {team: platform, slug: maps, open: true, teams: [{slug: platform, name: Platform, activities: [{id: 1, slug: maps, name: Maps}, {id: 2, slug: search, name: Search}]}, {slug: studio, name: Studio, activities: [{id: 3, slug: arcade, name: Arcade}]}]}}
+  - {name: Search, props: {team: platform, slug: maps, open: true, query: arc, teams: [{slug: platform, name: Platform, activities: [{id: 1, slug: maps, name: Maps}, {id: 2, slug: search, name: Search}]}, {slug: studio, name: Studio, activities: [{id: 3, slug: arcade, name: Arcade}]}]}}
+  - {name: Nothing found, props: {team: platform, open: true, query: zebra, teams: [{slug: studio, name: Studio, activities: []}]}}
+  - {name: No team, props: {}}
+  - {name: Narrow, props: {team: platform, slug: maps, narrow: true}}

@@ -1,0 +1,190 @@
+api: jobs
+base: /api/jobs
+doc: Jobs, their runs and the queue. A job is a file that people edit, and the files decide. Nothing runs a job here yet, so a run waits in the queue.
+needs: user
+errors:
+  job_missing: {status: 404, message: There is no job with this id., fix: "Read the ids from GET /api/jobs."}
+  run_missing: {status: 404, message: There is no run with this id., fix: "Read the ids from GET /api/jobs/runs."}
+routes:
+  list:
+    get: ""
+    doc: Every job, with its last run.
+    tool: true
+    in:
+      team: {type: str, doc: Only of this team., example: platform}
+      activity: {type: str, doc: Only of this activity., example: maps}
+    sql: |
+      SELECT j.id, j.team, j.activity, j.name, CASE WHEN j.basedir IN ('', 'jobs') THEN j.name ELSE j.basedir || ':' || j.name END AS display, j.description, j.source_path, j.enabled,
+             r.id AS last_run, r.state AS last_state, r.created_at AS last_at, j.updated_at
+      FROM jobs j LEFT JOIN runs r ON r.id = (SELECT max(id) FROM runs WHERE job_id = j.id)
+      WHERE (:team IS NULL OR j.team = :team) AND (:activity IS NULL OR j.activity = :activity)
+      ORDER BY j.name, j.id
+    out: [{id: int, team: str, activity: str, name: str, display: str, description: str, source_path: str, enabled: bool, last_run: int, last_state: str, last_at: time, updated_at: time}]
+  get:
+    get: /{id}
+    doc: One job, with its definition.
+    tool: true
+    in:
+      id: {type: int, doc: The id of the job., example: 1}
+    sql: SELECT * FROM jobs WHERE id = :id
+    one: true
+    none: job_missing
+    out: jobs
+  file:
+    get: /{id}/file
+    doc: "The file of a job as it is now. `changed` says that it is not what was read last."
+    run: jobs.file
+    in:
+      id: {type: int, example: 1}
+    errors:
+      file_missing: {status: 404, message: The file of this job is not there., fix: Register the job again.}
+    out: {id: int, name: str, path: str, text: str, changed: bool}
+  register:
+    post: ""
+    doc: "Checks a job file and takes it over. Send its `text`, which becomes a file of the activity, or the `path` of a file below the files folder or in a repository. The same name in the same activity is the same job."
+    needs: job.manage
+    status: 201
+    run: jobs.register
+    in:
+      text: {type: str, default: "", max: 500000, doc: The file as YAML., example: "{apiVersion: chat/v1, kind: Job, name: hello, stages: [{name: one, steps: [{shell: echo hello}]}]}"}
+      path: {type: str, default: "", max: 1000, doc: "Where the file is, from the files folder or the repository on.", example: teams/platform/maps/jobs/hello.yaml}
+      repo_id: {type: str, default: "", max: 200, doc: The repository that has `path`., example: atlas}
+      team: {type: str, default: "", max: 60, doc: Its team when the file names none., example: platform}
+      activity: {type: str, default: "", max: 60, doc: Its activity when the file names none., example: maps}
+    errors:
+      file_needed: {status: 422, message: "It takes either `text` or `path`, and `repo_id` only with `path`.", fix: Send one of them.}
+      file_missing: {status: 404, message: There is no such file., fix: Look at the path.}
+      file_outside: {status: 422, message: This path leaves its folder., fix: Name a file inside of it.}
+      repo_missing: {status: 404, message: There is no repository with this id., fix: "Read the ids from GET /api/vcs/repos."}
+      scope_wrong: {status: 422, message: The team or the activity is missing or no good name for a folder., fix: "Use small letters, digits and `-`."}
+    out: jobs
+    touches: [data]
+  sync:
+    post: /sync
+    doc: Reads the job files of all teams again. It adds and changes, and never removes a job.
+    needs: job.manage
+    run: jobs.sync
+    out: {read: int, no_file: any, problems: any}
+    touches: [data]
+  enable:
+    patch: /{id}
+    doc: Turns the triggers of a job on or off. It can still be started by hand.
+    needs: job.manage
+    tool: true
+    in:
+      id: {type: int, doc: The id of the job., example: 2}
+      enabled: {type: bool, required: true, example: true}
+    sql: "UPDATE jobs SET enabled = :enabled, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = :id RETURNING *"
+    one: true
+    none: job_missing
+    out: jobs
+    touches: [data]
+  delete:
+    delete: /{id}
+    doc: "Forgets a job, with its runs and its file. A file in a repository stays."
+    needs: job.manage
+    run: jobs.delete
+    in:
+      id: {type: int, example: 2}
+    errors:
+      job_busy: {status: 409, message: This job has runs that have not ended., fix: "Stop them with POST /api/jobs/runs/{id}/stop."}
+    out: {id: int, name: str, file_removed: bool}
+    touches: [data]
+  enqueue:
+    post: /{id}/runs
+    doc: "Puts a run of a job into the queue. It stays there, because nothing runs jobs yet."
+    needs: job.trigger
+    status: 201
+    run: jobs.enqueue
+    in:
+      id: {type: int, example: 1}
+      params: {type: any, doc: "The params that the job declares, each a text.", example: {}}
+      repo: {type: str, default: "", max: 200, doc: The id or the name of the repository it works on., example: atlas}
+      branch: {type: str, default: "", max: 200, doc: The branch it works on., example: main}
+      pr_id: {type: int, doc: The pull request that it checks. That one cannot be merged before the run ended., example: 2}
+    errors:
+      repo_missing: {status: 404, message: There is no such repository., fix: "Read the ids from GET /api/vcs/repos."}
+      pr_missing: {status: 404, message: There is no pull request with this id., fix: "Read the ids from GET /api/vcs/prs."}
+      branch_wrong: {status: 422, message: This is no good name for a branch., fix: "Use letters, digits and `. _ / -`."}
+    out: {id: int, job_id: int, name: str, number: int, state: str, queue_item_id: int, repo_id: str, pr_id: int, created_by: str, created_at: time}
+    touches: [data]
+  runs:
+    get: /runs
+    doc: "Runs of jobs and cycles of factories, the newest first."
+    tool: true
+    in:
+      job: {type: str, doc: Only of this job. An id or a name., example: nightly-review}
+      state: {type: enum, options: [queued, running, blocked, posting, stopping, success, failure, aborted, active, all], doc: "Only in this state. `active` is every one that has not ended."}
+      team: {type: str, doc: Only of this team., example: platform}
+      activity: {type: str, doc: Only of this activity. A cycle has only a team., example: maps}
+      limit: {type: int, min: 1, max: 500, default: 50}
+    sql: |
+      SELECT r.id, r.kind, r.job_id, r.factory_id, r.name, r.number, CASE WHEN coalesce(j.basedir, '') IN ('', 'jobs') THEN '' ELSE j.basedir || ':' END || r.name || '#' || r.number AS label,
+             r.trigger_source, r.state, r.error, r.repo_id, r.pr_id, r.created_by, r.title, r.session_id, r.created_at, r.started_at, r.ended_at, r.updated_at
+      FROM runs r LEFT JOIN jobs j ON j.id = r.job_id LEFT JOIN factories f ON f.id = r.factory_id
+      WHERE (:job IS NULL OR j.name = :job OR CAST(j.id AS TEXT) = :job)
+        AND (:state IS NULL OR :state = 'all' OR r.state = :state OR (:state = 'active' AND r.state IN ('queued', 'running', 'blocked', 'posting', 'stopping')))
+        AND (:team IS NULL OR j.team = :team OR f.team_id = :team) AND (:activity IS NULL OR r.kind = 'cycle' OR j.activity = :activity)
+      ORDER BY r.id DESC LIMIT :limit
+    out: [{id: int, kind: str, job_id: int, factory_id: str, name: str, number: int, label: str, trigger_source: str, state: str, error: str, repo_id: str, pr_id: int, created_by: str, title: str, session_id: str, created_at: time, started_at: time, ended_at: time, updated_at: time}]
+  run:
+    get: /runs/{id}
+    doc: "One run, with its stages and the end of its log. `pending_question` is what it waits for."
+    tool: true
+    in:
+      id: {type: int, doc: The id of the run., example: 1}
+      journal: {type: int, min: 0, max: 1000, default: 20, doc: How many lines of the log.}
+    sql: |
+      SELECT r.*, CASE WHEN coalesce(j.basedir, '') IN ('', 'jobs') THEN '' ELSE j.basedir || ':' END || r.name || '#' || r.number AS label,
+             (SELECT CASE WHEN json_extract(e.data, '$.answer') IS NULL THEN e.data END FROM journal_entries e WHERE e.run_id = r.id AND e.kind = 'qa' ORDER BY e.id DESC LIMIT 1) AS pending_question
+      FROM runs r LEFT JOIN jobs j ON j.id = r.job_id WHERE r.id = :id
+    one: true
+    none: run_missing
+    parts:
+      stages: SELECT id, name, position, group_name, state, sandbox_id, session_id, artifacts, error, started_at, ended_at FROM run_stages WHERE run_id = :id ORDER BY position, id
+      log: SELECT * FROM (SELECT id, stage_name, kind, level, message, data, created_at FROM journal_entries WHERE run_id = :id ORDER BY id DESC LIMIT :journal) ORDER BY id
+    out: {..: runs, label: str, pending_question: json, stages: [{id: int, name: str, position: int, group_name: str, state: str, sandbox_id: str, session_id: str, artifacts: json, error: str, started_at: time, ended_at: time}], log: [{id: int, stage_name: str, kind: str, level: str, message: str, data: json, created_at: time}]}
+  stop:
+    post: /runs/{id}/stop
+    doc: "Stops a run. One that waits in the queue ends at once, and one that runs is asked to end. With `force` that one ends here too. A run that has ended stays as it is."
+    needs: job.trigger
+    in:
+      id: {type: int, doc: The id of the run., example: 3}
+      force: {type: bool, default: false, doc: Whether it ends now.}
+    sql:
+      - {must: SELECT 1 FROM runs WHERE id = :id, error: run_missing}
+      - "UPDATE run_queue_items SET state = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE state = 'queued' AND id = (SELECT queue_item_id FROM runs WHERE id = :id AND state = 'queued')"
+      - |
+        UPDATE run_stages SET state = CASE state WHEN 'pending' THEN 'skipped' ELSE 'aborted' END, ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+        WHERE run_id = :id AND state IN ('pending', 'provisioning', 'running', 'blocked')
+          AND EXISTS (SELECT 1 FROM runs WHERE id = :id AND (state = 'queued' OR (:force AND state IN ('running', 'blocked', 'posting', 'stopping'))))
+      - |
+        UPDATE runs SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+          ended_at = CASE WHEN state = 'queued' OR :force THEN strftime('%Y-%m-%dT%H:%M:%SZ', 'now') ELSE ended_at END,
+          error = CASE WHEN state = 'queued' OR :force THEN 'stopped' ELSE error END,
+          state = CASE WHEN state = 'queued' OR :force THEN 'aborted' ELSE 'stopping' END
+        WHERE id = :id AND state IN ('queued', 'running', 'blocked', 'posting', 'stopping')
+      - SELECT * FROM runs WHERE id = :id
+    one: true
+    out: runs
+    touches: [data]
+  queue:
+    get: /queue
+    doc: "The last things in the queue, and how many there are in each state."
+    sql: |
+      SELECT coalesce(sum(state = 'queued'), 0) AS queued, coalesce(sum(state = 'claimed'), 0) AS claimed, coalesce(sum(state = 'cancelled'), 0) AS cancelled FROM run_queue_items
+    one: true
+    parts:
+      items: SELECT id, kind, job_id, factory_id, source, dedupe_key, payload, state, created_at, claimed_at, updated_at FROM run_queue_items ORDER BY id DESC LIMIT 100
+    out: {queued: int, claimed: int, cancelled: int, items: [run_queue_items]}
+  triggers:
+    get: /triggers
+    doc: "What a trigger put into the queue, the newest first. A trigger has a key, so the same event counts once."
+    in:
+      job: {type: str, doc: Only of this job or factory., example: nightly-review}
+      limit: {type: int, min: 1, max: 500, default: 100}
+    sql: |
+      SELECT q.id, coalesce(j.name, q.factory_id, '') AS name, q.source, q.dedupe_key, q.payload, q.created_at
+      FROM run_queue_items q LEFT JOIN jobs j ON j.id = q.job_id
+      WHERE q.dedupe_key IS NOT NULL AND (:job IS NULL OR j.name = :job OR q.factory_id = :job) ORDER BY q.id DESC LIMIT :limit
+    out: [{id: int, name: str, source: str, dedupe_key: str, payload: json, created_at: time}]

@@ -1,0 +1,144 @@
+component: pat-section
+group: Global
+doc: The personal access tokens of a person, with a dialog to make one. A new token is shown once.
+source: harness/app/src/components/pat_section.rs
+overlay: true
+width: 520px
+height: 330px
+props:
+  pats: {type: list, default: [], doc: "Each one is {id, alias, createdAt, expiresAt, revoked}."}
+  form: {type: bool, default: false, doc: "The dialog is open. The parent closes it when the token exists."}
+  token: {type: str, default: "", doc: The new token. The parent forgets it after `done`.}
+  error: {type: str, default: ""}
+emits:
+  form: "{form}, to open or to close the dialog."
+  create: "{alias, weeks}. No weeks means that it never expires."
+  revoke: "{id}"
+  copy: "{text}, which the page gives to `copy`."
+  done: The new token was read.
+state:
+  alias: ""
+  weeks: ""
+  at: 0
+derive:
+  copied: "at > 0 && $now - at < 1400"
+on:
+  new: |
+    set alias = ''
+    set weeks = ''
+    emit form {form: true}
+  cancel: "emit form {form: false}"
+  keep: ""
+  alias: set alias = event.value
+  weeks: set weeks = event.value
+  create: "emit create {alias: alias, weeks: num(weeks) ?? 0}"
+  revoke(id): "emit revoke {id: id}"
+  copy: |
+    set at = $now
+    emit copy {text: token}
+  done: |
+    set at = 0
+    emit done
+template: |
+  <div class="pats-place">
+    <div class="pats">
+      <div class="pats-head"><span class="pats-title">Personal access tokens</span><button type="button" class="pats-btn" @click="new"><i class="ph ph-plus"/><span>New token</span></button></div>
+      <p :if="error" class="pats-error">{error}</p>
+      <div :for="p in pats" :key="p.id" class="pats-row {p.revoked ? 'is-revoked' : ''}">
+        <i class="ph ph-key pats-icon"/>
+        <div class="pats-main"><span class="pats-alias">{p.alias}</span><span class="pats-meta">created {slice(p.createdAt ?? '', 0, 10)} · {p.expiresAt ? 'expires ' + slice(p.expiresAt, 0, 10) : 'never expires'}</span></div>
+        <span :if="p.revoked" class="pats-chip">revoked</span>
+        <button :else type="button" class="pats-del" title="Revoke this token" aria-label="Revoke this token" @click="revoke(p.id)"><i class="ph ph-trash"/></button>
+      </div>
+      <p :if="!len(pats)" class="pats-empty">No tokens yet.</p>
+      <div :if="token" class="pats-reveal">
+        <div class="pats-reveal-head"><i class="ph ph-key"/><span>copy it now — it is not shown again</span></div>
+        <div class="pats-token-row"><code class="pats-token">{token}</code><button type="button" class="pats-btn pats-copy {copied ? 'is-copied' : ''}" title="{copied ? 'Copied' : 'Copy'}" @click="copy"><i class="ph ph-{copied ? 'check' : 'copy'}"/><span>{copied ? 'Copied' : 'Copy'}</span></button></div>
+        <button type="button" class="pats-btn pats-done" @click="done"><span>Done</span></button>
+      </div>
+    </div>
+    <div :if="form" class="pats-overlay" role="dialog" aria-modal="true" @click="cancel">
+      <div class="pats-card" @click="keep">
+        <div class="pats-card-head"><i class="ph ph-key"/><span>New personal access token</span></div>
+        <Field label="Alias" hint="what this token is for" control="text" placeholder="factory" value={alias} @change="alias"/>
+        <Field label="Expires in weeks" hint="0 = never" control="number" placeholder="0" value={weeks} @change="weeks"/>
+        <div class="pats-card-actions"><button type="button" class="pats-btn" @click="cancel"><span>Cancel</span></button><button type="button" class="pats-btn primary" @click="create"><span>Create</span></button></div>
+      </div>
+    </div>
+  </div>
+css: |
+  .pats-place { display: contents; }
+  .pats { display: flex; flex-direction: column; gap: 4px; }
+  .pats-head { display: flex; align-items: center; gap: 8px; padding: 0 4px 6px; }
+  .pats-title { flex: 1 1 auto; font-size: 13px; font-weight: 700; color: var(--fg); }
+  .pats-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); color: var(--gray); font: inherit; font-size: 11.5px; cursor: pointer;
+  }
+  .pats-btn:hover { color: var(--fg); border-color: var(--accent); }
+  .pats-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; font-size: 12.5px; color: var(--fg); }
+  .pats-row:hover { background: var(--panel-2); }
+  .pats-row.is-revoked { opacity: .55; }
+  .pats-icon { color: var(--gray-dim); }
+  .pats-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .pats-alias { font-weight: 700; }
+  .pats-meta { font-size: 11px; color: var(--gray-dim); white-space: nowrap; }
+  .pats-chip { margin-left: auto; font-size: 10.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--gray); white-space: nowrap; }
+  .pats-del {
+    margin-left: auto; display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 22px; padding: 0; border: 0; border-radius: 6px;
+    background: transparent; color: var(--gray-dim); cursor: pointer;
+    opacity: 0; transition: opacity .12s;
+  }
+  .pats-row:hover .pats-del, .pats-del:focus-visible { opacity: 1; }
+  .pats-del:hover { color: var(--danger, #d9534f); }
+  .pats-empty { margin: 0; font-size: 12px; color: var(--gray-dim); padding: 0 8px; }
+  .pats-error { margin: 0 4px; font-size: 11.5px; color: var(--danger, #d9534f); }
+  .pats-reveal {
+    display: flex; flex-direction: column; gap: 7px;
+    margin-top: 6px; padding: 11px 12px;
+    border: 1px solid color-mix(in srgb, var(--pastel-amber, #f5d8a6) 45%, transparent);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--pastel-amber, #f5d8a6) 8%, transparent);
+  }
+  .pats-reveal-head {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 11px; font-weight: 700; color: var(--pastel-amber, #f5d8a6);
+    letter-spacing: .04em; text-transform: uppercase;
+  }
+  .pats-token-row { display: flex; align-items: center; gap: 6px; }
+  .pats-token {
+    flex: 1 1 auto; min-width: 0;
+    font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px;
+    color: var(--fg); background: var(--panel);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 5px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    user-select: all;
+  }
+  .pats-copy { flex: none; }
+  .pats-copy.is-copied { color: var(--pastel-green, var(--ok, #22c55e)); }
+  .pats-done { align-self: flex-end; }
+  .pats-overlay {
+    position: fixed; inset: 0; z-index: 210;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .62);
+  }
+  .pats-card {
+    width: min(400px, calc(100vw - 32px));
+    display: flex; flex-direction: column; gap: 9px;
+    padding: 16px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: var(--panel);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .55);
+  }
+  .pats-card-head { display: flex; align-items: center; gap: 8px; font: 600 13px/1.4 var(--sans); color: var(--text); }
+  .pats-card-head .ph { font-size: 16px; color: var(--accent); }
+  .pats-card-actions { display: flex; gap: 8px; justify-content: flex-end; padding-top: 5px; }
+  .pats-card-actions .pats-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+states:
+  - {name: Tokens, note: Point at a row to see its button., props: {pats: [{id: 1, alias: factory, createdAt: "2026-11-18T09:12:00.000Z", expiresAt: null}, {id: 2, alias: ci, createdAt: "2026-10-02T14:31:00.000Z", expiresAt: "2026-12-25T14:31:00.000Z"}, {id: 3, alias: old-laptop, createdAt: "2026-08-01T07:05:00.000Z", expiresAt: null, revoked: true}]}}
+  - {name: New token, props: {token: example-token-that-is-shown-only-once-0123456789, pats: [{id: 1, alias: factory, createdAt: "2026-11-18T09:12:00.000Z", expiresAt: null}]}}
+  - {name: Dialog, props: {form: true}}
+  - {name: Error, props: {error: that did not save}}
+  - {name: Empty, props: {}}

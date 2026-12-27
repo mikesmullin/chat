@@ -1,0 +1,51 @@
+component: thread
+group: Inference
+doc: One thread in the memory of a session, with how much is in it. A click opens it.
+source: harness/app/src/components/thread.rs
+width: 520px
+props:
+  label: {type: str, required: true, doc: "How much is in it, such as 12 messages."}
+  ref: {type: str}
+  text: {type: str, required: true}
+  depth: {type: num, default: 0, doc: How many threads are above it.}
+  open: {type: bool}
+  built: {type: bool, default: true, doc: "Its summary is there. Without it the text is grey."}
+  clipped: {type: bool, doc: The text is not all of it.}
+  loading: {type: bool}
+emits:
+  toggle: "{open}, what the person asks for."
+on:
+  toggle: "emit toggle {open: !open}"
+template: |
+  <div class="thread-row" style="--d: {depth}"><button class="thread-card {open ? 'is-open' : ''}" type="button" @click="toggle">
+    <i class="ph ph-caret-right thread-caret"/>
+    <div class="thread-body">
+      <div class="thread-meta"><span class="thread-count">{label}</span><span class="thread-ref">{ref}</span><span :if="clipped" class="thread-clipped">truncated</span><span :if="loading" class="thread-spinner">opening…</span></div>
+      <div class="thread-text {built ? '' : 'unbuilt'}"><Markdown text={text}/></div>
+    </div>
+  </button></div>
+css: |
+  .thread-row { display: flex; gap: 8px; align-items: flex-start; padding-left: calc(var(--d, 0) * 20px); margin-bottom: 6px; line-height: normal; }
+  .thread-card {
+    flex: 1; min-width: 0; display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px;
+    border-radius: 10px; background: var(--panel-2); border: 0; border-left: 2px solid var(--gray-dim);
+    cursor: pointer; text-align: left; color: inherit; font: inherit; width: 100%;
+  }
+  .thread-card:hover { border-left-color: var(--accent); }
+  .thread-card.is-open { border-left-color: var(--accent); }
+  .thread-caret { flex: 0 0 auto; line-height: 18px; color: var(--gray-dim); transition: transform 120ms ease; }
+  .thread-card.is-open .thread-caret { transform: rotate(90deg); }
+  .thread-body { flex: 1; min-width: 0; }
+  .thread-meta { display: flex; gap: 8px; align-items: center; font-size: 11px; color: var(--gray-dim); margin-bottom: 2px; }
+  .thread-count { font-variant-numeric: tabular-nums; }
+  .thread-ref { opacity: .6; font-family: var(--mono, monospace); }
+  .thread-clipped { color: var(--warn, #c9a227); }
+  .thread-text { font-size: 13px; line-height: 1.5; }
+  .thread-text.unbuilt { color: var(--gray-dim); font-style: italic; }
+  .thread-spinner { font-size: 11px; color: var(--gray-dim); }
+states:
+  - {name: Closed, props: {label: 12 messages, ref: t-14, text: "How long the tiles stay in the cache. It ended with **a day**."}}
+  - {name: Open, props: {label: 12 messages, ref: t-14, open: true, text: How long the tiles stay in the cache.}}
+  - {name: Below another, props: {label: 3 messages, ref: t-15, depth: 1, clipped: true, text: Which key the cache has.}}
+  - {name: Opening, props: {label: 3 messages, ref: t-16, depth: 2, loading: true, text: Which key the cache has.}}
+  - {name: Without a summary, props: {label: 1 message, ref: t-17, built: false, text: not summarised yet}}

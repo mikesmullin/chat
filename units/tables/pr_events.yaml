@@ -1,0 +1,17 @@
+table: pr_events
+group: Version control
+doc: Something that happened to a pull request.
+source: harness, conversations.db
+columns:
+  id: {type: int, pk: true, auto: true, doc: The number of the row.}
+  pr_id: {type: int, not_null: true, ref: prs.id, on_delete: cascade, doc: The pull request.}
+  kind: {type: text, not_null: true, doc: Which kind it is.}
+  actor: {type: text, not_null: true, default: "", doc: Who did it.}
+  detail: {type: text, not_null: true, default: "", doc: More about it.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+indexes:
+  idx_pr_events_pr: [pr_id, created_at, id]
+seed:
+  - {id: 1, pr_id: 1, kind: opened, actor: planner, created_at: "2026-12-20T10:12:00Z"}
+  - {id: 2, pr_id: 1, kind: merged, actor: reviewer, detail: "9b1c4e2", created_at: "2026-12-20T15:40:00Z"}
+  - {id: 3, pr_id: 5, kind: opened, actor: builder, created_at: "2026-12-24T13:20:00Z"}

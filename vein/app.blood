@@ -17,7 +17,19 @@ pub struct Inst {
     pub slot_to: u64 = 0
     pub in_canvas: bool = false
     pub node: u32 = 0
+    /// The instances below it are the ones before `end`. `from` and `to` are where its part of the frame is.
+    pub end: u64 = 0
+    pub from: Mark = Mark {}
+    pub to: Mark = Mark {}
+    /// Something in it changed, or shows the time. So it has to be drawn.
+    pub busy: bool = false
+    /// Its own names are what they were in the last frame, so what it gives to a slot is too.
+    pub same: bool = false
 }
+
+/// A place in each of the lists of a frame.
+@derive(Copy)
+pub struct Mark { pub nodes: u32 = 0, pub attrs: u32 = 0, pub on: u32 = 0, pub text: u32 = 0 }
 
 @derive(Copy)
 priv struct Fired { inst: u64, handler: u32, args: Val, event: Val }
@@ -49,6 +61,20 @@ pub struct Rt {
     pub perm: (u64, u64)
     pub live: u64
     pub by_dom: Vec<u32>
+    /// The instances of the last frame, where each one is by its id, and which one it is now.
+    pub before: Vec<Inst>
+    pub before_at: Map<u64, u64>
+    pub moved: Vec<u64>
+    /// The instances whose state changed since the last frame.
+    pub touched: Vec<u64>
+    /// How many instances of this frame show the time.
+    pub timed: u64
+    /// The tree is another one than in the last frame, so a page that reads it has to look again.
+    pub regrown: bool
+    /// How many instances the last frame took over as they were.
+    pub copied: u64
+    /// Draws everything, as if there were no last frame. A test compares the two.
+    pub whole: bool
 }
 
 pub struct App { pub lib: Lib, pub rt: Rt, pub page: str, pub rev: str }
@@ -57,7 +83,7 @@ pub fn Rt.new() -> Rt {
     Rt {
         heap: Heap.new(), scope: Scope.new(), insts: [], kept: Map.new(), frame: Frame.new(), old: Frame.new(), ids: Ids.new(), out: std.bytes.Bytes.new(),
         roots: [], canvas: false, marked: 0, now: 0.0, units: Val.Null, tree: Val.Null, route: Val.Null, ops: Val.Null, dirty: true, cmds: [], queue: [],
-        perm: (0, 0), live: 0, by_dom: [],
+        perm: (0, 0), live: 0, by_dom: [], before: [], before_at: Map.new(), moved: [], touched: [], timed: 0, regrown: false, copied: 0, whole: false,
     }
 }
 
@@ -103,6 +129,7 @@ pub fn App.load(mut a: App, json: [u8]) fails { BadJson } {
     a.rt.live = heap.size()
     a.rt.heap = move heap
     a.rt.insts.clear()
+    a.rt.touched.clear()
     a.lib = move lib
     a.rt.dirty = true
 }
@@ -110,6 +137,8 @@ pub fn App.load(mut a: App, json: [u8]) fails { BadJson } {
 /// Throws away what no instance holds.
 priv fn Rt.compact(mut rt: Rt) {
     if rt.heap.size() < rt.live * 2 + 4_000_000 { return }
+    // The last frame points at what goes away now, so nothing of it can be taken over.
+    rt.forget()
     let to = Heap.new()
     let kept: Map<u64, Vec<Val>> = Map.new()
     for id in rt.kept.keys_view() {
@@ -136,7 +165,8 @@ priv fn Rt.compact(mut rt: Rt) {
 // ── Drawing ─────────────────────────────────────────────────────────────────────────────────────
 
 pub fn App.open(mut a: App, page: str) {
-    if a.page != page { a.page = page.clone(); a.rt.kept = Map.new(); a.rt.insts.clear(); a.rt.marked = 0 }
+    if a.page != page { a.page = page.clone(); a.rt.kept = Map.new(); a.rt.insts.clear(); a.rt.touched.clear(); a.rt.marked = 0 }
+    a.rt.touch(0)
     a.rt.dirty = true
 }
 
@@ -146,7 +176,11 @@ pub fn App.draw(mut a: App) {
     a.rt.dirty = false
     let .Some(unit) = a.lib.find(a.page) else { return }
     // `$tree` is what the frame before drew. When this frame draws another one, it draws once more.
-    for _ in 0..2 {
+    a.rt.remember()
+    for round in 0..2 {
+        a.rt.regrown = round > 0
+        a.rt.timed = 0
+        a.rt.copied = 0
         for inst in a.rt.insts { a.rt.kept.insert(inst.id, inst.state.clone()) }
         a.rt.insts.clear()
         a.rt.compact()
@@ -161,6 +195,8 @@ pub fn App.draw(mut a: App) {
     }
     let kept: Map<u64, Vec<Val>> = Map.new()
     a.rt.kept = move kept
+    a.rt.forget()
+    a.rt.touched.clear()
     patch(a.rt.old, mut a.rt.frame, mut a.rt.ids, mut a.rt.out)
     std.mem.swap(mut a.rt.old, mut a.rt.frame)
     a.rt.by_dom.clear()
@@ -168,11 +204,100 @@ pub fn App.draw(mut a: App) {
     for i in 0..a.rt.old.nodes.len() { a.rt.by_dom[a.rt.old.nodes[i].dom.to_u64()] = i.to_u32() }
 }
 
+/// Says that the state of an instance changed. Only what holds it is drawn again.
+pub fn Rt.touch(mut rt: Rt, inst: u64) { if inst < rt.insts.len() { rt.touched.push(inst) }; rt.dirty = true }
+
+/// Keeps the instances of the last frame, and finds out which of them hold a change.
+priv fn Rt.remember(mut rt: Rt) {
+    for inst in rt.insts { rt.kept.insert(inst.id, inst.state.clone()) }
+    rt.forget()
+    std.mem.swap(mut rt.before, mut rt.insts)
+    for i in 0..rt.before.len() { rt.before[i].same = true }
+    for t in rt.touched {
+        if t >= rt.before.len() { continue }
+        rt.before[t].same = false
+        for k in 0..t + 1 { if rt.before[k].end > t { rt.before[k].busy = true } }
+    }
+    if rt.whole { rt.forget(); return }
+    for i in 0..rt.before.len() { rt.before_at.insert(rt.before[i].id, i); rt.moved.push(0) }
+}
+
+priv fn Rt.forget(mut rt: Rt) { rt.before.clear(); rt.before_at.clear(); rt.moved.clear() }
+
+priv fn Rt.here(rt: Rt) -> Mark { Mark { nodes: rt.frame.nodes.len().to_u32(), attrs: rt.frame.attrs.len().to_u32(), on: rt.frame.on.len().to_u32(), text: rt.frame.text.len().to_u32() } }
+
+/// Which instance of the last frame looks the same as the one to draw. There is none when a prop is another one,
+/// when something in it changed or shows the time, or when its slot has something of an owner that changed.
+priv fn Rt.unchanged(rt: Rt, id: u64, unit: u64, props: Vec<Val>, owner: u64, filled: bool) -> Option<u64> {
+    let .Some(at) = rt.before_at.lookup(id) else { return .None }
+    let was = rt.before[at]
+    // An element that several instances share has the names of all of them.
+    if was.unit != unit || was.busy || !rt.roots.is_empty() || was.props.len() != props.len() || filled != (was.slot_node != NONE) { return .None }
+    for i in 0..props.len() { if !rt.heap.eq(was.props[i], props[i]) { return .None } }
+    let up = owner
+    while filled {
+        if !rt.insts[up].same { return .None }
+        if rt.insts[up].slot_node == NONE { break }
+        up = rt.insts[up].slot_inst
+    }
+    .Some(at)
+}
+
+/// Takes the part of the last frame that `was` drew. All of it is in one piece in each list, so this only moves numbers.
+priv fn Rt.take_over(mut rt: Rt, was: u64, move head: Inst, parent: u32) {
+    let (from, to, end) = (rt.before[was].from, rt.before[was].to, rt.before[was].end)
+    let start = rt.here()
+    let first = rt.insts.len()
+    for k in was..end {
+        rt.moved[k] = first + (k - was)
+        let x = rt.before[k].clone()
+        x.end = first + (x.end - was)
+        x.from = shifted(x.from, from, start)
+        x.to = shifted(x.to, from, start)
+        x.same = true
+        if k == was { x.parent = head.parent; x.heard = head.heard.clone(); x.props = head.props.clone(); x.slot_inst = head.slot_inst; x.slot_from = head.slot_from; x.slot_to = head.slot_to }
+        else {
+            x.parent = if x.parent >= was { first + (x.parent - was) } else { rt.moved[x.parent] }
+            x.slot_inst = if x.slot_inst >= was { first + (x.slot_inst - was) } else { rt.moved[x.slot_inst] }
+        }
+        // What it says is heard by an instance that has another place now too. A new head has its own already.
+        if k != was { for i in 0..x.heard.len() { let to = x.heard[i].inst.to_u64(); x.heard[i].inst = (if to >= was { first + (to - was) } else { rt.moved[to] }).to_u32() } }
+        rt.insts.push(x)
+    }
+    rt.copied += end - was
+    rt.frame.text.push_bytes(rt.old.text.view_range(from.text.to_u64(), to.text.to_u64()))
+    for i in from.attrs.to_u64()..to.attrs.to_u64() { let a = rt.old.attrs[i]; rt.frame.attrs.push(VAttr { name: cut_to(a.name, from.text, start.text), val: cut_to(a.val, from.text, start.text) }) }
+    for i in from.on.to_u64()..to.on.to_u64() {
+        let x = rt.old.on[i]
+        let inst = x.inst.to_u64()
+        x.inst = (if inst >= was && inst < end { first + (inst - was) } else { rt.moved[inst] }).to_u32()
+        rt.frame.on.push(x)
+    }
+    for i in from.nodes..to.nodes {
+        let n = rt.old.nodes[i.to_u64()]
+        let top = n.parent < from.nodes
+        n.tag = cut_to(n.tag, from.text, start.text)
+        n.text = cut_to(n.text, from.text, start.text)
+        n.first = link_to(n.first, from.nodes, start.nodes)
+        n.last = link_to(n.last, from.nodes, start.nodes)
+        n.attrs = cut_to(n.attrs, from.attrs, start.attrs)
+        n.on = cut_to(n.on, from.on, start.on)
+        n.dom = 0
+        n.from = i
+        n.span = if i == from.nodes { to.nodes - from.nodes } else { 0 }
+        if top { n.parent = parent; n.next = 0; let _ = rt.frame.add(n) } else { n.parent = link_to(n.parent, from.nodes, start.nodes); n.next = link_to(n.next, from.nodes, start.nodes); rt.frame.nodes.push(n) }
+    }
+}
+
+priv fn cut_to(c: Cut, from: u32, to: u32) -> Cut { Cut { off: if c.len == 0 { 0 } else { to + (c.off - from) }, len: c.len } }
+priv fn link_to(n: u32, from: u32, to: u32) -> u32 { if n == 0 { 0 } else { to + (n - from) } }
+priv fn shifted(m: Mark, from: Mark, to: Mark) -> Mark { Mark { nodes: to.nodes + (m.nodes - from.nodes), attrs: to.attrs + (m.attrs - from.attrs), on: to.on + (m.on - from.on), text: to.text + (m.text - from.text) } }
+
 /// The instances inside of a canvas, in the order of the page.
 priv fn Rt.tree_of(mut rt: Rt, lib: Lib) -> Val {
     let rows: Vec<Val> = []
     let depth: Vec<u64> = []
-    let keys: Vec<Val> = [rt.heap.str("id"), rt.heap.str("name"), rt.heap.str("depth"), rt.heap.str("parent"), rt.heap.str("root"), rt.heap.str("props")]
+    let keys: Vec<Val> = [rt.heap.str("id"), rt.heap.str("name"), rt.heap.str("depth"), rt.heap.str("parent"), rt.heap.str("root"), rt.heap.str("props"), rt.heap.str("shown")]
     let top: Vec<u64> = []
     for i in 0..rt.insts.len() {
         let (id, unit, parent, inside) = (rt.insts[i].id, rt.insts[i].unit, rt.insts[i].parent, rt.insts[i].in_canvas)
@@ -182,7 +307,9 @@ priv fn Rt.tree_of(mut rt: Rt, lib: Lib) -> Val {
         if !inside { continue }
         let given: Vec<Val> = []
         for k in 0..rt.insts[i].props.len() { given.push(rt.heap.str(lib.units[unit].props[k].name)); given.push(rt.insts[i].props[k]) }
-        let row: Vec<Val> = [keys[5], rt.heap.obj(given), keys[0], rt.heap.str(hex(id)), keys[1], rt.heap.str(lib.units[unit].name), keys[2], Val.of_u64(d), keys[3], if d > 0 { rt.heap.str(hex(rt.insts[parent].id)) } else { Val.Null }, keys[4], rt.heap.str(hex(top[i]))]
+        // A component may draw nothing for now, such as a message without a text.
+        let shown = rt.insts[i].to.nodes > rt.insts[i].from.nodes
+        let row: Vec<Val> = [keys[6], Val.Bool(shown), keys[5], rt.heap.obj(given), keys[0], rt.heap.str(hex(id)), keys[1], rt.heap.str(lib.units[unit].name), keys[2], Val.of_u64(d), keys[3], if d > 0 { rt.heap.str(hex(rt.insts[parent].id)) } else { Val.Null }, keys[4], rt.heap.str(hex(top[i]))]
         rows.push(rt.heap.obj(row))
     }
     rt.heap.list(rows)
@@ -192,6 +319,15 @@ priv fn Rt.tree_of(mut rt: Rt, lib: Lib) -> Val {
 priv fn Rt.mount(mut rt: Rt, lib: Lib, at: u64, move props: Vec<Val>, parent: u32) {
     let (id, unit) = (rt.insts[at].id, rt.insts[at].unit)
     let u = lib.units[unit]
+    rt.insts[at].from = rt.here()
+    let clocks = rt.timed
+    if u.timed { rt.timed += 1 }
+    if rt.before_at.lookup(id) is .Some(b) {
+        rt.moved[b] = at
+        let same = rt.before[b].same && rt.before[b].unit == unit && !u.timed && !(u.kind == .Page && rt.regrown) && rt.before[b].props.len() == props.len()
+        for i in 0..props.len() { if same && !rt.heap.eq(rt.before[b].props[i], props[i]) { same = false } }
+        rt.insts[at].same = same
+    }
     let fresh = rt.scope.binds.len()
     let floor = rt.scope.floor
     for i in 0..u.props.len() { rt.scope.add(u.props[i].sym, props[i]) }
@@ -216,6 +352,9 @@ priv fn Rt.mount(mut rt: Rt, lib: Lib, at: u64, move props: Vec<Val>, parent: u3
     if u.kind == .Component { rt.roots.push(at) }
     if u.ok() { rt.nodes(lib, unit, at, u.roots, parent, id) } else { rt.broken(u, parent, id) }
     rt.roots.clear()
+    rt.insts[at].end = rt.insts.len()
+    rt.insts[at].to = rt.here()
+    rt.insts[at].busy = rt.timed != clocks
     rt.scope.binds.truncate(fresh)
     rt.scope.floor = floor
 }
@@ -290,6 +429,9 @@ priv fn Rt.node(mut rt: Rt, lib: Lib, unit: u64, inst: u64, at: u32, parent: u32
             let from = rt.frame.attrs.len()
             rt.attrs(lib, unit, n)
             if n.canvas { rt.attr("data-canvas", "") }
+            // The host sends these only for an element that asks, because a pointer moves all the time.
+            let moves = [x.event.clone() for x in n.on if x.event == "enter" || x.event == "leave" || x.event == "move" || x.event == "drag" || x.event == "wheel"]
+            if !moves.is_empty() { rt.attr("data-on", std.text.join(moves, " ")) }
             rt.frame.nodes[el.to_u64()].attrs = Cut { off: from.to_u32(), len: (rt.frame.attrs.len() - from).to_u32() }
             let on = rt.frame.on.len()
             for i in 0..n.on.len() { let x = rt.hear(lib, unit, inst, at, i); rt.frame.on.push(x) }
@@ -299,6 +441,7 @@ priv fn Rt.node(mut rt: Rt, lib: Lib, unit: u64, inst: u64, at: u32, parent: u32
             rt.nodes(lib, unit, inst, n.kids, el, here)
             rt.canvas = outer
         },
+        .Rich => { let v = lib.code.run(mut rt.heap, mut rt.scope, n.text); rt.rich(lib.units[unit].name, v, parent, here, 0) },
         .Slot => {
             let (su, sn, si, from, to) = (rt.insts[inst].slot_unit, rt.insts[inst].slot_node, rt.insts[inst].slot_inst, rt.insts[inst].slot_from, rt.insts[inst].slot_to)
             if sn == NONE { return }
@@ -328,10 +471,12 @@ priv fn Rt.node(mut rt: Rt, lib: Lib, unit: u64, inst: u64, at: u32, parent: u32
             for i in 0..n.on.len() { heard.push(rt.hear(lib, unit, inst, at, i)) }
             let from = rt.scope.floor
             let to = rt.scope.binds.len()
-            rt.insts.push(Inst {
+            let next = Inst {
                 id: here, unit: child, parent: inst, heard, in_canvas: rt.canvas,
                 slot_unit: unit, slot_node: if n.kids.is_empty() { NONE } else { at }, slot_inst: inst, slot_from: from, slot_to: to,
-            })
+            }
+            if rt.unchanged(here, child, props, inst, !n.kids.is_empty()) is .Some(was) { next.props = move props; rt.take_over(was, move next, parent); return }
+            rt.insts.push(move next)
             rt.mount(lib, rt.insts.len() - 1, move props, parent)
         },
     }
@@ -343,6 +488,31 @@ priv fn Rt.hear(mut rt: Rt, lib: Lib, unit: u64, inst: u64, node: u32, at: u64) 
     for e in x.args { args.push(lib.code.run(mut rt.heap, mut rt.scope, e)) }
     let list = if args.is_empty() { Val.Null } else { rt.heap.list(args) }
     Heard { unit: unit.to_u32(), node, at: at.to_u32(), inst: inst.to_u32(), args: list }
+}
+
+/// Draws what `md` and `code` give. Only the tags of [[RICH_TAGS]] and safe links come through.
+priv fn Rt.rich(mut rt: Rt, scope: str, v: Val, parent: u32, path: u64, deep: u64) {
+    if deep > 40 { return }
+    for i in 0..v.len() {
+        let x = rt.heap.at(v, i)
+        let key = hash_mix(path, i + 1)
+        if !(x is .Obj { .. }) {
+            let off = rt.frame.text.len()
+            rt.heap.show(x, mut rt.frame.text)
+            let _ = rt.frame.add(VNode { tag: Cut { off: 0, len: 0 }, text: Cut { off: off.to_u32(), len: (rt.frame.text.len() - off).to_u32() }, key, parent })
+            continue
+        }
+        let want = rt.heap.field_str(x, "t")
+        let at = rt.element(if RICH_TAGS.any({ t => t == want }) { want.clone() } else { "span" }, key, parent, false)
+        let from = rt.frame.attrs.len().to_u32()
+        rt.attr("class", "${rt.heap.field_str(x, "c")} s-$scope".trim())
+        let to = rt.heap.field_str(x, "h")
+        if want == "a" && safe_link(to) { rt.attr("href", to); if !to.starts_with("/") && !to.starts_with("#") { rt.attr("target", "_blank"); rt.attr("rel", "noopener noreferrer") } }
+        if want == "ol" && rt.heap.has(x, "s") { rt.attr("start", "${rt.heap.field(x, "s").num().to_i64()}") }
+        rt.frame.nodes[at.to_u64()].attrs = Cut { off: from, len: rt.frame.attrs.len().to_u32() - from }
+        let kids = rt.heap.field(x, "k")
+        rt.rich(scope, kids, at, key, deep + 1)
+    }
 }
 
 priv fn Rt.attrs(mut rt: Rt, lib: Lib, unit: u64, n: TNode) {
@@ -380,8 +550,11 @@ priv fn Rt.attrs(mut rt: Rt, lib: Lib, unit: u64, n: TNode) {
 
 /// An event at a DOM node. It goes up to the first node that listens, and stops there.
 pub fn App.event(mut a: App, dom: u32, name: str, payload: [u8]) -> bool {
+    // New units came, and the frame on the screen is still of the old ones. The next draw is a moment away.
+    if a.rt.insts.is_empty() { return false }
     let at = a.rt.by_dom.get_cloned(dom.to_u64()) ?? 0
     let event = a.rt.heap.parse(payload) ?? Val.Null
+    let away = name == "click" && a.outside(at, event)
     while at != 0 {
         let n = a.rt.old.nodes[at.to_u64()]
         for i in 0..n.on.len.to_u64() {
@@ -395,7 +568,26 @@ pub fn App.event(mut a: App, dom: u32, name: str, payload: [u8]) -> bool {
         }
         at = n.parent
     }
-    false
+    if away { a.settle() }
+    away
+}
+
+/// Tells every element that listens to `@outside` and does not hold the node that was clicked. So a menu closes without a listener of its own.
+priv fn App.outside(mut a: App, at: u32, event: Val) -> bool {
+    let holds: Vec<u32> = []
+    let up = at
+    while up != 0 { holds.push(up); up = a.rt.old.nodes[up.to_u64()].parent }
+    let any = false
+    for k in 0..a.rt.old.nodes.len() {
+        let n = a.rt.old.nodes[k]
+        if n.on.len == 0 || holds.contains(k.to_u32()) { continue }
+        for i in 0..n.on.len.to_u64() {
+            let x = a.rt.old.on[n.on.off.to_u64() + i]
+            let l = a.lib.units[x.unit.to_u64()].nodes[x.node.to_u64()].on[x.at.to_u64()]
+            if l.event == "outside" { a.rt.queue.push(Fired { inst: x.inst.to_u64(), handler: l.handler, args: x.args, event }); any = true }
+        }
+    }
+    any
 }
 
 /// Makes the app dirty when an instance on the page shows `$now`.
@@ -449,7 +641,7 @@ priv fn Rt.fire(mut rt: Rt, lib: Lib, inst: u64, handler: u32, args: Val, event:
                 let to = if s.path.is_empty() { v } else { rt.replaced(lib, rt.insts[inst].state[which], s.path, 0, v) }
                 rt.insts[inst].state[which] = to
                 rt.scope.put(s.sym, to)
-                rt.dirty = true
+                rt.touch(inst)
             },
             .Emit => rt.raise(lib, inst, s.name, v),
             .Call => {
@@ -460,7 +652,7 @@ priv fn Rt.fire(mut rt: Rt, lib: Lib, inst: u64, handler: u32, args: Val, event:
                 let to = rt.heap.with(if was is .Obj { .. } { was } else { rt.heap.obj([]) }, k, Val.Bool(true))
                 rt.insts[inst].state[which] = to
                 rt.scope.put(s.sym, to)
-                rt.dirty = true
+                rt.touch(inst)
                 let op = if s.path.is_empty() { s.name.clone() } else { let n = lib.code.run(mut rt.heap, mut rt.scope, s.path[0]); rt.heap.text_of(n) }
                 rt.request(op, v, lib.code.syms[s.sym.to_u64()])
             },
@@ -470,7 +662,11 @@ priv fn Rt.fire(mut rt: Rt, lib: Lib, inst: u64, handler: u32, args: Val, event:
             .Mark => {
                 let t = rt.shown(v)
                 let id: u64 = 0
-                for i in rt.insts { if hex(i.id) == t { id = i.id } }
+                for k in 0..rt.insts.len() {
+                    let is_it = hex(rt.insts[k].id) == t
+                    if is_it { id = rt.insts[k].id }
+                    if is_it || rt.insts[k].id == rt.marked { rt.touch(k) }
+                }
                 rt.marked = id
                 rt.dirty = true
             },
@@ -585,6 +781,6 @@ pub fn App.answer(mut a: App, into: str, status: u32, body: [u8]) {
         a.rt.heap.str("data"), data, a.rt.heap.str("loading"), Val.Bool(false),
     ]
     a.rt.insts[0].state[which] = a.rt.heap.obj(row)
-    a.rt.dirty = true
+    a.rt.touch(0)
     a.tell("${into}_done", "null")
 }

@@ -1,0 +1,16 @@
+table: resource
+group: People
+doc: "Something with an owner, that others can be let into."
+source: harness, conversations.db
+unique:
+  - [schema, name]
+columns:
+  id: {type: int, pk: true, doc: The number of the row.}
+  schema: {type: text, not_null: true, default: "chat", doc: The part of the app it is in.}
+  name: {type: text, not_null: true, doc: Its id there.}
+  kind: {type: text, not_null: true, doc: Which kind it is.}
+  owner_id: {type: int, not_null: true, ref: principal.id, doc: Who owns it.}
+indexes:
+  idx_resource_owner: [owner_id]
+seed:
+  - {id: 1, name: s-tiles, kind: session, owner_id: 1}

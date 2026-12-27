@@ -1,0 +1,92 @@
+component: mcp-menu
+group: Inference
+doc: The page of the MCP servers. Each one can be used by the activity or not, and its connection can be opened and closed.
+source: harness/app/src/components/mcp_menu.rs, session_state.rs
+width: 420px
+props:
+  mcps: {type: list, default: [], doc: "Each one is {name, description, enabled, connected, disabled}. One that is disabled in the settings has no button for its connection."}
+  busy: {type: str, default: "", doc: The name of the server that connects now.}
+  error: {type: str, default: ""}
+emits:
+  enable: "{name}, to use it in this activity or to stop that."
+  connect: "{name}, to open its connection or to close it."
+on:
+  enable(name): "emit enable {name: name}"
+  connect(name): "emit connect {name: name}"
+template: |
+  <div class="mcp-menu">
+    <PageTitle label="MCPs" icon="plugs"/>
+    <div class="mcp-list">
+      <p :if="error" class="mcp-error"><i class="ph ph-x-circle"/><span>{error}</span></p>
+      <div :for="s in mcps" :key="s.name" class="mcp-row {s.enabled ? 'is-enabled' : 'is-off'} {s.connected ? 'is-connected' : ''} {busy == s.name ? 'is-busy' : ''}" title="{s.description || s.name}">
+        <i class="ph ph-plugs"/>
+        <span class="mcp-name">{s.name}</span>
+        <button type="button" class="mcp-enable" title="{s.enabled ? 'Enabled for this activity — click to disable' : 'Not enabled for this activity — click to enable'}" aria-pressed="{s.enabled ? 'true' : 'false'}" disabled={busy == s.name} @click="enable(s.name)"><i class="ph ph-{s.enabled ? 'check-circle' : 'circle'}"/></button>
+        <span class="mcp-state" title="{s.connected ? 'connected' : 'not connected'} (global)"><span class="state-ball"></span></span>
+        <button :if="!s.disabled" type="button" class="mcp-toggle" title="{s.connected ? 'Disconnect ' : 'Reconnect '}{s.name}" disabled={busy == s.name} @click="connect(s.name)"><i class="ph ph-{busy == s.name ? 'circle-notch mcp-spin' : s.connected ? 'plugs-connected' : 'plug'}"/></button>
+      </div>
+      <p :if="!len(mcps)" class="mcp-empty">No MCP servers configured.</p>
+    </div>
+  </div>
+css: |
+  .mcp-menu { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .mcp-list { display: flex; flex-direction: column; gap: 1px; }
+  .mcp-row {
+    display: flex; align-items: center; gap: 8px;
+    width: 100%; text-align: left;
+    border: 0; border-radius: 7px;
+    background: transparent; color: var(--muted);
+    padding: 4px 8px; font: inherit; font-size: 12px; line-height: 18px;
+  }
+  .mcp-row:hover { background: var(--panel-2); color: var(--text); }
+  .mcp-row.is-off { opacity: .45; }
+  .mcp-row.is-enabled .mcp-name { color: var(--fg); }
+  .mcp-row > .ph { flex: 0 0 auto; color: var(--gray-dim); font-size: 11px; line-height: 1; }
+  .mcp-state { display: inline-flex; align-items: center; flex: 0 0 auto; }
+  .state-ball {
+    position: relative; z-index: 1; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--gray-dim); box-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+  }
+  .mcp-row.is-connected .state-ball {
+    background: var(--ok);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 55%, transparent), 0 1px 2px rgba(0, 0, 0, .45);
+  }
+  .mcp-row.is-busy .state-ball { background: var(--pastel-amber); animation: mcp-connect-ping 1.1s cubic-bezier(0, 0, 0.2, 1) infinite; }
+  @keyframes mcp-connect-ping {
+    0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--pastel-amber) 60%, transparent), 0 1px 2px rgba(0, 0, 0, .45); }
+    70%  { box-shadow: 0 0 0 7px transparent, 0 1px 2px rgba(0, 0, 0, .45); }
+    100% { box-shadow: 0 0 0 0 transparent, 0 1px 2px rgba(0, 0, 0, .45); }
+  }
+  @media (prefers-reduced-motion: reduce) { .mcp-row.is-busy .state-ball { animation: none; } }
+  .mcp-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mcp-enable, .mcp-toggle {
+    flex: 0 0 auto;
+    width: 22px; height: 22px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 6px;
+    background: transparent; color: var(--gray-dim);
+    cursor: pointer; font: inherit; line-height: 1;
+    transition: color .13s, background .13s;
+  }
+  .mcp-enable:hover, .mcp-toggle:hover { color: var(--accent); background: var(--panel-2); }
+  .mcp-enable:disabled, .mcp-toggle:disabled { opacity: .5; cursor: not-allowed; }
+  .mcp-enable .ph, .mcp-toggle .ph { font-size: 13px; line-height: 1; }
+  .mcp-row.is-enabled .mcp-enable { color: var(--ok); }
+  .mcp-spin { animation: mcp-spin 1s linear infinite; }
+  @keyframes mcp-spin { to { transform: rotate(360deg); } }
+  .mcp-error {
+    display: flex; align-items: flex-start; gap: 6px;
+    margin: 6px 8px 2px; padding: 6px 8px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--err) 14%, transparent);
+    color: var(--err);
+    font-size: 11px; line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .mcp-error > .ph { flex: 0 0 auto; margin-top: 1px; }
+  .mcp-empty { margin: 0; padding: 10px 0; color: var(--gray-dim); font-size: 11px; }
+states:
+  - {name: Servers, props: {mcps: [{name: browser, description: "Opens pages, reads them and takes pictures of them.", enabled: true, connected: true}, {name: desktop, description: Moves the pointer and types., enabled: true, connected: false}, {name: files, description: Reads and writes the files of the project., enabled: false, connected: true}, {name: a-server-with-a-name-that-is-too-long-for-the-width-of-the-column, enabled: false, connected: false}, {name: old-search, enabled: false, connected: false, disabled: true}]}}
+  - {name: Busy, props: {busy: desktop, mcps: [{name: browser, enabled: true, connected: true}, {name: desktop, enabled: true, connected: false}]}}
+  - {name: Error, props: {error: "desktop: the server did not answer within 10 seconds", mcps: [{name: desktop, enabled: true, connected: false}]}}
+  - {name: Empty, props: {}}

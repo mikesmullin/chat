@@ -1,0 +1,48 @@
+component: job-row
+group: Jobs
+doc: One job in the menu, with its schedule. A job whose schedule is off is dim.
+source: harness/app/src/components/job_row.rs
+width: 320px
+props:
+  job: {type: obj, required: true, doc: "{name, display, cron, enabled}. Without a display name it shows the name, and without a cron there is no schedule."}
+  active: {type: bool, default: false, doc: Its panel is open.}
+emits:
+  toggle: "{name}, the job that was clicked."
+on:
+  toggle: "emit toggle {name: job.name}"
+template: |
+  <div class="job-row {active ? 'is-active' : ''} {job.enabled ? '' : 'job-row-off'}" @click="toggle">
+    <span class="job-row-name"><i class="ph ph-briefcase"/><span>{job.display || job.name}</span></span>
+    <span :if="job.cron" class="job-row-cron">{job.cron}</span>
+  </div>
+css: |
+  .job-row {
+    display: flex; align-items: center; gap: 7px;
+    padding: 5px 8px; border-radius: 8px;
+    border: 1px solid transparent;
+    color: var(--gray); font-size: 12px; cursor: pointer;
+  }
+  .job-row:hover { background: var(--panel-2); color: var(--fg); }
+  .job-row.is-active {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--fg);
+  }
+  .job-row-name {
+    flex: 1 1 auto; min-width: 0; min-width: 0;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .job-row-name > span {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .job-row-name > i { font-size: 13px; line-height: 1; color: var(--gray-dim); flex: 0 0 auto; }
+  .job-row-cron {
+    flex: 0 0 auto; font-size: 10.5px; color: var(--gray-dim);
+    display: inline-flex; align-items: center; gap: 3px;
+  }
+  .job-row-off { opacity: .5; }
+states:
+  - {name: With a schedule, props: {job: {name: nightly-review, cron: "0 2 * * *", enabled: true}}}
+  - {name: Active, props: {active: true, job: {name: nightly-review, cron: "0 2 * * *", enabled: true}}}
+  - {name: Off, props: {job: {name: dependency-update, display: Dependency update, cron: "0 6 * * 1", enabled: false}}}
+  - {name: By hand, props: {job: {name: release-notes, enabled: true}}}

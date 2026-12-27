@@ -1,0 +1,60 @@
+component: worker-form
+group: Factory
+doc: The form of a worker. The parent keeps the draft. A new worker has no `original`, and then the form asks for the name and has no bin.
+source: harness/app/src/components/worker_form.rs
+width: 460px
+props:
+  draft: {type: obj, required: true, doc: "{original, path, name, description, model, inheritedModel, runner, icon, accentColor, prompt}"}
+  error: {type: str}
+  saved: {type: bool, doc: The save button shows a check for a moment.}
+  confirm: {type: bool, doc: The bin was pressed once at first.}
+emits:
+  draft: "{draft}, all of it, with each key."
+  save: "{}"
+  remove: "{}, from the second click on the bin."
+state:
+  armed: "=confirm"
+on:
+  set(key): "emit draft {draft: put(draft, key, event.value)}"
+  save: emit save
+  remove: |
+    when armed: emit remove
+    set armed = !armed
+template: |
+  <div class="wf">
+    <FormToolbar>
+      <FormTool title="Save" icon="floppy-disk" variant="primary" saved={saved} @press="save"/>
+      <FormTool :if="draft.original" title={armed ? 'Really delete?' : 'Delete'} icon="trash" variant="danger" confirm={armed} @press="remove"/>
+    </FormToolbar>
+    <PageTitle label={draft.original ? 'Worker ' + draft.original : 'New worker'} icon={draft.icon || 'robot'} under_toolbar={true}><span :if="draft.path" class="wf-path">{draft.path}</span></PageTitle>
+    <p :if="error" class="wf-error">{error}</p>
+    <div :if="!draft.original" class="wf-field"><div class="wf-label">name (its folder under agents/)</div><TextInput label="name" value={draft.name} placeholder="reviewer" @change="set('name')"/></div>
+    <div class="wf-field"><div class="wf-label">description</div><TextInput label="description" value={draft.description} placeholder="What this worker does." @change="set('description')"/></div>
+    <div class="wf-pair">
+      <div class="wf-field"><div class="wf-label">model</div><TextInput label="model" value={draft.model} placeholder="inherits the factory default" @change="set('model')"/><span :if="!draft.model && draft.inheritedModel" class="wf-label">inherits {draft.inheritedModel}</span></div>
+      <div class="wf-field"><div class="wf-label">runner</div><TextInput label="runner" value={draft.runner} placeholder="inherits the factory default" @change="set('runner')"/></div>
+    </div>
+    <div class="wf-pair">
+      <div class="wf-field"><div class="wf-label">icon</div><TextInput label="icon" value={draft.icon} placeholder="robot" @change="set('icon')"/></div>
+      <div class="wf-field"><div class="wf-label">accent colour</div><TextInput label="accent colour" value={draft.accentColor} placeholder="#a78bfa" @change="set('accentColor')"/></div>
+    </div>
+    <div class="wf-field"><div class="wf-label">prompt</div><TextArea label="prompt" value={draft.prompt ?? ''} placeholder="The worker's system prompt." rows={8} @change="set('prompt')"/></div>
+  </div>
+css: |
+  .wf { display: flex; flex-direction: column; gap: 10px; font-size: 16px; line-height: normal; }
+  .wf-path { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; color: var(--gray-dim); }
+  .wf-field { display: flex; flex-direction: column; gap: 4px; }
+  .wf-label { font-size: 11px; color: var(--gray-dim); }
+  .wf-pair { display: flex; gap: 8px; }
+  .wf-pair > .wf-field { flex: 1 1 0; min-width: 0; }
+  .wf-error { margin: 0; font-size: 11.5px; color: var(--danger, #d9534f); }
+states:
+  - {name: New, props: {draft: {inheritedModel: "muse:opus"}}}
+  - name: Edit
+    props:
+      draft: {original: reviewer, path: agents/reviewer/worker.yaml, name: reviewer, description: Reads the change and asks for fixes., model: "muse:opus", runner: local, icon: seal-check, accentColor: "#f0b8ce", prompt: "You review a change.\nAsk for a fix when a test is missing."}
+  - name: Bin is armed
+    props: {confirm: true, draft: {original: scout, path: agents/scout/worker.yaml, name: scout}}
+  - name: Saved
+    props: {saved: true, draft: {original: scout, path: agents/scout/worker.yaml, name: scout, description: Looks for the files of a task.}}
+  - {name: Error, props: {error: a worker needs a name, draft: {description: Looks for the files of a task.}}}

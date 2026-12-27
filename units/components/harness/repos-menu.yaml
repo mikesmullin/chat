@@ -1,0 +1,33 @@
+component: repos-menu
+group: Version control
+doc: Every repository that the app knows.
+source: harness/app/src/components/repos_menu.rs
+width: 300px
+props:
+  repos: {type: list, default: [], doc: "Each one is {id, name}."}
+  selected: {type: any, doc: The id of the repository in the panel.}
+  can_add: {type: bool, default: true, doc: This person may add a repository.}
+emits:
+  toggle: "{id, name}, the repository that was clicked."
+  add: The plus was clicked.
+on:
+  toggle(r): "emit toggle {id: r.id, name: r.name}"
+  add: emit add
+template: |
+  <div class="repos-menu">
+    <PageTitle label="Repos" icon="github-logo"><PageAction :if="can_add" icon="plus" tip="Add repo" @press="add"/></PageTitle>
+    <div class="repos-list">
+      <div :for="r in repos" :key="r.id" class="repos-item"><RepoCard repo={r} selected={selected == r.id} @toggle="toggle(r)"/></div>
+      <p :if="len(repos) == 0" class="repos-empty">No repos tracked yet.</p>
+    </div>
+  </div>
+css: |
+  .repos-menu { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .repos-list { display: flex; flex-direction: column; gap: 1px; }
+  .repos-empty {
+    margin: 0; padding: 10px 0;
+    color: var(--gray-dim); font-size: 11px;
+  }
+states:
+  - {name: List, props: {can_add: true, selected: lantern, repos: [{id: atlas, name: atlas}, {id: lantern, name: lantern}]}}
+  - {name: Empty, note: This person may not add one., props: {can_add: false}}

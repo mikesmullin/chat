@@ -1,0 +1,66 @@
+component: presence
+group: Inference
+doc: Who takes part in a session, as a row of discs that overlap. The person who looks at it is always the last one.
+source: harness/app/src/components/presence.rs
+props:
+  participants: {type: list, default: [], doc: "Each one is {id, kind, handle, agentName, icon, accentColor, current, active}. The kind is user or agent."}
+  agents: {type: obj, default: {}, doc: "The look of the agents by handle, each {icon, accent}, for a participant that does not bring its own."}
+  cap: {type: num, default: 0, doc: How many discs there are at most. The rest is a number. 0 shows all.}
+  compact: {type: bool, default: false}
+  clickable: {type: bool, default: false, doc: A click on an agent opens it.}
+  username: {type: str, default: "", doc: What the pointer shows on the disc of the person who looks at it. Without it that is You.}
+emits:
+  open: "{name}, the agent that was clicked."
+derive:
+  mine: "filter(participants, p => p.current || (p.kind == 'user' && p.handle == 'user'))"
+  others: "filter(participants, p => !(p.current || (p.kind == 'user' && p.handle == 'user')))"
+  seats: "map(slice(others, 0, max(0, (cap > 0 ? cap : len(participants)) - len(mine))), p => merge(p, {me: false})) + map(mine, p => merge(p, {me: true}))"
+  more: max(0, len(participants) - len(seats))
+on:
+  open(p): "emit open {name: p.agentName || p.handle}"
+template: |
+  <div class="presence-seats {compact ? 'is-compact' : ''}">
+    <span :for="p, i in seats" :key="p.id ?? p.handle" class="presence-seat {clickable && p.kind == 'agent' ? 'is-clickable' : ''}" style="--z:{100 - i};--agent-accent:{p.me || p.kind == 'user' ? '#aaaaaa' : p.accentColor || agents[p.handle].accent || '#a78bfa'}" title="{p.me ? username || 'You' : p.handle}">
+      <span :if="clickable && p.kind == 'agent'" class="seat-disc {p.active == false ? 'is-off' : ''}" @click="open(p)"><i class="ph ph-{p.icon || agents[p.handle].icon || 'robot'}"/></span>
+      <span :else class="seat-disc {p.active == false ? 'is-off' : ''}"><i class="ph ph-{p.me || p.kind == 'user' ? 'user' : p.icon || agents[p.handle].icon || 'robot'}"/></span>
+    </span>
+    <button :if="more > 0" type="button" class="presence-more">+{more}</button>
+  </div>
+css: |
+  .presence-seats { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; }
+  .presence-seats.is-compact .seat-disc { width: 16px; height: 16px; }
+  .presence-seats.is-compact .seat-disc > i { font-size: 9px; }
+  .presence-seats.is-compact .presence-more { width: 16px; height: 16px; font-size: 9px; }
+  .presence-seat { position: relative; display: inline-flex; z-index: var(--z, 0); }
+  .presence-seat:hover { z-index: 999; }
+  .presence-seat + .presence-seat { margin-left: -6px; }
+  .presence-seat.is-clickable { cursor: pointer; }
+  .presence-seat.is-clickable:hover .seat-disc { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--agent-accent); }
+  .seat-disc {
+    width: 22px; height: 22px; flex: 0 0 auto;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--agent-accent) 14%, var(--panel-2));
+    color: var(--agent-accent);
+    box-shadow: 0 0 0 2px var(--panel);
+  }
+  .seat-disc > i { font-size: 12px; line-height: 1; }
+  .seat-disc.is-off { background: var(--panel); color: var(--gray-dim); }
+  .presence-more {
+    position: relative;
+    width: 22px; height: 22px; flex: 0 0 auto;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 50%;
+    background: var(--panel-2); color: var(--muted);
+    font-family: var(--mono); font-size: 10px; line-height: 1;
+    cursor: pointer;
+    margin-left: -6px;
+    box-shadow: 0 0 0 2px var(--panel);
+  }
+  .presence-more:hover { color: var(--accent-soft); background: var(--accent-glow); }
+states:
+  - {name: Full, props: {cap: 6, clickable: true, username: ann, participants: [{id: 0, kind: user, handle: user, current: true}, {id: 1, kind: agent, handle: planner, icon: compass, accentColor: "#38bdf8"}, {id: 2, kind: agent, handle: builder, icon: hammer, accentColor: "#be5cff"}, {id: 3, kind: agent, handle: reviewer, icon: seal-check, accentColor: "#de4a91"}, {id: 4, kind: agent, handle: tester, icon: flask, accentColor: "#2bc5c2"}, {id: 5, kind: agent, handle: writer, icon: pencil-simple, accentColor: "#eeff00"}, {id: 6, kind: agent, handle: scout, icon: binoculars}, {id: 7, kind: user, handle: ben}]}}
+  - {name: Compact, props: {cap: 4, compact: true, agents: {planner: {icon: compass, accent: "#38bdf8"}, builder: {icon: hammer, accent: "#be5cff"}}, participants: [{kind: user, handle: user}, {kind: agent, handle: planner}, {kind: agent, handle: builder}, {kind: agent, handle: reviewer}, {kind: agent, handle: tester}]}}
+  - {name: Alone, props: {cap: 4, compact: true, participants: [{id: 0, kind: user, handle: user, current: true}]}}
+  - {name: Gone, props: {participants: [{id: 1, kind: agent, handle: planner, icon: compass, accentColor: "#38bdf8", active: false}, {id: 2, kind: agent, handle: builder, icon: hammer, accentColor: "#be5cff"}, {id: 3, kind: user, handle: ben}]}}
+  - {name: Nobody, props: {}}

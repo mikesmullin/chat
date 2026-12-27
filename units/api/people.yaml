@@ -1,0 +1,130 @@
+api: people
+base: /api/people
+doc: The people, what they may do, and what is shared with them.
+needs: admin
+errors:
+  person_missing: {status: 404, message: There is no such person., fix: "Read the ids from GET /api/people."}
+  resource_missing: {status: 404, message: "There is no such thing, or it is not shared with you.", fix: Check `kind` and `name`.}
+  not_yours: {status: 403, message: "Only its owner, or someone who may pass it on, can do this.", fix: Ask the owner.}
+routes:
+  list:
+    get: ""
+    doc: Everyone who can sign in. What they may do is there for an admin and for yourself.
+    needs: user
+    tool: true
+    sql: |
+      SELECT p.id, p.name, p.display_name, lower(replace(p.name, ' ', '-')) AS handle, p.disabled,
+             EXISTS (SELECT 1 FROM team_members m WHERE m.user_id = p.name COLLATE NOCASE AND lower(m.role) = 'admin') AS admin,
+             CASE WHEN :admin OR p.id = :me THEN (SELECT '[' || coalesce(group_concat('"' || capability || '"'), '') || ']' FROM user_capability c WHERE c.user_id = p.id) END AS capabilities
+      FROM principal p WHERE p.kind = 'user' ORDER BY p.id
+    out: [{id: int, name: str, display_name: str, handle: str, disabled: bool, admin: bool, capabilities: json}]
+  capability_set:
+    put: /{id}/capabilities/{capability}
+    doc: Lets someone do something everywhere, or stops that.
+    in:
+      id: {type: int, example: 2}
+      capability: {type: enum, options: [session.create, session.invite, agent.create, automation.create, project.create, sandbox.create, repo.manage, pr.create, pr.review, pr.merge, job.manage, job.trigger, inbox.manage, mcp.manage], example: pr.review}
+      grant: {type: bool, required: true, example: true}
+    sql:
+      - {must: SELECT 1 FROM principal WHERE id = :id, error: person_missing}
+      - DELETE FROM user_capability WHERE user_id = :id AND capability = :capability
+      - INSERT INTO user_capability (user_id, capability) SELECT :id, :capability WHERE :grant
+      - "INSERT INTO audit_log (at, actor, acting_as, action, detail) VALUES (:now, :me_name, '', CASE WHEN :grant THEN 'capability.grant' ELSE 'capability.revoke' END, :capability || ' ' || :id)"
+      - SELECT :id AS id, (SELECT '[' || coalesce(group_concat('"' || capability || '"'), '') || ']' FROM user_capability WHERE user_id = :id) AS capabilities
+    one: true
+    out: {id: int, capabilities: json}
+    touches: [people]
+  allowed:
+    get: /{id}/allowlist
+    doc: Which models, tools and sandboxes someone can choose.
+    in:
+      id: {type: int, example: 2}
+    sql: SELECT kind, pattern FROM user_allowlist WHERE user_id = :id ORDER BY kind, pattern
+    out: [{kind: str, pattern: str}]
+  allowed_set:
+    put: /{id}/allowlist/{kind}
+    doc: "Says which ones someone can choose. `*` is all of them."
+    in:
+      id: {type: int, example: 2}
+      kind: {type: enum, options: [models, mcp, tools, sandboxes], example: tools}
+      patterns: {type: any, required: true, doc: A list of names., example: ["*"]}
+    sql:
+      - {must: SELECT 1 FROM principal WHERE id = :id, error: person_missing}
+      - DELETE FROM user_allowlist WHERE user_id = :id AND kind = :kind
+      - INSERT OR IGNORE INTO user_allowlist (user_id, kind, pattern) SELECT :id, :kind, trim(value) FROM json_each(:patterns) WHERE trim(value) <> ''
+      - SELECT kind, pattern FROM user_allowlist WHERE user_id = :id AND kind = :kind ORDER BY pattern
+    out: [{kind: str, pattern: str}]
+    touches: [people]
+  audit:
+    get: /audit
+    doc: Who did what, the newest first.
+    in:
+      limit: {type: int, min: 1, max: 1000, default: 100}
+    sql: SELECT * FROM audit_log ORDER BY at DESC, id DESC LIMIT :limit
+    out: [audit_log]
+  shares:
+    get: /shares
+    doc: With whom something is shared.
+    needs: user
+    in:
+      kind: {type: str, required: true, example: session}
+      name: {type: str, required: true, example: s-tiles}
+    sql: |
+      SELECT r.id, r.kind, r.name, r.owner_id FROM resource r
+      WHERE r.kind = :kind AND r.name = :name
+        AND (:admin OR r.owner_id = :me OR EXISTS (SELECT 1 FROM grant_ g WHERE g.object_id = r.id AND g.grantee = :me AND g.privilege IN ('read', 'grant')))
+    one: true
+    none: resource_missing
+    parts:
+      grants: |
+        SELECT g.grantee, p.name AS grantee_name, g.privilege, g.grantor, g.with_grant FROM grant_ g
+        JOIN principal p ON p.id = g.grantee JOIN resource r ON r.id = g.object_id
+        WHERE r.kind = :kind AND r.name = :name ORDER BY g.grantee, g.privilege
+    out: {id: int, kind: str, name: str, owner_id: int, grants: any}
+  share:
+    post: /shares
+    doc: Shares something with someone.
+    needs: user
+    status: 201
+    in:
+      kind: {type: str, required: true, example: session}
+      name: {type: str, required: true, example: s-tiles}
+      grantee: {type: int, required: true, doc: The id of the person., example: 2}
+      privilege: {type: enum, options: [read, post, steer, seat, edit_meta, edit, grant, delete], required: true, example: post}
+      with_grant: {type: bool, default: false, doc: Whether they can pass it on.}
+    sql:
+      - {must: SELECT 1 FROM principal WHERE id = :grantee, error: person_missing}
+      - {must: SELECT 1 FROM resource WHERE kind = :kind AND name = :name, error: resource_missing}
+      - must: |
+          SELECT 1 FROM resource r WHERE r.kind = :kind AND r.name = :name
+            AND (:admin OR r.owner_id = :me OR EXISTS (SELECT 1 FROM grant_ g WHERE g.object_id = r.id AND g.grantee = :me AND g.privilege = 'grant' AND g.with_grant = 1))
+        error: not_yours
+      - |
+        INSERT INTO grant_ (grantee, object_id, privilege, grantor, with_grant)
+        SELECT :grantee, id, :privilege, :me, :with_grant FROM resource WHERE kind = :kind AND name = :name
+        ON CONFLICT (grantee, object_id, privilege) DO UPDATE SET grantor = excluded.grantor, with_grant = excluded.with_grant
+      - "INSERT INTO audit_log (at, actor, acting_as, action, detail) VALUES (:now, :me_name, '', 'acl.grant', :kind || ' ' || :name || ' ' || :privilege || ' to ' || :grantee)"
+      - SELECT :grantee AS grantee, :privilege AS privilege, :with_grant AS with_grant
+    one: true
+    out: {grantee: int, privilege: str, with_grant: bool}
+    touches: [people]
+  unshare:
+    delete: /shares
+    doc: "Stops sharing. The owner, an admin, or whoever shared it can do this."
+    needs: user
+    in:
+      kind: {type: str, required: true, example: session}
+      name: {type: str, required: true, example: s-tiles}
+      grantee: {type: int, required: true, example: 2}
+      privilege: {type: str, required: true, example: read}
+    sql:
+      - {must: SELECT 1 FROM resource WHERE kind = :kind AND name = :name, error: resource_missing}
+      - must: |
+          SELECT 1 FROM resource r WHERE r.kind = :kind AND r.name = :name
+            AND (:admin OR r.owner_id = :me OR EXISTS (SELECT 1 FROM grant_ g WHERE g.object_id = r.id AND g.grantee = :grantee AND g.privilege = :privilege AND g.grantor = :me))
+        error: not_yours
+      - DELETE FROM grant_ WHERE grantee = :grantee AND privilege = :privilege AND object_id = (SELECT id FROM resource WHERE kind = :kind AND name = :name)
+      - SELECT 1 AS done
+    one: true
+    out: {done: bool}
+    touches: [people]

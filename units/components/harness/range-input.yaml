@@ -1,0 +1,42 @@
+component: range-input
+group: Controls
+doc: A number with a button to go down and one to go up. It never goes below the least one.
+source: harness/app/src/components/range_input.rs
+width: 200px
+props:
+  value: {type: any, default: "", doc: "The number, or nothing."}
+  step: {type: num, default: 1}
+  min: {type: num, default: 0}
+  label: {type: str, default: value, doc: What a screen reader says.}
+emits:
+  change: "{value}, a number. It is empty when the input is."
+on:
+  type: "emit change {value: event.value == '' ? '' : num(event.value)}"
+  bump(way): "emit change {value: round(max(num(value) + way * max(step, 1), min, 0))}"
+template: |
+  <div class="field">
+    <div class="stepper">
+      <button type="button" class="step" aria-label="decrease" @click="bump(-1)">−</button>
+      <input type="number" step={step} min={min} value={value ?? ''} aria-label={label} @input="type"/>
+      <button type="button" class="step" aria-label="increase" @click="bump(1)">+</button>
+    </div>
+  </div>
+css: |
+  .field { display: grid; gap: 3px; min-width: 0; align-content: start; }
+  .stepper { display: flex; align-items: stretch; gap: 0; }
+  input {
+    width: 100%; min-width: 0; min-height: 30px; padding: 4px 8px; text-align: center;
+    border: 1px solid var(--border); border-left: 0; border-right: 0; border-radius: 0; background: var(--panel-2); color: var(--text);
+    font: 13px/1.5 var(--mono); appearance: textfield; -moz-appearance: textfield; transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .step { width: 30px; padding: 1px 6px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; }
+  .step:first-child { border-radius: 9px 0 0 9px; }
+  .step:last-child { border-radius: 0 9px 9px 0; }
+  .step:hover { color: var(--accent-soft); background: var(--panel); }
+  .stepper:focus-within .step { border-color: var(--accent); }
+states:
+  - {name: Empty, props: {}}
+  - {name: Number, props: {value: 12}}
+  - {name: Steps of ten, props: {value: 60, step: 10, min: 10}}

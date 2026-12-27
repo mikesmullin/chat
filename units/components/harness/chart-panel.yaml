@@ -1,0 +1,29 @@
+component: chart-panel
+group: Metrics
+doc: The frame of every chart, with a title, a line below it, and the chart in the slot. The part "head" is only the head, for a frame that puts something at its right.
+source: harness/app/src/components/chart_panel.rs
+width: 380px
+props:
+  title: {type: str, required: true}
+  sub: {type: str}
+  help: {type: str, doc: Shows a question mark with this text on hover.}
+  part: {type: enum, options: [panel, head], default: panel, doc: "What the slot is: the content of the panel, or what stands at the right of the head."}
+template: |
+  <div class="{part == 'head' ? 'vp-head' : 'vp'}">
+    <div :if="part == 'head'" class="vp-titles"><ChartTitle title={title} help={help}/><span :if="sub" class="vp-sub">{sub}</span></div>
+    <div :else class="vp-head"><div class="vp-titles"><ChartTitle title={title} help={help}/><span :if="sub" class="vp-sub">{sub}</span></div></div>
+    <slot/>
+  </div>
+css: |
+  .vp {
+    min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: color-mix(in srgb, var(--bg) 55%, var(--panel));
+  }
+  .vp-head { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+  .vp-titles { flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .vp-sub { font-size: 11.5px; color: var(--gray-dim); }
+states:
+  - {name: Panel, props: {title: Spend by model, sub: Top spend by LLM models, help: Agent turns and background work}}
+  - {name: Only a title, props: {title: Runs per day}}
+  - {name: Head, props: {title: Cost components, sub: Inference vs background, part: head}, note: Without a frame of its own.}

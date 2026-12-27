@@ -1,6 +1,6 @@
 # harness-blood
 
-The start of [harness](../harness) in the [Blood language](https://github.com/anomalyco/blood). Three tools so far, all on one engine:
+[harness](../harness) in the [Blood language](https://github.com/anomalyco/blood). Its database, its API and its components are here as units. Its screens and the part that runs agents are not. Three tools show the units, all on one engine:
 
 | Page | What it shows |
 |---|---|
@@ -11,11 +11,11 @@ The start of [harness](../harness) in the [Blood language](https://github.com/an
 ## Run it
 
     ./scripts/dev.sh     # http://127.0.0.1:3041, builds again when a .blood file changes
-    ./scripts/ci.sh      # types, lint, bandage, tests, release builds, 35 checks in blood-browser
+    ./scripts/ci.sh      # types, lint, bandage, tests, release builds, random clicks, 53 checks in blood-browser
 
-It needs Blood 0.0.24 in `~/.blood`, a `wasm-ld` (rustup has one) and `blood-browser` on the path. `HARNESS_PORT` and `HARNESS_DATA` change the port and the database file.
+It needs Blood 0.0.24 in `~/.blood`, a `wasm-ld` (rustup has one) and `blood-browser` on the path. `HARNESS_PORT`, `HARNESS_DATA` and `HARNESS_FILES` change the port, the database file and the folder of the files (`data/files`).
 
-The server listens on this machine only, and nobody has to sign in. Give it a login before you open it to the LAN for the tablet: `/api` can write the unit files.
+The server listens on this machine only. Who sends no token is the owner of this machine, an admin. Signing in, devices, tokens and rights are there, but two things have to change before the tablet can use it over the LAN: the server has to listen there, and a request without a token must no longer be the owner.
 
 ## Where things are
 

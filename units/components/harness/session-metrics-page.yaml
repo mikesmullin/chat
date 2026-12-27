@@ -1,0 +1,179 @@
+component: session-metrics-page
+group: Metrics
+doc: What one session did - its numbers, how full its context is and what is in it, step by step. A click on a bar of the timeline shows the context of that step.
+source: harness/app/src/components/session_metrics_page.rs
+width: 1000px
+props:
+  view: {type: obj, default: {}, doc: "The answer of the server for the session and the step: {note, session: {id}, stats, current, timing, timeline, browser, events, info, tallies: {commands, skills, files}}. The sample below has every field."}
+  step: {type: any, default: "", doc: "The seq of the step that is picked. Empty is the latest, live."}
+emits:
+  step: "{step}, the seq of the step, or an empty text for the latest."
+  chat: "{id}, the session whose chat it opens."
+state:
+  tips: {}
+  cat: {id: "", key: ""}
+derive:
+  id: view.session.id ?? ''
+  s: view.stats ?? {}
+  now: view.current ?? {}
+  timing: view.timing ?? {}
+  steps: view.timeline ?? []
+  br: view.browser ?? {}
+  events: view.events ?? []
+  picked: str(step ?? '') != ''
+  category: "cat.id == id ? cat.key : ''"
+  used: "(now.usedDisplay ?? '') + ' / ' + (now.windowDisplay ?? '') + ' tokens'"
+  pct: (now.pct ?? '') + ' of context used'
+  cats: "map(br.categories ?? [], c => {key: c.key, label: c.label + ' ' + c.countDisplay, slot: c.slot || '0', on: category == c.key, title: c.label + ' · ' + c.tokensDisplay + ' tokens — click to filter'})"
+on:
+  step: "emit step {step: str(event.seq) == str(step ?? '') ? '' : event.seq}"
+  live: "emit step {step: ''}"
+  chat: "when id: emit chat {id: id}"
+  cat: "set cat = {id: id, key: category == event.key ? '' : event.key}"
+  tip(card): set tips = put(tips, card, event.text)
+template: |
+  <div class="mc-page">
+    <PageTitle label="Session Metrics" icon="chart-line"><button class="mc-btn" type="button" @click="chat"><i class="ph ph-chat-circle"/><span>Open chat</span></button></PageTitle>
+    <p :if="view.note" class="mc-note">{view.note}</p>
+    <div class="sm-stats">
+      <MetricsKpi label="Turns" value={s.turnsDisplay}/>
+      <MetricsKpi label="Steps" value={s.stepsDisplay} sub={(s.answersDisplay ?? '') + ' answers'}/>
+      <MetricsKpi label="Human Inputs" value={s.humanInputsDisplay}/>
+      <MetricsKpi label="Tool Calls" value={s.toolCallsDisplay} sub={s.toolDisplay}/>
+      <MetricsKpi label="Input / Output" value={(s.inputDisplay ?? '') + ' / ' + (s.outputDisplay ?? '')} sub={(s.totalDisplay ?? '') + ' total'}/>
+      <MetricsKpi label="Cache Hit" value={s.cacheHit} sub={(s.cachedDisplay ?? '') + ' cached'}/>
+      <MetricsKpi label="Est. Cost" value={s.costDisplay} sub={(s.skillLoadsDisplay ?? '') + ' skill loads'}/>
+      <MetricsKpi label="Active Time" value={s.activeDisplay} sub={(s.modelDisplay ?? '') + ' model'}/>
+    </div>
+    <div class="mc-two">
+      <MetricsShared title="Current Context" icon="stack" sub="{used} · {pct}" readout={tips.current ?? ''}>
+        <div class="sm-context-used"><b>{used}</b><span>{pct}</span></div>
+        <MetricsStack parts={now.parts ?? []} @hover="tip('current')"/>
+        <MetricsStack part="legend" parts={now.parts ?? now.segments ?? []}/>
+      </MetricsShared>
+      <MetricsShared title="Timing Stats" icon="timer" sub="{timing.tpsDisplay || '—'} · TTFT {timing.ttftDisplay || '—'}" readout={tips.timing ?? ''}><MetricsDonut segments={timing.segments ?? []} parts={timing.parts} top={timing.activeDisplay ?? ''} sub="active" @hover="tip('timing')"/></MetricsShared>
+    </div>
+    <MetricsShared title="Context Timeline" icon="chart-bar-horizontal" sub="Every request size across {len(steps)} steps" readout={tips.timeline ?? ''} tools={[{key: 'live', on: picked, label: picked ? (br.selectedLabel ?? '') + ' ×' : 'Live · Latest Request'}]} @tool="live">
+      <MetricsTimeline steps={steps} selected={picked ? br.selectedSeq : -1} @select="step" @hover="tip('timeline')"/>
+      <div class="mc-legend"><span class="mc-kv-key">Actual prompt {br.actualPrompt}</span><span class="mc-kv-key">Output {br.actualOutput}</span><span class="mc-kv-key">Cache {br.actualCache}</span></div>
+    </MetricsShared>
+    <MetricsShared title="Context Browser" icon="cube" sub="{br.selectedLabel} · {len(br.items ?? [])} items" tools={cats} @tool="cat">
+      <div class="sm-items">
+        <details :for="it in filter(br.items ?? [], i => !category || i.category == category)" :key="it.key" class="sm-item">
+          <summary><span class="mc-swatch mc-c{it.slot || 0}"/><span class="sm-item-label">{it.label}</span><span class="sm-item-tok">{it.tokensDisplay} · {it.catLabel}</span></summary>
+          <div class="sm-item-body">
+            <div class="mc-kv"><span class="mc-kv-key">Kind</span><span class="mc-kv-val is-mono">{it.kind}{it.toolName ? ' · ' + it.toolName : ''}</span><span class="mc-kv-key">At</span><span class="mc-kv-val">{it.atLabel}</span></div>
+            <pre class="mc-pre">{it.preview}</pre>
+          </div>
+        </details>
+        <p :if="len(br.items ?? []) == 0" class="mc-empty">No context items recorded.</p>
+      </div>
+    </MetricsShared>
+    <div class="mc-two">
+      <MetricsShared title="Context Events" icon="list-bullets" sub="{len(events)} events">
+        <div class="sm-events">
+          <div :for="e in events" :key="e.seq" class="sm-event"><span class="sm-event-kind">{e.label}</span><span class="sm-event-main" title={e.detail}>{e.detail}</span><span class="sm-event-when">{e.atLabel}</span></div>
+          <p :if="len(events) == 0" class="mc-empty">No context events recorded.</p>
+        </div>
+      </MetricsShared>
+      <MetricsShared title="Session Info" icon="info" sub="{s.participants} participants">
+        <div class="mc-kv"><div :for="r in view.info ?? []" :key="r.label" style="display:contents"><span class="mc-kv-key">{r.label}</span><span class="mc-kv-val {r.mono ? 'is-mono' : ''}">{r.value}</span></div></div>
+      </MetricsShared>
+    </div>
+    <div class="gm-tallies"><MetricsTally :for="t in ['commands', 'skills', 'files']" :key="t" title={view.tallies[t].title ?? ''} sub={view.tallies[t].sub ?? ''} rows={view.tallies[t].rows ?? []}/></div>
+  </div>
+css: |
+  .mc-c0 { --c: #3b82f6; } .mc-c1 { --c: #00a888; } .mc-c2 { --c: #d28e05; } .mc-c3 { --c: #e24d8b; }
+  .mc-c4 { --c: #338ced; } .mc-c5 { --c: #7c7ef8; } .mc-c6 { --c: #e76624; } .mc-c7 { --c: #14b8a6; }
+  .mc-page { display: flex; flex-direction: column; gap: 12px; min-width: 0; width: 100%; }
+  .mc-note { margin: 0; font-size: 12px; color: var(--warn); }
+  .mc-empty { margin: 0; font-size: 12px; color: var(--gray-dim); }
+  .mc-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+  @media (max-width: 980px) { .mc-two { grid-template-columns: minmax(0, 1fr); } }
+  .mc-btn {
+    display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+    font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  .mc-btn:hover { color: var(--text); border-color: var(--accent); }
+  .mc-legend { display: flex; gap: 8px 16px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+  .mc-swatch { width: 8px; height: 8px; border-radius: 999px; background: var(--c); flex: 0 0 auto; }
+  .mc-kv { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 5px 12px; font-size: 12.5px; }
+  .mc-kv-key { color: var(--gray-dim); }
+  .mc-kv-val { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mc-kv-val.is-mono { font-family: var(--mono); font-size: 11.5px; }
+  .mc-pre { margin: 0; padding: 8px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--muted); font: 11px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+  .gm-tallies { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; }
+  .sm-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+  .sm-context-used { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted); }
+  .sm-context-used b { color: var(--text); font-size: 15px; }
+  .sm-items { display: flex; flex-direction: column; gap: 3px; max-height: 380px; overflow-y: auto; padding-right: 2px; }
+  .sm-item { border: 1px solid color-mix(in srgb, var(--border) 65%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--bg) 35%, var(--panel)); }
+  .sm-item > summary { display: flex; align-items: center; gap: 7px; padding: 5px 8px; cursor: pointer; font-size: 11.5px; color: var(--text); list-style: none; }
+  .sm-item > summary::-webkit-details-marker { display: none; }
+  .sm-item-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sm-item-tok { flex: 0 0 auto; color: var(--gray-dim); font-variant-numeric: tabular-nums; }
+  .sm-item-body { padding: 0 8px 8px; }
+  .sm-events { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; }
+  .sm-event { display: flex; align-items: baseline; gap: 7px; font-size: 11.5px; color: var(--muted); padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent); }
+  .sm-event-kind { flex: 0 0 auto; font-size: 9.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); }
+  .sm-event-main { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sm-event-when { flex: 0 0 auto; color: var(--gray-dim); font-size: 10px; }
+states:
+  - name: Live
+    props:
+      view: &view
+        note: ""
+        session: {id: 9fd43989}
+        stats: {turnsDisplay: "36", stepsDisplay: "993", humanInputsDisplay: "52", toolCallsDisplay: "53", toolDisplay: "25m19s", inputDisplay: "5.1B", outputDisplay: "142M", totalDisplay: "5.3B", cacheHit: "99.3%", cachedDisplay: "4.9B", costDisplay: "$2.35", skillLoadsDisplay: "2", activeDisplay: "86h32m", modelDisplay: "40m", answersDisplay: "35", participants: 4}
+        current:
+          usedDisplay: 602.5K
+          windowDisplay: 1.0M
+          pct: 57.5%
+          parts:
+            - {key: system, label: System Prompt, slot: "0", tokensDisplay: "19.3k", frac: 0.032, offset: 0, pct: "3.2%"}
+            - {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "8.4k", frac: 0.014, offset: 0.032, pct: "1.4%"}
+            - {key: user, label: User Messages, slot: "2", tokensDisplay: "57.8k", frac: 0.096, offset: 0.046, pct: "9.6%"}
+            - {key: injected, label: Injected Context, slot: "3", tokensDisplay: "48.8k", frac: 0.081, offset: 0.142, pct: "8.1%"}
+            - {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "206.7k", frac: 0.343, offset: 0.223, pct: "34.3%"}
+            - {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "261.5k", frac: 0.434, offset: 0.566, pct: "43.4%"}
+        timing:
+          activeDisplay: 1h12m
+          tpsDisplay: 258 tok/s
+          ttftDisplay: 204ms
+          segments:
+            - {key: model, label: Model calls, slot: "0", display: "40m", frac: 0.55, offset: 0, pct: "55%"}
+            - {key: tools, label: Tool runs, slot: "1", display: "25m", frac: 0.35, offset: 0.55, pct: "35%"}
+            - {key: overhead, label: Overhead, slot: "2", display: "7m", frac: 0.1, offset: 0.9, pct: "10%"}
+        timeline:
+          - {seq: 1, key: step-1, label: "T1·S1", totalDisplay: "26k", barPct: 4, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "16.1k", frac: 0.62, pct: "62.0%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "7.0k", frac: 0.27, pct: "27.0%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "1.6k", frac: 0.06, pct: "6.0%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "1.3k", frac: 0.05, pct: "5.0%"}]}
+          - {seq: 2, key: step-2, label: "T1·S2", totalDisplay: "98k", barPct: 16, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "18.6k", frac: 0.19, pct: "19.0%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "7.8k", frac: 0.08, pct: "8.0%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "11.8k", frac: 0.12, pct: "12.0%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "9.8k", frac: 0.1, pct: "10.0%"}, {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "20.6k", frac: 0.21, pct: "21.0%"}, {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "29.4k", frac: 0.3, pct: "30.0%"}]}
+          - {seq: 3, key: step-3, label: "T2·S1", totalDisplay: "171k", barPct: 28, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "32.5k", frac: 0.19, pct: "19.0%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "13.7k", frac: 0.08, pct: "8.0%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "20.5k", frac: 0.12, pct: "12.0%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "17.1k", frac: 0.1, pct: "10.0%"}, {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "35.9k", frac: 0.21, pct: "21.0%"}, {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "51.3k", frac: 0.3, pct: "30.0%"}]}
+          - {seq: 4, key: step-4, label: "T2·S2", totalDisplay: "290k", barPct: 48, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "55.1k", frac: 0.19, pct: "19.0%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "23.2k", frac: 0.08, pct: "8.0%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "34.8k", frac: 0.12, pct: "12.0%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "29.0k", frac: 0.1, pct: "10.0%"}, {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "60.9k", frac: 0.21, pct: "21.0%"}, {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "87.0k", frac: 0.3, pct: "30.0%"}]}
+          - {seq: 5, key: step-5, label: "T3·S1", totalDisplay: "455k", barPct: 76, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "14.6k", frac: 0.032, pct: "3.2%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "6.4k", frac: 0.014, pct: "1.4%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "43.7k", frac: 0.096, pct: "9.6%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "36.9k", frac: 0.081, pct: "8.1%"}, {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "156.1k", frac: 0.343, pct: "34.3%"}, {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "197.5k", frac: 0.434, pct: "43.4%"}]}
+          - {seq: 6, key: step-6, label: "T3·S2", totalDisplay: "603k", barPct: 100, parts: [{key: system, label: System Prompt, slot: "0", tokensDisplay: "19.3k", frac: 0.032, pct: "3.2%"}, {key: tools, label: Tool Schemas, slot: "1", tokensDisplay: "8.4k", frac: 0.014, pct: "1.4%"}, {key: user, label: User Messages, slot: "2", tokensDisplay: "57.8k", frac: 0.096, pct: "9.6%"}, {key: injected, label: Injected Context, slot: "3", tokensDisplay: "48.8k", frac: 0.081, pct: "8.1%"}, {key: assistant, label: Assistant Messages, slot: "5", tokensDisplay: "206.7k", frac: 0.343, pct: "34.3%"}, {key: tool_results, label: Tool Results, slot: "7", tokensDisplay: "261.5k", frac: 0.434, pct: "43.4%"}]}
+        browser: &browser
+          selectedSeq: 6
+          selectedLabel: Turn 3 · Step 2 of 2
+          actualPrompt: 602.8k
+          actualOutput: "215"
+          actualCache: 99.97%
+          categories:
+            - {key: system, label: System Prompt, slot: "0", countDisplay: "1", tokensDisplay: "19k"}
+            - {key: assistant, label: Assistant Messages, slot: "5", countDisplay: "1", tokensDisplay: "2.1k"}
+            - {key: tool_results, label: Tool Results, slot: "7", countDisplay: "2", tokensDisplay: "107k"}
+          items:
+            - {key: n1, label: System prompt, category: system, catLabel: System Prompt, slot: "0", kind: system, toolName: "", tokensDisplay: "19k", atLabel: "Dec 25 15:20", preview: Your name is planner. You plan the work on the map.}
+            - {key: n2, label: "The tiles are kept for a day, so a second visit is fast", category: assistant, catLabel: Assistant Messages, slot: "5", kind: assistant, toolName: "", tokensDisplay: "2.1k", atLabel: "Dec 25 15:22", preview: "The tiles are kept for a day, so a second visit is fast."}
+            - {key: n3, label: web__search result, category: tool_results, catLabel: Tool Results, slot: "7", kind: tool_result, toolName: web__search, tokensDisplay: "105.6k", atLabel: "Dec 25 15:26", preview: "## Short summary\n\nMost map servers send an ETag with each tile."}
+            - {key: n4, label: bash result, category: tool_results, catLabel: Tool Results, slot: "7", kind: tool_result, toolName: bash, tokensDisplay: "1.4k", atLabel: "Dec 25 15:26", preview: "src/tiles.rs\nsrc/map.rs"}
+        events:
+          - {seq: 4, label: Injected context, detail: "--- Fri, Dec 25 --- 15:24 [ben] in the chat about the map: the tiles are slow again on a phone, and nobody knows since when", atLabel: "Dec 25 15:20"}
+          - {seq: 6, label: User message, detail: "How many tiles are there?", atLabel: "Dec 25 15:26"}
+        info: [{label: Session, value: How the map keeps its tiles, mono: false}, {label: Agent, value: planner, mono: true}, {label: Model, value: deepseek, mono: true}, {label: Scope, value: home/maps, mono: true}, {label: Context window, value: 1.0M, mono: true}]
+        tallies:
+          commands: {title: Commands, sub: What ran, rows: [{key: t0, label: cargo, slot: "2", countDisplay: "670", lastDisplay: "Dec 25 15:20"}, {key: t1, label: grep, slot: "3", countDisplay: "287", lastDisplay: "Dec 25 15:18"}]}
+          skills: {title: Skills, sub: Skill loads, rows: [{key: t0, label: code-review, slot: "4", countDisplay: "1", lastDisplay: "Dec 25 15:10"}]}
+          files: {title: File Activity, sub: Touched files, rows: [{key: t0, label: src/tiles.rs, slot: "0", countDisplay: "12", lastDisplay: "Dec 25 15:22"}]}
+  - {name: A step is picked, note: The server then answers with the context of that step., props: {step: 6, view: *view}}
+  - {name: Before the first answer, props: {view: {note: The session has no records yet.}}}
