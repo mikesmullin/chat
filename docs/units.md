@@ -74,12 +74,18 @@ len upper lower trim round floor ceil min max abs sum join split contains starts
 
 ## Page
 
-A page is a component with effects. It has `page:` in place of `component:`, and four more statements: `call operation {inputs} -> state`, `copy text`, `go path`, `reveal instance` and `mark instance`. It is the only place that talks to the API, and it does so by the name of an operation in an API unit.
+A page is a component with effects. It has `page:` in place of `component:`, and more statements: `call operation {inputs} -> state`, `copy text`, `go path`, `query {name: value}`, `reveal instance`, `fit instance` and `mark instance`. It is the only place that talks to the API, and it does so by the name of an operation in an API unit.
 
 - `load` runs when it opens, `live` when another client changed something (`event.topic`), and `<state>_done` after an answer
+- `route` runs when the page is open and its address changes, by a link or the back button
 - an answer is `{ok, status, data, loading}`
+- `query` puts values in the address, and takes out the ones that are empty. It leaves no trail for the back button.
+- `reveal` puts an instance in the middle of the canvas at 1:1. `reveal null` does so with everything that has `data-fit`, and shows its start when that is too much.
+- `fit` makes an instance as large as the canvas allows, up to 4:1. When it is that already, it goes back to 1:1.
+- both take the `data-fit` box around an instance, when the instance is all that is in the box or draws nothing of its own
+- a child of `data-frame` gets no outline from `mark`, because its frame shows the selection
 - `$units` are all units, and `$tree` is what is on the canvas. `shown` is false for a component that draws nothing at the moment.
-- `key`, a handler with this name, gets each key that no field takes, such as Escape
+- `key`, a handler with this name, gets each key that no field takes, such as Escape. `event.code` names the place on the keyboard, such as `NumpadDecimal`
 
 **What it costs.** A component whose props, state and slot are what they were is not drawn again: the engine copies its part of the last frame. When a second goes by, only what reads `$now` is drawn. So give `now` only to what shows a time.
 

@@ -8,7 +8,7 @@
 | Server | [hyper-blood](https://github.com/tunnckoCoreHQ/hyper-blood) 0.5.0 | HTTP, OpenAPI, MCP, server-sent events, static files and a supervisor from one definition of an operation |
 | Database | `bsqlite`, in Blood's repository | SQLite in Blood, no C. Used directly: the `sql` package on top of it cannot be shared between workers |
 | UI | `vein`, in this repo, about 4,000 lines | m-js in pure Blood and wasm: web components, a virtual DOM and keyed patches, without the script from a CDN |
-| Browser tests | [blood-browser](https://github.com/context-dot-dev/blood-browser) 0.1.3 | 53 checks in 17 seconds. It is slow with many elements, so the script looks at one group of components at a time |
+| Browser tests | [blood-browser](https://github.com/context-dot-dev/blood-browser) 0.1.3 | 60 checks in 17 seconds. It is slow with many elements, so the script looks at one group of components at a time |
 | Code smell | [bandage](https://github.com/anveld-dev/bandage) 0.2.0, plus `blood lint` | Dead code, repeated code, cycles, complexity |
 
 ## Looked at, and not used
@@ -26,13 +26,33 @@
 ## What to know before you commit to it
 
 - **Blood is two weeks old** as a public repository (12 December 2026), and it changes daily. Versions are pinned here, and an update is a task. There is no formatter yet.
-- **Wasm cannot touch the DOM.** `web/public/host.js` (170 lines) does it. It holds no state and knows no component.
+- **Wasm cannot touch the DOM.** `web/public/host.js` (203 lines) does it. It holds no state and knows no component.
 - **`bsqlite` is not all of SQLite.** Missing here: `EXPLAIN`, `pragma_table_info()`, `json_group_array`, recursive queries, and some subqueries that look at a column two levels up. All SQL of the 162 routes works around that. The server checks each statement at its start and names the ones that it refuses.
 - blood-browser draws some short labels with an ellipsis that Chromium and Firefox do not. Trust its DOM more than its pixels.
 
 ## Compile time
 
-Same machine, 64 threads, empty caches, dependencies already downloaded. The Rust app has 95,000 lines of its own and 21,000 in its two sibling crates. This project had 4,500 when this was measured. **So this is not a race between the languages.** It is what a change costs today in each project.
+How it grew with the code: the first commit (`e018f51`) against the port of the database, API and components (`c600632`), measured side by side on 26 December 2026. The builds from scratch ran once each, and the small changes are averages of three runs.
+
+| | First commit | After the port | Change |
+|---|---|---|---|
+| Blood code, with tests | 4,491 lines | 9,986 lines | 2.2× |
+| YAML units (not compiled) | 1,761 lines | 19,598 lines | 11× |
+| **From scratch, with empty caches** | | | |
+| Server, dev | 15.8 s | 16.3 s | +3% |
+| Server, release | 47.7 s | 51.8 s | +9% |
+| UI engine (wasm) | 6.6 s | 7.4 s | +12% |
+| Type check | 4.2 s | 4.4 s | +4% |
+| **After adding a function** | | | |
+| Server, dev | 4.2 s | 4.3 s | +1% |
+| UI engine (wasm) | 1.5 s | 1.7 s | +10% |
+| Type check | 5.0 s | 5.2 s | +3% |
+| **After changing only a text or number** | | | |
+| Server, dev | 3.0 s | 3.0 s | none |
+| UI engine (wasm) | 0.63 s | 0.73 s | +16% |
+| Type check | 0.13 s | 0.15 s | +15% |
+
+Against the Rust harness, at the first commit: same machine, 64 threads, empty caches, dependencies already downloaded. The Rust app has 95,000 lines of its own and 21,000 in its two sibling crates. This project had 4,500 when this was measured. **So this is not a race between the languages.** It is what a change costs today in each project.
 
 | | Rust harness | harness-blood |
 |---|---|---|

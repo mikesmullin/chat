@@ -25,7 +25,7 @@ pub struct Prop {
 pub const NONE: u32 = 0xffff_ffff
 
 @derive(Copy, Eq)
-pub enum What { Set, Emit, Call, Copy, Go, Reveal, Mark }
+pub enum What { Set, Emit, Call, Copy, Go, Reveal, Mark, Query, Fit }
 
 pub struct Stmt {
     pub what: What
@@ -253,11 +253,11 @@ priv fn Lib.stmts(mut l: Lib, mut h: Heap, mut u: Unit, at: str, src: str) -> Ve
                 let arg = head[sp..].trim().clone()
                 if !arg.is_empty() { s.with = l.expr(mut h, mut u, at, arg) }
             },
-            "copy" | "go" | "reveal" | "mark" => {
-                s.what = if verb == "copy" { What.Copy } else if verb == "go" { What.Go } else if verb == "mark" { What.Mark } else { What.Reveal }
+            "copy" | "go" | "reveal" | "mark" | "query" | "fit" => {
+                s.what = match verb { "copy" => What.Copy, "go" => What.Go, "mark" => What.Mark, "query" => What.Query, "fit" => What.Fit, _ => What.Reveal }
                 s.with = l.expr(mut h, mut u, at, tail)
             },
-            _ => { u.err(at, "`$verb` is no statement: use set, emit, or in a page call, copy, go, reveal, mark"); continue },
+            _ => { u.err(at, "`$verb` is no statement: use set, emit, or in a page call, copy, go, query, reveal, fit, mark"); continue },
         }
         out.push(s)
     }

@@ -68,13 +68,44 @@ const act = {
   // Over plain http on a LAN address there is no navigator.clipboard.
   copy(t) { navigator.clipboard?.writeText(t.text).catch(() => old(t.text)) ?? old(t.text) },
   go(t) { history.pushState(null, '', t.to); route() },
-  reveal(t) { requestAnimationFrame(() => {
-    const el = document.querySelector(`[data-i~="${CSS.escape(t.id)}"]`), c = el?.closest('[data-canvas]')
-    if (!c) return
-    const e = el.getBoundingClientRect(), r = c.getBoundingClientRect(), [x, y, z] = [0, 1, 2].map(k => w.vein_canvas_get(app, c.vein, k))
-    const k = Math.min(1.5, Math.max(.35, Math.min(r.width * .7 / (e.width / z), r.height * .6 / (e.height / z), Math.max(z, 1)))) , at = (a, b, s, o, p) => b / 2 - ((a + s / 2 - p) - o) / z * k
-    w.vein_canvas(app, c.vein, 2, k, 0, at(e.left, r.width, e.width, x, r.left), at(e.top, r.height, e.height, y, r.top)); draw()
-  }) },
+  // What a page keeps in its address. It takes the place of the old address, so typing leaves no trail for the back button.
+  query(t) {
+    const q = new URLSearchParams(location.search), was = q.toString()
+    for (const [k, x] of Object.entries(JSON.parse(t.set) ?? {})) if (x === null || x === '') q.delete(k); else q.set(k, x)
+    if (q.toString() === was) return
+    history.replaceState(null, '', location.pathname + (q.toString() && '?' + q) + location.hash); show()
+  },
+  // In the middle of the canvas at 1:1. Without an instance it is all that has `data-fit`, and when that is too much, its start.
+  reveal(t) { fitted = null; look(t.id, 1) },
+  // As large as there is room. When it is that already, back to 1:1.
+  fit(t) { const c = canvas(), again = c && fitted?.id === t.id && fitted.k === w.vein_canvas_get(app, c.vein, 2); fitted = null; look(t.id, again ? 1 : 0) },
+}
+let looking = 0, fitted = null
+const seen = new WeakSet(), canvas = () => root.querySelector('[data-canvas]'), frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+/** The box to look at for an instance: its `data-fit` frame when it is all that is in there, or when it draws no box of its own. */
+const framed = e => { const f = e.closest('[data-fit]'), up = e.parentElement.closest('[data-i]'), r = e.getBoundingClientRect(); return f && (!f.contains(up) || !(r.width || r.height)) ? f : e }
+/** Moves the canvas to an instance, in one step. */
+async function look(id, scale) {
+  const mine = ++looking, c = canvas(), pad = 40; if (!c) return
+  await document.fonts.ready
+  // What was never in sight has only a guessed size, and would push everything aside when it comes. One frame with all of it, and the browser knows.
+  const fresh = [...c.querySelectorAll('[data-fit]')].filter(e => !seen.has(e))
+  if (fresh.length) { c.dataset.measure = ''; await frame(); delete c.dataset.measure; for (const e of fresh) seen.add(e) }
+  // The scale is decided once. The second round only puts right what a late picture or font moved.
+  for (let i = 0, k = scale; i < 2 && mine === looking; i++) {
+    const all = [...c.querySelectorAll(id ? `[data-i~="${CSS.escape(id)}"]` : '[data-fit]')].map(e => id ? framed(e) : e).map(e => e.getBoundingClientRect()).filter(r => r.width || r.height)
+    if (!all.length) return
+    const r = c.getBoundingClientRect(), [x, y, z] = [0, 1, 2].map(k => w.vein_canvas_get(app, c.vein, k))
+    const [l, u] = [Math.min(...all.map(e => e.left)), Math.min(...all.map(e => e.top))], W = (Math.max(...all.map(e => e.right)) - l) / z, H = (Math.max(...all.map(e => e.bottom)) - u) / z
+    // The engine writes three digits of the scale. Far from the start of the canvas, the rest would be some pixels.
+    k ||= Math.floor(Math.max(.1, Math.min(4, (r.width - 2 * pad) / W, (r.height - 2 * pad) / H)) * 1000) / 1000
+    const at = (room, size, from, off) => (id || size * k <= room - 2 * pad ? (room - size * k) / 2 : pad) - (from - off) / z * k
+    const X = at(r.width, W, l - r.left, x), Y = at(r.height, H, u - r.top, y)
+    if (k !== z || Math.abs(X - x) > 2 || Math.abs(Y - y) > 2) { w.vein_canvas(app, c.vein, 2, k, 0, X, Y); draw() }
+    if (!scale) fitted = { id, k }
+    await frame()
+  }
+  c.dataset.sharp = ''; await frame(); delete c.dataset.sharp
 }
 function old(s) { const t = document.body.appendChild(document.createElement('textarea')); t.value = s; t.select(); document.execCommand('copy'); t.remove() }
 
@@ -96,8 +127,8 @@ for (const kind of ['click', 'dblclick', 'input', 'change', 'keydown', 'submit',
 
 // A key that no field takes goes to the page, if it has a handler `key`. So Escape works without a focus.
 addEventListener('keydown', e => {
-  if (e.defaultPrevented || e.isComposing || e.target.closest?.('input,textarea,select,[contenteditable]')) return
-  call('vein_tell', 'key', JSON.stringify({ key: e.key, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })); draw()
+  if (e.defaultPrevented || e.isComposing || e.repeat || e.target.closest?.('input,textarea,select,[contenteditable]')) return
+  call('vein_tell', 'key', JSON.stringify({ key: e.key, code: e.code, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })); draw()
 })
 
 // The pointer, for elements that ask for it. The place is in the pixels of the element, also on a canvas with a scale.
@@ -121,7 +152,7 @@ addEventListener('pointermove', e => {
 for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => { if (held?.id === e.pointerId) { point(held.el, e, 'drag', { phase: 'end', dx: e.clientX - held.x, dy: e.clientY - held.y }); held = null } })
 
 // The canvas: a wheel pans, with ctrl it zooms, and one or two pointers drag and pinch.
-const touch = new Map(), field = e => e.target.closest?.('[data-canvas]'), move = (c, ...a) => { w.vein_canvas(app, c.vein, ...a); draw() }
+const touch = new Map(), field = e => e.target.closest?.('[data-canvas]'), move = (c, ...a) => { looking++; w.vein_canvas(app, c.vein, ...a); draw() }
 root.addEventListener('wheel', e => {
   const el = asks(e, 'wheel'); if (el && !(e.ctrlKey && field(e))) { e.preventDefault(); point(el, e, 'wheel', { dy: e.deltaY * (e.deltaMode ? 16 : 1) }); return }
   const c = field(e); if (!c) return
@@ -148,8 +179,10 @@ for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => touch.d
 function route() {
   page = location.pathname.split('/')[1] || 'storybook'
   document.title = page
-  call('vein_page', page, JSON.stringify({ path: location.pathname, query: Object.fromEntries(new URLSearchParams(location.search)) })); draw()
+  // The handler `route` of a page that is open already hears of the new address.
+  show(); call('vein_tell', 'route', 'null')
 }
+function show() { call('vein_page', page, JSON.stringify({ path: location.pathname, query: Object.fromEntries(new URLSearchParams(location.search)) })); draw() }
 async function load() {
   if (!call('vein_load', await (await fetch('/_vein/bundle')).text())) return
   const n = w.vein_css(app); if (n) sheet.textContent = dec.decode(read(n))

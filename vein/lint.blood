@@ -38,7 +38,7 @@ priv fn Lib.check_unit(l: Lib, h: Heap, at: u64) -> Vec<Issue> {
                 if !u.state.any({ e => e.0 == s.sym }) { out.push(Issue { level: .Error, at: place.clone(), why: "`${l.code.syms[s.sym.to_u64()]}` is no state of this unit, and only state can be set" }) }
             }
             if s.what == .Emit && !u.emits.contains(s.name) { out.push(Issue { level: .Error, at: place.clone(), why: "`${s.name}` is not in `emits`" }) }
-            if !page && (s.what is .Call | .Copy | .Go | .Reveal | .Mark) { out.push(Issue { level: .Error, at: place.clone(), why: "a component has no effects. `emit` what happened, and let the page act on it" }) }
+            if !page && (s.what is .Call | .Copy | .Go | .Reveal | .Mark | .Query | .Fit) { out.push(Issue { level: .Error, at: place.clone(), why: "a component has no effects. `emit` what happened, and let the page act on it" }) }
         }
         known.truncate(depth)
     }

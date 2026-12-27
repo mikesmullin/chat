@@ -26,6 +26,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 [data-canvas] { position: relative; overflow: hidden; touch-action: none; }
 [data-canvas] > * { transform-origin: 0 0; will-change: transform; position: absolute; }
 [data-mark] { outline: 2px solid var(--accent) !important; outline-offset: 3px; }
+/* What has a frame already needs no second outline. */
+[data-frame] > [data-mark] { outline: none !important; }
+/* For a frame after a zoom, so that the browser draws the text again at its new size. */
+[data-sharp] > *, [data-sharp] * { will-change: auto !important; }
+[data-measure] * { content-visibility: visible !important; }
 
 /* A text area that grows with its text. */
 [data-grow] { field-sizing: content; resize: none; }

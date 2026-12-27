@@ -11,7 +11,7 @@
 ## Run it
 
     ./scripts/dev.sh     # http://127.0.0.1:3041, builds again when a .blood file changes
-    ./scripts/ci.sh      # types, lint, bandage, tests, release builds, random clicks, 53 checks in blood-browser
+    ./scripts/ci.sh      # types, lint, bandage, tests, release builds, random clicks, 60 checks in blood-browser
 
 It needs Blood 0.0.24 in `~/.blood`, a `wasm-ld` (rustup has one) and `blood-browser` on the path. `HARNESS_PORT`, `HARNESS_DATA` and `HARNESS_FILES` change the port, the database file and the folder of the files (`data/files`).
 
@@ -25,4 +25,4 @@ The server listens on this machine only. Who sends no token is the owner of this
     server/       hyper-blood + bsqlite: turns tables into a schema and API units into routes
     scripts/      dev, ci, e2e
 
-Why these libraries and not others: docs/stack.md.
+Why these libraries and not others: docs/stack.md. How to build, check and test, with example output: AGENTS.md.

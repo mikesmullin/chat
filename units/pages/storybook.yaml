@@ -32,11 +32,22 @@ derive:
   notes: "filter(comments.data ?? [], c => c.file == cur.file)"
   bad: "sum(all, u => len(filter(u.issues, i => i.level == 'error')))"
 on:
-  load: call studio_comments -> comments
+  load: |
+    call studio_comments -> comments
+    when find != '': reveal null
+  route: |
+    set find = $route.query.find ?? ''
+    set group = $route.query.group ?? 'All'
+    reveal null
   live: "when event.topic == 'comments' || event.topic == 'all': call studio_comments -> comments"
   group: |
     set group = event.value
-  find: set find = event.value
+    when find != '': reveal null
+  find: |
+    set find = event.value
+    query {find: find}
+    reveal null
+  key: "when sel && event.code == 'NumpadDecimal': fit sel.id"
   tab: |
     set tab = event.value
     when tab == 'Source' && cur: call studio_source {file: cur.file} -> source
@@ -98,19 +109,19 @@ template: |
       <section class="canvas" :canvas>
         <div class="board">
           <div :for="g in cols" :key="g" class="col">
-            <h2>{g}</h2>
+            <h2 data-fit>{g}</h2>
             <article :for="u in in_group[g]" :key="u.component">
               <h3>{u.component}</h3>
               <div class="states">
-                <figure :for="s in u.states" :key="s.name" class="{sel.unit == u.component && sel.state == s.name ? 'on' : ''}" @pick="pick(u.component, s.name)">
+                <figure data-fit :for="s in u.states" :key="s.name" class="{sel.unit == u.component && sel.state == s.name ? 'on' : ''}" @pick="pick(u.component, s.name)">
                   <figcaption title={s.note}>{s.name}<i :if="s.note" class="ph ph-info"/></figcaption>
-                  <div class="stage" style="width:{u.width ?? 'max-content'};{u.height ? 'height:' + u.height + ';' : ''}{u.overlay ? 'transform:translateZ(0);overflow:hidden;' : ''}"><component :is="u.component" :props="merge(s.props, over[u.component + '/' + s.name])" @any="heard(u.component, s.name)"/></div>
+                  <div class="stage" data-frame style="width:{u.width ?? 'max-content'};{u.height ? 'height:' + u.height + ';' : ''}{u.overlay ? 'transform:translateZ(0);overflow:hidden;' : ''}"><component :is="u.component" :props="merge(s.props, over[u.component + '/' + s.name])" @any="heard(u.component, s.name)"/></div>
                 </figure>
               </div>
             </article>
           </div>
         </div>
-        <p class="keys">wheel: pan · ctrl + wheel: zoom · drag the background · E: hilite</p>
+        <p class="keys">wheel: pan · ctrl + wheel: zoom · drag the background · numpad . : fit the selection, or 1:1 · E: hilite</p>
       </section>
       <aside class="right">
         <div :if="!cur" class="empty"><h4>Nothing is selected</h4><p>Click a component on the canvas or in the tree.</p>
@@ -155,7 +166,7 @@ css: |
   .canvas:active { cursor: grabbing; }
   .board { display: flex; gap: 72px; padding: 44px 48px; width: max-content; align-items: flex-start; }
   .col { display: flex; flex-direction: column; gap: 34px; }
-  h2 { margin: 0; font-size: 22px; font-weight: 700; }
+  h2 { margin: 0; font-size: 22px; font-weight: 700; width: max-content; }
   h3 { margin: 0 0 10px; font: 600 12px var(--mono); color: var(--accent-soft); }
   /* The browser lays out only what is in sight. */
   article { content-visibility: auto; contain-intrinsic-size: auto 1180px auto 360px; }

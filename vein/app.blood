@@ -659,6 +659,8 @@ priv fn Rt.fire(mut rt: Rt, lib: Lib, inst: u64, handler: u32, args: Val, event:
             .Copy => { let t = rt.shown(v); rt.command("copy", "text", t) },
             .Go => { let t = rt.shown(v); rt.command("go", "to", t) },
             .Reveal => { let t = rt.shown(v); rt.command("reveal", "id", t) },
+            .Query => { let t = rt.heap.json_str(v); rt.command("query", "set", t) },
+            .Fit => { let t = rt.shown(v); rt.command("fit", "id", t) },
             .Mark => {
                 let t = rt.shown(v)
                 let id: u64 = 0
