@@ -149,11 +149,11 @@ error unused-function (1)  A function or method nothing reaches.
 1 error, 0 warnings in 46 files
 ```
 
-**Only what you made worse**, against `main`. Run it before you finish, and do not add to the 59:
+**Only what you made worse**, against `blood` on GitHub. Run it before you finish, and do not add to the 59:
 
 ```console
 $ bandage audit
-no new findings in 46 files since c600632ccc (main)
+no new findings in 46 files since 6d8a75eb95 (origin/HEAD)
 0.0% duplicated, 59 already there
 ```
 

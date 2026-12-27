@@ -13,3 +13,9 @@ test "what is written as YAML reads back the same" {
         assert h.json_str(back) == h.json_str(v)
     }
 }
+
+test "YAML gives the values that it means" {
+    let h = Heap.new()
+    let v = h.yaml("name: nightly build\non: true\nn: 3\nnone: null\ndate: 2026-12-19\nver: \"1.10\"\ntext: |\n  a\n  b\nlist: [a, {b: c}]\nempty: []\n")?
+    assert h.json_str(v) == r#"{"name":"nightly build","on":true,"n":3,"none":null,"date":"2026-12-19","ver":"1.10","text":"a\nb\n","list":["a",{"b":"c"}],"empty":[]}"#
+}

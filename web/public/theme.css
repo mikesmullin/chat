@@ -23,7 +23,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* What the engine adds. */
 .vein-broken { padding: 8px 10px; border: 1px solid var(--err); border-radius: 6px; color: var(--pastel-red); font: 12px/1.5 var(--mono); max-width: 420px; }
-[data-canvas] { position: relative; overflow: hidden; touch-action: none; }
+/* Clipped and not hidden: a hidden box still scrolls when something in it gets the focus, and then the pan is wrong. */
+[data-canvas] { position: relative; overflow: clip; touch-action: none; }
 [data-canvas] > * { transform-origin: 0 0; will-change: transform; position: absolute; }
 [data-mark] { outline: 2px solid var(--accent) !important; outline-offset: 3px; }
 /* What has a frame already needs no second outline. */

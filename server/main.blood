@@ -132,6 +132,21 @@ const DATABASE: str = "data/app.db"
 /// Not 3040, which is the port of the Rust app.
 const PORT: u16 = 3041
 
+/// A copy of the database before its schema changes, in `backups` beside it. A database that is new has nothing to lose.
+priv fn keep_copy(database: str, tables: Vec<Table>) needs { Data, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, DbError } {
+    let gaps = drift(tables)?
+    let changes = gaps.any { d => d.safe }
+    let fresh = tables.all { t => gaps.any { d => d.table == t.name && d.what == "the table is missing" } }
+    if !changes || fresh { return }
+    let i = database.rfind("/") ?? 0
+    let (dir, name) = if i > 0 { (database[0..i].clone(), database[i + 1..database.len()].clone()) } else { (".", database.clone()) }
+    std.sys.Fs.make_dir_all("$dir/backups")?
+    let stamp = vein.date_text((std.sys.Clock.wall().ns / 1_000_000).to_f64(), "YYYYMMDD-HHmmss", 0.0)
+    // What was written last can still be in the second file.
+    for end in ["", "-wal"] { if std.sys.Fs.exists("$database$end")? { let bytes = std.sys.Fs.read("$database$end")?; std.sys.Fs.write("$dir/backups/$stamp-$name$end", bytes)? } }
+    std.sys.Stdio.eprintln("the schema changes, so there is a copy: $dir/backups/$stamp-$name")
+}
+
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, hyper.BadConfig, DbError } {
     let port = std.num.parse_u64((try std.os.env("HARNESS_PORT")).ok() ?? "") ?? PORT.to_u64()
     let database = (try std.os.env("HARNESS_DATA")).ok() ?? DATABASE
@@ -143,6 +158,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     provide { std.tasks.PoolTasks, SqliteData(database), http.SseHub.Memory(http.SseHubConfig {}), hyper.Source.None } {
         // Without this line, one wrong character in a unit takes all its routes away, and nobody knows why.
         for (path, why) in w.broken { std.sys.Stdio.eprintln("$path: $why") }
+        keep_copy(database, w.tables)?
         for line in migrate(w.heap, w.tables) catch { e => { std.sys.Stdio.eprintln("harness: the database does not take the schema: ${e.why()}"); fail e } } { std.sys.Stdio.eprintln("migrated $line") }
         check_sql(mut w.routes)
         for r in w.routes { for i in r.issues { std.sys.Stdio.eprintln("${r.file} ${r.name} ${i.at}: ${i.why}") } }

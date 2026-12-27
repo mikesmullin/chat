@@ -20,6 +20,8 @@ test "the contract" {
         (r#""template":"<b>{fetch('/x')}</b>"}"#, "no function"),
         (r#""on":{"go":"call sessions_list -> rows"},"state":{"rows":[]},"template":"<b @click=\"go\"/>"}"#, "no effects"),
         (r#""on":{"go":"fit 'a'"},"template":"<b @click=\"go\"/>"}"#, "no effects"),
+        (r#""on":{"go":"after 10 go"},"template":"<b @click=\"go\"/>"}"#, "no effects"),
+        (r#""on":{"go":"after 10 gone"},"template":"<b @click=\"go\"/>"}"#, "no such handler"),
         (r#""on":{"go":"redraw now"},"template":"<b @click=\"go\"/>"}"#, "no statement"),
         (r#""on":{"go":"set other = 1"},"template":"<b @click=\"go\"/>"}"#, "no state of this unit"),
         (r#""on":{"go":"emit boom"},"template":"<b @click=\"go\"/>"}"#, "not in `emits`"),

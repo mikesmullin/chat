@@ -25,7 +25,9 @@ function read(n) {
   return out
 }
 
-const draw = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; const n = call('vein_draw', Date.now()); if (n) apply(read(n)) }) } }
+const draw = () => { if (!queued) { queued = true; requestAnimationFrame(now) } }
+/** Draws what waits for a frame. An event comes after this, so it meets the page that the one before it left. */
+function now() { if (!queued) return; queued = false; const n = call('vein_draw', Date.now()); if (n) apply(read(n)) }
 
 /** The patch: see OP_* in vein/frame.blood. */
 function apply(b) {
@@ -62,12 +64,26 @@ root.addEventListener('scroll', e => { const el = e.target; if (el.dataset?.stic
 const act = {
   async call(t) {
     let status = 0, body = 'null'
-    try { const r = await fetch(t.url, { method: t.method, body: t.body, headers: t.body ? { 'content-type': 'application/json' } : {} }); status = r.status; body = await r.text() || 'null' } catch (e) { body = JSON.stringify({ detail: String(e) }) }
+    try { const r = await fetch(t.url, { method: t.method, body: t.body, keepalive: closing, headers: t.body ? { 'content-type': 'application/json' } : {} }); status = r.status; body = await r.text() || 'null' } catch (e) { body = JSON.stringify({ detail: String(e) }) }
     call('vein_answer', t.into, status, body); draw()
   },
   // Over plain http on a LAN address there is no navigator.clipboard.
   copy(t) { navigator.clipboard?.writeText(t.text).catch(() => old(t.text)) ?? old(t.text) },
   go(t) { history.pushState(null, '', t.to); route() },
+  title(t) { document.title = t.text },
+  // What this browser remembers for the next visit. A page reads it as `$route.kept`.
+  keep(t) {
+    const all = kept()
+    for (const [k, x] of Object.entries(JSON.parse(t.set) ?? {})) if (x === null) delete all[k]; else all[k] = x
+    try { localStorage.setItem('kept', JSON.stringify(all)) } catch { /* A private window may have no room. */ }
+    show()
+  },
+  save(t) {
+    const f = JSON.parse(t.file), a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([f.text], { type: f.type || 'text/plain' })); a.download = f.name; a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  },
+  after(t) { const { ms, run } = JSON.parse(t.what); clearTimeout(waiting.get(run)); waiting.set(run, setTimeout(() => { waiting.delete(run); call('vein_tell', run, 'null'); draw() }, ms)) },
   // What a page keeps in its address. It takes the place of the old address, so typing leaves no trail for the back button.
   query(t) {
     const q = new URLSearchParams(location.search), was = q.toString()
@@ -80,6 +96,12 @@ const act = {
   // As large as there is room. When it is that already, back to 1:1.
   fit(t) { const c = canvas(), again = c && fitted?.id === t.id && fitted.k === w.vein_canvas_get(app, c.vein, 2); fitted = null; look(t.id, again ? 1 : 0) },
 }
+const kept = () => { try { return JSON.parse(localStorage.getItem('kept')) ?? {} } catch { return {} } }
+/** What a page asked to do later. When it closes, that is now: a change that waits to be saved is not lost. */
+const waiting = new Map()
+let closing = false
+function hurry() { const all = [...waiting]; waiting.clear(); for (const [run, id] of all) { clearTimeout(id); call('vein_tell', run, 'null') } }
+addEventListener('pagehide', () => { closing = true; for (let i = 0; i < 4 && waiting.size; i++) { hurry(); const n = call('vein_draw', Date.now()); if (n) apply(read(n)) } closing = false })
 let looking = 0, fitted = null
 const seen = new WeakSet(), canvas = () => root.querySelector('[data-canvas]'), frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
 /** The box to look at for an instance: its `data-fit` frame when it is all that is in there, or when it draws no box of its own. */
@@ -110,9 +132,11 @@ async function look(id, scale) {
 function old(s) { const t = document.body.appendChild(document.createElement('textarea')); t.value = s; t.select(); document.execCommand('copy'); t.remove() }
 
 const own = el => { while (el && el.vein === undefined) el = el.parentNode; return el }
-const tell = (el, e, kind, more) => call('vein_event', el.vein, kind, JSON.stringify({ value: e.target.value ?? null, checked: !!e.target.checked, key: e.key ?? null, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, inst: e.target.closest?.('[data-i]')?.dataset.i.split(' ').pop() ?? null, ...more }))
+const tell = (el, e, kind, more) => call('vein_event', el.vein, kind, JSON.stringify({ value: e.target.value ?? null, checked: !!e.target.checked, key: e.key ?? null, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey, inst: e.target.closest?.('[data-i]')?.dataset.i.split(' ').pop() ?? null, ...more }))
 for (const kind of ['click', 'dblclick', 'input', 'change', 'keydown', 'submit', 'focusin', 'focusout']) root.addEventListener(kind, e => {
   const el = own(e.target); if (!el) return
+  // Not before an input: the frame would put the old text over what was just typed, and an input says all of its text anyway.
+  if (kind !== 'input') now()
   if (kind === 'submit') e.preventDefault()
   // On a canvas a click is also a `pick`, even if a component takes the click. A link there goes nowhere.
   const stage = kind === 'click' && e.target.closest?.('[data-canvas]')
@@ -121,20 +145,33 @@ for (const kind of ['click', 'dblclick', 'input', 'change', 'keydown', 'submit',
   if (link && !link.target) { e.preventDefault(); act.go({ to: link.getAttribute('href') }); return }
   // `data-keys` names the keys that the component takes over, such as Enter in a composer. With shift, Enter is a new line.
   if (kind === 'keydown' && !e.isComposing && !(e.key === 'Enter' && e.shiftKey) && e.target.closest('[data-keys]')?.dataset.keys.split(' ').includes(e.key)) e.preventDefault()
+  // A link to somewhere else is only that: what it stands in does not hear of the click.
+  if (kind === 'click' && e.target.closest?.('a[target]')) return
+  if (kind === 'change' && e.target.type === 'file') { chosen(el, e); return }
   const heard = tell(el, e, kind)
   if (heard) { if (kind === 'keydown' && (e.key === 'Enter' || e.key === 's') && (e.ctrlKey || e.metaKey)) e.preventDefault(); draw() }
 })
 
+/** A file goes to the page as its text. The field is empty again after it, so the same file can be chosen twice. */
+async function chosen(el, e) {
+  const input = e.target, f = input.files[0]; if (!f) return
+  const text = f.size > 16e6 ? '' : await f.text()
+  if (tell(el, { target: input }, 'change', { name: f.name, size: f.size, text })) draw()
+  input.value = ''
+}
+
 // A key that no field takes goes to the page, if it has a handler `key`. So Escape works without a focus.
 addEventListener('keydown', e => {
   if (e.defaultPrevented || e.isComposing || e.repeat || e.target.closest?.('input,textarea,select,[contenteditable]')) return
-  call('vein_tell', 'key', JSON.stringify({ key: e.key, code: e.code, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })); draw()
+  call('vein_tell', 'key', JSON.stringify({ key: e.key, code: e.code, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey })); draw()
 })
 
 // The pointer, for elements that ask for it. The place is in the pixels of the element, also on a canvas with a scale.
 const asks = (e, kind) => e.target.closest?.(`[data-on~="${kind}"]`)
 const spot = (el, e) => { const r = el.getBoundingClientRect(), k = el.offsetWidth ? r.width / el.offsetWidth || 1 : 1; return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k, w: r.width / k, h: r.height / k } }
 const point = (el, e, kind, more) => { if (el.isConnected && tell(el, e, kind, { ...spot(el, e), ...more })) draw() }
+/** Where a drag is over: the `data-drop` under the pointer, how far down in it from 0 to 1, and the place in the window. */
+const under = e => { const at = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-drop]'), r = at?.getBoundingClientRect(); return { over: at?.dataset.drop ?? null, part: r ? (e.clientY - r.top) / (r.height || 1) : 0, px: e.clientX, py: e.clientY } }
 let over = [], held = null
 root.addEventListener('pointerover', e => {
   const now = []
@@ -144,12 +181,12 @@ root.addEventListener('pointerover', e => {
   for (const el of now) if (!was.includes(el) && el.dataset.on.includes('enter')) point(el, e, 'enter')
 })
 root.addEventListener('pointerleave', e => { for (const el of over) if (el.dataset.on.includes('leave')) point(el, e, 'leave'); over = [] })
-root.addEventListener('pointerdown', e => { const el = e.button === 0 && !e.altKey && asks(e, 'drag'); if (el) { held = { el, x: e.clientX, y: e.clientY, id: e.pointerId }; point(el, e, 'drag', { phase: 'start', dx: 0, dy: 0 }) } })
+root.addEventListener('pointerdown', e => { const el = e.button === 0 && !e.altKey && asks(e, 'drag'); if (el) { held = { el, x: e.clientX, y: e.clientY, id: e.pointerId }; point(el, e, 'drag', { phase: 'start', dx: 0, dy: 0, ...under(e) }) } })
 addEventListener('pointermove', e => {
-  if (held?.id === e.pointerId) { e.preventDefault(); point(held.el, e, 'drag', { phase: 'move', dx: e.clientX - held.x, dy: e.clientY - held.y }); return }
+  if (held?.id === e.pointerId) { e.preventDefault(); point(held.el, e, 'drag', { phase: 'move', dx: e.clientX - held.x, dy: e.clientY - held.y, ...under(e) }); return }
   const el = asks(e, 'move'); if (el) point(el, e, 'move')
 })
-for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => { if (held?.id === e.pointerId) { point(held.el, e, 'drag', { phase: 'end', dx: e.clientX - held.x, dy: e.clientY - held.y }); held = null } })
+for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => { if (held?.id === e.pointerId) { point(held.el, e, 'drag', { phase: 'end', dx: e.clientX - held.x, dy: e.clientY - held.y, ...under(e), ...(k === 'pointercancel' && { over: null }) }); held = null } })
 
 // The canvas: a wheel pans, with ctrl it zooms, and one or two pointers drag and pinch.
 const touch = new Map(), field = e => e.target.closest?.('[data-canvas]'), move = (c, ...a) => { looking++; w.vein_canvas(app, c.vein, ...a); draw() }
@@ -177,12 +214,13 @@ addEventListener('pointermove', e => {
 for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => touch.delete(e.pointerId))
 
 function route() {
-  page = location.pathname.split('/')[1] || 'storybook'
-  document.title = page
+  const first = location.pathname.split('/')[1], next = first && call('vein_has', first) ? first : document.documentElement.dataset.home
+  if (next !== page) hurry()
+  page = next
   // The handler `route` of a page that is open already hears of the new address.
   show(); call('vein_tell', 'route', 'null')
 }
-function show() { call('vein_page', page, JSON.stringify({ path: location.pathname, query: Object.fromEntries(new URLSearchParams(location.search)) })); draw() }
+function show() { call('vein_page', page, JSON.stringify({ path: location.pathname, query: Object.fromEntries(new URLSearchParams(location.search)), kept: kept() })); draw() }
 async function load() {
   if (!call('vein_load', await (await fetch('/_vein/bundle')).text())) return
   const n = w.vein_css(app); if (n) sheet.textContent = dec.decode(read(n))

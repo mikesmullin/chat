@@ -26,6 +26,11 @@ priv fn with<R>(handle: u64, move other: R, f: (mut State) -> R) -> R {
     })
 }
 
+/// Whether there is a page with this name. Any other path belongs to the page of the app.
+@export("vein_has") pub fn vein_has(h: u64, name: [u8]) -> bool {
+    with(h, false, { mut s => match s.app.lib.find(std.text.from_utf8_lossy(name)) { .Some(i) => s.app.lib.units[i].kind is .Page, .None => false } })
+}
+
 @export("vein_event") pub fn vein_event(h: u64, dom: u32, name: [u8], payload: [u8]) -> bool {
     with(h, false, { mut s => s.app.event(dom, std.text.from_utf8_lossy(name), payload) })
 }

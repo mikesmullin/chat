@@ -165,7 +165,7 @@ priv fn Rt.compact(mut rt: Rt) {
 // ── Drawing ─────────────────────────────────────────────────────────────────────────────────────
 
 pub fn App.open(mut a: App, page: str) {
-    if a.page != page { a.page = page.clone(); a.rt.kept = Map.new(); a.rt.insts.clear(); a.rt.touched.clear(); a.rt.marked = 0 }
+    if a.page != page { a.page = page.clone(); a.rt.kept = Map.new(); a.rt.insts.clear(); a.rt.touched.clear(); a.rt.marked = 0; a.rt.command("title", "text", page) }
     a.rt.touch(0)
     a.rt.dirty = true
 }
@@ -657,10 +657,14 @@ priv fn Rt.fire(mut rt: Rt, lib: Lib, inst: u64, handler: u32, args: Val, event:
                 rt.request(op, v, lib.code.syms[s.sym.to_u64()])
             },
             .Copy => { let t = rt.shown(v); rt.command("copy", "text", t) },
+            .Title => { let t = rt.shown(v); rt.command("title", "text", t) },
             .Go => { let t = rt.shown(v); rt.command("go", "to", t) },
             .Reveal => { let t = rt.shown(v); rt.command("reveal", "id", t) },
             .Query => { let t = rt.heap.json_str(v); rt.command("query", "set", t) },
             .Fit => { let t = rt.shown(v); rt.command("fit", "id", t) },
+            .Keep => { let t = rt.heap.json_str(v); rt.command("keep", "set", t) },
+            .Save => { let t = rt.heap.json_str(v); rt.command("save", "file", t) },
+            .After => { let (k, t) = (rt.heap.str("ms"), rt.heap.str("run")); let name = rt.heap.str(s.name); let o = rt.heap.obj([k, v, t, name]); let j = rt.heap.json_str(o); rt.command("after", "what", j) },
             .Mark => {
                 let t = rt.shown(v)
                 let id: u64 = 0

@@ -25,7 +25,7 @@ pub struct Prop {
 pub const NONE: u32 = 0xffff_ffff
 
 @derive(Copy, Eq)
-pub enum What { Set, Emit, Call, Copy, Go, Reveal, Mark, Query, Fit }
+pub enum What { Set, Emit, Call, Copy, Go, Reveal, Mark, Query, Fit, Keep, Save, After, Title }
 
 pub struct Stmt {
     pub what: What
@@ -104,7 +104,7 @@ pub fn Lib.new() -> Lib {
 pub fn Lib.find(l: Lib, name: str) -> Option<u64> { l.by_name.lookup(name) }
 
 /// The names that only a page can read.
-pub const PAGE_NAMES: [str; 4] = ["$$units", "$$tree", "$$route", "$$log"]
+pub const PAGE_NAMES: [str; 3] = ["$$units", "$$tree", "$$route"]
 
 priv fn Unit.err(mut u: Unit, at: str, why: str) { u.issues.push(Issue { level: .Error, at: at.clone(), why: why.clone() }) }
 
@@ -253,11 +253,19 @@ priv fn Lib.stmts(mut l: Lib, mut h: Heap, mut u: Unit, at: str, src: str) -> Ve
                 let arg = head[sp..].trim().clone()
                 if !arg.is_empty() { s.with = l.expr(mut h, mut u, at, arg) }
             },
-            "copy" | "go" | "reveal" | "mark" | "query" | "fit" => {
-                s.what = match verb { "copy" => What.Copy, "go" => What.Go, "mark" => What.Mark, "query" => What.Query, "fit" => What.Fit, _ => What.Reveal }
+            // `after 1000 store` runs the handler `store` in a second, and asking again starts the second again.
+            "after" => {
+                s.what = .After
+                let sp: u64 = tail.rfind(" ") ?? 0
+                if sp == 0 { u.err(at, "`after` is `after milliseconds handler`, in `$line`"); continue }
+                s.name = tail[sp + 1..].clone()
+                s.with = l.expr(mut h, mut u, at, tail[0..sp].clone())
+            },
+            "copy" | "go" | "reveal" | "mark" | "query" | "fit" | "keep" | "save" | "title" => {
+                s.what = match verb { "copy" => What.Copy, "go" => What.Go, "mark" => What.Mark, "query" => What.Query, "fit" => What.Fit, "keep" => What.Keep, "save" => What.Save, "title" => What.Title, _ => What.Reveal }
                 s.with = l.expr(mut h, mut u, at, tail)
             },
-            _ => { u.err(at, "`$verb` is no statement: use set, emit, or in a page call, copy, go, query, reveal, fit, mark"); continue },
+            _ => { u.err(at, "`$verb` is no statement: use set, emit, or in a page call, copy, go, query, title, keep, save, after, reveal, fit, mark"); continue },
         }
         out.push(s)
     }

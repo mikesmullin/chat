@@ -27,10 +27,10 @@ pub enum Ex {
 pub enum Fun {
     Len, Upper, Lower, Trim, Round, Floor, Ceil, Min, Max, Abs, Sum, JoinWith, Split, Contains, Starts, Ends, Slice, Fixed,
     ToStr, ToNum, Json, Keys, Values, Map, Filter, Find, Some, Every, Sort, Reverse, Range, Merge, Get, Replace, Type, Bytes, Ms, Plural, Index, ParseJson, Put, Uniq, Flat, Hash,
-    Md, CodeOf, Time, Date, Ago, Since, Count, Sqrt, Sin, Cos, Pow, Group,
+    Md, CodeOf, Time, Date, Ago, Since, Count, Sqrt, Sin, Cos, Pow, Group, Search, Grouped, Outline,
 }
 
-const FUNS: [(str, Fun); 56] = [
+const FUNS: [(str, Fun); 59] = [
     ("len", .Len), ("upper", .Upper), ("lower", .Lower), ("trim", .Trim), ("round", .Round), ("floor", .Floor), ("ceil", .Ceil),
     ("min", .Min), ("max", .Max), ("abs", .Abs), ("sum", .Sum), ("join", .JoinWith), ("split", .Split), ("contains", .Contains),
     ("starts", .Starts), ("ends", .Ends), ("slice", .Slice), ("fixed", .Fixed), ("str", .ToStr), ("num", .ToNum), ("json", .Json),
@@ -39,7 +39,7 @@ const FUNS: [(str, Fun); 56] = [
     ("type", .Type), ("bytes", .Bytes), ("ms", .Ms), ("plural", .Plural), ("index", .Index), ("parse", .ParseJson),
     ("put", .Put), ("uniq", .Uniq), ("flat", .Flat), ("hash", .Hash),
     ("md", .Md), ("code", .CodeOf), ("time", .Time), ("date", .Date), ("ago", .Ago), ("since", .Since), ("count", .Count),
-    ("sqrt", .Sqrt), ("sin", .Sin), ("cos", .Cos), ("pow", .Pow), ("group", .Group),
+    ("sqrt", .Sqrt), ("sin", .Sin), ("cos", .Cos), ("pow", .Pow), ("group", .Group), ("search", .Search), ("grouped", .Grouped), ("outline", .Outline),
 ]
 
 /// Every parsed expression of an app, and the names in them.
@@ -114,7 +114,7 @@ priv fn Parser.next(mut p: Parser) fails { BadCode } {
             if p.byte(p.at) == '\\' {
                 p.at += 1
                 let e = p.byte(p.at)
-                out.push_byte(if e == 'n' { '\n' } else if e == 't' { '\t' } else { e })
+                out.push_byte(if e == 'n' { '\n' } else if e == 'r' { '\r' } else if e == 't' { '\t' } else { e })
             } else { out.push_byte(p.byte(p.at)) }
             p.at += 1
         }
@@ -630,7 +630,7 @@ priv fn Code.call(c: Code, mut h: Heap, mut s: Scope, fun: Fun, off: u64, n: u64
         .Type => { let t = match x { .Null => "null", .Bool(_) => "bool", .Num(_) => "num", .Str { .. } => "str", .List { .. } => "list", .Obj { .. } => "obj" }; put_str(mut h, t) },
         .Bytes => { let t = byte_size(x.num()); put_str(mut h, t) },
         .Ms => { let t = duration(x.num()); put_str(mut h, t) },
-        .Md => { let t = h.text_of(x); markdown(mut h, t) },
+        .Md => { let t = h.text_of(x); if n > 1 { let row = inline(mut h, t, 0); h.list(row) } else { markdown(mut h, t) } },
         .CodeOf => { let (t, lang) = (h.text_of(x), h.text_of(y)); let items = code_of(mut h, t, lang); h.list(items) },
         .Time => Val.Num(ms_of(h, x)),
         .Date => { let t = date_text(ms_of(h, x), if n > 1 { h.text_of(y) } else { "YYYY-MM-DD HH:mm" }, z.num()); put_str(mut h, t) },
@@ -641,6 +641,9 @@ priv fn Code.call(c: Code, mut h: Heap, mut s: Scope, fun: Fun, off: u64, n: u64
         .Sin => Val.Num(std.f64.sin(x.num())),
         .Cos => Val.Num(std.f64.cos(x.num())),
         .Pow => Val.Num(std.f64.pow(x.num(), y.num())),
+        .Search => { let q = h.text_of(y); search(mut h, x, q, z) },
+        .Grouped => { let out: Vec<Val> = []; grouped(mut h, x, y, z, 0, "", mut out); h.list(out) },
+        .Outline => outline(mut h, x),
         .Plural => { let word = h.text_of(y); let t = "${std.f64.floor(x.num()).to_i64()} $word${if x.num() == 1.0 { "" } else { "s" }}"; put_str(mut h, t) },
         _ => Val.Null,
     }

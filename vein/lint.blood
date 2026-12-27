@@ -37,8 +37,9 @@ priv fn Lib.check_unit(l: Lib, h: Heap, at: u64) -> Vec<Issue> {
             if s.what == .Set || s.what == .Call {
                 if !u.state.any({ e => e.0 == s.sym }) { out.push(Issue { level: .Error, at: place.clone(), why: "`${l.code.syms[s.sym.to_u64()]}` is no state of this unit, and only state can be set" }) }
             }
+            if s.what == .After && !u.on.any({ o => o.name == s.name }) { out.push(Issue { level: .Error, at: place.clone(), why: "`after` runs `${s.name}`, and `on` has no such handler" }) }
             if s.what == .Emit && !u.emits.contains(s.name) { out.push(Issue { level: .Error, at: place.clone(), why: "`${s.name}` is not in `emits`" }) }
-            if !page && (s.what is .Call | .Copy | .Go | .Reveal | .Mark | .Query | .Fit) { out.push(Issue { level: .Error, at: place.clone(), why: "a component has no effects. `emit` what happened, and let the page act on it" }) }
+            if !page && (s.what is .Call | .Copy | .Go | .Reveal | .Mark | .Query | .Fit | .Keep | .Save | .After | .Title) { out.push(Issue { level: .Error, at: place.clone(), why: "a component has no effects. `emit` what happened, and let the page act on it" }) }
         }
         known.truncate(depth)
     }

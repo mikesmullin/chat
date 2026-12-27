@@ -52,7 +52,9 @@ What the contract refuses:
 - `enter leave move`: the pointer, with `event.x`, `y`, `w` and `h` in pixels of the element
 - `wheel`: the same, with `event.dy`
 - `drag`: the same, with `event.phase` (`start`, `move`, `end`), `dx` and `dy`
-- `event.value` is the text of an input or whether a box is checked, and `event.key` is the key
+- a drag also has `event.over`, the value of the nearest `data-drop` under the pointer, and `event.part`, how far down in it from 0 to 1
+- `event.value` is the text of an input or whether a box is checked, and `event.key` is the key. A file input gives `{name, size, text}`.
+- an event goes to the first element from the target upwards that listens to it, and no further
 
 **Attributes that the host helps with:**
 
@@ -64,21 +66,26 @@ What the contract refuses:
 
 ### Statements
 
-`set path = expression`, `emit name {…}`, `when condition: statement`. One per line.
+`set path = expression`, `emit name {…}`, `when condition: statement`. One per line. A derived value is the old one until the handler ends, so do not read it after a `set` it depends on.
 
 ### Functions
 
-len upper lower trim round floor ceil min max abs sum join split contains starts ends slice fixed str num json keys values map filter find some every sort reverse range merge get replace type bytes ms plural index parse put uniq group flat hash sqrt sin cos pow
+len upper lower trim round floor ceil min max abs sum join split contains starts ends slice fixed str num json keys values map filter find some every sort reverse range merge get replace type bytes ms plural index parse put uniq group flat hash sqrt sin cos pow search grouped outline
 
-`md(text)` `code(text, language)` for `<rich>`. For times, which are milliseconds or ISO text: `time(x)`, `date(x, form, shift)`, `ago(x, now)` ("5min ago"), `since(x, now)` ("5m"). `count(n)` is "41.0k". `group(list, x => key)` splits a list into `{key: [..]}` in one walk: use it in place of a `filter` inside of a loop, which takes the square of the time. A component has no clock: the page gives it `now`.
+`md(text)` `code(text, language)` for `<rich>`. For times, which are milliseconds or ISO text: `time(x)`, `date(x, form, shift)`, `ago(x, now)` ("5min ago"), `since(x, now)` ("5m"). `count(n)` is "41.0k". `md(text, 'line')` is Markdown without paragraphs, for a title. `group(list, x => key)` splits a list into `{key: [..]}` in one walk: use it in place of a `filter` inside of a loop, which takes the square of the time. `search(list, query, keys)` filters the rows of a table: words, `key:value` and `-key:value`. `grouped(list, keys, shut)` gives rows and the heads of their groups as one flat list, and `outline(levels)` numbers a tree as 1, 1.1, 1.2. A component has no clock: the page gives it `now`.
 
 ## Page
 
-A page is a component with effects. It has `page:` in place of `component:`, and more statements: `call operation {inputs} -> state`, `copy text`, `go path`, `query {name: value}`, `reveal instance`, `fit instance` and `mark instance`. It is the only place that talks to the API, and it does so by the name of an operation in an API unit.
+A page is a component with effects. It has `page:` in place of `component:`, and more statements: `call operation {inputs} -> state`, `copy text`, `go path`, `query {name: value}`, `reveal instance`, `fit instance`, `mark instance`, `title text`, `keep {name: value}`, `save {name, type, text}` and `after ms handler`. It is the only place that talks to the API, and it does so by the name of an operation in an API unit.
 
 - `load` runs when it opens, `live` when another client changed something (`event.topic`), and `<state>_done` after an answer
 - `route` runs when the page is open and its address changes, by a link or the back button
 - an answer is `{ok, status, data, loading}`
+- `$route` is `{path, query, kept}`
+- `keep` puts values in this browser, and `$route.kept` has them at the next visit. For a draft or the columns of a table, and not for data.
+- `after` runs a handler later, and starts again when it is called again. When the page closes first, the handler runs then, so an edit is not lost.
+- `save` gives the user a file
+- `title` is the title of the tab
 - `query` puts values in the address, and takes out the ones that are empty. It leaves no trail for the back button.
 - `reveal` puts an instance in the middle of the canvas at 1:1. `reveal null` does so with everything that has `data-fit`, and shows its start when that is too much.
 - `fit` makes an instance as large as the canvas allows, up to 4:1. When it is that already, it goes back to 1:1.
@@ -104,7 +111,7 @@ A page is a component with effects. It has `page:` in place of `component:`, and
 
 Also: `key: [a, b]` (a primary key of many columns), `unique: [[a, b]]`, `checks: [expression]`, `auto: true` (a number is never used again), `nocase: true`, and `where` in an index.
 
-At the start the server compares the units with the database. It **adds** what is missing by itself. It never drops or changes anything: `/db` shows the difference with the SQL, and a person decides.
+At the start the server compares the units with the database. It **adds** what is missing by itself. Before it changes a database that exists, it puts a copy in `backups` beside it. It never drops or changes anything: `/db` shows the difference with the SQL, and a person decides.
 
 ## API
 
