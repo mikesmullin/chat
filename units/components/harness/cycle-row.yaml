@@ -20,6 +20,7 @@ template: |
   </button>
 css: |
   .cr { display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 14px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; cursor: pointer; }
+  .cr:focus, .cr:focus-visible { outline: none; }
   .cr:hover { background: var(--panel); }
   .cr.is-on { background: var(--accent-tint); }
   .cr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }

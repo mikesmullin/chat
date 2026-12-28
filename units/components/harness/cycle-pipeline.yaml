@@ -1,0 +1,164 @@
+component: cycle-pipeline
+group: Factory
+doc: The stages of a cycle as a pipeline board. A title and legend sit above, then a segmented progress row, then one column per stage holding its visits as cards. Cards show duration and a progress bar, a tooltip on hover, and a colored edge leaves each card toward the next column. A stage with an unanswered question is in approval.
+source: harness/app/src/components/cycle_pipeline.rs
+width: 900px
+height: 560px
+props:
+  cycle: {type: obj, required: true, doc: "{id, number, title, state, started_at, ended_at, team, slug, stage, visits}."}
+  blueprint: {type: obj, default: {}, doc: "{nodes: [{path, title, worker, scope, reserved}], edges}."}
+  steps: {type: list, default: [], doc: "The visits, as the cycle returns them: {stage_path, stage_title, worker, state, started_at, ended_at}."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds."}
+emits:
+  select: "{path}, the stage that was clicked."
+derive:
+  nodes: "blueprint.nodes ?? []"
+  top: "filter(nodes, n => !n.reserved && len(split(n.path, '/')) == 1)"
+  col: "map(top, s => map([s.scope ? filter(nodes, c => starts(c.path, s.path + '/') && !c.reserved) : [s]], kids => map(kids, c => merge(c, {step: find(steps, t => t.stage_path == c.path), ms: find(steps, t => t.stage_path == c.path) && find(steps, t => t.stage_path == c.path).started_at ? (find(steps, t => t.stage_path == c.path).ended_at ? time(find(steps, t => t.stage_path == c.path).ended_at) - time(find(steps, t => t.stage_path == c.path).started_at) : (now ?? $now) - time(find(steps, t => t.stage_path == c.path).started_at)) : null})))[0])"
+  colc: "map(col, list => map(list, c => merge(c, {st: c.step ? c.step.state : 'pending', pct: c.step && contains(['success', 'failure', 'aborted'], c.step.state) ? 100 : c.step && contains(['running', 'posting', 'stopping'], c.step.state) ? ((find(filter(steps, t => t.stage_path == c.path && contains(['success', 'failure', 'aborted'], t.state) && t.started_at && t.ended_at), t => time(t.ended_at) - time(t.started_at))) ?? 0) > 0 ? min(95, round(100 * (c.ms ?? 0) / (find(filter(steps, t => t.stage_path == c.path && contains(['success', 'failure', 'aborted'], t.state) && t.started_at && t.ended_at), t => time(t.ended_at) - time(t.started_at))))) : 55 : c.step && c.step.state == 'blocked' ? 40 : 0, dur: c.ms == null ? '' : (floor(round(c.ms / 1000) / 3600) > 0 ? floor(round(c.ms / 1000) / 3600) + 'h ' + (floor(round(c.ms / 1000) % 3600 / 60) < 10 ? '0' : '') + floor(round(c.ms / 1000) % 3600 / 60) + 'm ' : floor(round(c.ms / 1000) % 3600 / 60) > 0 ? floor(round(c.ms / 1000) % 3600 / 60) + 'm ' + (round(c.ms / 1000) % 60 < 10 ? '0' : '') + round(c.ms / 1000) % 60 + 's' : round(c.ms / 1000) % 60 + 's')})))"
+  col2: "map(range(len(colc)), i => {path: top[i].path, title: top[i].title, worker: top[i].worker, cards: colc[i], last: i == len(colc) - 1, done: len(filter(colc[i], c => contains(['success', 'failure', 'aborted'], c.st))), total: len(colc[i]), appr: len(filter(colc[i], c => c.st == 'blocked')), state: some(colc[i], c => contains(['running', 'posting', 'stopping'], c.st)) ? 'running' : some(colc[i], c => c.st == 'blocked') ? 'approval' : every(colc[i], c => contains(['success', 'failure', 'aborted'], c.st)) ? 'success' : some(colc[i], c => c.step) ? 'running' : 'queued', pct: len(colc[i]) ? round(100 * len(filter(colc[i], c => contains(['success', 'failure', 'aborted'], c.st))) / len(colc[i])) : 0, ms: (find(colc[i], c => c.ms != null) ?? {ms: null}).ms})"
+  col3: "map(col2, c => merge(c, {dur: c.ms == null ? '' : (floor(round(c.ms / 1000) / 3600) > 0 ? floor(round(c.ms / 1000) / 3600) + 'h ' + (floor(round(c.ms / 1000) % 3600 / 60) < 10 ? '0' : '') + floor(round(c.ms / 1000) % 3600 / 60) + 'm ' : floor(round(c.ms / 1000) % 3600 / 60) > 0 ? floor(round(c.ms / 1000) % 3600 / 60) + 'm ' + (round(c.ms / 1000) % 60 < 10 ? '0' : '') + round(c.ms / 1000) % 60 + 's' : round(c.ms / 1000) % 60 + 's')}))"
+  jobs: "flat(map(col3, c => c.cards))"
+  jobs_done: "len(filter(jobs, c => contains(['success', 'failure', 'aborted'], c.st)))"
+  stages_done: "len(filter(col3, c => c.state == 'success'))"
+  elapsed: "cycle.started_at ? max(0, (cycle.ended_at ? time(cycle.ended_at) : now ?? $now) - time(cycle.started_at)) : 0"
+  el: "floor(round(elapsed / 1000) / 3600) > 0 ? floor(round(elapsed / 1000) / 3600) + 'h ' + (floor(round(elapsed / 1000) % 3600 / 60) < 10 ? '0' : '') + floor(round(elapsed / 1000) % 3600 / 60) + 'm ' : floor(round(elapsed / 1000) % 3600 / 60) > 0 ? floor(round(elapsed / 1000) % 3600 / 60) + 'm ' + (round(elapsed / 1000) % 60 < 10 ? '0' : '') + round(elapsed / 1000) % 60 + 's' : round(elapsed / 1000) % 60 + 's'"
+on:
+  pick(p): "emit select {path: p}"
+template: |
+  <div class="cp">
+    <div class="cp-panel">
+    <div class="cp-stats">
+      <div class="cp-stat"><span class="cp-stat-k">Elapsed</span><span class="cp-stat-v">{el}</span></div>
+      <div class="cp-stat"><span class="cp-stat-k">Stages</span><span class="cp-stat-v">{stages_done} / {len(col3)}</span></div>
+      <div class="cp-stat"><span class="cp-stat-k">Jobs</span><span class="cp-stat-v">{jobs_done} / {len(jobs)}</span></div>
+      <div class="cp-stat"><span class="cp-stat-k">State</span><span class="cp-stat-v cp-st-{cycle.state}">{cycle.state}</span></div>
+    </div>
+    <div class="cp-seg">
+      <div :for="c in col3" :key="c.path" class="cp-seg-col">
+        <span class="cp-seg-bar st-{c.state}"><span style="width:{c.pct}%"/></span>
+        <span class="cp-seg-label">{c.title}</span>
+      </div>
+    </div>
+    </div>
+    <div class="cp-panel cp-grow">
+    <div class="cp-top">
+      <div class="cp-title">Stages <span class="cp-sub">{len(col3)} stages · {len(jobs)} jobs</span></div>
+      <div class="cp-legend">
+        <span class="lg"><i class="lg-dot lg-done"/></span>done
+        <span class="lg"><i class="lg-dot lg-run"/></span>running
+        <span class="lg"><i class="lg-dot lg-queue"/></span>queued
+        <span class="lg"><i class="lg-dot lg-appr"/></span>needs approval
+      </div>
+    </div>
+    <div class="cp-cols">
+      <div :for="c in col3" :key="c.path" class="cp-col st-{c.state}" @click="pick(c.path)">
+        <div class="cp-head">
+          <span class="cp-dot"/><span class="cp-name">{c.title}</span>
+          <span :if="c.state == 'queued'" class="cp-note">queued</span>
+          <span :if="c.appr > 0" class="cp-note cp-appr">{c.appr} approval</span>
+          <span :if="c.dur" class="cp-dur">{c.dur}</span>
+          <span class="cp-count">{c.done}/{c.total}</span>
+        </div>
+        <div class="cp-bar"><span class="cp-fill" style="width:{c.pct}%"/></div>
+        <div class="cp-cards">
+          <div :for="k in c.cards" :key="k.path" class="cp-card st-{k.st} {c.last ? '' : 'has-next'}">
+            <span class="cp-ico"><i class="ph ph-{contains(['success'], k.st) ? 'check-circle' : k.st == 'blocked' ? 'seal-question' : 'circle'}"/></span>
+            <span class="cp-card-main">
+              <b>{k.title}</b>
+              <small>{k.dur ? k.dur : k.worker}</small>
+              <span class="cp-card-prog"><span style="width:{k.pct}%"/></span>
+            </span>
+            <span class="cp-tip">{k.title} · {k.st}{k.dur ? ' · ' + k.dur : ''}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+css: |
+  .cp { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; height: 100%; flex: 1 1 auto; width: 100%; padding: 8px; }
+  .cp-panel { border-radius: 10px; background: var(--panel); margin: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .cp-panel.cp-grow { flex: 1; min-height: 0; }
+  .cp-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .cp-title { font: 650 14px var(--sans); color: var(--text); }
+  .cp-sub { color: var(--gray-dim); font: 500 12px var(--mono); margin-left: 6px; }
+  .cp-legend { display: flex; gap: 14px; color: var(--gray-dim); font-size: 11.5px; }
+  .lg { display: inline-flex; align-items: center; gap: 5px; }
+  .lg-dot { width: 8px; height: 8px; border-radius: 50%; }
+  .lg-done { background: var(--pastel-green, #a8e4b4); }
+  .lg-run { background: var(--accent); }
+  .lg-queue { background: var(--gray-dim); }
+  .lg-appr { background: #f5d8a6; }
+  .cp-stats { display: flex; gap: 26px; justify-content: flex-end; }
+  .cp-stat { display: flex; flex-direction: column; gap: 2px; }
+  .cp-stat-k { color: var(--gray-dim); font-size: 11px; }
+  .cp-stat-v { color: var(--text); font: 650 15px var(--mono); font-variant-numeric: tabular-nums; }
+  .cp-st-running { color: var(--accent); }
+  .cp-st-success { color: var(--pastel-green, #a8e4b4); }
+  .cp-st-failure, .cp-st-aborted { color: var(--pastel-red, #f2adab); }
+  .cp-seg { display: flex; gap: 8px; }
+  .cp-seg-col { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .cp-seg-bar { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--gray-dim) 25%, transparent); overflow: hidden; }
+  .cp-seg-bar > span { display: block; height: 100%; background: var(--accent); }
+  .cp-seg-bar.st-success > span { background: var(--pastel-green, #a8e4b4); }
+  .cp-seg-bar.st-approval > span { background: #f5d8a6; }
+  .cp-seg-label { color: var(--gray-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cp-cols { flex: 1; min-height: 0; display: flex; overflow-x: auto; border-radius: 10px; background-color: var(--panel-2);
+    background-image: radial-gradient(circle, color-mix(in srgb, var(--gray-dim) 30%, transparent) 1.1px, transparent 1.4px);
+    background-size: 24px 24px; }
+  .cp-col { flex: 1 0 180px; min-width: 180px; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-left: 1px dashed color-mix(in srgb, var(--gray-dim) 45%, transparent); cursor: pointer; }
+  .cp-col:first-child { border-left: 0; }
+  .cp-col.st-running { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  .cp-col.st-approval { background: color-mix(in srgb, #f5d8a6 6%, transparent); }
+  .cp-head { display: flex; align-items: center; gap: 8px; }
+  .cp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gray-dim); }
+  .cp-col.st-running .cp-dot { background: var(--accent); }
+  .cp-col.st-success .cp-dot { background: var(--pastel-green, #a8e4b4); }
+  .cp-col.st-approval .cp-dot { background: #f5d8a6; }
+  .cp-name { font: 650 13px var(--mono); color: var(--text); }
+  .cp-note { color: var(--gray-dim); font: 500 11px var(--mono); }
+  .cp-note.cp-appr { color: #f5d8a6; }
+  .cp-dur { color: var(--gray-dim); font: 500 12px var(--mono); }
+  .cp-count { margin-left: auto; color: var(--gray-dim); font: 600 12px var(--mono); }
+  .cp-bar { height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--gray-dim) 25%, transparent); overflow: hidden; }
+  .cp-fill { display: block; height: 100%; background: var(--accent); }
+  .cp-col.st-success .cp-fill { background: var(--pastel-green, #a8e4b4); }
+  .cp-col.st-approval .cp-fill { background: #f5d8a6; }
+  .cp-cards { display: flex; flex-direction: column; gap: 10px; }
+  .cp-card { position: relative; display: flex; align-items: center; gap: 9px; padding: 9px 11px; border-radius: 9px; background: var(--panel); border: 1px solid var(--border); }
+  .cp-card.st-running { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+  .cp-card.st-success { border-color: color-mix(in srgb, var(--pastel-green, #a8e4b4) 40%, transparent); }
+  .cp-card.st-blocked { border-color: color-mix(in srgb, #f5d8a6 50%, transparent); }
+  .cp-card.has-next::after { content: ''; position: absolute; top: 50%; right: -28px; width: 28px; height: 2px; background: color-mix(in srgb, var(--gray-dim) 55%, transparent); }
+  .cp-card.st-running.has-next::after { background: var(--accent); }
+  .cp-card.st-success.has-next::after { background: var(--pastel-green, #a8e4b4); }
+  .cp-card.st-blocked.has-next::after { background: #f5d8a6; }
+  .cp-card.st-failure.has-next::after, .cp-card.st-aborted.has-next::after { background: var(--pastel-red, #f2adab); }
+  .cp-ico { color: var(--gray-dim); }
+  .cp-card.st-running .cp-ico { color: var(--accent); }
+  .cp-card.st-success .cp-ico { color: var(--pastel-green, #a8e4b4); }
+  .cp-card.st-blocked .cp-ico { color: #f5d8a6; }
+  .cp-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .cp-card-main b { font: 600 12.5px var(--mono); color: var(--text); }
+  .cp-card-main small { color: var(--gray-dim); font-size: 11px; }
+  .cp-card-prog { height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--gray-dim) 25%, transparent); overflow: hidden; }
+  .cp-card-prog > span { display: block; height: 100%; background: var(--accent); }
+  .cp-card.st-success .cp-card-prog > span { background: var(--pastel-green, #a8e4b4); }
+  .cp-card.st-blocked .cp-card-prog > span { background: #f5d8a6; }
+  .cp-tip { display: none; position: absolute; left: 8px; bottom: calc(100% + 6px); z-index: 5; white-space: nowrap;
+    padding: 6px 9px; border-radius: 7px; background: var(--panel); border: 1px solid var(--border); color: var(--text); font: 500 11.5px var(--mono); }
+  .cp-card:hover .cp-tip { display: block; }
+states:
+  - name: Running
+    props:
+      now: 1798120920000
+      cycle: {id: 48, number: 1, title: MAP-378, state: running, started_at: "2026-12-28T18:05:08Z"}
+      blueprint: {nodes: [{path: plan, title: Plan, worker: planner}, {path: make, title: Make it, worker: builder, scope: true}, {path: make/build, title: Build, worker: builder}, {path: make/test, title: Test, worker: builder}], edges: []}
+      steps: [{stage_path: plan, stage_title: Plan, worker: planner, state: success, started_at: "2026-12-28T18:05:12Z", ended_at: "2026-12-28T18:06:00Z"}, {stage_path: make/build, stage_title: Build, worker: builder, state: success, started_at: "2026-12-28T18:04:00Z", ended_at: "2026-12-28T18:05:00Z"}, {stage_path: make/build, stage_title: Build, worker: builder, state: running, started_at: "2026-12-28T18:06:01Z"}]
+  - name: Approval
+    props:
+      now: 1798120920000
+      cycle: {id: 48, number: 1, title: MAP-378, state: running, started_at: "2026-12-28T18:05:08Z"}
+      blueprint: {nodes: [{path: plan, title: Plan, worker: planner}, {path: make, title: Make it, worker: builder, scope: true}, {path: make/build, title: Build, worker: builder}, {path: make/test, title: Test, worker: builder}], edges: []}
+      steps: [{stage_path: plan, stage_title: Plan, worker: planner, state: success, started_at: "2026-12-28T18:05:12Z", ended_at: "2026-12-28T18:06:00Z"}, {stage_path: make/build, stage_title: Build, worker: builder, state: blocked, started_at: "2026-12-28T18:06:01Z"}]
