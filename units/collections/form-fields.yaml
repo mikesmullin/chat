@@ -1,0 +1,27 @@
+collection: form-fields
+title: Form fields
+icon: textbox
+doc: Every input, with its label, its hint and what is wrong with it.
+cover: {component: field, state: "Text"}
+components:
+  - field
+  - label
+  - hint-text
+  - validation-info
+  - text-input
+  - text-area
+  - auto-textarea
+  - search-input
+  - combo-box
+  - dropdown
+  - picker
+  - icon-picker
+  - color-field
+  - date-range
+  - range-input
+  - radio-input
+  - tag-input
+  - switch
+  - toggle-button
+  - form-tool
+  - form-toolbar

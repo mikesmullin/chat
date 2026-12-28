@@ -1,0 +1,19 @@
+collection: agents
+title: Agents and chat settings
+icon: robot
+doc: Who answers, with which model and which tools, and who may see it.
+cover: {component: agents-grid, state: "Agents"}
+components:
+  - agents-grid
+  - agents-menu
+  - agent-editor
+  - session-editor
+  - group-editor
+  - routing-fields
+  - routing-modes
+  - model-field
+  - mcp-menu
+  - tool-access
+  - worktree-config
+  - share-dialog
+  - notification-toggle

@@ -1,0 +1,11 @@
+collection: questions
+title: Questions to a person
+icon: question
+doc: Where an agent waits for an answer, a yes or a decision.
+cover: {component: ask-card, state: "Open"}
+components:
+  - ask-card
+  - approval-card
+  - decision-card
+  - prompt-card
+  - input-prompt

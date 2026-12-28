@@ -51,11 +51,12 @@ priv fn judge_one(mut h: vein.Heap, f: Fac, defs: Vec<Def>, args: Vec<(str, vein
     let (workers, stages) = (both_keys(h, d.doc), names_in(h, h.field(d.doc, "stages")))
     let (w, s) = (strs(mut h, workers), strs(mut h, stages))
     let mode = h.field_str(out, "scope_mode")
-    let waits = rows_as(mut h, "SELECT id AS session_id, title, worker FROM (SELECT c.id, c.title, c.updated_at, ${worker_in("c.id")} AS worker FROM session_factory sf JOIN conversation c ON c.id = sf.session_id WHERE sf.factory_id = ?1 AND c.status IN ('ready', 'error') AND c.title NOT LIKE 'Judging:%' AND c.title NOT LIKE 'Judge:%' AND ${in_cycle("c.id")} AND NOT EXISTS (SELECT 1 FROM judgements v WHERE v.source_session = c.id AND v.judge_slug = ?2)) q WHERE ?3 = 'task' OR (?3 = 'stage' AND EXISTS (SELECT 1 FROM (SELECT stage_path AS s, session_id FROM run_tasks UNION SELECT name, session_id FROM run_stages) x WHERE x.session_id = q.id AND x.s IN (SELECT value FROM json_each(?4)))) OR (?3 = 'worker' AND (?5 = '[]' OR worker IN (SELECT value FROM json_each(?5)))) ORDER BY updated_at DESC LIMIT 5", [t(f.id), t(slug), t(mode), t(h.json_str(s)), t(h.json_str(w))], [])?
+    let waits = rows_as(mut h, "SELECT id AS session_id, title, worker FROM (SELECT c.id, c.title, c.updated_at, ${worker_in("c.id")} AS worker FROM session_factory sf JOIN conversation c ON c.id = sf.session_id WHERE sf.factory_id = ?1 AND c.status IN ('ready', 'success', 'error') AND c.title NOT LIKE 'Judging:%' AND c.title NOT LIKE 'Judge:%' AND ${in_cycle("c.id")} AND NOT EXISTS (SELECT 1 FROM judgements v WHERE v.source_session = c.id AND v.judge_slug = ?2)) q WHERE ?3 = 'task' OR (?3 = 'stage' AND EXISTS (SELECT 1 FROM (SELECT stage_path AS s, session_id FROM run_tasks UNION SELECT name, session_id FROM run_stages) x WHERE x.session_id = q.id AND x.s IN (SELECT value FROM json_each(?4)))) OR (?3 = 'worker' AND (?5 = '[]' OR worker IN (SELECT value FROM json_each(?5)))) ORDER BY updated_at DESC LIMIT 5", [t(f.id), t(slug), t(mode), t(h.json_str(s)), t(h.json_str(w))], [])?
     let seen = workers.map({ x => x.clone() })
     for r in ask("SELECT DISTINCT ${worker_in("v.source_session")} FROM judgements v WHERE v.factory_id = ? AND v.judge_slug = ? ORDER BY 1", [t(f.id), t(slug)])? { let n = cell_str(r[0]); if !n.is_empty() && !seen.contains(n) { seen.push(n) } }
     let own = [d.name.clone() for d in defs if d.kind == "worker"]
-    for (key, v) in [("stats", judge_stats(mut h, f, slug)?), ("judgements", said), ("days", days), ("candidates", waits), ("seen_workers", strs(mut h, seen)), ("defined_workers", strs(mut h, own))] { out = set_key(mut h, out, key, v) }
+    let asked = cell_num(ask("SELECT count(*) FROM measures WHERE factory_id = ? AND kind = 'judge' AND judge_slug = ? AND state = 'waiting'", [t(f.id), t(slug)])?[0][0])
+    for (key, v) in [("waiting", vein.Val.Num(asked)), ("stats", judge_stats(mut h, f, slug)?), ("judgements", said), ("days", days), ("candidates", waits), ("seen_workers", strs(mut h, seen)), ("defined_workers", strs(mut h, own))] { out = set_key(mut h, out, key, v) }
     out
 }
 
@@ -160,7 +161,7 @@ priv fn bench_warnings(mut h: vein.Heap, trials: vein.Val, judges: Vec<str>) -> 
 }
 
 priv fn bench_runs(mut h: vein.Heap, f: Fac, bench: vein.Val, most: i64) -> vein.Val needs { Data } fails { Stop } {
-    let runs = rows_as(mut h, "SELECT * FROM benchmark_runs WHERE factory_id = ? AND suite_slug = ? ORDER BY started_at DESC, id DESC LIMIT ?", [t(f.id), t(h.field_str(bench, "slug")), bsqlite.OwnedVal.Int(most)], [("configs", "json")])?
+    let runs = rows_as(mut h, "SELECT * FROM benchmark_runs WHERE factory_id = ? AND suite_slug = ? ORDER BY started_at DESC, id DESC LIMIT ?", [t(f.id), t(h.field_str(bench, "slug")), bsqlite.OwnedVal.Int(most)], [("configs", "json"), ("judges", "json")])?
     let out: Vec<vein.Val> = []
     for i in 0..runs.len() {
         let r = h.at(runs, i)
@@ -291,6 +292,17 @@ priv fn World.blueprint(w: World, mut h: vein.Heap, f: Fac, args: Vec<(str, vein
     pack(mut h, v)
 }
 
+/// What a benchmark can use of a factory, and who can look for improvements.
+pub fn bench_options(mut h: vein.Heap, defs: Vec<Def>) -> vein.Val {
+    let (exercises, judges, workers): (Vec<vein.Val>, Vec<vein.Val>, Vec<vein.Val>) = ([], [], [])
+    for x in defs { if x.kind == "exercise" { exercises.push(exercise_val(mut h, x)) } }
+    for j in judge_vals(mut h, defs) { let v: Vec<(str, vein.Val)> = [("slug", h.field(j, "slug")), ("name", h.field(j, "name")), ("model", h.field(j, "model"))]; judges.push(pack(mut h, v)) }
+    for x in defs { if x.kind == "worker" { let v: Vec<(str, vein.Val)> = [("name", h.str(x.name)), ("model", h.str(h.field_str(x.doc, "model")))]; workers.push(pack(mut h, v)) } }
+    let all_exercises = by_title(mut h, exercises)
+    let out: Vec<(str, vein.Val)> = [("exercises", h.list(all_exercises)), ("judges", h.list(judges)), ("workers", h.list(workers))]
+    pack(mut h, out)
+}
+
 pub fn World.factory_measure(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Process } fails { Stop } {
     let f = w.factory_of(mut h, args)?
     if name == "factory.judge_save" { let lock = hold(w.files)?; defer let_go(move lock); return w.judge_save(mut h, f, args)? }
@@ -326,14 +338,8 @@ pub fn World.factory_measure(w: World, name: str, mut h: vein.Heap, args: Vec<(s
             let want = arg_str(h, args, "benchmark")
             let .Some(d) = defs.find({ d => d.kind == "benchmark" && d.name == want }) else { fail gone("benchmark_missing") }
             let b = bench_val(mut h, d)
-            let (exercises, judges, workers): (Vec<vein.Val>, Vec<vein.Val>, Vec<vein.Val>) = ([], [], [])
-            for x in defs { if x.kind == "exercise" { exercises.push(exercise_val(mut h, x)) } }
-            for j in judge_vals(mut h, defs) { let v: Vec<(str, vein.Val)> = [("slug", h.field(j, "slug")), ("name", h.field(j, "name")), ("model", h.field(j, "model"))]; judges.push(pack(mut h, v)) }
-            for x in defs { if x.kind == "worker" { let v: Vec<(str, vein.Val)> = [("name", h.str(x.name)), ("model", h.str(h.field_str(x.doc, "model")))]; workers.push(pack(mut h, v)) } }
-            let all_exercises = by_title(mut h, exercises)
-            let options: Vec<(str, vein.Val)> = [("exercises", h.list(all_exercises)), ("judges", h.list(judges)), ("workers", h.list(workers))]
             let runs = bench_runs(mut h, f, b, arg(h, args, "limit").num().to_i64())?
-            b = set_key(mut h, b, "options", pack(mut h, options))
+            b = set_key(mut h, b, "options", bench_options(mut h, defs))
             set_key(mut h, b, "runs", runs)
         },
         _ => fail Stop.Broken { why: "no such host function" },

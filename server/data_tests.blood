@@ -1,0 +1,34 @@
+namespace harness
+
+priv fn journal_len(path: str) -> u64 needs { std.sys.Fs } { match (try std.sys.Fs.stat("$path-wal")) { .Ok(s) => s.len, .Err(_) => 0 } }
+
+priv fn data_add(w: std.sync.Shared<std.sync.Mutex<Conn>>, n: u64) needs { std.sys.Fs } fails { DbError } {
+    for _ in 0..n { let _ = std.sync.Shared.with_mutex(w, { mut c => write_on(mut c, [Step { sql: "INSERT INTO t (v) VALUES (randomblob(2000))" }], 1)? }) }
+}
+priv fn data_count(r: std.sync.Shared<std.sync.Mutex<Conn>>) -> f64 needs { std.sys.Fs } fails { DbError } {
+    std.sync.Shared.with_mutex(r, { mut c => cell_num(read_on(mut c, "SELECT count(*) FROM t", [])?.items[0][0]) })
+}
+
+test "a fold empties the journal, and every connection reads on" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live } {
+        let path = line_dir("fold")?
+        let w = connect(path, false)?
+        defer close(move w)
+        let r0 = connect(path, true)?
+        defer close(move r0)
+        let r1 = connect(path, true)?
+        defer close(move r1)
+        let r2 = connect(path, true)?
+        defer close(move r2)
+        let _ = std.sync.Shared.with_mutex(w, { mut c => write_on(mut c, [Step { sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, v BLOB)" }], 1)? })
+        data_add(w, 10)?
+        for n in [data_count(r0)?, data_count(r1)?, data_count(r2)?] { assert n == 10.0 }
+        data_add(w, 100)?
+        assert journal_len(path) > 0
+        fold(w, r0, r1, r2)
+        assert journal_len(path) == 0
+        for n in [data_count(r0)?, data_count(r1)?, data_count(r2)?] { assert n == 110.0 }
+        data_add(w, 10)?
+        assert data_count(r1)? == 120.0
+    }
+}

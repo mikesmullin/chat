@@ -1,0 +1,23 @@
+collection: charts
+title: Charts
+icon: chart-line
+doc: Numbers as lines, bars, rings, dots and tables.
+cover: {component: time-chart, state: "Stack"}
+components:
+  - time-chart
+  - sparkline
+  - bar-list
+  - dot-plot
+  - pie-ring-graph
+  - metrics-donut
+  - metrics-heatmap
+  - metrics-network
+  - metrics-stack
+  - metrics-timeline
+  - meter-bar
+  - data-table
+  - chart-panel
+  - chart-title
+  - stat-card
+  - stat-grid
+  - metrics-kpi

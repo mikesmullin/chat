@@ -1,0 +1,40 @@
+component: email-message
+group: Queue
+doc: "A mail that came in on a webhook, as a mail program shows it. It shows the text only, and never runs or loads what a mail brings along."
+width: 560px
+props:
+  item: {type: obj, required: true, doc: "{body, text, created_at}. The body has the shape email.message of UB3."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+derive:
+  n: "item.body.normalized ?? {}"
+  sender: "n.from.name || n.from.address || 'Someone'"
+  to: "join(map(n.toRecipients ?? [], r => r.name || r.address), ', ')"
+  cc: "join(map(n.ccRecipients ?? [], r => r.name || r.address), ', ')"
+  said: "n.receivedDateTime ?? item.created_at"
+  words: "n.bodyPreview ?? item.text ?? ''"
+template: |
+  <article class="em">
+    <h3 class="em-subject">{n.subject || 'No subject'}</h3>
+    <header class="em-head">
+      <span class="em-face" style="background:hsl({hash(sender) % 360} 40% 36%)">{upper(slice(sender, 0, 1))}</span>
+      <div class="em-people"><div><strong>{sender}</strong> <span :if="n.from.name && n.from.address" class="em-dim">{n.from.address}</span></div><div :if="to" class="em-dim">to {to}{cc ? ', cc ' + cc : ''}</div></div>
+      <span class="em-dim" title={date(said)}><Reltime at={said} suffix=" ago" now={now}/></span>
+    </header>
+    <div :if="n.importance == 'high' || n.flagged || n.hasAttachments" class="em-marks"><span :if="n.importance == 'high'" class="is-high"><i class="ph ph-warning-circle"/>important</span><span :if="n.flagged"><i class="ph ph-flag"/>flagged</span><span :if="n.hasAttachments"><i class="ph ph-paperclip"/>has attachments</span></div>
+    <div class="em-text">{words || 'This mail has no text.'}</div>
+  </article>
+css: |
+  .em { display: flex; flex-direction: column; gap: 12px; }
+  .em-subject { margin: 0; font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
+  .em-head { display: flex; align-items: center; gap: 11px; font-size: 13.5px; }
+  .em-face { display: flex; align-items: center; justify-content: center; flex: 0 0 34px; height: 34px; border-radius: 50%; color: #fff; font-weight: 700; }
+  .em-people { flex: 1; min-width: 0; line-height: 1.4; overflow-wrap: anywhere; }
+  .em-dim { color: var(--gray-dim); font-size: 12.5px; }
+  .em-marks { display: flex; gap: 12px; color: var(--muted); font-size: 12px; }
+  .em-marks span { display: inline-flex; align-items: center; gap: 5px; }
+  .em-marks .is-high { color: var(--pastel-red); }
+  .em-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; }
+states:
+  - {name: A mail, props: {now: 1798300830000, item: {created_at: 1798300230000, body: {normalized: {subject: How do I print a map?, from: {name: A reader, address: reader@example.test}, toRecipients: [{name: Help, address: help@example.test}], bodyPreview: "Hello,\nI want to print the map of our village on A3. How?\n\nRegards, a reader", importance: normal}}}}}
+  - {name: Important, props: {now: 1798300830000, item: {created_at: 1798297230000, body: {normalized: {subject: "Re: Invoice for November", from: {address: ivo@example.test}, toRecipients: [{address: help@example.test}, {name: Ann}], ccRecipients: [{name: Ben}], bodyPreview: The invoice has the wrong address., importance: high, flagged: true, hasAttachments: true}}}}}
+  - {name: Without anything, props: {now: 1798300830000, item: {created_at: 1798297230000, body: {}}}}

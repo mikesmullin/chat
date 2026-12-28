@@ -6,6 +6,7 @@ columns:
   id: {type: int, pk: true, auto: true, doc: The number of the row.}
   run_id: {type: int, not_null: true, doc: The run.}
   stage_path: {type: text, not_null: true, doc: "The stage, with those above it."}
+  from_path: {type: text, not_null: true, default: "", doc: "The stage that it came from. Empty is the start."}
   stage_title: {type: text, not_null: true, default: "", doc: What the stage is called.}
   worker: {type: text, not_null: true, default: "", doc: The worker that does it.}
   prompt: {type: text, not_null: true, default: "", doc: What the worker was told.}

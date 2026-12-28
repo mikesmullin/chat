@@ -1,8 +1,8 @@
 /// Jobs: what needs the job files on disk. A job is a file that people edit, and the table is a copy of it.
-/// Nothing here runs a job: a run waits in the queue until there is an agent engine.
+/// What a run does is in job_run.blood. Here it only gets its place in the queue.
 namespace harness
 
-pub const JOBS_FUNS: [str; 5] = ["jobs.register", "jobs.sync", "jobs.file", "jobs.delete", "jobs.enqueue"]
+pub const JOBS_FUNS: [str; 7] = ["jobs.register", "jobs.sync", "jobs.file", "jobs.delete", "jobs.enqueue", "jobs.stop", "jobs.answer"]
 
 pub fn World.jobs(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
     match name {
@@ -10,7 +10,9 @@ pub fn World.jobs(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Va
         "jobs.sync" => w.job_sync(mut h)?,
         "jobs.file" => w.job_text(mut h, args)?,
         "jobs.delete" => w.job_delete(mut h, args)?,
-        "jobs.enqueue" => job_enqueue(mut h, args)?,
+        "jobs.enqueue" => { let steps = job_enqueue(mut h, args, "manual", vein.Val.Null)?; vcs_write(mut h, steps, [], "")? },
+        "jobs.stop" => job_stop(mut h, args)?,
+        "jobs.answer" => job_answer(mut h, args)?,
         _ => fail Stop.Broken { why: "no such host function" },
     }
 }
@@ -409,8 +411,8 @@ priv fn World.job_delete(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>)
     pack(mut h, f)
 }
 
-/// Puts a run into the queue. What a caller sends becomes variables of the run, so only the params that the job declares are taken.
-priv fn job_enqueue(mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
+/// The statements that put a run into the queue. What a caller sends becomes variables of the run, so only the params that the job declares are taken.
+priv fn job_enqueue(mut h: vein.Heap, args: Vec<(str, vein.Val)>, source: str, event: vein.Val) -> Vec<Step> needs { Data } fails { Stop } {
     let job = job_row(mut h, arg(h, args, "id"))?
     let text = h.field_str(job, "definition")
     let definition = match (try h.parse(text)) { .Ok(v) => v, .Err(_) => h.yaml(text) ?? vein.Val.Null }
@@ -444,11 +446,13 @@ priv fn job_enqueue(mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val ne
     if !branch.is_empty() { if !is_ref(branch) { fail vcs_no("branch_wrong") }; let (k, v) = (h.str("REPO_BRANCH"), h.str(branch)); env = h.with(env, k, v) }
     if !(pr is .Null) { let _ = vcs_row(mut h, "SELECT id FROM prs WHERE id = ?", [to_sql(h, pr)], [], "pr_missing")? }
     let id = to_sql(h, h.field(job, "id"))
+    let stage = vcs_text(h, args, "stage")
+    if !stage.is_empty() { let (k, v) = (h.str("START_STAGE"), h.str(stage)); env = h.with(env, k, v) }
     let f: Vec<(str, vein.Val)> = [("params", given)]
-    let steps: Vec<Step> = [
+    if !(event is .Null) { f.push(("event", event)) }
+    [
         Step { sql: "SELECT 1 FROM jobs WHERE id = ?", params: [id.clone()], must: "job_missing" },
-        Step { sql: "INSERT INTO run_queue_items (kind, job_id, source, payload, state, created_at, updated_at) VALUES ('job', ?, 'manual', ?, 'queued', $VCS_NOW, $VCS_NOW)", params: [id.clone(), vcs_str(h.json_str(pack(mut h, f)))] },
-        Step { sql: "INSERT INTO runs (kind, job_id, name, number, queue_item_id, trigger_source, state, env, repo_id, pr_id, created_by, created_at, updated_at) SELECT 'job', j.id, j.name, coalesce((SELECT max(number) FROM runs WHERE job_id = j.id), 0) + 1, (SELECT max(id) FROM run_queue_items WHERE job_id = j.id), 'manual', 'queued', ?, ?, ?, ?, $VCS_NOW, $VCS_NOW FROM jobs j WHERE j.id = ? RETURNING id, job_id, name, number, state, queue_item_id, repo_id, pr_id, created_by, created_at", params: [vcs_str(h.json_str(env)), repo_id.clone(), to_sql(h, pr), vcs_str(arg_str(h, args, "me_name")), id.clone()] },
+        Step { sql: "INSERT INTO run_queue_items (kind, job_id, source, payload, state, created_at, updated_at) VALUES ('job', ?, ?, ?, 'queued', $VCS_NOW, $VCS_NOW)", params: [id.clone(), vcs_str(source), vcs_str(h.json_str(pack(mut h, f)))] },
+        Step { sql: "INSERT INTO runs (kind, job_id, name, number, queue_item_id, trigger_source, state, env, repo_id, pr_id, created_by, created_at, updated_at) SELECT 'job', j.id, j.name, coalesce((SELECT max(number) FROM runs WHERE job_id = j.id), 0) + 1, (SELECT max(id) FROM run_queue_items WHERE job_id = j.id), ?, 'queued', ?, ?, ?, ?, $VCS_NOW, $VCS_NOW FROM jobs j WHERE j.id = ? RETURNING id, job_id, name, number, state, queue_item_id, repo_id, pr_id, created_by, created_at", params: [vcs_str(source), vcs_str(h.json_str(env)), repo_id.clone(), to_sql(h, pr), vcs_str(arg_str(h, args, "me_name")), id.clone()] },
     ]
-    vcs_write(mut h, steps, [], "")?
 }

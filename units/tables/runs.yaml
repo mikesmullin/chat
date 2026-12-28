@@ -21,6 +21,7 @@ columns:
   error: {type: text, doc: Why it failed.}
   repo_id: {type: text, doc: The repository it works on.}
   pr_id: {type: int, doc: The pull request it works on.}
+  task_id: {type: text, doc: The task that it is an attempt at.}
   definition_sha: {type: text, not_null: true, default: "", doc: The hash of the definition that it ran with.}
   created_by: {type: text, not_null: true, default: "", doc: Who started it.}
   title: {type: text, not_null: true, default: "", doc: One line that says what it is.}
@@ -35,6 +36,8 @@ indexes:
   idx_runs_state: [state, id desc]
   idx_runs_pr: [pr_id]
   idx_runs_session: [session_id]
+  idx_runs_task: [task_id]
+  runs_jobs_waiting: {on: [id], where: "state = 'queued' AND kind = 'job'"}
 seed:
   - {id: 1, kind: job, job_id: 1, name: nightly-review, number: 1, queue_item_id: 1, trigger_source: cron, state: success, pr_id: 1, started_at: "2026-12-21T02:01:00Z", ended_at: "2026-12-21T02:06:00Z", created_at: "2026-12-21T02:00:00Z", updated_at: "2026-12-21T02:06:00Z"}
   - {id: 2, kind: job, job_id: 1, name: nightly-review, number: 2, trigger_source: cron, state: failure, error: the report stage ran out of time, started_at: "2026-12-22T02:01:00Z", ended_at: "2026-12-22T02:30:00Z", created_at: "2026-12-22T02:00:00Z", updated_at: "2026-12-22T02:30:00Z"}

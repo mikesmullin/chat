@@ -1,0 +1,38 @@
+component: chat-row
+group: Queue
+doc: One chat session in a list. The icon says whether a person talks there, or it is a part of a cycle.
+width: 360px
+props:
+  chat: {type: obj, required: true, doc: "{id, kind, title, status, agent, team, activity, project, updated_at}, as GET /api/sessions has it."}
+  selected: {type: bool, doc: It is open.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  open: "{id}"
+derive:
+  tone: "{running: 'working', success: 'done', error: 'error'}[chat.status] ?? 'idle'"
+  icon: "{cycle: 'flow-arrow', stage: 'robot', job: 'stack', measure: 'scales'}[chat.kind] ?? 'chat-circle'"
+  place: "chat.project || (chat.team ? chat.team + '/' + chat.activity : '')"
+on:
+  open: "emit open {id: chat.id}"
+template: |
+  <button type="button" class="chr {selected ? 'is-on' : ''}" @click="open">
+    <SessionState tone={tone} title={chat.status}/>
+    <span class="chr-main"><span class="chr-title">{chat.title || 'Untitled'}</span><span class="chr-text"><i class="ph ph-{icon}"/>{join(filter([chat.agent ?? '', place], t => t != ''), ' · ')}</span></span>
+    <span class="chr-side"><Reltime at={chat.updated_at} now={now}/></span>
+  </button>
+css: |
+  .chr { display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 14px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; cursor: pointer; }
+  .chr:hover { background: var(--panel); }
+  .chr.is-on { background: var(--accent-tint); }
+  .chr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .chr-title, .chr-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chr-title { font-size: 13.5px; }
+  .chr-text { color: var(--gray-dim); font-size: 12px; }
+  .chr-text i { margin-right: 5px; vertical-align: -1px; }
+  .chr-side { color: var(--gray-dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+states:
+  - {name: A chat that is open, props: {selected: true, now: 1798300830000, chat: {id: a, kind: chat, title: Which tests cover the tiles?, status: success, agent: planner, project: Maps, updated_at: 1798300800000}}}
+  - {name: The coordinator of a cycle, props: {selected: false, now: 1798300830000, chat: {id: b, kind: cycle, title: MAP-2459 Delete a saved place, status: running, agent: planner, team: platform, activity: maps, updated_at: 1798300800000}}}
+  - {name: A worker, props: {now: 1798300830000, chat: {id: c, kind: stage, title: Build, status: error, agent: builder, team: platform, activity: maps, updated_at: 1798297230000}}}
+  - {name: Not begun, props: {now: 1798300830000, chat: {id: d, kind: chat, title: null, status: idle, agent: null, updated_at: 1798297230000}}}
+  - {name: A judge, props: {now: 1798300830000, chat: {id: e, kind: measure, title: "Judge: clear · Build", status: success, agent: judge, team: platform, activity: maps, updated_at: 1798297230000}}}

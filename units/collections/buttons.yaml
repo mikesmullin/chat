@@ -1,0 +1,16 @@
+collection: buttons
+title: Buttons and menus
+icon: cursor-click
+doc: "What a person clicks: buttons, menus, toggles and tooltips."
+cover: {component: page-action, state: "Primary"}
+components:
+  - action-menu
+  - copy-button
+  - dropdown
+  - toggle-button
+  - switch
+  - mode-toggle
+  - modal-button
+  - page-action
+  - state-tabs
+  - ui-tooltip

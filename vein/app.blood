@@ -21,7 +21,9 @@ pub struct Inst {
     pub end: u64 = 0
     pub from: Mark = Mark {}
     pub to: Mark = Mark {}
-    /// Something in it changed, or shows the time. So it has to be drawn.
+    /// Something in it shows the time.
+    pub timed: bool = false
+    /// Something in it changed, or shows a time that has gone by. So it has to be drawn.
     pub busy: bool = false
     /// Its own names are what they were in the last frame, so what it gives to a slot is too.
     pub same: bool = false
@@ -50,6 +52,8 @@ pub struct Rt {
     pub canvas: bool
     pub marked: u64
     pub now: f64
+    /// The time that the last frame shows.
+    pub drawn: f64
     pub units: Val
     pub tree: Val
     pub route: Val
@@ -67,6 +71,9 @@ pub struct Rt {
     pub moved: Vec<u64>
     /// The instances whose state changed since the last frame.
     pub touched: Vec<u64>
+    /// The derived values of each instance, each with what it was worked out from: the unit, and then value, name, name, value, …
+    pub memo: Vec<Val>
+    pub memo_at: Map<u64, u64>
     /// How many instances of this frame show the time.
     pub timed: u64
     /// The tree is another one than in the last frame, so a page that reads it has to look again.
@@ -82,8 +89,8 @@ pub struct App { pub lib: Lib, pub rt: Rt, pub page: str, pub rev: str }
 pub fn Rt.new() -> Rt {
     Rt {
         heap: Heap.new(), scope: Scope.new(), insts: [], kept: Map.new(), frame: Frame.new(), old: Frame.new(), ids: Ids.new(), out: std.bytes.Bytes.new(),
-        roots: [], canvas: false, marked: 0, now: 0.0, units: Val.Null, tree: Val.Null, route: Val.Null, ops: Val.Null, dirty: true, cmds: [], queue: [],
-        perm: (0, 0), live: 0, by_dom: [], before: [], before_at: Map.new(), moved: [], touched: [], timed: 0, regrown: false, copied: 0, whole: false,
+        roots: [], canvas: false, marked: 0, now: 0.0, drawn: 0.0, units: Val.Null, tree: Val.Null, route: Val.Null, ops: Val.Null, dirty: true, cmds: [], queue: [],
+        perm: (0, 0), live: 0, by_dom: [], before: [], before_at: Map.new(), moved: [], touched: [], memo: [], memo_at: Map.new(), timed: 0, regrown: false, copied: 0, whole: false,
     }
 }
 
@@ -100,7 +107,8 @@ pub fn App.load(mut a: App, json: [u8]) fails { BadJson } {
     let lib = Lib.new()
     for n in PAGE_NAMES { let _ = lib.code.sym(n) }
     let units = heap.field(bundle, "units")
-    for i in 0..units.len() { lib.add(mut heap, heap.at(units, i)) }
+    // A collection is only for a page to read. Its name may be that of a component too.
+    for i in 0..units.len() { if !heap.has(heap.at(units, i), "collection") { lib.add(mut heap, heap.at(units, i)) } }
     lib.check(heap)
 
     // The state goes over by name, so a new state in a unit starts at its first value and the others stay.
@@ -128,6 +136,7 @@ pub fn App.load(mut a: App, json: [u8]) fails { BadJson } {
     a.rt.perm = (heap.text.len(), heap.cells.len())
     a.rt.live = heap.size()
     a.rt.heap = move heap
+    a.rt.forget_derived()
     a.rt.insts.clear()
     a.rt.touched.clear()
     a.lib = move lib
@@ -139,6 +148,7 @@ priv fn Rt.compact(mut rt: Rt) {
     if rt.heap.size() < rt.live * 2 + 4_000_000 { return }
     // The last frame points at what goes away now, so nothing of it can be taken over.
     rt.forget()
+    rt.forget_derived()
     let to = Heap.new()
     let kept: Map<u64, Vec<Val>> = Map.new()
     for id in rt.kept.keys_view() {
@@ -165,7 +175,7 @@ priv fn Rt.compact(mut rt: Rt) {
 // ── Drawing ─────────────────────────────────────────────────────────────────────────────────────
 
 pub fn App.open(mut a: App, page: str) {
-    if a.page != page { a.page = page.clone(); a.rt.kept = Map.new(); a.rt.insts.clear(); a.rt.touched.clear(); a.rt.marked = 0; a.rt.command("title", "text", page) }
+    if a.page != page { a.page = page.clone(); a.rt.kept = Map.new(); a.rt.insts.clear(); a.rt.touched.clear(); a.rt.forget_derived(); a.rt.marked = 0; a.rt.command("title", "text", page) }
     a.rt.touch(0)
     a.rt.dirty = true
 }
@@ -197,6 +207,7 @@ pub fn App.draw(mut a: App) {
     a.rt.kept = move kept
     a.rt.forget()
     a.rt.touched.clear()
+    a.rt.drawn = a.rt.now
     patch(a.rt.old, mut a.rt.frame, mut a.rt.ids, mut a.rt.out)
     std.mem.swap(mut a.rt.old, mut a.rt.frame)
     a.rt.by_dom.clear()
@@ -212,7 +223,7 @@ priv fn Rt.remember(mut rt: Rt) {
     for inst in rt.insts { rt.kept.insert(inst.id, inst.state.clone()) }
     rt.forget()
     std.mem.swap(mut rt.before, mut rt.insts)
-    for i in 0..rt.before.len() { rt.before[i].same = true }
+    for i in 0..rt.before.len() { rt.before[i].same = true; rt.before[i].busy = rt.before[i].timed && rt.now != rt.drawn }
     for t in rt.touched {
         if t >= rt.before.len() { continue }
         rt.before[t].same = false
@@ -220,6 +231,36 @@ priv fn Rt.remember(mut rt: Rt) {
     }
     if rt.whole { rt.forget(); return }
     for i in 0..rt.before.len() { rt.before_at.insert(rt.before[i].id, i); rt.moved.push(0) }
+}
+
+pub fn Rt.forget_derived(mut rt: Rt) { rt.memo.clear(); rt.memo_at.clear() }
+
+/// Puts the derived values of an instance in scope. One whose names are what they were is not worked out again, so a list of ten thousand rows costs once.
+priv fn Rt.derived(mut rt: Rt, lib: Lib, id: u64, unit: u64) {
+    let u = lib.units[unit]
+    if u.derive.is_empty() { return }
+    let old = false
+    let at = rt.memo.len()
+    if rt.memo_at.lookup(id) is .Some(i) { if is_it(rt.memo[i], Val.of_u64(unit)) { at = i; old = true } }
+    if !old {
+        rt.memo_at.insert(id, at)
+        rt.memo.push(Val.of_u64(unit))
+        for n in u.needs { if !n.is_empty() { for _ in 0..n.len() + 1 { rt.memo.push(Val.Null) } } }
+    }
+    let p = at + 1
+    for k in 0..u.derive.len() {
+        let (sym, ex) = u.derive[k]
+        let n = u.needs[k].len()
+        if n == 0 { let v = lib.code.run(mut rt.heap, mut rt.scope, ex); rt.scope.add(sym, v); continue }
+        let hit = old
+        for j in 0..n {
+            let v = rt.scope.find(u.needs[k][j])
+            if !is_it(rt.memo[p + 1 + j], v) { hit = false; rt.memo[p + 1 + j] = v }
+        }
+        if !hit { rt.memo[p] = lib.code.run(mut rt.heap, mut rt.scope, ex) }
+        rt.scope.add(sym, rt.memo[p])
+        p += n + 1
+    }
 }
 
 priv fn Rt.forget(mut rt: Rt) { rt.before.clear(); rt.before_at.clear(); rt.moved.clear() }
@@ -265,6 +306,7 @@ priv fn Rt.take_over(mut rt: Rt, was: u64, move head: Inst, parent: u32) {
         rt.insts.push(x)
     }
     rt.copied += end - was
+    if rt.before[was].timed { rt.timed += 1 }
     rt.frame.text.push_bytes(rt.old.text.view_range(from.text.to_u64(), to.text.to_u64()))
     for i in from.attrs.to_u64()..to.attrs.to_u64() { let a = rt.old.attrs[i]; rt.frame.attrs.push(VAttr { name: cut_to(a.name, from.text, start.text), val: cut_to(a.val, from.text, start.text) }) }
     for i in from.on.to_u64()..to.on.to_u64() {
@@ -324,7 +366,7 @@ priv fn Rt.mount(mut rt: Rt, lib: Lib, at: u64, move props: Vec<Val>, parent: u3
     if u.timed { rt.timed += 1 }
     if rt.before_at.lookup(id) is .Some(b) {
         rt.moved[b] = at
-        let same = rt.before[b].same && rt.before[b].unit == unit && !u.timed && !(u.kind == .Page && rt.regrown) && rt.before[b].props.len() == props.len()
+        let same = rt.before[b].same && rt.before[b].unit == unit && (!u.timed || rt.now == rt.drawn) && !(u.kind == .Page && rt.regrown) && rt.before[b].props.len() == props.len()
         for i in 0..props.len() { if same && !rt.heap.eq(rt.before[b].props[i], props[i]) { same = false } }
         rt.insts[at].same = same
     }
@@ -345,7 +387,7 @@ priv fn Rt.mount(mut rt: Rt, lib: Lib, at: u64, move props: Vec<Val>, parent: u3
         if !old { state.push(v) }
         rt.scope.add(sym, v)
     }
-    for (sym, ex) in u.derive { let v = lib.code.run(mut rt.heap, mut rt.scope, ex); rt.scope.add(sym, v) }
+    rt.derived(lib, id, unit)
     rt.insts[at].props = move props
     rt.insts[at].state = move state
     if !old && u.kind == .Page { let start = u.on.find_index({ x => x.name == "load" }); if start is .Some(i) { rt.queue.push(Fired { inst: at, handler: i.to_u32(), args: Val.Null, event: Val.Null }) } }
@@ -354,7 +396,7 @@ priv fn Rt.mount(mut rt: Rt, lib: Lib, at: u64, move props: Vec<Val>, parent: u3
     rt.roots.clear()
     rt.insts[at].end = rt.insts.len()
     rt.insts[at].to = rt.here()
-    rt.insts[at].busy = rt.timed != clocks
+    rt.insts[at].timed = rt.timed != clocks
     rt.scope.binds.truncate(fresh)
     rt.scope.floor = floor
 }
@@ -629,7 +671,7 @@ priv fn Rt.fire(mut rt: Rt, lib: Lib, inst: u64, handler: u32, args: Val, event:
     }
     rt.scope.add(lib.now, Val.Num(rt.now))
     for i in 0..u.state.len() { let v = rt.insts[inst].state[i]; rt.scope.add(u.state[i].0, v) }
-    for (sym, ex) in u.derive { let v = lib.code.run(mut rt.heap, mut rt.scope, ex); rt.scope.add(sym, v) }
+    rt.derived(lib, rt.insts[inst].id, unit)
     for i in 0..x.params.len() { let v = rt.heap.at(args, i); rt.scope.add(x.params[i], v) }
     rt.scope.add(lib.event, event)
     for s in x.body {
@@ -745,7 +787,8 @@ priv fn Rt.request(mut rt: Rt, op: str, args: Val, into: str) {
     }
     let ins = rt.heap.field(spec, "in")
     let mark: u8 = '?'
-    let body: Vec<Val> = []
+    let (body, heads): (Vec<Val>, Vec<Val>) = ([], [])
+    let raw: Option<str> = .None
     for k in 0..args.len() {
         let key = rt.heap.key_at(args, k)
         let v = rt.heap.val_at(args, k)
@@ -757,7 +800,7 @@ priv fn Rt.request(mut rt: Rt, op: str, args: Val, into: str) {
             push_url(mut url, rt.heap.raw(key))
             url.push_byte('=')
             push_url(mut url, rt.shown(v))
-        } else if place == "body" { body.push(key); body.push(v) }
+        } else if place == "body" { body.push(key); body.push(v) } else if place == "raw" { raw = .Some(rt.shown(v)) } else if place == "header" && !(v is .Null) { heads.push(key); heads.push(v) }
     }
     let out = std.bytes.Bytes.new()
     out.push_str("{\"do\":\"call\",\"into\":")
@@ -770,7 +813,8 @@ priv fn Rt.request(mut rt: Rt, op: str, args: Val, into: str) {
         let o = rt.heap.obj(body)
         out.push_str(",\"body\":")
         push_quoted(mut out, rt.heap.json_str(o))
-    }
+    } else if raw is .Some(text) { out.push_str(",\"body\":"); push_quoted(mut out, text) }
+    if !heads.is_empty() { let o = rt.heap.obj(heads); out.push_str(",\"heads\":"); out.push_str(rt.heap.json_str(o).replace("_", "-")) }
     out.push_str("}")
     rt.cmds.push(std.bytes.Bytes.into_str_lossy(move out))
 }

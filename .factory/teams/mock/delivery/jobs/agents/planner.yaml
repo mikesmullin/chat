@@ -1,0 +1,7 @@
+apiVersion: chat/v1
+kind: Agent
+agent:
+  name: planner
+  description: Decides what happens next
+  model: mock:none
+  system_prompt: You decide what happens next, and write it down in few words.

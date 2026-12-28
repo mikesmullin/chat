@@ -23,6 +23,7 @@ columns:
   updated_at: {type: time, doc: When it last changed.}
 indexes:
   idx_benchmark_trials_run: [run_id]
+  idx_benchmark_trials_session: [session_id]
 seed:
   - {id: 1, run_id: b-1, config_name: default, worker: builder, exercise: off-by-one, state: success, cost_usd: 0.11, duration_ms: 61000, input_tokens: 41000, cached_tokens: 30000, output_tokens: 2100, tool_calls: 14, created_at: "2026-12-22T18:00:00Z"}
   - {id: 2, run_id: b-1, config_name: default, worker: builder, exercise: missing-index, state: success, cost_usd: 0.09, duration_ms: 54000, input_tokens: 36000, cached_tokens: 25000, output_tokens: 1800, tool_calls: 11, created_at: "2026-12-22T18:10:00Z"}

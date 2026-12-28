@@ -1,0 +1,5 @@
+apiVersion: chat/v1
+kind: Exercise
+metadata: {name: Off by one}
+spec:
+  prompt: The last tile of each row is missing. Find the loop that ends too early.

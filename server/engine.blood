@@ -1,0 +1,427 @@
+/// The engine: it gives the slots to the turns that wait, and does with an answer what has to follow.
+///
+/// A turn is a row and no thread, so a thousand of them cost no memory, and a restart loses none. One loop moves them all.
+namespace harness
+
+pub struct Turn {
+    pub id: i64
+    pub session: str
+    pub model: str
+    pub prompt: str
+    /// Where a cycle can go from here. Empty for a turn that is not one of a coordinator.
+    pub ways: Vec<str> = []
+    /// Those of them that this cycle took from here before.
+    pub taken: Vec<str> = []
+    /// What a judge can say. Empty for every other turn.
+    pub labels: Vec<str> = []
+    /// Which judges were not content, and with how many runs, for a turn that looks for improvements.
+    pub failing: Vec<(str, i64)> = []
+    /// How many letters the session has, with the prompt.
+    pub letters: i64 = 0
+}
+
+pub enum Reply {
+    /// The turn ended by itself, with finish-reason:stop.
+    Said { text: str },
+    /// The coordinator called factory__transit_blueprint.
+    Transit { stage: str, prompt: str },
+    /// The judge chose one of its labels.
+    Judged { label: str, why: str },
+    /// What could be better: each time the problem and the solution.
+    Suggests { list: Vec<(str, str)> },
+}
+
+/// What an answer used, in tokens.
+@derive(Copy)
+pub struct Used { pub input: i64 = 0, pub cached: i64 = 0, pub output: i64 = 0, pub first_ms: i64 = 0 }
+pub struct Heard { pub reply: Reply, pub used: Used }
+
+/// Who answers the turns. The mock is one, and the engine that asks a real model takes its place.
+pub shareable service Brain {
+    /// A turn got its slot. The answer is when to look for its reply first.
+    fn begin(turn: Turn, now: i64) -> i64
+    fn reply(turn: Turn, now: i64) -> Heard
+}
+
+/// Waits between two times and says the same thing always. A coordinator takes any way, first those that it did not take yet.
+pub layer MockBrain(least_ms: u64, most_ms: u64): Brain needs { std.sys.Random } {
+    fn begin(turn: Turn, now: i64) -> i64 { now + (least_ms + below_n(most_ms - least_ms + 1)).to_i64() }
+    fn reply(turn: Turn, now: i64) -> Heard {
+        let reply = mock_reply(turn)
+        let said = match reply { .Said { text } => text.len(), .Transit { stage, prompt } => stage.len() + prompt.len(), .Judged { label, why } => label.len() + why.len(), .Suggests { list } => list.len() * 150 }
+        // Nobody counts tokens here, so it is four letters for each. What was there before the prompt counts as cached.
+        let input = (turn.letters + 3) / 4
+        let new = std.num.min(input, (turn.prompt.len().to_i64() + 3) / 4)
+        Heard { reply, used: Used { input, cached: input - new, output: (said.to_i64() + 3) / 4, first_ms: 200 + below_n(600).to_i64() } }
+    }
+}
+
+priv fn mock_reply(turn: Turn) -> Reply needs { std.sys.Random } {
+    if !turn.labels.is_empty() { return .Judged { label: turn.labels[below_n(turn.labels.len())].clone(), why: "This is the mock. The label is a random one." } }
+    if !turn.failing.is_empty() {
+        let list: Vec<(str, str)> = []
+        for (judge, n) in turn.failing { list.push(("$n runs did not pass $judge.", "${MOCK_FIXES[below_n(MOCK_FIXES.len())]} This is the mock, so the advice is a random one.")) }
+        return .Suggests { list }
+    }
+    if turn.ways.is_empty() { return .Said { text: MOCK_TEXT } }
+    let fresh = turn.ways.filter { x => !turn.taken.contains(x) }
+    let from = if fresh.is_empty() { turn.ways.clone() } else { fresh }
+    let stage = from[below_n(from.len())].clone()
+    .Transit { stage: stage.clone(), prompt: "This is the mock. Do the stage $stage." }
+}
+
+const MOCK_TEXT: str = "This is the mock. No model was asked, and nothing was done."
+const MOCK_FIXES: [str; 5] = ["Say in the prompt of the stage what a good result looks like.", "Give the worker an example of a good answer.", "Let the reviewer read the change before the tests run.", "Split the stage into a plan and the work.", "Ask a person when the ticket says too little."]
+
+/// A random number below `n`.
+priv fn below_n(n: u64) -> u64 needs { std.sys.Random } {
+    if n < 2 { return 0 }
+    let x: u64 = 0
+    for b in std.sys.Random.bytes(7) ?? [] { x = x * 256 + b.to_u64() }
+    x % n
+}
+
+// ── The ways of a blueprint ─────────────────────────────────────────────────────────────────────
+
+pub struct Graph { nodes: Vec<Node>, edges: Vec<Edge> }
+
+pub fn World.graph(w: World, factory: str) -> Graph needs { Data, std.sys.Fs } fails { Stop } {
+    let rows = ask_now("SELECT coalesce(source_path, '') FROM factories WHERE id = ?", [t(factory)])?
+    if rows.is_empty() { fail refuse("factory_missing") }
+    let .Some(dir) = inside(w.files, cell_str(rows[0][0])) else { fail refuse("definition_missing") }
+    let text = std.sys.Fs.read_text("$dir/factory.yaml") ?? fail refuse("definition_missing")
+    let h = vein.Heap.new()
+    let (docs, _) = docs_of(mut h, text)
+    let b = if docs.is_empty() { vein.Val.Null } else { h.field(docs[0], "blueprint") }
+    if !(h.field(b, "stages") is .Obj { .. }) { fail refuse("definition_missing") }
+    let g = Graph { nodes: [], edges: [] }
+    all_nodes(h, dir, h.field(b, "stages"), "", h.field_str(b, "worker"), mut g.nodes)
+    all_edges(h, h.field(b, "stages"), "", h.field(b, "start"), g.nodes, mut g.edges)
+    g
+}
+
+/// Where a cycle begins that was told to begin at a stage. In a stage with stages that is its first one.
+pub fn Graph.entry(g: Graph, at: str) -> Vec<str> {
+    match g.nodes.find({ n => n.path == at }) { .Some(n) => if n.scope { g.ways(at, false) } else { [at.clone()] }, .None => [] }
+}
+
+/// The stages that a cycle can go to from `at`, or `end`. Empty is before its first stage. A stage that failed can also be tried again.
+pub fn Graph.ways(g: Graph, at: str, failed: bool) -> Vec<str> {
+    let (out, seen): (Vec<str>, Vec<str>) = ([], [])
+    let open: Vec<str> = [if at.is_empty() { "start" } else { at.clone() }]
+    while !open.is_empty() {
+        let from = open.pop() ?? break
+        if seen.contains(from) { continue }
+        seen.push(from.clone())
+        let next = [e.to.clone() for e in g.edges if e.from == from]
+        // One that leads nowhere leads to the end of its scope, and the end of a scope to that of the scope around it.
+        if next.is_empty() { next.push(below(scope_part(if leaf(from) == "end" { scope_part(from) } else { from }), "end")) }
+        for to in next {
+            let through = to != "end" && g.nodes.any({ n => n.path == to && (n.reserved || n.scope) })
+            if through { open.push(to.clone()) } else if !out.contains(to) { out.push(to.clone()) }
+        }
+    }
+    if failed && !at.is_empty() && !out.contains(at) { out.push(at.clone()) }
+    out
+}
+
+// ── One look at the queue ───────────────────────────────────────────────────────────────────────
+
+/// Takes the answers that are due, then gives the free slots away. Says how many turns ended and how many began.
+pub fn World.tick(w: World, now: i64) -> (u64, u64) needs { Data, Brain, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { Stop } {
+    let ended = end_stopped()? + w.settle(now)? + w.jobs_move(now)?
+    let began = w.start(now)?
+    (ended, began)
+}
+
+priv fn World.changes(w: World, now: i64) -> bool needs { Data, Brain, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { Stop } { let n = w.tick(now)?; n.0 + n.1 > 0 }
+
+/// What ran when the last process ended has nobody who answers it. It waits again, at its old place, which is in front.
+pub fn recover() needs { Data } fails { Stop } { let _ = put([step("UPDATE turns SET state = 'waiting', answer_at = NULL WHERE state = 'running'", [])])? }
+
+/// A session has one turn at a time, and they go in their order. A second message of a thread waits until the first one has its answer.
+const ALONE: str = "w.id = (SELECT min(o.id) FROM turns o WHERE o.session_id = w.session_id AND o.state IN ('waiting', 'running'))"
+
+/// The most turns that end, and that begin, in one look. The rest is for the next one, so that the pages hear in between.
+const BATCH: u64 = 200
+
+priv fn World.start(w: World, now: i64) -> u64 needs { Data, Brain, std.sys.Random } fails { Stop } {
+    let line = ask_now("SELECT paused, throttle, (SELECT count(*) FROM turns WHERE state = 'running') FROM line WHERE id = 1", [])?
+    if line.is_empty() || cell_num(line[0][0]) != 0.0 { return 0 }
+    let free = cell_num(line[0][1]).to_i64() - cell_num(line[0][2]).to_i64()
+    if free <= 0 { return 0 }
+    // Each model for itself, so that a full one does not stop the others.
+    let ids: Vec<i64> = []
+    for m in ask_now("SELECT m.model, (SELECT count(*) FROM turns r WHERE r.state = 'running' AND r.model = m.model) FROM (SELECT DISTINCT model FROM turns WHERE state = 'waiting' AND held = 0) m", [])? {
+        let name = cell_str(m[0])
+        let room = match w.limits.find({ l => l.0 == name }) { .Some(l) => std.num.min(free, l.1.to_i64() - cell_num(m[1]).to_i64()), .None => free }
+        if room <= 0 { continue }
+        for r in ask_now("SELECT id FROM turns w WHERE state = 'waiting' AND held = 0 AND model = ? AND $ALONE ORDER BY id LIMIT ?", [t(name), int(room)])? { ids.push(cell_num(r[0]).to_i64()) }
+    }
+    ids.sort()
+    let n: u64 = 0
+    for id in ids { if n >= BATCH || n.to_i64() >= free { break }; if w.begin(id, now)? { n += 1 } }
+    n
+}
+
+/// Gives one turn its slot. A person can pause or flush it in the same moment, so the write looks once more.
+priv fn World.begin(w: World, id: i64, now: i64) -> bool needs { Data, Brain, std.sys.Random } fails { Stop } {
+    let rows = ask_now("SELECT t.session_id, t.model, t.prompt, t.attempts, coalesce(t.run_id, 0), coalesce(t.visit_id, 0), coalesce(t.task_id, ''), t.purpose FROM turns t WHERE t.id = ?", [int(id)])?
+    if rows.is_empty() { return false }
+    let r = rows[0]
+    let turn = Turn { id, session: cell_str(r[0]), model: cell_str(r[1]), prompt: cell_str(r[2]) }
+    let steps: Vec<Step> = [
+        need("SELECT 1 FROM line WHERE id = 1 AND paused = 0", [], "turn_gone"),
+        // What ALONE says, with the session as a value: with the column of another row, SQLite reads all that wait to find this one.
+        need("SELECT 1 FROM turns w WHERE w.id = (SELECT min(o.id) FROM turns o WHERE o.session_id = ?2 AND o.state IN ('waiting', 'running')) AND w.id = ?1 AND w.state = 'waiting' AND w.held = 0", [int(id), r[0].clone()], "turn_gone"),
+        step("UPDATE turns SET state = 'running', attempts = attempts + 1, answer_at = ?, started_at = $NOW WHERE id = ?", [int(now), int(id)]),
+        step("UPDATE conversation SET status = 'running', updated_at = $NOW WHERE id = ?", [r[0].clone()]),
+        step("UPDATE runs SET state = 'running', started_at = coalesce(started_at, $NOW), updated_at = $NOW WHERE id = ? AND state = 'queued'", [r[4].clone()]),
+        step("UPDATE workunit SET kanban = 'doing', last_transition_at = $NOW WHERE id = ? AND kanban = 'todo' AND session_id = ?", [r[6].clone(), r[0].clone()]),
+    ]
+    if cell_num(r[5]) > 0.0 {
+        steps.push(step("UPDATE run_tasks SET state = 'running', started_at = coalesce(started_at, $NOW) WHERE id = ?", [r[5].clone()]))
+        steps.push(step("UPDATE run_stages SET state = 'running', started_at = $NOW, updated_at = $NOW WHERE session_id = ?", [r[0].clone()]))
+    }
+    if cell_str(r[7]) == "trial" { steps.push(step("UPDATE benchmark_trials SET state = 'running', updated_at = $NOW WHERE session_id = ? AND state = 'queued'", [r[0].clone()])) }
+    // After a restart the session has the prompt already.
+    if cell_num(r[3]) == 0.0 { for s in event_steps(turn.session, Event { kind: "user", content: turn.prompt.clone() }) { steps.push(s.clone()) } }
+    if !w.told(steps)? { return false }
+    let at = Brain.begin(turn, now)
+    let _ = put([step("UPDATE turns SET answer_at = ? WHERE id = ? AND state = 'running'", [int(at), int(id)])])?
+    true
+}
+
+/// Writes, or says no when the turn is not what it was.
+pub fn World.told(w: World, steps: Vec<Step>) -> bool needs { Data } fails { Stop } {
+    match (try tell_rows(steps)) { .Ok(_) => true, .Err(e) => match e { .Refused { .. } => false, other => fail other } }
+}
+
+/// What the engine knows of a turn that has a slot.
+pub struct Work {
+    now: i64, turn: Turn, run: i64, visit: i64, task: str, factory: str, stage: str, lead: str, owner: f64, title: str, team: str, activity: str
+    /// What the turn measures, who works on the visit, and the title of the session.
+    purpose: str, worker: str, name: str
+    /// When the turn began, and what its answer used.
+    began: i64, used: Used = Used {}, answered: bool = false
+    judges: Vec<Judge> = []
+}
+
+/// What the engine read about the factories in one look.
+priv struct Look { graphs: Vec<(str, Graph)>, judges: Vec<(str, Vec<Judge>)> }
+
+/// How long the turn had its slot.
+pub fn Work.took(x: Work) -> i64 { std.num.max(x.now - x.began, 0) }
+
+priv fn World.settle(w: World, now: i64) -> u64 needs { Data, Brain, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { Stop } {
+    let rows = ask_now("SELECT t.id, t.session_id, t.model, t.prompt, coalesce(t.run_id, 0), coalesce(t.visit_id, 0), coalesce(t.task_id, ''), coalesce(r.factory_id, ''), CASE WHEN t.visit_id IS NULL THEN coalesce((SELECT k.stage_path FROM run_tasks k WHERE k.run_id = t.run_id ORDER BY k.id DESC LIMIT 1), '') ELSE (SELECT k.stage_path FROM run_tasks k WHERE k.id = t.visit_id) END, coalesce(r.session_id, ''), coalesce((SELECT owner_id FROM resource WHERE kind = 'session' AND name = t.session_id), 1), coalesce(r.title, ''), coalesce(c.team, ''), coalesce(c.activity, ''), t.purpose, coalesce((SELECT k.worker FROM run_tasks k WHERE k.id = t.visit_id), ''), coalesce(c.title, ''), coalesce(CAST((julianday(t.started_at) - 2440587.5) * 86400000 AS INTEGER), 0), coalesce((SELECT sum(length(content)) FROM nodes n WHERE n.conversation_id = t.session_id), 0) FROM turns t JOIN conversation c ON c.id = t.session_id LEFT JOIN runs r ON r.id = t.run_id WHERE t.state = 'running' AND t.answer_at <= ? ORDER BY t.answer_at LIMIT $BATCH", [int(now)])?
+    let seen = Look { graphs: [], judges: [] }
+    let n: u64 = 0
+    for r in rows {
+        let turn = Turn { id: cell_num(r[0]).to_i64(), session: cell_str(r[1]), model: cell_str(r[2]), prompt: cell_str(r[3]), letters: cell_num(r[18]).to_i64() }
+        let x = Work { now, turn, run: cell_num(r[4]).to_i64(), visit: cell_num(r[5]).to_i64(), task: cell_str(r[6]), factory: cell_str(r[7]), stage: cell_str(r[8]), lead: cell_str(r[9]), owner: cell_num(r[10]), title: cell_str(r[11]), team: cell_str(r[12]), activity: cell_str(r[13]), purpose: cell_str(r[14]), worker: cell_str(r[15]), name: cell_str(r[16]), began: cell_num(r[17]).to_i64() }
+        // One turn that cannot go on must not stop the others.
+        let done = try w.settle_one(mut x, now, mut seen)
+        match done {
+            .Ok(ended) => if ended { n += 1 },
+            .Err(e) => {
+                let why = match e { .Broken { why } => why.clone(), .Refused { code } => code.clone(), .Bad { .. } => "the input is wrong" }
+                std.sys.Stdio.eprintln("turn ${x.turn.id}: $why")
+                if w.told(w.failed(x, why)?)? { n += 1 }
+            },
+        }
+    }
+    n
+}
+
+/// Whether the turn is one of a coordinator, who says where the cycle goes. A turn of a job has a run too, but nobody who leads it.
+priv fn Work.leads(x: Work) -> bool { x.run != 0 && x.visit == 0 && x.lead == x.turn.session }
+
+priv fn World.settle_one(w: World, mut x: Work, now: i64, mut seen: Look) -> bool needs { Data, Brain, std.sys.Fs, std.sys.Random } fails { Stop } {
+    if !x.factory.is_empty() && (x.visit != 0 || x.leads()) {
+        if !seen.judges.any({ j => j.0 == x.factory }) { seen.judges.push((x.factory.clone(), w.judges_of(x.factory)?)) }
+        if seen.judges.find({ j => j.0 == x.factory }) is .Some(j) { x.judges = [k.clone() for k in j.1] }
+    }
+    if x.leads() { return w.settle_lead(mut x, now, mut seen)? }
+    if x.purpose == "judge" || x.purpose == "improve" { measure_asks(mut x)? }
+    let got = Brain.reply(x.turn, now)
+    x.used = got.used
+    x.answered = true
+    let steps = match got.reply {
+        .Said { text } if x.purpose == "trial" => w.tried(x, text)?,
+        .Said { text } if x.purpose.is_empty() => w.said(x, text)?,
+        .Judged { label, why } if x.purpose == "judge" => w.judged(x, label, why)?,
+        .Suggests { list } if x.purpose == "improve" => w.suggested(x, list)?,
+        .Transit { stage, .. } => w.failed(x, "The blueprint does not lead from ${if x.stage.is_empty() { "start" } else { x.stage }} to $stage.")?,
+        _ => w.failed(x, "The answer does not fit what the turn was for.")?,
+    }
+    w.told(steps)?
+}
+
+/// What the turn of a judge can say, or what the one that looks for improvements has to look at.
+priv fn measure_asks(mut x: Work) needs { Data } fails { Stop } {
+    let rows = ask_now("SELECT labels, failing FROM measures WHERE session_id = ?", [t(x.turn.session)])?
+    if rows.is_empty() { return }
+    let h = vein.Heap.new()
+    let (labels, failing) = (h.parse(cell_str(rows[0][0])) ?? vein.Val.Null, h.parse(cell_str(rows[0][1])) ?? vein.Val.Null)
+    x.turn.labels = [h.field_str(h.at(labels, i), "value") for i in 0..labels.len()]
+    x.turn.failing = [(h.field_str(h.at(failing, i), "judge"), h.field(h.at(failing, i), "runs").num().to_i64()) for i in 0..failing.len()]
+}
+
+/// The turn of a coordinator, who says where the cycle goes.
+priv fn World.settle_lead(w: World, mut x: Work, now: i64, mut seen: Look) -> bool needs { Data, Brain, std.sys.Fs, std.sys.Random } fails { Stop } {
+    if !seen.graphs.any({ g => g.0 == x.factory }) { seen.graphs.push((x.factory.clone(), w.graph(x.factory)?)) }
+    let .Some(g) = seen.graphs.find({ g => g.0 == x.factory }) else { return false }
+    let failed = !ask_now("SELECT 1 FROM (SELECT state FROM run_tasks WHERE run_id = ? ORDER BY id DESC LIMIT 1) WHERE state = 'failure'", [int(x.run)])?.is_empty()
+    x.turn.ways = g.1.ways(x.stage, failed)
+    // What started the cycle can name the stage where it begins.
+    let first = if x.stage.is_empty() { cell_str(ask_now("SELECT coalesce(json_extract(env, '$$.START_STAGE'), '') FROM runs WHERE id = ?", [int(x.run)])?[0][0]) } else { "" }
+    if !first.is_empty() { x.turn.ways = g.1.entry(first) }
+    x.turn.taken = [cell_str(k[0]) for k in ask_now("SELECT DISTINCT stage_path FROM run_tasks WHERE run_id = ? AND from_path = ?", [int(x.run), t(x.stage)])?]
+    let got = Brain.reply(x.turn, now)
+    x.used = got.used
+    x.answered = true
+    let steps = match got.reply {
+        .Transit { stage, prompt } if x.turn.ways.contains(stage) => w.transit(x, g.1, stage, prompt)?,
+        .Transit { stage, .. } => w.failed(x, "The blueprint does not lead from ${if x.stage.is_empty() { "start" } else { x.stage }} to $stage.")?,
+        .Said { text } => w.failed(x, "The coordinator ended its turn and chose no stage: $text")?,
+        _ => w.failed(x, "The coordinator chose no stage.")?,
+    }
+    w.told(steps)?
+}
+
+/// The agent of a session.
+pub fn seat_of(session: str, agent: str) -> Step { step("INSERT INTO participants (conversation_id, kind, handle, display_name, seat, active, role) VALUES (?1, 'agent', lower(?2), ?2, 1, 1, 'member')", [t(session), t(agent)]) }
+
+/// The turn gives its slot back. First of all, so that nothing happens twice. What the answer used goes into the session, before what it said.
+pub fn turn_ends(x: Work, state: str, error: str) -> Vec<Step> needs { std.sys.Random } {
+    let steps: Vec<Step> = [
+        need("SELECT 1 FROM turns WHERE id = ? AND state = 'running'", [int(x.turn.id)], "turn_gone"),
+        step("UPDATE turns SET state = ?, error = nullif(?, ''), answer_at = NULL, ended_at = $NOW WHERE id = ?", [t(state), t(error), int(x.turn.id)]),
+    ]
+    if x.answered { for s in event_steps(x.turn.session, Event { kind: "gen_info", content: "", model: if x.turn.model.is_empty() { "none" } else { x.turn.model.clone() }, used: x.used, took: x.took() }) { steps.push(s.clone()) } }
+    steps
+}
+
+priv fn session_ends(session: str, state: str) -> Step { step("UPDATE conversation SET status = ?, turns = turns + 1, updated_at = $NOW WHERE id = ?", [t(state), t(session)]) }
+
+/// The task waits for a person now. Only the attempt that the task shows moves it, and only out of doing.
+priv fn to_review(x: Work, error: str) -> Step {
+    step("UPDATE workunit SET kanban = 'review', error = ?1 <> '', error_message = ?1, last_transition_at = $NOW WHERE id = ?2 AND kanban = 'doing' AND session_id = ?3", [t(error), t(x.task), t(if x.lead.is_empty() { x.turn.session } else { x.lead })])
+}
+
+priv fn visit_ends(x: Work, state: str, error: str) -> Vec<Step> {
+    [
+        step("UPDATE run_tasks SET state = ?, error = nullif(?, ''), ended_at = $NOW WHERE id = ?", [t(state), t(error), int(x.visit)]),
+        step("UPDATE run_stages SET state = ?, error = nullif(?, ''), ended_at = $NOW, updated_at = $NOW WHERE session_id = ?", [t(state), t(error), t(x.turn.session)]),
+    ]
+}
+
+/// The answer of a chat, or of a worker, whose coordinator hears of it.
+priv fn World.said(w: World, x: Work, text: str) -> Vec<Step> needs { Data, std.sys.Random } fails { Stop } {
+    let steps = turn_ends(x, "done", "")
+    for s in event_steps(x.turn.session, Event { kind: "assistant", content: text.clone() }) { steps.push(s.clone()) }
+    steps.push(session_ends(x.turn.session, "success"))
+    if x.visit == 0 && x.run != 0 { for s in w.job_hears(x.run, x.turn.session, text, "", x.now)? { steps.push(s.clone()) }; return steps }
+    if x.visit == 0 { steps.push(to_review(x, "")); return steps }
+    for s in visit_ends(x, "success", "") { steps.push(s.clone()) }
+    steps.push(w.enqueue(x.lead, "The stage ${x.stage} is done. Its worker says:\n\n$text"))
+    for s in w.sampled(x, text)? { steps.push(s.clone()) }
+    steps
+}
+
+/// A worker that fails is news for its coordinator. Everything else that fails waits for a person.
+pub fn World.failed(w: World, x: Work, why: str) -> Vec<Step> needs { Data, std.sys.Random } fails { Stop } {
+    let steps = turn_ends(x, "failed", why)
+    steps.push(session_ends(x.turn.session, "error"))
+    if x.visit != 0 {
+        for s in visit_ends(x, "failure", why) { steps.push(s.clone()) }
+        steps.push(w.enqueue(x.lead, "The stage ${x.stage} failed: $why"))
+        for s in w.sampled(x, why)? { steps.push(s.clone()) }
+        return steps
+    }
+    if !x.purpose.is_empty() { for s in measure_failed(x, why)? { steps.push(s.clone()) }; return steps }
+    if x.run != 0 && !x.leads() { for s in w.job_hears(x.run, x.turn.session, "", why, x.now)? { steps.push(s.clone()) }; return steps }
+    if x.run != 0 { steps.push(step("UPDATE runs SET state = 'failure', error = ?, ended_at = $NOW, updated_at = $NOW WHERE id = ?", [t(why), int(x.run)])) }
+    steps.push(to_review(x, why))
+    steps
+}
+
+/// The cycle goes to its next stage, with a new session for the worker, or it ends.
+priv fn World.transit(w: World, x: Work, g: Graph, stage: str, prompt: str) -> Vec<Step> needs { Data, std.sys.Random } fails { Stop } {
+    let h = vein.Heap.new()
+    let call: Vec<(str, vein.Val)> = [("stage", h.str(stage)), ("prompt", h.str(prompt))]
+    let input = pack(mut h, call)
+    let steps = turn_ends(x, "done", "")
+    for s in event_steps(x.turn.session, Event { kind: "tool_call", content: "Goes to $stage", tool: "factory__transit_blueprint", payload: h.json_str(input) }) { steps.push(s.clone()) }
+    if stage == "end" {
+        steps.push(session_ends(x.turn.session, "success"))
+        steps.push(step("UPDATE runs SET state = 'success', ended_at = $NOW, updated_at = $NOW WHERE id = ?", [int(x.run)]))
+        steps.push(to_review(x, ""))
+        for s in w.sampled(x, "The cycle is done.")? { steps.push(s.clone()) }
+        return steps
+    }
+    // Its answer ended with a tool call and no stop, so the coordinator is running still, but without a slot.
+    steps.push(step("UPDATE conversation SET turns = turns + 1, updated_at = $NOW WHERE id = ?", [t(x.turn.session)]))
+    let .Some(node) = g.nodes.find({ n => n.path == stage }) else { fail Stop.Broken { why: "the blueprint has no stage $stage" } }
+    let id = new_id()
+    let by: Vec<(str, vein.Val)> = [("me", vein.Val.Num(x.owner))]
+    for s in w.session_steps(mut h, by, id, About { title: "${node.title}: ${x.title}", team: x.team.clone(), activity: x.activity.clone() })? { steps.push(s.clone()) }
+    steps.push(step("UPDATE conversation SET task_id = nullif(?, '') WHERE id = ?", [t(x.task), t(id)]))
+    if !node.worker.is_empty() { steps.push(seat_of(id, node.worker)) }
+    steps.push(factory_link(id, x.factory))
+    steps.push(step("INSERT INTO run_tasks (run_id, stage_path, from_path, stage_title, worker, prompt, session_id, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', $NOW)", [int(x.run), t(stage), t(x.stage), t(node.title), t(node.worker), t(prompt), t(id)]))
+    // A stage has one row for the whole cycle, with its last visit.
+    steps.push(step("INSERT INTO run_stages (run_id, name, position, state, session_id, created_at, updated_at) SELECT ?1, ?2, (SELECT count(*) FROM run_stages WHERE run_id = ?1), 'pending', ?3, $NOW, $NOW WHERE 1 ON CONFLICT (run_id, name) DO UPDATE SET state = 'pending', session_id = excluded.session_id, error = NULL, started_at = NULL, ended_at = NULL, updated_at = excluded.updated_at", [int(x.run), t(node.id), t(id)]))
+    steps.push(w.enqueue(id, if node.text.trim().is_empty() { prompt } else { "${node.text}\n\n$prompt" }))
+    steps
+}
+
+// ── The loop ────────────────────────────────────────────────────────────────────────────────────
+
+/// How often the engine looks, and how often the pages hear of it. Each page reads again when it hears.
+const LOOK_MS: i64 = 100
+const TELL_MS: i64 = 500
+
+/// Whether something changed. One part that fails says so in the log, and the others go on.
+priv fn did(part: str, r: Result<bool, Stop>) -> bool needs { std.sys.Stdio } { match r { .Ok(b) => b, .Err(e) => { std.sys.Stdio.eprintln("the $part: ${stop_why(e)}"); false } } }
+
+/// Moves the queue until the server ends. It runs once, in one process.
+pub fn World.run_line(w: World) needs { Data, Brain, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, http.SseHub, std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    recover() catch { e => std.sys.Stdio.eprintln("the queue does not recover: ${stop_why(e)}") }
+    w.jobs_wake(std.sys.Clock.wall().ns / 1_000_000) catch { e => std.sys.Stdio.eprintln("the jobs do not recover: ${stop_why(e)}") }
+    let looked: i64 = 0
+    let (credit, was, told, news) = (0.0f64, std.sys.Clock.wall().ns / 1_000_000, 0i64, false)
+    loop {
+        std.tasks.sleep(std.time.millis(LOOK_MS))?
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        let moved = did("queue", try w.changes(now))
+        let fired = did("clock", try w.clock(now, mut looked))
+        let sent = w.mock && did("mock", try w.feed(mut credit, now - was))
+        news = news || moved || fired || sent
+        was = now
+        if news && now - told >= TELL_MS {
+            for topic in ["queue", "tasks", "sessions", "inbox", "jobs", "quality"] { let _ = hyper.publish("vein", hyper.Event { data: "{\"topic\":\"$topic\"}", event: "data" }) }
+            told = now
+            news = false
+        }
+    }
+}
+
+pub fn stop_why(e: Stop) -> str { match e { .Broken { why } => why.clone(), .Refused { code } => code.clone(), .Bad { .. } => "the input is wrong" } }
+
+/// Sends what is due at the rate of the slider. What it could not send in a long pause is not made up for.
+priv fn World.feed(w: World, mut credit: f64, passed: i64) -> bool needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    let rate = cell_num(ask_now("SELECT mock_per_minute FROM line WHERE id = 1", [])?[0][0])
+    credit = if rate == 0.0 { 0.0 } else { std.f64.min(credit + rate * passed.to_f64() / 60_000.0, 10.0) }
+    if credit < 1.0 { return false }
+    let h = vein.Heap.new()
+    let (feeds, autos) = (w.feeds()?, w.mock_autos(mut h)?)
+    while credit >= 1.0 {
+        credit -= 1.0
+        // Webhooks and crons have the same chance, each one of them. One webhook of four is about something that came in before.
+        let n = below_n(feeds.len() + autos.len())
+        if n < feeds.len() { w.send_mock(feeds[n], below_n(4) == 0)? } else if n - feeds.len() < autos.len() { w.fire_now(mut h, autos[n - feeds.len()], "cron")? }
+    }
+    true
+}

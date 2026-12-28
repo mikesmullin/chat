@@ -1,0 +1,12 @@
+apiVersion: chat/v1
+kind: Webhook
+metadata:
+  name: jira
+  team: mock
+  activity: delivery
+  description: Tickets of Jira. A ticket is one task.
+spec:
+  enabled: true
+  inbox: Tickets
+  list: Jira
+  column: todo

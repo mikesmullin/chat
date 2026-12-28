@@ -34,6 +34,7 @@ on:
   job: "emit open_job {name: run.job_name}"
   chat: "emit open_session {id: session}"
   sandbox: "emit open_sandbox {id: event.id}"
+  talk: "emit open_session {id: event.id}"
   pr: "emit open_pr {repo: event.repo, number: event.number}"
   answer: "emit answer {answer: event.answer}"
   submit: "emit submit {id: run.id, answer: event.answer}"
@@ -60,7 +61,7 @@ template: |
     <div :if="question"><InputPrompt question={question} answer={answer} busy={answering} @change="answer" @submit="submit"/></div>
     <section class="run-card">
       <h2 class="run-card-title"><i class="ph ph-pipe"/><span>Pipeline</span></h2>
-      <div><PipelineGraph stages={stages} stage={stage} sandboxes={sandboxes} now={now} @stage="stage" @open_sandbox="sandbox" @open_pr="pr"/></div>
+      <div><PipelineGraph stages={stages} stage={stage} sandboxes={sandboxes} now={now} @stage="stage" @open_sandbox="sandbox" @open_session="talk" @open_pr="pr"/></div>
       <p :if="len(stages) == 0" class="stage-fork-note">no stage records</p>
     </section>
     <section class="run-card run-console">

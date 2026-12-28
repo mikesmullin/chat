@@ -1,0 +1,356 @@
+/// Runs the jobs. A run is rows and no thread: its stages, their steps, and which of them are at work. The loop of the queue moves them as it
+/// moves the turns, so a restart loses none. A step of an agent is a chat session, and its turn waits in the queue like every other one.
+namespace harness
+
+// ── The plan of a run ───────────────────────────────────────────────────────────────────────────
+
+/// Writes the stages of a run and their steps, in the order of the file. The number is the place of the next stage.
+priv struct Plan { run: i64, next: i64 = 0, steps: Vec<Step> = [] }
+
+priv fn Plan.step(mut p: Plan, stage: str, fork: bool, kind: str, text: str, who: (str, str, i64)) {
+    p.steps.push(step("INSERT INTO run_steps (run_id, stage_id, fork_id, kind, text, agent, model, budget_ms) SELECT ?1, (SELECT id FROM run_stages WHERE run_id = ?1 AND name = ?2), CASE WHEN ?3 THEN (SELECT max(id) FROM run_steps WHERE run_id = ?1 AND kind = 'fork') ELSE 0 END, ?4, ?5, ?6, ?7, ?8", [int(p.run), t(stage), int(if fork { 1 } else { 0 }), t(kind), t(text), t(who.0), t(who.1), int(who.2)]))
+}
+
+/// A stage. The branches of a fork are stages too, and the group of those is the stage that they branch from.
+priv fn Plan.stage(mut p: Plan, h: vein.Heap, s: vein.Val, name: str, group: str, skipped: bool) {
+    p.steps.push(step("INSERT INTO run_stages (run_id, name, position, group_name, state, created_at, updated_at) VALUES (?, ?, ?, nullif(?, ''), ?, $NOW, $NOW)", [int(p.run), t(name), int(p.next), t(group), t(if skipped { "skipped" } else { "pending" })]))
+    p.next += 1
+    if skipped { return }
+    let (file, fork, steps) = (h.field(s, "agentfile"), !group.is_empty(), h.field(s, "steps"))
+    let who = (first_of([h.field_str(file, "name"), h.field_str(s, "worker")]), h.field_str(file, "model"), h.field(h.field(s, "budget"), "wallClockMs").num().to_i64())
+    p.branches(h, h.field(s, "parallel"), name, who)
+    for i in 0..steps.len() {
+        let one = h.at(steps, i)
+        let (kind, v) = (h.text_of(h.key_at(one, 0)), h.val_at(one, 0))
+        match kind {
+            "parallel" => p.branches(h, v, name, who),
+            "input" => p.step(name, fork, kind, h.field_str(v, "question"), who),
+            "pr" => p.step(name, fork, kind, "${h.field_str(v, "title")} (${h.field_str(v, "repo")}, ${h.field_str(v, "branch")})", who),
+            _ => p.step(name, fork, kind, h.text_of(v), who),
+        }
+    }
+    if steps.len() == 0 && !(h.field(s, "parallel") is .List { .. }) { p.step(name, fork, "agent", first_of([h.field_str(s, "prompt"), "Do the stage $name."]), who) }
+    let gates = h.field(s, "gates")
+    if gates is .Obj { .. } { for i in 0..gates.len() {
+        let (gate, wants) = (h.text_of(h.key_at(gates, i)), h.field_str(h.val_at(gates, i), "outputs"))
+        p.step(name, fork, "input", "$gate: ${h.field_str(h.val_at(gates, i), "prompt")}${if wants.is_empty() { "" } else { " Expect: $wants" }}", who)
+    } }
+}
+
+priv fn Plan.branches(mut p: Plan, h: vein.Heap, list: vein.Val, name: str, who: (str, str, i64)) {
+    if !(list is .List { .. }) { return }
+    p.step(name, false, "fork", "", who)
+    for i in 0..list.len() { let b = h.at(list, i); p.stage(h, b, h.field_str(b, "name"), name, false) }
+}
+
+/// The stages of a definition by name. Both forms of a file are one line of stages, in their order.
+priv fn plan_stages(h: vein.Heap, definition: vein.Val) -> Vec<(str, vein.Val)> {
+    let s = h.field(definition, "stages")
+    match s {
+        .List { .. } => [(h.field_str(h.at(s, i), "name"), h.at(s, i)) for i in 0..s.len() if h.at(s, i) is .Obj { .. }],
+        .Obj { .. } => [(h.text_of(h.key_at(s, i)), h.val_at(s, i)) for i in 0..s.len()],
+        _ => [],
+    }
+}
+
+/// Takes a run out of the queue.
+priv fn World.job_begins(w: World, id: i64, now: i64) needs { Data, std.sys.Random } fails { Stop } {
+    let rows = ask_now("SELECT j.definition, coalesce(json_extract(r.env, '$.START_STAGE'), '') FROM runs r JOIN jobs j ON j.id = r.job_id WHERE r.id = ? AND r.state = 'queued'", [int(id)])?
+    if rows.is_empty() { return }
+    let h = vein.Heap.new()
+    let (raw, first) = (cell_str(rows[0][0]), cell_str(rows[0][1]))
+    let all = plan_stages(h, match (try h.parse(raw)) { .Ok(v) => v, .Err(_) => h.yaml(raw) ?? vein.Val.Null })
+    if all.is_empty() { fail Stop.Broken { why: "the job has no stages that can run" } }
+    let start = if first.is_empty() { 0 } else { all.find_index({ s => s.0 == first }) ?? fail Stop.Broken { why: "the job has no stage $first" } }
+    let p = Plan { run: id }
+    for i in 0..all.len() { p.stage(h, all[i].1, all[i].0, "", i < start) }
+    let steps: Vec<Step> = [
+        need("SELECT 1 FROM runs WHERE id = ? AND state = 'queued'", [int(id)], "run_gone"),
+        step("UPDATE runs SET state = 'running', started_at = $NOW, updated_at = $NOW WHERE id = ?", [int(id)]),
+        step("UPDATE run_queue_items SET state = 'claimed', claimed_at = $NOW, updated_at = $NOW WHERE id = (SELECT queue_item_id FROM runs WHERE id = ?)", [int(id)]),
+    ]
+    for s in p.steps { steps.push(s.clone()) }
+    if w.told(steps)? { w.job_goes(id, now)? }
+}
+
+// ── A run as it is now ──────────────────────────────────────────────────────────────────────────
+
+priv struct JobStep { id: i64, stage: i64, fork: i64, kind: str, text: str, agent: str, model: str, budget: i64, state: str, session: str, error: str }
+priv struct JobStage { id: i64, name: str, fork: i64, state: str, began: i64 }
+
+/// A run in memory. Each change is made here and is a statement too, so that all that follows from one event is one write.
+priv struct JobRun { id: i64, state: str, label: str, team: str, activity: str, owner: f64, words: Vec<(str, str)>, now: i64, stages: Vec<JobStage>, steps: Vec<JobStep>, out: Vec<Step> = [] }
+
+priv fn job_now(id: i64, now: i64) -> JobRun needs { Data } fails { Stop } {
+    let rows = ask_now("SELECT r.state, r.name, r.number, coalesce(j.team, ''), coalesce(j.activity, ''), coalesce((SELECT p.id FROM principal p WHERE p.name = r.created_by), 1), coalesce(json_extract(r.env, '$.REPO_NAME'), ''), coalesce(json_extract(r.env, '$.REPO_BRANCH'), '') FROM runs r LEFT JOIN jobs j ON j.id = r.job_id WHERE r.id = ?", [int(id)])?
+    if rows.is_empty() { fail refuse("run_gone") }
+    let r = rows[0]
+    let (name, number) = (cell_str(r[1]), cell_str(r[2]))
+    let steps = [
+        JobStep { id: cell_num(s[0]).to_i64(), stage: cell_num(s[1]).to_i64(), fork: cell_num(s[2]).to_i64(), kind: cell_str(s[3]), text: cell_str(s[4]), agent: cell_str(s[5]), model: cell_str(s[6]), budget: cell_num(s[7]).to_i64(), state: cell_str(s[8]), session: cell_str(s[9]), error: cell_str(s[10]) }
+        for s in ask_now("SELECT id, stage_id, fork_id, kind, text, agent, model, budget_ms, state, coalesce(session_id, ''), coalesce(error, '') FROM run_steps WHERE run_id = ? ORDER BY id", [int(id)])?
+    ]
+    let stages: Vec<JobStage> = []
+    for s in ask_now("SELECT id, name, state, coalesce(CAST(strftime('%s', started_at) AS INTEGER), 0) FROM run_stages WHERE run_id = ? ORDER BY position, id", [int(id)])? {
+        let of = cell_num(s[0]).to_i64()
+        stages.push(JobStage { id: of, name: cell_str(s[1]), state: cell_str(s[2]), began: cell_num(s[3]).to_i64() * 1_000, fork: match steps.find({ x => x.stage == of }) { .Some(x) => x.fork, .None => 0 } })
+    }
+    JobRun {
+        id, state: cell_str(r[0]), label: "$name#$number", team: cell_str(r[3]), activity: cell_str(r[4]), owner: cell_num(r[5]), now, stages, steps,
+        words: [("<run_id>", "$id"), ("<run_number>", number), ("<job>", name), ("<repo>", cell_str(r[6])), ("<branch>", cell_str(r[7]))],
+    }
+}
+
+/// A line of the log of the run.
+priv fn JobRun.note(mut r: JobRun, stage: str, kind: str, bad: bool, message: str, data: Vec<(str, str)>) {
+    let h = vein.Heap.new()
+    let f = [(k.clone(), h.str(v)) for (k, v) in data]
+    r.out.push(step("INSERT INTO journal_entries (run_id, stage_name, kind, level, message, data, created_at) VALUES (?, nullif(?, ''), ?, ?, ?, ?, $NOW)", [int(r.id), t(stage), t(kind), t(if bad { "error" } else { "info" }), t(message), t(h.json_str(pack(mut h, f)))]))
+}
+
+/// The text of a step with the names of the run in it.
+priv fn JobRun.fill(r: JobRun, text: str) -> str { let s = text.clone(); for (mark, word) in r.words { s = s.replace(mark, word) }; s }
+
+priv fn JobRun.name_of(r: JobRun, stage: i64) -> str { match r.stages.find({ s => s.id == stage }) { .Some(s) => s.name.clone(), .None => "" } }
+
+priv fn JobRun.set_stage(mut r: JobRun, i: u64, state: str, error: str) {
+    let was = r.stages[i].state.clone()
+    r.stages[i].state = state.clone()
+    let ends = state == "success" || state == "failure"
+    if was == "pending" { r.stages[i].began = r.now }
+    r.out.push(step("UPDATE run_stages SET state = ?1, error = nullif(?2, ''), started_at = coalesce(started_at, $NOW), ended_at = CASE WHEN ?3 THEN $NOW END, updated_at = $NOW WHERE id = ?4", [t(state), t(error), int(if ends { 1 } else { 0 }), int(r.stages[i].id)]))
+    let name = r.stages[i].name.clone()
+    if was == "pending" { r.note(name, "stage_start", false, "The stage $name began.", []) }
+    if ends { r.note(name, "stage_end", state == "failure", if error.is_empty() { "The stage $name is done." } else { "The stage $name failed: $error" }, [("state", state.clone())]) }
+}
+
+/// A step has ended, by itself or because it could not begin.
+priv fn JobRun.step_ends(mut r: JobRun, k: u64, why: str) {
+    let (state, name) = (if why.is_empty() { "success" } else { "failure" }, r.name_of(r.steps[k].stage))
+    r.steps[k].state = state.clone()
+    r.steps[k].error = why.clone()
+    r.out.push(step("UPDATE run_steps SET state = ?, error = nullif(?, ''), due_at = NULL, ended_at = $NOW WHERE id = ?", [t(state), t(why), int(r.steps[k].id)]))
+    if r.steps[k].kind != "fork" { r.note(name, "step_end", !why.is_empty(), "The ${step_word(r.steps[k].kind)} ${if why.is_empty() { "is done" } else { "failed: $why" }}.", [("kind", r.steps[k].kind.clone())]) }
+    if let_go_on(r, k) is .Some(i) { r.set_stage(i, "running", "") }
+}
+
+/// The stage that waited for a person, when this was its question.
+priv fn let_go_on(r: JobRun, k: u64) -> Option<u64> { if r.steps[k].kind == "input" { r.stages.find_index({ s => s.id == r.steps[k].stage && s.state == "blocked" }) } else { .None } }
+
+priv fn step_word(kind: str) -> str { match kind { "agent" => "agent", "shell" => "script", "input" => "question", "pr" => "pull request", _ => "fork" } }
+
+// ── What follows ────────────────────────────────────────────────────────────────────────────────
+
+/// How long the mock takes for a script.
+const SCRIPT_MS: (u64, u64) = (1_000, 4_000)
+
+priv fn World.step_begins(w: World, mut r: JobRun, k: u64) needs { std.sys.Random } fails { Stop } {
+    let s = r.steps[k].clone()
+    let name = r.name_of(s.stage)
+    let began = match r.stages.find({ x => x.id == s.stage }) { .Some(x) => x.began, .None => r.now }
+    if s.budget > 0 && r.now - began > s.budget { r.step_ends(k, "the time of the stage is over"); return }
+    if s.kind != "fork" { r.note(name, "step_start", false, "The ${step_word(s.kind)} began.", [("kind", s.kind.clone())]) }
+    // Only the mock can do these today. A real one needs a sandbox, and never runs as if it did.
+    if !w.mock && (s.kind == "shell" || s.kind == "pr") { r.step_ends(k, "the server cannot run a ${step_word(s.kind)} yet"); return }
+    r.steps[k].state = "running"
+    let due = if s.kind == "shell" || s.kind == "pr" { int(r.now + (SCRIPT_MS.0 + below_n(SCRIPT_MS.1 - SCRIPT_MS.0)).to_i64()) } else { bsqlite.OwnedVal.Null }
+    r.out.push(step("UPDATE run_steps SET state = 'running', started_at = $NOW, due_at = ? WHERE id = ?", [due, int(s.id)]))
+    match s.kind {
+        "agent" => w.agent_begins(mut r, k)?,
+        "input" => {
+            let asks = r.fill(s.text)
+            r.note(name, "qa", false, asks, [("question", asks.clone())])
+            if r.stages.find_index({ x => x.id == s.stage }) is .Some(i) { r.set_stage(i, "blocked", "") }
+        },
+        "fork" => { for i in 0..r.stages.len() { if r.stages[i].fork == s.id { r.set_stage(i, "running", "") } } },
+        _ => {},
+    }
+}
+
+/// A chat session for the step, and its turn in the queue.
+priv fn World.agent_begins(w: World, mut r: JobRun, k: u64) needs { std.sys.Random } fails { Stop } {
+    let (s, id, h) = (r.steps[k].clone(), new_id(), vein.Heap.new())
+    let (name, prompt) = (r.name_of(s.stage), r.fill(s.text))
+    r.steps[k].session = id.clone()
+    let by: Vec<(str, vein.Val)> = [("me", vein.Val.Num(r.owner))]
+    for x in w.session_steps(mut h, by, id, About { title: "${r.label} · $name", team: r.team.clone(), activity: r.activity.clone() })? { r.out.push(x.clone()) }
+    r.out.push(step("UPDATE conversation SET agent = nullif(?, ''), model = nullif(?, '') WHERE id = ?", [t(s.agent), t(s.model), t(id)]))
+    if !s.agent.is_empty() { r.out.push(seat_of(id, s.agent)) }
+    r.out.push(step("UPDATE run_steps SET session_id = ? WHERE id = ?", [t(id), int(s.id)]))
+    r.out.push(step("UPDATE run_stages SET session_id = ? WHERE id = ?", [t(id), int(s.stage)]))
+    r.out.push(w.enqueue(id, prompt))
+    r.note(name, "llm", false, prompt, [("role", "user"), ("text", prompt.clone())])
+}
+
+/// One change that follows from the others, or none when every stage waits for something.
+priv fn World.job_looks(w: World, mut r: JobRun) -> bool needs { std.sys.Random } fails { Stop } {
+    for i in 0..r.stages.len() {
+        if r.stages[i].state != "running" { continue }
+        let of = r.stages[i].id
+        let Some(k) = r.steps.find_index({ s => s.stage == of && s.state != "success" }) else { r.set_stage(i, "success", ""); return true }
+        match r.steps[k].state {
+            "waiting" => { w.step_begins(mut r, k)?; return true },
+            "failure" => {
+                r.out.push(step("UPDATE run_steps SET state = 'skipped' WHERE stage_id = ? AND state = 'waiting'", [int(of)]))
+                let why = r.steps[k].error.clone()
+                r.set_stage(i, "failure", why)
+                return true
+            },
+            _ => if r.steps[k].kind == "fork" && r.fork_ends(k) { return true },
+        }
+    }
+    r.next_stage()
+}
+
+/// A fork ends when all its branches have. One that failed lets the others go on, and then the fork has failed.
+priv fn JobRun.fork_ends(mut r: JobRun, k: u64) -> bool {
+    let of = r.steps[k].id
+    let all = r.stages.filter { s => s.fork == of }
+    if all.any({ s => s.state != "success" && s.state != "failure" }) { return false }
+    r.step_ends(k, match all.find({ s => s.state == "failure" }) { .Some(s) => "the stage ${s.name} failed", .None => "" })
+    true
+}
+
+/// The next stage of the main line, or the end of the run.
+priv fn JobRun.next_stage(mut r: JobRun) -> bool {
+    let line = r.stages.filter { s => s.fork == 0 }
+    if line.any({ s => s.state == "running" || s.state == "blocked" }) { return false }
+    match line.find({ s => s.state == "failure" }) {
+        .Some(s) => { r.ends("failure", "The stage ${s.name} failed."); return false },
+        .None => {},
+    }
+    let Some(next) = r.stages.find_index({ s => s.fork == 0 && s.state == "pending" }) else { r.ends("success", ""); return false }
+    r.set_stage(next, "running", "")
+    true
+}
+
+priv fn JobRun.ends(mut r: JobRun, state: str, error: str) {
+    r.state = state.clone()
+    if state == "failure" {
+        r.out.push(step("UPDATE run_steps SET state = 'skipped' WHERE run_id = ? AND state = 'waiting'", [int(r.id)]))
+        r.out.push(step("UPDATE run_stages SET state = 'skipped', updated_at = $NOW WHERE run_id = ? AND state = 'pending'", [int(r.id)]))
+    }
+    r.out.push(step("UPDATE runs SET state = ?, error = nullif(?, ''), ended_at = $NOW, updated_at = $NOW WHERE id = ?", [t(state), t(error), int(r.id)]))
+}
+
+/// Makes every change that follows, and says with them whether the run waits for a person.
+priv fn World.job_follows(w: World, mut r: JobRun) needs { std.sys.Random } fails { Stop } {
+    while w.job_looks(mut r)? {}
+    let is = if r.stages.any({ s => s.state == "blocked" }) { "blocked" } else { "running" }
+    if (r.state == "running" || r.state == "blocked") && r.state != is { r.out.push(step("UPDATE runs SET state = ?, updated_at = $NOW WHERE id = ?", [t(is), int(r.id)])) }
+}
+
+priv fn World.job_goes(w: World, id: i64, now: i64) needs { Data, std.sys.Random } fails { Stop } {
+    let r = job_now(id, now)?
+    w.job_follows(mut r)?
+    let _ = put(r.out)?
+}
+
+/// The turn of an agent has ended: what the run does with it. Nothing, when the run was stopped.
+pub fn World.job_hears(w: World, id: i64, session: str, said: str, why: str, now: i64) -> Vec<Step> needs { Data, std.sys.Random } fails { Stop } {
+    let r = job_now(id, now)?
+    let Some(k) = r.steps.find_index({ s => s.session == session && s.state == "running" }) else { return [] }
+    let name = r.name_of(r.steps[k].stage)
+    if !said.is_empty() { r.note(name, "llm", false, said, [("role", "assistant"), ("text", said.clone())]) }
+    r.step_ends(k, why)
+    w.job_follows(mut r)?
+    r.out.clone()
+}
+
+/// A script that the mock ran, or a question that has its answer.
+priv fn World.job_due(w: World, id: i64, of: i64, now: i64) needs { Data, std.sys.Random } fails { Stop } {
+    let r = job_now(id, now)?
+    let Some(k) = r.steps.find_index({ s => s.id == of && s.state == "running" }) else { return }
+    let (s, name) = (r.steps[k].clone(), r.name_of(r.steps[k].stage))
+    match s.kind {
+        "shell" => { let script = r.fill(s.text).trim().clone(); r.note(name, "note", false, "$$ $script\nThis is the mock. The script did not run.", [("cmdLines", "${script.split("\n").len()}")]) },
+        "pr" => r.note(name, "note", false, "This is the mock. It opened no pull request: ${r.fill(s.text)}", []),
+        _ => {},
+    }
+    r.step_ends(k, "")
+    w.job_follows(mut r)?
+    let _ = put(r.out)?
+}
+
+// ── The look of the loop ────────────────────────────────────────────────────────────────────────
+
+/// Moves the jobs, and says how many runs changed. A pause keeps new runs from beginning, and lets the others go on.
+pub fn World.jobs_move(w: World, now: i64) -> u64 needs { Data, std.sys.Random, std.sys.Stdio } fails { Stop } {
+    let n: u64 = 0
+    for r in ask_now("SELECT run_id, id FROM run_steps WHERE state = 'running' AND due_at <= ? ORDER BY due_at LIMIT $BATCH", [int(now)])? {
+        let id = cell_num(r[0]).to_i64()
+        job_kept(id, try w.job_due(id, cell_num(r[1]).to_i64(), now))?
+        n += 1
+    }
+    if !ask_now("SELECT 1 FROM line WHERE id = 1 AND paused = 1", [])?.is_empty() { return n }
+    for r in ask_now("SELECT id FROM runs WHERE state = 'queued' AND kind = 'job' ORDER BY id LIMIT $BATCH", [])? {
+        let id = cell_num(r[0]).to_i64()
+        job_kept(id, try w.job_begins(id, now))?
+        n += 1
+    }
+    n
+}
+
+/// Ends the runs that a person stopped. It comes before the answers, so that nothing goes on with one of them.
+pub fn end_stopped() -> u64 needs { Data } fails { Stop } {
+    let rows = ask_now("SELECT id FROM runs WHERE state = 'stopping' ORDER BY id LIMIT $BATCH", [])?
+    for r in rows { let _ = put(run_stops(cell_num(r[0]).to_i64()))? }
+    rows.len()
+}
+
+/// One run that cannot go on must not stop the others.
+priv fn job_kept(id: i64, done: Result<(), Stop>) needs { Data, std.sys.Stdio } fails { Stop } {
+    let .Err(e) = done else { return }
+    let why = stop_why(e)
+    std.sys.Stdio.eprintln("run $id: $why")
+    let _ = put([step("UPDATE runs SET state = 'failure', error = ?, ended_at = $NOW, updated_at = $NOW WHERE id = ? AND state IN $JOB_ACTIVE", [t(why), int(id)])])?
+}
+
+/// Where a run stood still because the server died between two writes.
+pub fn World.jobs_wake(w: World, now: i64) needs { Data, std.sys.Random } fails { Stop } {
+    for r in ask_now("SELECT id FROM runs WHERE kind = 'job' AND state IN ('running', 'blocked') AND id IN (SELECT run_id FROM run_steps)", [])? { w.job_goes(cell_num(r[0]).to_i64(), now)? }
+}
+
+// ── A stop and an answer ────────────────────────────────────────────────────────────────────────
+
+/// Ends a run of a job or a cycle, and gives back what it holds in the queue.
+priv fn run_stops(id: i64) -> Vec<Step> {
+    let of: Vec<bsqlite.OwnedVal> = [int(id)]
+    [
+        step("UPDATE conversation SET status = 'error', updated_at = $NOW WHERE status = 'running' AND id IN (SELECT session_id FROM turns WHERE run_id = ?)", of),
+        step("UPDATE turns SET state = 'cancelled', held = 0, answer_at = NULL, ended_at = $NOW WHERE run_id = ? AND state IN ('waiting', 'running')", of),
+        step("UPDATE run_steps SET state = CASE state WHEN 'waiting' THEN 'skipped' ELSE 'aborted' END, due_at = NULL, ended_at = $NOW WHERE run_id = ? AND state IN ('waiting', 'running')", of),
+        step("UPDATE run_stages SET state = CASE state WHEN 'pending' THEN 'skipped' ELSE 'aborted' END, ended_at = $NOW, updated_at = $NOW WHERE run_id = ? AND state IN ('pending', 'provisioning', 'running', 'blocked')", of),
+        step("UPDATE run_tasks SET state = 'aborted', ended_at = $NOW WHERE run_id = ? AND state IN ('idle', 'running')", of),
+        step("UPDATE run_queue_items SET state = 'cancelled', updated_at = $NOW WHERE state = 'queued' AND id = (SELECT queue_item_id FROM runs WHERE id = ?)", of),
+        step("UPDATE workunit SET kanban = 'review', error = 1, error_message = 'The cycle was stopped.', last_transition_at = $NOW WHERE run_id = ? AND kanban IN ('todo', 'doing')", of),
+        step("UPDATE runs SET state = 'aborted', error = 'stopped', ended_at = $NOW, updated_at = $NOW WHERE id = ? AND state IN $JOB_ACTIVE", of),
+    ]
+}
+
+const RUN_ROW: str = "SELECT * FROM runs WHERE id = ?"
+
+/// POST /jobs/runs/{id}/stop. What waits ends at once. What runs is asked to end, and the loop does it.
+priv fn job_stop(mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
+    let of: Vec<bsqlite.OwnedVal> = [to_sql(h, arg(h, args, "id"))]
+    let row = vcs_row(mut h, RUN_ROW, of, [("env", "json")], "run_missing")?
+    let state = h.field_str(row, "state")
+    if state == "queued" || (h.truthy(arg(h, args, "force")) && state != "success" && state != "failure" && state != "aborted") { let _ = put(run_stops(h.field(row, "id").num().to_i64()))? }
+    else { let _ = put([step("UPDATE runs SET state = 'stopping', updated_at = $NOW WHERE id = ? AND state IN $JOB_ACTIVE", of)])? }
+    vcs_row(mut h, RUN_ROW, of, [("env", "json")], "run_missing")?
+}
+
+/// POST /jobs/runs/{id}/answer. The oldest question of the run gets the answer, and the loop goes on from there.
+priv fn job_answer(mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
+    let (id, said, open) = (to_sql(h, arg(h, args, "id")), arg_str(h, args, "answer"), "SELECT id FROM run_steps WHERE run_id = ?1 AND kind = 'input' AND state = 'running' AND due_at IS NULL ORDER BY id LIMIT 1")
+    let _ = vcs_row(mut h, RUN_ROW, [id.clone()], [], "run_missing")?
+    let rows = ask_now("SELECT s.id, s.text, g.name FROM run_steps s JOIN run_stages g ON g.id = s.stage_id WHERE s.id = ($open)", [id.clone()])?
+    if rows.is_empty() { fail refuse("no_question") }
+    let f: Vec<(str, vein.Val)> = [("question", h.str(cell_str(rows[0][1]))), ("answer", h.str(said)), ("responder", h.str(arg_str(h, args, "me_name")))]
+    let _ = tell_rows([
+        need("SELECT 1 WHERE ?2 = ($open)", [id.clone(), rows[0][0].clone()], "no_question"),
+        step("UPDATE run_steps SET due_at = 0 WHERE id = ?", [rows[0][0].clone()]),
+        step("INSERT INTO journal_entries (run_id, stage_name, kind, level, message, data, created_at) VALUES (?, ?, 'qa', 'info', ?, ?, $NOW)", [id.clone(), rows[0][2].clone(), t(said), t(h.json_str(pack(mut h, f)))]),
+    ])?
+    vcs_row(mut h, RUN_ROW, [id.clone()], [("env", "json")], "run_missing")?
+}

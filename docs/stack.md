@@ -28,6 +28,9 @@
 - **Blood is two weeks old** as a public repository (12 December 2026), and it changes daily. Versions are pinned here, and an update is a task. There is no formatter yet.
 - **Wasm cannot touch the DOM.** `web/public/host.js` (203 lines) does it. It holds no state and knows no component.
 - **`bsqlite` is not all of SQLite.** Missing here: `EXPLAIN`, `pragma_table_info()`, `json_group_array`, recursive queries, and some subqueries that look at a column two levels up. All SQL of the 162 routes works around that. The server checks each statement at its start and names the ones that it refuses.
+- **`bsqlite` refuses a `UNION` inside `IN (…)` of an `UPDATE`** with "usage error", and only when there are rows to change. Two `IN` with an `OR` do the same.
+- **`bsqlite` picks its index by simple rules.** A column of another row, such as `o.session_id = w.session_id` in a subquery, made it read every waiting turn to find one that was named by its id. Give such a value as a parameter, and measure with many rows.
+- **`bsqlite` empties its journal only when nobody reads.** With steady readers it grows, up to a hard limit of 1 GB. See `fold` in `server/data.blood`.
 - blood-browser draws some short labels with an ellipsis that Chromium and Firefox do not. Trust its DOM more than its pixels.
 
 ## Compile time

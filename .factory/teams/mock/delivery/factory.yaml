@@ -1,0 +1,34 @@
+schemaVersion: v1alpha2
+name: delivery
+description: From a ticket to a merged change
+repositories: [atlas]
+blueprint:
+  worker: planner
+  start: {to: plan}
+  stages:
+    plan:
+      displayName: Plan
+      worker: planner
+      prompt: Say which files change, and how to see that it works.
+      to: make
+    make:
+      displayName: Make it
+      worker: builder
+      start: {to: build}
+      stages:
+        build:
+          displayName: Build
+          worker: builder
+          prompt: Make the change, with a test.
+          to: test
+        test:
+          displayName: Test
+          worker: builder
+          prompt: Run the tests.
+          to: [{stage: end, when: they pass}, {stage: build, when: they fail}]
+      to: review
+    review:
+      displayName: Review
+      worker: reviewer
+      prompt: Read the change like someone who has to maintain it.
+      to: [{stage: end, when: it is good}, {stage: make, when: it needs work}, {stage: plan, when: the plan was wrong}]

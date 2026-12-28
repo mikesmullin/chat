@@ -1,0 +1,51 @@
+component: clock-row
+group: Automations
+doc: "One automation: what starts it, what it starts, when it comes next, and what came of it last."
+width: 720px
+props:
+  item: {type: obj, required: true, doc: "{id, title, team, activity, enabled, starts, target, crons, webhooks, next_run_at, last_run_at, outcome, session_id, run_id}, as GET /api/automations/all has it."}
+  busy: {type: bool, doc: It is being started.}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  run: "{id}, to start it now."
+derive:
+  icon: "{cycle: 'flow-arrow', chat: 'chats-circle', job: 'stack'}[item.starts] ?? 'lightning'"
+  what: "{cycle: 'a cycle of ' + item.target, chat: 'a chat in ' + item.target, job: 'the job ' + item.target}[item.starts] ?? ''"
+  secs: "item.next_run_at ? max(0, round((item.next_run_at - (now ?? $now)) / 1000)) : 0"
+  next: "!item.enabled ? 'off' : item.next_run_at ? (secs < 100 ? 'in ' + secs + ' s' : secs < 6000 ? 'in ' + round(secs / 60) + ' min' : secs < 172800 ? 'in ' + round(secs / 3600) + ' h' : 'in ' + round(secs / 86400) + ' days') : len(item.webhooks ?? []) ? 'waits' : 'not planned'"
+  went: "starts(item.outcome ?? '', 'nothing began')"
+  to: "item.starts == 'job' && item.run_id ? '/jobs?run=' + item.run_id : item.starts == 'cycle' && item.run_id ? '/cycles?cycle=' + item.run_id : item.session_id ? '/chats?chat=' + item.session_id : ''"
+on:
+  run: "emit run {id: item.id}"
+template: |
+  <div class="ck {item.enabled ? '' : 'is-off'}">
+    <i class="ck-icon ph ph-{icon}"/>
+    <span class="ck-main"><span class="ck-title">{item.title}</span><span class="ck-text">Starts {what}</span></span>
+    <span class="ck-by"><code :for="c in item.crons ?? []" :key="c" title="A schedule, in UTC">{c}</code><code :for="w in item.webhooks ?? []" :key="w" title="A webhook"><i class="ph ph-webhooks-logo"/>{w}</code></span>
+    <span class="ck-next">{next}</span>
+    <span class="ck-last {went ? 'is-bad' : ''}"><a :if="to && !went" href={to}>Last <Reltime at={item.last_run_at} now={now} suffix=" ago"/></a><span :if="went" title={item.outcome}>{item.outcome}</span><span :if="!to && !went">Never ran</span></span>
+    <button type="button" class="ck-run" disabled={busy} title="Start it now" aria-label="Start {item.title} now" @click="run"><i class="ph ph-play"/></button>
+  </div>
+css: |
+  .ck { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(90px, auto) 84px 132px 30px; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+  .ck.is-off { color: var(--gray-dim); }
+  .ck-icon { color: var(--muted); font-size: 16px; }
+  .ck-main { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .ck-title, .ck-text, .ck-last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ck-title { font-size: 13.5px; }
+  .ck-text { color: var(--gray-dim); font-size: 12px; }
+  .ck-by { display: flex; gap: 6px; }
+  .ck-by code { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font: 12px var(--mono); white-space: nowrap; }
+  .ck-next { white-space: nowrap; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .ck-last { color: var(--gray-dim); font-size: 12px; }
+  .ck-last a:hover { color: var(--text); text-decoration: underline; }
+  .ck-last.is-bad { color: var(--pastel-red); }
+  .ck-run { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 28px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); cursor: pointer; }
+  .ck-run:hover { background: var(--panel-2); }
+  .ck-run:disabled { opacity: 0.5; cursor: default; }
+states:
+  - {name: A schedule for a job, props: {busy: false, now: 1798300830000, item: {id: a, title: Check atlas, team: platform, activity: maps, enabled: true, starts: job, target: atlas-checks, crons: ["@every 2m"], webhooks: [], next_run_at: 1798300870000, last_run_at: 1798300750000, outcome: the job atlas-checks is in the queue, run_id: 12}}}
+  - {name: A webhook for a cycle, props: {busy: true, now: 1798300830000, item: {id: b, title: Read each alert, team: platform, activity: alerts, enabled: true, starts: cycle, target: alerts, crons: [], webhooks: [alerts], next_run_at: null, last_run_at: 1798297230000, outcome: a cycle is in the queue, run_id: 9}}}
+  - {name: A chat every night, props: {now: 1798300830000, item: {id: c, title: Sum up the day, team: platform, activity: maps, enabled: true, starts: chat, target: Maps, crons: ["0 3 * * *"], webhooks: [], next_run_at: 1798340400000, last_run_at: null}}}
+  - {name: One that could not start, props: {now: 1798300830000, item: {id: d, title: Look at a new version, team: platform, activity: maps, enabled: true, starts: job, target: look-at-deploy, crons: ["0 3 * * 1"], webhooks: [], next_run_at: 1798700400000, last_run_at: 1798297230000, outcome: "nothing began: job_missing"}}}
+  - {name: Turned off, props: {now: 1798300830000, item: {id: e, title: Update the packages, team: platform, activity: maps, enabled: false, starts: job, target: dependency-update, crons: ["0 5 * * 1"], webhooks: [], next_run_at: null, last_run_at: null}}}

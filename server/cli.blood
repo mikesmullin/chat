@@ -1,0 +1,220 @@
+/// The command line. It is the one of the Rust app: chat init, chat server start|stop|status.
+namespace harness
+
+pub struct Cli {
+    pub words: Vec<str> = []
+    pub root: str = ".factory"
+    /// 0 is the port of config.yaml, or else the usual one.
+    pub port: u16 = 0
+    pub fg: bool = false
+    pub nolock: bool = false
+    pub mock: bool = false
+    pub bin: bool = false
+    pub help: bool = false
+    pub team: str = ""
+    pub activity: str = ""
+    /// What is wrong with the arguments.
+    pub bad: str = ""
+}
+
+const HELP: str = "chat: the harness
+
+  chat init [--bin] [--team <team> --activity <activity>]   makes the data folder
+  chat server start [-fg] [--mock] [--nolock]               starts the server, in the background without -fg
+  chat server stop                                          stops it
+  chat server status                                        says whether it runs
+
+  --root <dir>    the data folder, .factory without it
+  --port <port>   the port, in place of the one in config.yaml
+  --mock          no model is asked: the mock answers, and sends work by itself. It has a database of its own, mock.db
+  --nolock        something else, such as systemd, watches over the server
+"
+
+pub fn cli_of(args: Vec<str>) -> Cli {
+    let c = Cli {}
+    let i: u64 = 0
+    while i < args.len() {
+        let (name, given) = match (try args[i].find("=")) { .Ok(at) if args[i].starts_with("--") => (args[i][0..at].clone(), Option<str>.Some(args[i][at + 1..args[i].len()].clone())), _ => (args[i].clone(), Option<str>.None) }
+        i += 1
+        match name {
+            "-fg" | "--fg" => { c.fg = true; continue },
+            "--nolock" => { c.nolock = true; continue },
+            "--mock" => { c.mock = true; continue },
+            "--bin" => { c.bin = true; continue },
+            "-h" | "--help" | "help" => { c.help = true; continue },
+            "--root" | "--port" | "--team" | "--activity" => {},
+            _ => { if name.starts_with("-") { c.bad = "there is no option $name" } else { c.words.push(name) }; continue },
+        }
+        let value: str = match given { .Some(v) => v.clone(), .None => "" }
+        if given is .None && i < args.len() { value = args[i].clone(); i += 1 }
+        if value.is_empty() { c.bad = "$name needs a value"; continue }
+        match name {
+            "--root" => c.root = value.clone(),
+            "--port" => { let n = std.num.parse_u64(value) ?? 0; if n > 0 && n < 65_536 { c.port = n.to_u16() } else { c.bad = "$value is no port" } },
+            "--team" => c.team = value.clone(),
+            _ => c.activity = value.clone(),
+        }
+    }
+    c
+}
+
+/// What config.yaml in the data folder says.
+pub struct Config { pub port: u16 = PORT, pub model: str = "", pub limits: Vec<(str, u64)> = [] }
+
+pub fn config_of(root: str) -> Config needs { std.sys.Fs } fails { Stop } {
+    let h = vein.Heap.new()
+    let doc = read_yaml(mut h, "$root/config.yaml")?
+    let out = Config { model: h.field_str(doc, "model") }
+    let port = h.field(doc, "port")
+    if port is .Num(n) && n > 0.0 && n < 65_536.0 { out.port = n.to_u64().to_u16() }
+    let limits = h.field(doc, "limits")
+    for i in 0..(if limits is .Obj { .. } { limits.len() } else { 0 }) { out.limits.push((h.text_of(h.key_at(limits, i)), h.val_at(limits, i).num().to_u64())) }
+    out
+}
+
+priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$s\n") ?? () }
+
+// ── The lock: one server for one data folder, with the mock or without it ───────────────────────
+
+@derive(Copy)
+pub struct Lock { pub pid: u64, pub started: i64, pub mock: bool }
+
+pub fn lock_of(root: str) -> Option<Lock> needs { std.sys.Fs } {
+    let h = vein.Heap.new()
+    let doc = read_yaml(mut h, "$root/.lock") ?? return .None
+    let pid = h.field(doc, "pid").num().to_u64()
+    if pid == 0 { return .None }
+    .Some(Lock { pid, started: h.field(doc, "started_at").num().to_i64(), mock: h.truthy(h.field(doc, "mock")) })
+}
+
+/// Signal 0 only asks whether the process is there.
+pub fn is_alive(pid: u64) -> bool needs { std.sys.Process } { (try std.sys.Process.kill(pid, 0)).is_ok() }
+
+priv fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+pub fn uptime(s: i64) -> str { if s < 60 { "${s}s" } else if s < 3600 { "${s / 60}m ${s % 60}s" } else { "${s / 3600}h ${s % 3600 / 60}m" } }
+
+/// Takes the lock, or says who has it. The lock of a process that is gone counts for nothing.
+pub fn lock_take(root: str, mock: bool) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if lock_of(root) is .Some(l) {
+        if is_alive(l.pid) { return "chat server is already running (pid ${l.pid}, uptime ${uptime(seconds() - l.started)}); stop it before you start another one" }
+        std.sys.Fs.remove("$root/.lock") ?? ()
+    }
+    // Only one of two that start at once can make the file.
+    let fd = std.sys.Fs.open("$root/.lock", .CreateNew) catch { e => return "$root/.lock: ${e}" }
+    let text = "pid: ${std.sys.Process.pid()}\nstarted_at: ${seconds()}\nmock: $mock\n"
+    let done = try std.sys.Fs.write_all(fd, text)
+    std.sys.Fs.close(move fd) ?? ()
+    match done { .Ok(_) => "", .Err(e) => "$root/.lock: ${e}" }
+}
+
+pub fn lock_drop(root: str) needs { std.sys.Fs } { std.sys.Fs.remove("$root/.lock") ?? () }
+
+// ── The commands ────────────────────────────────────────────────────────────────────────────────
+
+/// Runs a command and says its exit code, or nothing when the server has to start here.
+pub fn cli_run(c: Cli) -> Option<u8> needs { std.sys.Host } {
+    if !c.bad.is_empty() { std.sys.Stdio.eprintln("chat: ${c.bad}"); return .Some(2) }
+    let words = std.text.join(c.words, " ")
+    if c.help || words.is_empty() { say(HELP); return .Some(0) }
+    match words {
+        "init" => .Some(init(c)),
+        "server start" => if c.fg { .None } else { .Some(start_behind(c)) },
+        "server stop" => .Some(stop(c)),
+        "server status" => .Some(status(c)),
+        _ => { std.sys.Stdio.eprintln("chat: there is no command \"$words\". See chat --help"); .Some(2) },
+    }
+}
+
+const OWN_IGNORE: str = "**\n!**/\n!**/*.yaml\n!**/*.md\n!mcp.json\n!**/state.json\n!assets/**\n!bin/**\n!.gitignore\n.secrets.yaml\n**/.secrets.yaml\n*.secrets.yaml\n.tokens.yaml\n**/.tokens.yaml\n.keys.yaml\n**/.keys.yaml\nartifacts/\nvcs/\nworktrees/\n"
+
+/// Makes what is missing in the data folder, and changes nothing that is there.
+priv fn init(c: Cli) -> u8 needs { std.sys.Host } {
+    let why = { init_in(c)?; "" } catch { Stop.Broken { why } => why.clone(), Stop.Refused { code } => code.clone(), Stop.Bad { .. } => "a name has letters, digits, dots, dashes and underscores", DbError.Other { why } => why.clone(), DbError.Unique | DbError.Foreign | DbError.Must { .. } => "the database refused a row" }
+    if why.is_empty() { say("chat: ${c.root} is ready"); return 0 }
+    std.sys.Stdio.eprintln("chat init: $why")
+    1
+}
+
+priv fn init_in(c: Cli) needs { std.sys.Host } fails { Stop, DbError } {
+    if c.team.is_empty() != c.activity.is_empty() { fail Stop.Broken { why: "--team and --activity come together" } }
+    std.sys.Fs.make_dir_all("${c.root}/artifacts") catch { e => fail Stop.Broken { why: "${c.root}: ${e}" } }
+    for (name, text) in [("config.yaml", "port: $PORT\n"), (".gitignore", OWN_IGNORE)] { if !(std.sys.Fs.exists("${c.root}/$name") ?? false) { write_text("${c.root}/$name", text)? } }
+    if c.bin {
+        std.sys.Fs.make_dir_all("${c.root}/bin") catch { e => fail Stop.Broken { why: "${c.root}/bin: ${e}" } }
+        let own = std.sys.Process.self_path() catch { e => fail Stop.Broken { why: "${e}" } }
+        let _ = std.sys.Fs.copy_file_with(own, "${c.root}/bin/chat", std.sys.CopyOptions {}) catch { e => fail Stop.Broken { why: "${c.root}/bin/chat: ${e}" } }
+    }
+    if c.team.is_empty() { return }
+    init_team(c)?
+}
+
+priv fn init_team(c: Cli) needs { std.sys.Host } fails { Stop, DbError } {
+    provide { SqliteData("${c.root}/app.db") } {
+        let w = World.load(UNITS)
+        w.files = c.root.clone()
+        let _ = migrate(w.heap, w.tables)?
+        for (name, code) in [("factory.team_create", "team_taken"), ("factory.activity_add", "")] {
+            let h = vein.Heap.new()
+            let args: Vec<(str, vein.Val)> = [("me", vein.Val.Num(1.0)), ("me_name", h.str("ann")), ("team", h.str(c.team)), ("name", h.str(if code.is_empty() { c.activity } else { c.team }))]
+            let _ = w.factory(name, mut h, args) catch { Stop.Refused { code: got } if got == code => vein.Val.Null, e => fail e }
+        }
+    }
+}
+
+priv fn status(c: Cli) -> u8 needs { std.sys.Host } {
+    if c.nolock { say("chat server status is managed by the supervisor (--nolock)"); return 0 }
+    let .Some(l) = lock_of(c.root) else { say("chat server is not running (no lock file)"); return 1 }
+    if !is_alive(l.pid) { say("chat server is not running (its last process was ${l.pid})"); return 1 }
+    say("running${if l.mock { " with the mock" } else { "" }}\npid: ${l.pid}\nstarted_at: ${l.started}\nuptime: ${uptime(seconds() - l.started)}")
+    0
+}
+
+priv fn stop(c: Cli) -> u8 needs { std.sys.Host } {
+    if c.nolock { say("chat server stop is the supervisor's job (--nolock): use systemctl stop"); return 0 }
+    let .Some(l) = lock_of(c.root) else { say("chat server is not running"); return 0 }
+    if is_alive(l.pid) {
+        let _ = (try std.sys.Process.kill(l.pid, 15)).ok()
+        for _ in 0..80u64 { if !is_alive(l.pid) { break }; std.sys.Clock.sleep(std.time.millis(100)) }
+        if is_alive(l.pid) { let _ = (try std.sys.Process.kill(l.pid, std.sys.SIGKILL)).ok(); std.sys.Clock.sleep(std.time.millis(200)) }
+    }
+    lock_drop(c.root)
+    say("stopped chat server (pid ${l.pid})")
+    0
+}
+
+/// Starts this program again with -fg, and waits until it takes requests.
+priv fn start_behind(c: Cli) -> u8 needs { std.sys.Host } {
+    say("reading ${c.root}")
+    if !c.nolock && lock_of(c.root) is .Some(l) && is_alive(l.pid) { std.sys.Stdio.eprintln("chat: ${lock_take(c.root, c.mock)}"); return 1 }
+    match (try start_child(c)) {
+        .Ok(port) => { say("factory online${if c.mock { " with the mock" } else { "" }}\nlistening on http://127.0.0.1:$port/"); 0 },
+        .Err(e) => { std.sys.Stdio.eprintln("chat: ${stop_why(e)}"); 1 },
+    }
+}
+
+priv fn start_child(c: Cli) -> u16 needs { std.sys.Host } fails { Stop } {
+    std.sys.Fs.make_dir_all(c.root) catch { e => fail Stop.Broken { why: "${c.root}: ${e}" } }
+    let port = if c.port > 0 { c.port } else { config_of(c.root)?.port }
+    if is_open(port) { fail Stop.Broken { why: "something else listens on port $port already" } }
+    let log = "${c.root}/chat.log"
+    let cmd = std.sys.command(std.sys.Process.self_path() catch { e => fail Stop.Broken { why: "${e}" } })
+    cmd.args = std.os.args()
+    cmd.args.push("-fg")
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: log.clone(), append: true }, stderr: .File { path: log.clone(), append: true }, own_group: true, reset_sigpipe: true, detached: true }
+    let child = std.sys.spawn_io(cmd, options) catch { e => fail Stop.Broken { why: "the server does not start: ${e}" } }
+    for _ in 0..300u64 {
+        if (try std.sys.IoChild.wait_within(mut child, 100_000_000)).ok() is .Some(.Some(_)) { std.sys.IoChild.abort(move child); fail Stop.Broken { why: "the server ended at its start. $log says why" } }
+        if is_open(port) {
+            let left = std.sys.IoChild.detach(move child)
+            match move left { .Ok(_) => {}, .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; std.sys.IoChild.abort(move child) } }
+            return port
+        }
+    }
+    std.sys.IoChild.abort(move child)
+    fail Stop.Broken { why: "the server did not open port $port in 30 seconds. $log says why" }
+}
+
+priv fn is_open(port: u16) -> bool needs { std.sys.Net } {
+    match (try std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) { .Ok(fd) => { std.sys.Net.close(move fd) ?? (); true }, .Err(_) => false }
+}

@@ -27,6 +27,21 @@ routes:
       activity: {type: str, max: 64, doc: Only of this activity., example: maps}
     run: factory.act_automations
     out: [any]
+  all:
+    get: /automations/all
+    doc: "Everything of your teams that starts by itself, also the automations of factories: what each one starts, when it comes next, and what came of it last. The times of a schedule are UTC."
+    tool: true
+    run: clock.list
+    out: [{id: str, team: str, activity: str, name: str, title: str, enabled: bool, starts: str, target: str, crons: [str], webhooks: [str], next_run_at: int, last_run_at: time, outcome: str, session_id: str, run_id: int}]
+  run:
+    post: /automations/run
+    doc: "Starts an automation now. Its schedule stays as it is. When it cannot start, the outcome says why."
+    needs: job.trigger
+    in:
+      id: {type: str, required: true, max: 300, doc: "The id from GET /api/automations/all.", example: platform/maps/nightly}
+    run: clock.run
+    out: {outcome: str, session_id: str, run_id: int}
+    touches: [queue, sessions, jobs, automations]
   save:
     put: /automations/{team}/{activity}/{name}
     doc: "Makes an automation or changes one. The times of a schedule are UTC."
@@ -38,7 +53,7 @@ routes:
       name: {type: str, max: 64, example: nightly-review}
       title: {type: str, max: 200, example: Review every night}
       job: {type: str, max: 200, doc: The job that it starts., example: nightly}
-      stage: {type: str, max: 200, doc: Only this stage of the job.}
+      stage: {type: str, max: 200, doc: The stage of the job where it begins. Those before it are skipped.}
       project: {type: str, max: 200, doc: "The project of the chat that it starts, in place of a job."}
       agent: {type: str, max: 200, doc: Who begins the chat.}
       prompt: {type: str, max: 200000, example: Look at what is open.}

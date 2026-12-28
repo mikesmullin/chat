@@ -1,0 +1,12 @@
+table: inbox_lists
+group: Queue
+doc: One list of an inbox. A webhook names the list that its items go to.
+unique:
+  - [inbox_id, name]
+columns:
+  id: {type: text, pk: true, doc: The id of the list.}
+  inbox_id: {type: text, not_null: true, ref: inboxes.id, on_delete: cascade, doc: The inbox it is in.}
+  name: {type: text, not_null: true, doc: The name that people see.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+seed:
+  - {id: li-tickets, inbox_id: in-maps, name: Tickets, created_at: "2026-12-19T09:00:00Z"}

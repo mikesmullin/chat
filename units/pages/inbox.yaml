@@ -1,0 +1,160 @@
+page: inbox
+doc: "What came in from other systems, by inbox and list. A person makes a task from an item, or deletes it. An item stays when its task is done."
+state:
+  lists: {}
+  items: {}
+  one: {}
+  made: {}
+  gone: {}
+  factories: {}
+  projects: {}
+  sel: ""
+  list: null
+  fresh: false
+  find: ""
+  limit: 100
+  work: ""
+  raw: false
+  sure: false
+derive:
+  all: "lists.data ?? []"
+  rows: "items.data ?? []"
+  inboxes: "group(all, l => l.team + '/' + l.activity + ' · ' + l.inbox)"
+  item: "one.data.id == sel ? one.data : null"
+  thread: "item ? (len(item.thread ?? []) ? item.thread : [item]) : []"
+  choices: "map(factories.data ?? [], f => {value: 'f:' + f.id, label: f.team_id + '/' + f.slug, icon: 'flow-arrow'}) + map(projects.data ?? [], p => {value: 'p:' + p.name, label: p.name, icon: 'folder'})"
+  chosen: "find(choices, c => c.value == work)"
+  names: "{backlog: 'Backlog', todo: 'Todo', doing: 'Doing', review: 'Review', done: 'Done'}"
+  bad: "find([made, gone, items, lists], x => x.ok == false)"
+on:
+  load: |
+    title 'Inbox'
+    set sel = $route.query.item ?? ''
+    set list = $route.query.list ?? null
+    call inbox_lists -> lists
+    call inbox_all {list: $route.query.list, limit: 100} -> items
+    call factory_factories -> factories
+    call projects_list -> projects
+    when $route.query.item: call inbox_item {id: $route.query.item} -> one
+  live: |
+    when event.topic == 'inbox' || event.topic == 'all': call inbox_lists -> lists
+    when event.topic == 'inbox' || event.topic == 'all': call inbox_all {list: list, fresh: fresh, find: find || null, limit: limit} -> items
+    when (event.topic == 'inbox' || event.topic == 'tasks' || event.topic == 'all') && sel: call inbox_item {id: sel} -> one
+  ask: "call inbox_all {list: list, fresh: fresh, find: find || null, limit: limit} -> items"
+  pick(id): |
+    set list = id
+    set limit = 100
+    query {list: id}
+    call inbox_all {list: list, fresh: fresh, find: find || null, limit: limit} -> items
+  only: |
+    set fresh = event.checked
+    set limit = 100
+    call inbox_all {list: list, fresh: fresh, find: find || null, limit: limit} -> items
+  type: |
+    set find = event.value
+    set limit = 100
+    after 200 ask
+  more: |
+    set limit = min(limit + 100, 300)
+    call inbox_all {list: list, fresh: fresh, find: find || null, limit: limit} -> items
+  open: |
+    set sel = event.id
+    set sure = false
+    set raw = false
+    set made = {}
+    set gone = {}
+    query {item: event.id}
+    call inbox_item {id: event.id} -> one
+  close: |
+    set sel = ''
+    set sure = false
+    query {item: null}
+  key: "when event.key == 'Escape' && sel: set sel = ''"
+  work: set work = event.value
+  make(to): "call inbox_transfer {id: sel, to: to, factory_id: starts(work, 'f:') ? slice(work, 2) : null, project: starts(work, 'p:') ? slice(work, 2) : null} -> made"
+  made_done: "when sel: call inbox_item {id: sel} -> one"
+  see: set raw = !raw
+  ask_delete: set sure = true
+  keep_it: set sure = false
+  delete: "call inbox_delete {id: sel} -> gone"
+  gone_done: |
+    set sure = false
+    when gone.ok: query {item: null}
+    when gone.ok: set sel = ''
+template: |
+  <div class="page">
+    <AppBar page="inbox" title={lists.data ? plural(sum(map(all, l => l.fresh)), 'item') + ' without a task' : ''}/>
+    <div class="body {sel ? 'has-item' : ''}">
+      <nav class="lists" aria-label="Lists">
+        <button type="button" class="list {list == null ? 'is-on' : ''}" @click="pick(null)"><i class="ph ph-tray"/><span>Everything</span><b>{count(sum(map(all, l => l.items)))}</b></button>
+        <div :for="name in keys(inboxes)" :key="name" class="group"><h3>{name}</h3><button :for="l in inboxes[name]" :key="l.id" type="button" class="list {list == l.id ? 'is-on' : ''}" title="{l.fresh} without a task, {l.items} in all" @click="pick(l.id)"><span>{l.name}</span><em :if="l.fresh">{count(l.fresh)}</em><b>{count(l.items)}</b></button></div>
+      </nav>
+      <section class="mid">
+        <div class="tools"><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/><Switch checked={fresh} label="Without a task" @change="only"/></div>
+        <p :if="bad" class="bad">{bad.data.detail ?? 'The server does not answer.'} {bad.data.fix}</p>
+        <div class="rows">
+          <ItemRow :for="i in rows" :key="i.id" item={i} selected={sel == i.id} @open="open"/>
+          <p :if="items.ok && !len(rows)" class="none">{find || fresh || list ? 'Nothing here fits.' : 'Nothing came in yet. Other systems send events to /wh/<team>/<name>.'}</p>
+          <button :if="len(rows) >= limit && limit < 300" type="button" class="quiet more" @click="more">Show more</button>
+          <p :if="len(rows) >= 300" class="none">These are the newest 300. Search to find an older one.</p>
+        </div>
+      </section>
+      <section :if="sel" class="item">
+        <div :if="item" class="item-in">
+          <header class="item-head"><span>{item.source}{item.event ? ' · ' + item.event : ''}</span><button :if="item.kind" type="button" class="quiet" aria-pressed="{raw ? 'true' : 'false'}" @click="see">{raw ? 'Show the card' : 'Show the JSON'}</button><button type="button" class="cross" aria-label="Close" @click="close"><i class="ph ph-x"/></button></header>
+          <ItemCard :for="t, k in thread" :key="t.id" item={t} head={k == 0} current={len(thread) > 1 && t.id == sel} raw={raw}/>
+          <div class="acts">
+            <a :for="t in item.tasks ?? []" :key="t.id" class="task" href="/board?task={t.id}"><i class="ph ph-kanban"/><span>{t.summary}</span><b>{names[t.kanban]}</b></a>
+            <div :if="!len(item.tasks ?? [])" class="make">
+              <h3>Make a task from it</h3>
+              <Dropdown value={chosen.label ?? ''} options={choices} fallback="Choose a blueprint or a project group" icon="flow-arrow" @pick="work"/>
+              <div class="buttons"><button type="button" class="main" disabled={!work || (made.loading ?? false)} title={work ? '' : 'Choose what works on it first'} @click="make('todo')">Start it</button><button type="button" class="quiet" disabled={made.loading ?? false} @click="make('backlog')">Put it in Backlog</button></div>
+            </div>
+            <div class="buttons end"><button :if="!sure" type="button" class="quiet" @click="ask_delete"><i class="ph ph-trash"/>Delete the item</button><button :if="sure" type="button" class="quiet danger" @click="delete">Delete it for good</button><button :if="sure" type="button" class="quiet" @click="keep_it">Keep it</button><span :if="sure" class="hint">{len(item.tasks ?? []) ? 'Its task stays.' : ''}</span></div>
+          </div>
+        </div>
+        <p :else class="none">{one.ok == false ? one.data.detail : 'Loading…'}</p>
+      </section>
+    </div>
+  </div>
+css: |
+  .page { height: 100%; display: flex; flex-direction: column; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 230px minmax(0, 1fr); }
+  .body.has-item { grid-template-columns: 230px minmax(260px, 2fr) minmax(0, 3fr); }
+  .lists { min-height: 0; overflow: auto; padding: 10px; border-right: 1px solid var(--border); background: var(--panel); }
+  .group h3 { margin: 16px 8px 4px; font-size: 12px; font-weight: 500; color: var(--gray-dim); }
+  .list { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 13.5px; cursor: pointer; }
+  .list:hover { background: var(--panel-2); }
+  .list.is-on { background: var(--accent-tint); }
+  .list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list b { color: var(--gray-dim); font-weight: 500; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .list em { padding: 0 6px; border-radius: 8px; background: var(--accent); color: #0b0b14; font-style: normal; font-weight: 700; font-size: 11.5px; }
+  .mid { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .tools { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .find { flex: 1; min-width: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); font-size: 13px; }
+  .rows { flex: 1; min-height: 0; overflow: auto; }
+  .item { min-width: 0; min-height: 0; overflow: auto; border-left: 1px solid var(--border); }
+  .item-in { display: flex; flex-direction: column; gap: 10px; max-width: 780px; padding: 12px 16px 24px; }
+  .item-head { display: flex; align-items: center; gap: 8px; color: var(--gray-dim); font-size: 12.5px; }
+  .item-head span { flex: 1; }
+  .cross { display: inline-flex; padding: 6px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+  .cross:hover { background: var(--panel-2); }
+  .acts { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
+  .task { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 9px; font-size: 13.5px; }
+  .task:hover { background: var(--panel); }
+  .task span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task b { color: var(--muted); font-weight: 600; font-size: 12.5px; }
+  .make { display: flex; flex-direction: column; gap: 8px; }
+  .make h3 { margin: 0; font-size: 13.5px; }
+  .buttons { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .main { height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--accent); color: #0b0b14; font-weight: 650; font-size: 13px; cursor: pointer; }
+  .main:disabled { background: var(--panel-2); color: var(--gray-dim); cursor: default; }
+  .quiet { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; }
+  .quiet:hover { background: var(--panel-2); }
+  .quiet:disabled { opacity: .4; cursor: default; }
+  .danger { border-color: var(--err); color: var(--pastel-red); }
+  .more { margin: 12px auto; display: flex; }
+  .hint, .none { color: var(--gray-dim); font-size: 12.5px; }
+  .none { margin: 0; padding: 14px; }
+  .bad { margin: 0; padding: 8px 14px; color: var(--pastel-red); font-size: 12.5px; }
+  @media (max-width: 1000px) { .body.has-item { grid-template-columns: 180px minmax(0, 1fr); } .body.has-item .mid { display: none; } }

@@ -12,5 +12,6 @@ columns:
   owner_id: {type: int, not_null: true, ref: principal.id, doc: Who owns it.}
 indexes:
   idx_resource_owner: [owner_id]
+  idx_resource_name: [kind, name]
 seed:
   - {id: 1, name: s-tiles, kind: session, owner_id: 1}

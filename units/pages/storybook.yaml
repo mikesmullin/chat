@@ -1,9 +1,9 @@
 page: storybook
-doc: Every component in every state on one canvas. The tree is what the engine drew, not what a file says.
+doc: A wall of collections, and every component of the open one in every state on a canvas. The tree is what the engine drew, not what a file says.
 live: [comments]
 state:
   sel: null
-  group: "= $route.query.group ?? 'All'"
+  collection: "= $route.query.collection ?? ''"
   tab: Props
   find: "= $route.query.find ?? ''"
   over: {}
@@ -16,10 +16,21 @@ state:
   saved: {}
 derive:
   all: "filter($units, u => u.component)"
-  groups: "uniq(map(all, u => u.group ?? 'Other'))"
-  shown: "filter(all, u => (group == 'All' || (u.group ?? 'Other') == group) && (find == '' || contains(u.component, lower(find))))"
+  unit_of: "group(all, u => u.component)"
+  sets: "sort(filter($units, u => u.collection), c => c.title)"
+  covers: "map(filter(sets, c => unit_of[c.cover.component]), c => {id: c.collection, state: c.cover.state, unit: unit_of[c.cover.component][0], wide: num(replace(unit_of[c.cover.component][0].width ?? '', 'px', ''))})"
+  cover_of: "group(map(covers, p => {id: p.id, name: p.unit.component, props: find(p.unit.states, s => s.name == p.state).props, style: 'zoom:' + (p.wide ? max(0.36, min(0.8, 290 / p.wide)) : 0.9) + ';width:' + (p.unit.width ?? 'max-content') + (p.unit.height ? ';height:' + p.unit.height : '')}), p => p.id)"
+  placed: "group(flat(map(sets, c => c.components)), n => n)"
+  loose: "map(filter(all, u => !placed[u.component]), u => u.component)"
+  tiles: "len(loose) ? sets + [{collection: 'other', title: 'In no collection yet', icon: 'question', doc: 'Name them in a file of units/collections.', components: loose, issues: []}] : sets"
+  open: "collection ? find(tiles, c => c.collection == collection) : null"
+  pool: "open ? flat(map(open.components, n => unit_of[n] ?? [])) : find ? all : []"
+  fits: "find ? sort(filter(pool, u => contains(u.component, lower(find))), u => u.component == lower(find) ? 0 : starts(u.component, lower(find)) ? 1 : 2) : pool"
+  wall: "!open && (!find || len(fits) >= 50)"
+  hung: "!wall ? [] : find ? filter(tiles, c => some(c.components, n => contains(n, lower(find)))) : tiles"
+  shown: "wall ? [] : fits"
   in_group: "group(shown, u => u.group ?? 'Other')"
-  cols: "filter(groups, g => in_group[g])"
+  cols: "uniq(map(shown, u => u.group ?? 'Other'))"
   plan: "flat(map(cols, g => flat(map(in_group[g], u => map(u.states, s => {unit: u.component, state: s.name})))))"
   tops: "filter($tree, t => t.depth == 0)"
   specs: "map(range(len(tops)), i => merge(tops[i], {state: plan[i].state, unit: plan[i].unit}))"
@@ -30,19 +41,19 @@ derive:
   key: "sel.unit + '/' + sel.state"
   own: "sel.name == sel.unit"
   notes: "filter(comments.data ?? [], c => c.file == cur.file)"
-  bad: "sum(all, u => len(filter(u.issues, i => i.level == 'error')))"
+  bad: "sum(all + sets, u => len(filter(u.issues, i => i.level == 'error')))"
 on:
   load: |
     call studio_comments -> comments
     when find != '': reveal null
   route: |
+    when ($route.query.collection ?? '') != collection: set sel = null
     set find = $route.query.find ?? ''
-    set group = $route.query.group ?? 'All'
-    reveal null
-  live: "when event.topic == 'comments' || event.topic == 'all': call studio_comments -> comments"
-  group: |
-    set group = event.value
+    set collection = $route.query.collection ?? ''
     when find != '': reveal null
+  live: "when event.topic == 'comments' || event.topic == 'all': call studio_comments -> comments"
+  visit(id): go '/storybook?collection=' + id
+  wall: go '/storybook'
   find: |
     set find = event.value
     query {find: find}
@@ -84,14 +95,15 @@ on:
   saved_done: "when saved.ok: call studio_source {file: cur.file} -> source"
 template: |
   <div class="page">
-    <AppBar page="storybook" title="{plural(len(all), 'component')}, {plural(len(tops), 'state')} on the canvas{bad ? ', ' + plural(bad, 'error') : ''}">
+    <AppBar page="storybook" title="{wall ? plural(len(sets), 'collection') + ', ' + plural(len(all), 'component') : (open ? open.title + ': ' : '') + plural(len(shown), 'component') + ', ' + plural(len(tops), 'state')}{bad ? ', ' + plural(bad, 'error') : ''}">
       <CiteBar items={cites} @copy="recopy" @clear="forget"/>
     </AppBar>
-    <div class="body">
+    <div class="body {wall ? 'is-wall' : ''}">
       <aside class="left">
-        <input class="find" type="search" placeholder="Find a component" value={find} @input="find"/>
-        <TabBar tabs={['All'] + groups} value={group} @pick="group"/>
+        <input class="find" type="search" placeholder={open ? 'Find in ' + open.title : 'Find a component'} value={find} @input="find"/>
         <div class="tree">
+          <TreeRow :if="!wall" label="All collections" icon="arrow-left" @pick="wall"/>
+          <TreeRow :for="c in hung" :key="c.collection" label={c.title ?? c.collection} icon={c.icon ?? 'warning'} note={str(len(c.components))} tone={len(c.issues) ? 'error' : 'plain'} @pick="visit(c.collection)"/>
           <div :for="g in cols" :key="g" class="branch">
             <TreeRow label={g} tone="head"/>
             <div :for="u in in_group[g]" :key="u.component" class="branch">
@@ -106,7 +118,14 @@ template: |
           </div>
         </div>
       </aside>
-      <section class="canvas" :canvas>
+      <section :if="wall" class="wall">
+        <p :if="collection" class="hint">There is no collection "{collection}".</p>
+        <p :if="find" class="hint">{plural(len(fits), 'component')} fit "{find}". Type more to see them, or open one of these.</p>
+        <CollectionTile :for="c in hung" :key="c.collection" title={c.title ?? c.collection} doc={c.doc} icon={c.icon ?? 'warning'} note="{plural(len(c.components), 'component')}, {plural(sum(c.components, n => len(unit_of[n][0].states)), 'state')}" href="/storybook?collection={c.collection}" bad={len(c.issues) ? c.issues[0].at + ': ' + c.issues[0].why : ''}>
+          <div :if="cover_of[c.collection]" class="pic" style={cover_of[c.collection][0].style}><component :is="cover_of[c.collection][0].name" :props="cover_of[c.collection][0].props"/></div>
+        </CollectionTile>
+      </section>
+      <section :else class="canvas" :canvas>
         <div class="board">
           <div :for="g in cols" :key="g" class="col">
             <h2 data-fit>{g}</h2>
@@ -121,9 +140,10 @@ template: |
             </article>
           </div>
         </div>
-        <p class="keys">wheel: pan · ctrl + wheel: zoom · drag the background · numpad . : fit the selection, or 1:1 · E: hilite</p>
+        <p :if="!len(shown)" class="keys">Nothing here has "{find}" in its name.</p>
+        <p :else class="keys">wheel: pan · ctrl + wheel: zoom · drag the background · numpad . : fit the selection, or 1:1 · E: hilite</p>
       </section>
-      <aside class="right">
+      <aside :if="!wall" class="right">
         <div :if="!cur" class="empty"><h4>Nothing is selected</h4><p>Click a component on the canvas or in the tree.</p>
           <h4 :if="len(log)">Events</h4>
           <p :for="e, i in log" :key="i" class="event"><b>{e.name}</b> {e.who} <code>{json(e.value)}</code></p>
@@ -157,6 +177,12 @@ template: |
 css: |
   .page { height: 100%; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 264px minmax(0, 1fr) 344px; }
+  .body.is-wall { grid-template-columns: 264px minmax(0, 1fr); }
+  .wall { overflow: auto; padding: 20px 24px 40px; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); grid-auto-rows: max-content; gap: 16px; align-content: start; }
+  .hint { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--muted); }
+  /* The transform also keeps a dialog inside of its tile. */
+  /* The margin has it in the middle when it is small, and from its top when it is not. */
+  .pic { flex: 0 0 auto; margin: auto; transform: translateZ(0); }
   .left, .right { background: var(--panel); min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px; }
   .left { border-right: 1px solid var(--border); }
   .right { border-left: 1px solid var(--border); overflow: auto; padding: 14px; }

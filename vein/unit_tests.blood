@@ -59,3 +59,24 @@ test "style stays in its component" {
     assert scoped_css("x", "@media (min-width: 1px) { .a::before { x: y } }").contains(".a.s-x::before { x: y }")
     assert scoped_css("x", "@keyframes k { from { a: b } }").trim() == "@keyframes k { from { a: b } }"
 }
+
+test "a collection names components that exist, few enough to draw at once, and shows one of them" {
+    let h = Heap.new()
+    let l = Lib.new()
+    let v = h.parse(DOT)?
+    l.add(mut h, v)
+    let cases: Vec<(str, str)> = [
+        (r#"{"title":"Dots","doc":"All.","icon":"dot","components":["dot"],"cover":{"component":"dot","state":"On"}}"#, ""),
+        (r#"{"doc":"All.","icon":"dot","components":["dot"],"cover":{"component":"dot","state":"On"}}"#, "a collection needs it"),
+        (r#"{"title":"Dots","doc":"All.","icon":"dot","components":["dot","dash"],"cover":{"component":"dot","state":"On"}}"#, "no component `dash`"),
+        (r#"{"title":"Dots","doc":"All.","icon":"dot","components":["dot","dot"],"cover":{"component":"dot","state":"On"}}"#, "there twice"),
+        (r#"{"title":"Dots","doc":"All.","icon":"dot","components":["dot"],"cover":{"component":"dot","state":"Gone"}}"#, "that its tile shows"),
+        (r#"{"broken":"line 3"}"#, "YAML cannot read it"),
+    ]
+    for (src, why) in cases {
+        let c = h.parse(src)?
+        let found = l.check_collection(h, c)
+        assert found.len() == (if why.is_empty() { 0u64 } else { 1u64 })
+        for i in found { assert i.why.contains(why) }
+    }
+}

@@ -35,6 +35,7 @@ function apply(b) {
   let i = 0
   const num = () => { i += 4; return v.getUint32(i - 4, true) }, text = () => { const n = num(); i += n; return dec.decode(b.subarray(i - n, i)) }
   const put = (id, el) => { el.vein = id; nodes[id] = el }
+  const holds = anchors()
   while (i < b.length) {
     const op = b[i++]
     if (op === 9) { todo.push(JSON.parse(text())); continue }
@@ -49,7 +50,9 @@ function apply(b) {
     else if (op === 8) { const k = text(); el?.style.setProperty(k, text()) }
   }
   for (const el of root.querySelectorAll('[data-grow]')) grow(el)
+  for (const [el, row, off] of holds) if (row.isConnected && el.isConnected) { const top = row.offsetTop - off; if (Math.abs(top - el.scrollTop) > 1) el.scrollTop = top }
   for (const el of root.querySelectorAll('[data-stick]')) if (!el.away) el.scrollTop = el.scrollHeight
+  windows()
   // On a canvas many components are open at once, and none of them may take the focus. `data-view` keeps a row of a list in sight.
   for (const [k, el] of late) if (!el.closest('[data-canvas]')) { if (k === 'data-view') el.scrollIntoView({ block: 'nearest' }); else { el.focus({ preventScroll: true }); if (el.dataset.select !== undefined) el.select?.() } }
   for (const t of todo) act[t.do](t)
@@ -58,13 +61,62 @@ function apply(b) {
 const grows = CSS.supports('field-sizing', 'content')
 function grow(el) { if (grows) return; el.style.height = 'auto'; el.style.height = el.scrollHeight + el.offsetHeight - el.clientHeight + 'px' }
 /** A `data-stick` list stays at its end, until the reader scrolls up. */
-root.addEventListener('scroll', e => { const el = e.target; if (el.dataset?.stick !== undefined) el.away = el.scrollHeight - el.scrollTop - el.clientHeight > 40 }, true)
+root.addEventListener('scroll', e => {
+  const el = e.target; if (!el.dataset) return
+  if (el.dataset.stick !== undefined) el.away = el.scrollHeight - el.scrollTop - el.clientHeight > 40
+  // In the same frame, so a fast scroll does not show an empty list first.
+  if (el.dataset.rows !== undefined) { windows(); now() }
+}, true)
+addEventListener('resize', () => { windows(); draw() })
+
+// A long list, `data-rows`, draws only the rows near its view. Here is how high they are, and `@window` tells the component which ones.
+const NEAR = 1000, stuck = el => el.dataset.stick !== undefined && !el.away, rowsOf = el => el.querySelectorAll(':scope > [data-row]')
+/** The first row in sight of each list that does not stay at its end. It keeps its place when the rows above it change. */
+function anchors() {
+  const out = []
+  for (const el of root.querySelectorAll('[data-rows]')) {
+    if (stuck(el) || !el.scrollTop) continue
+    const top = el.scrollTop + el.offsetTop, own = getComputedStyle(el).position !== 'static', at = own ? el.scrollTop : top
+    for (const r of rowsOf(el)) if (r.offsetTop + r.offsetHeight > at) { out.push([el, r, r.offsetTop - el.scrollTop]); break }
+  }
+  return out
+}
+function windows() {
+  for (const el of root.querySelectorAll('[data-rows]')) {
+    const n = +el.dataset.rows, high = el.clientHeight; if (!high) continue
+    if (el.wide !== el.clientWidth) { el.wide = el.clientWidth; el.tall = [] }
+    const tall = el.tall, rows = rowsOf(el), gap = parseFloat(getComputedStyle(el).rowGap) || 0
+    tall.length = Math.min(tall.length, n)
+    rows.forEach((r, k) => { tall[+r.dataset.row] = rows[k + 1] ? rows[k + 1].offsetTop - r.offsetTop : r.offsetHeight + gap })
+    let sum = 0, seen = 0
+    for (const h of tall) if (h !== undefined) { sum += h; seen++ }
+    const mean = seen ? sum / seen : 80, all = sum + (n - seen) * mean, top = stuck(el) ? Math.max(all - high, 0) : el.scrollTop
+    let y = 0, from = n, to = n, above = 0, below = 0, first = n, last = 0
+    for (let i = 0; i < n; i++) {
+      const h = tall[i] ?? mean, end = y + h
+      if (end > top - NEAR && from === n) { from = i; above = y }
+      if (y < top + high + NEAR) { to = i + 1; below = all - end }
+      if (end > top - NEAR / 2 && first === n) first = i
+      if (y < top + high + NEAR / 2) last = i + 1
+      y = end
+    }
+    // It draws more than it needs, so not every step of the wheel asks for other rows.
+    const got = rows.length ? [+rows[0].dataset.row, +rows[rows.length - 1].dataset.row + 1] : [0, 0]
+    if (got[0] <= first && got[1] >= last && got[1] - got[0] <= (to - from) * 2 + 20) continue
+    if (call('vein_event', el.vein, 'window', JSON.stringify({ from, to, above: Math.round(above), below: Math.max(Math.round(below), 0), end: to === n }))) draw()
+  }
+}
 
 /** What a page can ask for, and nothing else. */
+let asked = 0
+const newest = new Map()
 const act = {
   async call(t) {
+    // An answer that is older than the one on the page comes too late, such as that of the last letter of a search.
+    const mine = ++asked, read = t.method === 'GET'
     let status = 0, body = 'null'
-    try { const r = await fetch(t.url, { method: t.method, body: t.body, keepalive: closing, headers: t.body ? { 'content-type': 'application/json' } : {} }); status = r.status; body = await r.text() || 'null' } catch (e) { body = JSON.stringify({ detail: String(e) }) }
+    try { const r = await fetch(t.url, { method: t.method, body: t.body, keepalive: closing, headers: { ...t.body ? { 'content-type': 'application/json' } : {}, ...t.heads } }); status = r.status; body = await r.text() || 'null' } catch (e) { body = JSON.stringify({ detail: String(e) }) }
+    if (read) { if (mine < (newest.get(t.into) ?? 0)) return; newest.set(t.into, mine) }
     call('vein_answer', t.into, status, body); draw()
   },
   // Over plain http on a LAN address there is no navigator.clipboard.
@@ -220,7 +272,7 @@ function route() {
   // The handler `route` of a page that is open already hears of the new address.
   show(); call('vein_tell', 'route', 'null')
 }
-function show() { call('vein_page', page, JSON.stringify({ path: location.pathname, query: Object.fromEntries(new URLSearchParams(location.search)), kept: kept() })); draw() }
+function show() { call('vein_page', page, JSON.stringify({ path: location.pathname, query: Object.fromEntries(new URLSearchParams(location.search)), kept: kept(), zone: -new Date().getTimezoneOffset() })); draw() }
 async function load() {
   if (!call('vein_load', await (await fetch('/_vein/bundle')).text())) return
   const n = w.vein_css(app); if (n) sheet.textContent = dec.decode(read(n))

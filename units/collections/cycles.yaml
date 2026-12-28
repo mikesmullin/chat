@@ -1,0 +1,17 @@
+collection: cycles
+title: Cycles and runs
+icon: path
+doc: How a cycle goes, stage by stage and worker by worker.
+cover: {component: run-timeline, state: "A run with three workers"}
+components:
+  - cycle-row
+  - runs-panel
+  - run-row
+  - run-state-badge
+  - run-details
+  - run-timeline
+  - stage-timeline
+  - stage-event-card
+  - state-tabs
+  - live-status-bar
+  - blueprint-graph

@@ -1,0 +1,4 @@
+port: 3041
+# The model of a session that names none, and the most turns at once for a model.
+# The throttle of the queue can only lower a limit. A model that is not here has only the throttle.
+# limits: {"local:some-model": 4}

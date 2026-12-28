@@ -8,6 +8,7 @@ columns:
   suite_slug: {type: text, not_null: true, doc: The suite.}
   state: {type: text, not_null: true, default: "running", options: [running, success, failure, cancelled], doc: How far it is.}
   configs: {type: json, not_null: true, default: "[]", doc: "What is compared, as JSON."}
+  judges: {type: json, not_null: true, default: "[]", doc: "The judges that score each trial, as JSON."}
   tasks_count: {type: int, not_null: true, default: 0, doc: How many exercises it has.}
   summary: {type: text, not_null: true, default: "", doc: What came out.}
   definition_sha: {type: text, not_null: true, default: "", doc: The hash of the definition that it ran with.}

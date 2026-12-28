@@ -73,6 +73,8 @@ pub struct Unit {
     pub props: Vec<Prop> = []
     pub state: Vec<(u32, u32)> = []
     pub derive: Vec<(u32, u32)> = []
+    /// The names that each derived value reads. One that costs nothing has none, and is worked out each time.
+    pub needs: Vec<Vec<u32>> = []
     pub emits: Vec<str> = []
     pub on: Vec<Handler> = []
     pub nodes: Vec<TNode> = []
@@ -156,8 +158,12 @@ pub fn Lib.add(mut l: Lib, mut h: Heap, json: Val) {
     for i in 0..derive.len() {
         let dname = h.text_of(h.key_at(derive, i))
         let text = h.text_of(h.val_at(derive, i))
+        let first = l.code.ex.len()
         let ex = l.expr(mut h, mut u, "derive.$dname", text)
         u.derive.push((l.code.sym(dname), ex))
+        let (bound, reads): (Vec<u32>, Vec<u32>) = ([], [])
+        if l.code.ex[first..l.code.ex.len()].any({ x => x is .Call { .. } || x is .ListOf { .. } || x is .ObjOf { .. } }) { l.code.free_in(ex, mut bound, mut reads) }
+        u.needs.push(reads)
     }
     let emits = h.field(json, "emits")
     for i in 0..emits.len() { u.emits.push(h.text_of(if emits is .Obj { .. } { h.key_at(emits, i) } else { h.at(emits, i) })) }

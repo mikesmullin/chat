@@ -1,0 +1,20 @@
+collection: pull-requests
+title: Pull requests
+icon: git-pull-request
+doc: A pull request from the list to the merge, with its reviews and its diff.
+cover: {component: pr-panel, state: "Waits for a review"}
+components:
+  - prs-menu
+  - pr-card
+  - pr-panel
+  - pr-thread
+  - pr-avatar
+  - pr-chip
+  - pr-state-badge
+  - pr-state-pill
+  - merge-panel
+  - review-form
+  - commit-box
+  - diff-view
+  - diff-card
+  - md-diff-preview

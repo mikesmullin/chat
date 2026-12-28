@@ -1,8 +1,8 @@
 /// The contract. It runs after every unit is loaded, because a unit is also checked against the units it uses.
 namespace vein
 
-/// What an element can listen to. `outside` is a click anywhere else, `drag` has `dx`, `dy` and a `phase`, and `pick` is a click on a canvas.
-const EVENTS: [str; 15] = ["click", "dblclick", "input", "change", "keydown", "submit", "focusin", "focusout", "pick", "outside", "enter", "leave", "move", "drag", "wheel"]
+/// What an element can listen to. `outside` is a click anywhere else, `window` says which rows of a long list are in sight, `drag` has `dx`, `dy` and a `phase`, and `pick` is a click on a canvas.
+const EVENTS: [str; 16] = ["click", "dblclick", "input", "change", "keydown", "submit", "focusin", "focusout", "pick", "outside", "enter", "leave", "move", "drag", "wheel", "window"]
 
 pub fn Lib.check(mut l: Lib, h: Heap) {
     for i in 0..l.units.len() {
@@ -13,6 +13,30 @@ pub fn Lib.check(mut l: Lib, h: Heap) {
         for x in found { l.units[i].issues.push(x.clone()) }
     }
 }
+
+/// The contract of a collection, which the storybook shows as one tile: few enough components to draw at once, and each of them exists.
+pub fn Lib.check_collection(l: Lib, h: Heap, json: Val) -> Vec<Issue> {
+    let out: Vec<Issue> = []
+    let broken = h.field_str(json, "broken")
+    if !broken.is_empty() { return [Issue { level: .Error, at: "file", why: "YAML cannot read it: $broken" }] }
+    for key in ["title", "doc", "icon"] { if h.field_str(json, key).is_empty() { out.push(Issue { level: .Error, at: key.clone(), why: "a collection needs it" }) } }
+    let list = h.field(json, "components")
+    let names: Vec<str> = []
+    for i in 0..list.len() {
+        let name = h.text_of(h.at(list, i))
+        if names.contains(name) { out.push(Issue { level: .Error, at: "components", why: "`$name` is there twice" }) }
+        if !l.is_component(name) { out.push(Issue { level: .Error, at: "components", why: "there is no component `$name`" }) }
+        names.push(name)
+    }
+    if names.is_empty() || names.len() >= 50 { out.push(Issue { level: .Error, at: "components", why: "it has ${names.len()}, and it needs at least 1 and fewer than 50" }) }
+    let (cover, state) = (h.field_str(h.field(json, "cover"), "component"), h.field_str(h.field(json, "cover"), "state"))
+    let states = match l.find(cover) { .Some(at) => h.field(l.units[at].json, "states"), .None => Val.Null }
+    let shows = for i in 0..states.len() { if h.field_str(h.at(states, i), "name") == state { break true } } else { false }
+    if !names.contains(cover) || !shows { out.push(Issue { level: .Error, at: "cover", why: "it needs the `component` of this collection and the `state` that its tile shows" }) }
+    out
+}
+
+priv fn Lib.is_component(l: Lib, name: str) -> bool { match l.find(name) { .Some(at) => l.units[at].kind == .Component, .None => false } }
 
 priv fn Lib.check_unit(l: Lib, h: Heap, at: u64) -> Vec<Issue> {
     let u = l.units[at]
@@ -50,16 +74,16 @@ priv fn Lib.check_unit(l: Lib, h: Heap, at: u64) -> Vec<Issue> {
 
 /// The names that an expression reads and does not bind itself.
 pub fn Code.free_names(c: Code, ex: u32) -> Vec<str> {
-    let out: Vec<str> = []
-    let bound: Vec<u32> = []
+    let (bound, out): (Vec<u32>, Vec<u32>) = ([], [])
     c.free_in(ex, mut bound, mut out)
-    out
+    [c.syms[s.to_u64()].clone() for s in out]
 }
 
-priv fn Code.free_in(c: Code, ex: u32, mut bound: Vec<u32>, mut out: Vec<str>) {
+/// The same as numbers.
+pub fn Code.free_in(c: Code, ex: u32, mut bound: Vec<u32>, mut out: Vec<u32>) {
     match c.ex[ex.to_u64()] {
         .Lit(_) => {},
-        .Var { sym } => if !bound.contains(sym) { out.push(c.syms[sym.to_u64()].clone()) },
+        .Var { sym } => if !bound.contains(sym) { out.push(sym) },
         .Member { of, .. } => c.free_in(of, mut bound, mut out),
         .Index { of, at } => { c.free_in(of, mut bound, mut out); c.free_in(at, mut bound, mut out) },
         .Un { a, .. } => c.free_in(a, mut bound, mut out),

@@ -12,15 +12,19 @@ step wasm wasm --release
 step server server --release
 
 # The pages, on a port and a database of their own.
+# With the mock, because it answers and has a team with judges and a benchmark. It sends nothing by itself.
 dir="$(mktemp -d)"
-HARNESS_PORT=3049 HARNESS_DATA="$dir/app.db" HARNESS_FILES="$dir/files" .build/server > "$dir/log" 2>&1 & app=$!
+mkdir -p "$dir/factory/teams" && cp -r .factory/mocks "$dir/factory" && cp -r .factory/teams/mock "$dir/factory/teams"
+.build/server server start -fg --mock --root "$dir/factory" --port 3049 > "$dir/log" 2>&1 & app=$!
 trap 'kill $app 2>/dev/null || true; rm -rf "$dir"' EXIT
 for _ in $(seq 50); do curl -fs -o /dev/null http://127.0.0.1:3049/api/vcs/repos && break; sleep 0.1; done
+curl -fs -o /dev/null -X PATCH http://127.0.0.1:3049/api/queue -H 'content-type: application/json' -d '{"mock_per_minute": 0}'
 # A line in the log about a unit is an error in that unit.
 if grep '^units/' "$dir/log"; then exit 1; fi
 clicks() {
   curl -fs http://127.0.0.1:3049/_vein/bundle > "$dir/bundle.json"
-  for group in Controls Inference Metrics Factory "Version control" Jobs Layout Tool Global Automation; do node scripts/clicks.mjs web/public/vein.wasm "$dir/bundle.json" "{\"group\":\"$group\"}" "$RANDOM" 300 & done > "$dir/clicks"
+  # The empty name is the wall itself.
+  for name in "" $(basename -s .yaml units/collections/*.yaml); do node scripts/clicks.mjs web/public/vein.wasm "$dir/bundle.json" "{\"collection\":\"$name\"}" "$RANDOM" 300 & done > "$dir/clicks"
   local bad=0; for job in $(jobs -rp); do [[ "$job" == "$app" ]] || wait "$job" || bad=1; done
   cat "$dir/clicks"; return $bad
 }

@@ -1,0 +1,12 @@
+apiVersion: chat/v1
+kind: Webhook
+metadata:
+  name: question
+  team: mock
+  activity: support
+  description: General questions. Each one is a chat, without a task and without an item.
+spec:
+  enabled: true
+  chat: true
+  titleTemplate: "{{title}}"
+  promptTemplate: "{{question}}"

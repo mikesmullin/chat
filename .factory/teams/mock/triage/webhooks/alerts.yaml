@@ -1,0 +1,14 @@
+apiVersion: chat/v1
+kind: Webhook
+metadata:
+  name: alerts
+  team: mock
+  activity: triage
+  description: Alerts of the monitoring. They have a shape of their own, so the file says what the key and the title are.
+spec:
+  enabled: true
+  inbox: Operations
+  list: Alerts
+  column: todo
+  titleTemplate: "Alert: {{alert.name}} on {{alert.host}}"
+  referenceId: "alert:{{alert.id}}"

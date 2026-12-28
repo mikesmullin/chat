@@ -1,0 +1,5 @@
+apiVersion: chat/v1
+kind: Exercise
+metadata: {name: Missing index}
+spec:
+  prompt: The list of places takes two seconds. Say which index is missing.

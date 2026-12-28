@@ -1,0 +1,67 @@
+page: metrics
+doc: "What all sessions used in some days, from the rows of the database. It reads again when somebody asks, because it walks through every event of those days."
+state:
+  got: {}
+  range: 30d
+  query: ""
+  group: ""
+  sort: recent
+  day: ""
+derive:
+  d: "got.data ?? {}"
+  zone: "$route.zone ?? 0"
+  used: "(d.input_tokens ?? 0) + (d.output_tokens ?? 0)"
+  fresh: "max((d.input_tokens ?? 0) - (d.cached_tokens ?? 0), 0)"
+  busy: "(d.model_ms ?? 0) + (d.tool_ms ?? 0)"
+  span: "{'7d': 7, '30d': 30, '90d': 90}[range]"
+  by_day: "group(d.days ?? [], x => x.day)"
+  spans: "map(range(span), i => $now - (span - 1 - i) * 86400000)"
+  days: "map(map(spans, s => {key: date(s, 'YYYY-MM-DD'), label: date(s, 'MMM DD')}), k => map([(get(by_day, k.key) ?? [{}])[0]], x => {key: k.key, label: k.label, n: (x.input_tokens ?? 0) + (x.output_tokens ?? 0), sessions: x.sessions ?? 0})[0])"
+  top: "max(max(map(days, x => x.n)), 1)"
+  weeks: "{'7d': 2, '30d': 5, '90d': 13}[range]"
+  monday: "$now - ((floor($now / 86400000) + 3) % 7 + (weeks - 1) * 7) * 86400000"
+  cells: "map(map(range(weeks * 7), i => monday + i * 86400000), s => map([(get(by_day, date(s, 'YYYY-MM-DD')) ?? [{}])[0]], x => map([(x.input_tokens ?? 0) + (x.output_tokens ?? 0)], n => {key: date(s, 'YYYY-MM-DD'), label: date(s, 'MMM DD'), level: n ? min(ceil(n / top * 4), 4) : 0, tokensDisplay: count(n), costDisplay: 'no price', sessions: x.sessions ?? 0, selected: day == date(s, 'YYYY-MM-DD')})[0])[0])"
+  firsts: "filter(map(range(weeks), w => {key: 'm' + w, label: date(monday + w * 604800000, 'MMM'), col: w}), m => m.col == 0 || date(monday + (m.col - 1) * 604800000, 'MMM') != m.label)"
+  months: "filter(firsts, m => !some(firsts, n => n.col > m.col && n.col - m.col < 3))"
+  parts: "map([['cached', 'Input from the cache', '0', d.cached_tokens ?? 0, 0], ['input', 'New input', '1', fresh, d.cached_tokens ?? 0], ['output', 'Output', '5', d.output_tokens ?? 0, d.input_tokens ?? 0]], p => {key: p[0], label: p[1], slot: p[2], tokensDisplay: count(p[3]), frac: p[3] / max(used, 1), offset: p[4] / max(used, 1), pct: fixed(p[3] / max(used, 1) * 100, 1) + '%'})"
+  times: "map([['model', 'Waiting for answers', '0', d.model_ms ?? 0, 0], ['tools', 'Tool runs', '1', d.tool_ms ?? 0, d.model_ms ?? 0]], p => {key: p[0], label: p[1], slot: p[2], display: ms(p[3]), frac: p[3] / max(busy, 1), offset: p[4] / max(busy, 1), pct: fixed(p[3] / max(busy, 1) * 100, 1) + '%'})"
+  tool_rows: "d.tools ?? []"
+  program_rows: "d.commands ?? []"
+  perf: "map([['tools', map(tool_rows, x => put(x, 'name', x.tool))], ['programs', map(program_rows, x => put(x, 'name', x.command))]], p => map([{calls: sum(map(p[1], x => x.calls)), failed: sum(map(p[1], x => x.failed ?? 0)), slow: sum(map(p[1], x => x.slow ?? 0)), total: sum(map(p[1], x => (x.avg_ms ?? 0) * x.calls))}], a => {noun: p[0], summary: {totalCallsDisplay: count(a.calls), uniqueDisplay: str(len(p[1])), failuresDisplay: str(a.failed), failureRate: fixed(a.failed / max(a.calls, 1) * 100, 1) + '%', totalDisplay: a.total ? ms(a.total) : '—', avgDisplay: a.total ? ms(a.total / max(a.calls, 1)) : '—', slowDisplay: str(a.slow)}, attention: {slowest: null, mostFailed: null, mostRepeated: len(p[1]) ? {name: p[1][0].name, value: count(p[1][0].calls) + ' calls', sub: ''} : null, mostBackgrounded: null}, functions: map(range(len(p[1])), i => map([p[1][i]], x => {key: 'f' + i, label: x.name, slot: str(i % 8), callsDisplay: count(x.calls), failures: x.failed ?? 0, failuresDisplay: str(x.failed ?? 0), failureRate: fixed((x.failed ?? 0) / max(x.calls, 1) * 100, 1) + '%', avgDisplay: x.avg_ms == null ? '—' : ms(x.avg_ms), totalDisplay: x.avg_ms == null ? '—' : ms(x.avg_ms * x.calls), slowestDisplay: x.max_ms == null ? '—' : ms(x.max_ms), slowCount: x.slow ?? 0, slowDisplay: str(x.slow ?? 0), lastDisplay: date(x.last_at, 'MMM DD HH:mm', zone)})[0]), calls: p[0] == 'tools' ? map(d.slowest ?? [], x => {key: x.session_id + x.at, durationMs: x.duration_ms, name: x.tool, sessionShort: slice(x.session_id, 0, 6), sessionTitle: '', durationDisplay: ms(x.duration_ms), atLabel: date(x.at, 'MMM DD HH:mm', zone), status: x.ok == false ? 'error' : 'ok', input: '', output: ''}) : []})[0])"
+  tallies: "map([['Skill Loads', 'What was loaded', map(d.skills ?? [], x => put(x, 'name', x.skill))], ['Tool Calls', 'What was called, and how often', map(tool_rows, x => put(x, 'name', x.tool))], ['Command Executions', 'Programs that were used', map(program_rows, x => put(x, 'name', x.command))]], t => {title: t[0], sub: t[1], rows: map(range(min(len(t[2]), 8)), i => {key: 't' + i, label: t[2][i].name, slot: str(i % 8), countDisplay: count(t[2][i].calls ?? t[2][i].loads ?? 0), lastDisplay: date(t[2][i].last_at, 'MMM DD HH:mm', zone)})})"
+  sessions: "map(d.list ?? [], c => {key: c.id, id: c.id, title: c.title || 'Untitled', group: c.activity, team: c.team, project: c.project, agent: c.agent, model: c.model, updatedLabel: date(c.updated_at, 'MMM DD HH:mm', zone), composition: [], tokensDisplay: count(c.tokens), turnsDisplay: str(c.steps), costDisplay: '—', cacheHit: '—', contextPct: c.context_window ? fixed(c.context_used / c.context_window * 100, 1) + '%' : '—', toolCallsDisplay: str(c.tool_calls)})"
+  view: "!got.data || got.ok == false ? {} : {note: 'No model has a price here yet, so nothing says what it cost. The days are UTC.' + (some(d.models ?? [], m => m.model == 'none') ? ' The mock counts four letters as one token.' : ''), kpi: {sessionsDisplay: count(d.sessions), sessionsSub: 'in ' + plural(len(d.groups ?? []), 'group'), tokensDisplay: count(used), turnsDisplay: count(d.turns), costDisplay: '—', inputDisplay: count(d.input_tokens), outputDisplay: count(d.output_tokens), cacheHit: d.input_tokens ? fixed(d.cached_tokens / d.input_tokens * 100, 1) + '%' : '—', cachedDisplay: count(d.cached_tokens), toolCallsDisplay: count(d.tool_calls), toolSub: d.tool_ms ? ms(d.tool_ms) : 'not timed', activeDisplay: ms(busy), activeSub: count(d.steps) + ' answers'}, usage: {title: 'Last ' + span + ' days', sub: 'Tokens of each day', days: map(days, x => {key: x.key, label: x.label, tokensDisplay: count(x.n), tokensFrac: x.n / top, costDisplay: 'no price', costFrac: 0, sessions: x.sessions})}, heatmap: {title: 'Activity', sub: 'Tokens by day. Click one to see only that day', weeks: weeks, months: months, days: cells}, tokens: {title: 'Token Stats', sub: count(used) + ' tokens in these days', totalDisplay: count(used), segments: parts, parts: parts}, timing: {activeDisplay: ms(busy), tpsDisplay: d.model_ms ? fixed(d.output_tokens / d.model_ms * 1000, 1) + ' tok/s' : '', ttftDisplay: d.ttft_ms ? ms(d.ttft_ms) : '', segments: times}, tallies: {skills: tallies[0], tools: tallies[1], commands: tallies[2]}, toolPerf: perf[0], commandPerf: perf[1], groups: map(d.groups ?? [], g => {key: g.name, label: g.name, countDisplay: count(g.sessions)}), sessions: sessions}"
+on:
+  load: |
+    title 'Metrics'
+    call metrics_global {range: '30d', sort: 'updated', limit: 60} -> got
+  read: "call metrics_global {range: range, q: query || null, group: group || null, day: day || null, sort: sort == 'recent' ? 'updated' : sort, limit: 60} -> got"
+  range: |
+    set range = event.range
+    set day = ''
+    after 0 read
+  query: |
+    set query = event.query
+    after 400 read
+  group: |
+    set group = event.group
+    after 0 read
+  sort: |
+    set sort = event.sort
+    after 0 read
+  day: |
+    set day = event.day
+    after 0 read
+  open: go '/chats?chat=' + event.id
+template: |
+  <div class="page">
+    <AppBar page="metrics" title={got.loading ? 'Counting…' : ''}/>
+    <p :if="got.ok == false" class="bad">{got.data.detail ?? 'The server does not answer.'} {got.data.fix}</p>
+    <div class="body"><p :if="!got.data" class="none">Counting…</p><div :if="got.data" class="inner"><GlobalMetricsPage view={view} range={range} query={query} group={group} sort={sort} day={day} @range="range" @refresh="read" @query="query" @group="group" @sort="sort" @day="day" @open="open"/></div></div>
+  </div>
+css: |
+  .page { height: 100%; display: flex; flex-direction: column; }
+  .body { flex: 1; min-height: 0; overflow: auto; }
+  .inner { max-width: 1280px; margin: 0 auto; padding: 18px 20px 60px; }
+  .none { margin: 0; padding: 40px 14px; text-align: center; color: var(--gray-dim); font-size: 13px; }
+  .bad { margin: 0; padding: 8px 14px; color: var(--pastel-red); font-size: 12.5px; }

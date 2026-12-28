@@ -1,0 +1,12 @@
+apiVersion: chat/v1
+kind: Webhook
+metadata:
+  name: email
+  team: mock
+  activity: support
+  description: Mails. A conversation is one task.
+spec:
+  enabled: true
+  inbox: Mail
+  list: Outlook
+  column: todo

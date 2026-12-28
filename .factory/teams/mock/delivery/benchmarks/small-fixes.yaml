@@ -1,0 +1,11 @@
+apiVersion: chat/v1
+kind: Benchmark
+metadata: {name: Small fixes, description: Compares who finds small mistakes best.}
+spec:
+  blueprint: {worker: builder}
+  benchmarks:
+    - {name: Builder, workers: [{worker: builder}]}
+    - {name: Planner, workers: [{worker: planner}]}
+  exercises: [off-by-one, missing-index, odd-zoom]
+  judges: [clear, tested]
+  trials: 3

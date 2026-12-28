@@ -1,0 +1,147 @@
+api: tasks
+base: /api/tasks
+doc: "The tasks of the board. A task moves freely between the columns, with one rule: it needs a blueprint or a project group before it can go to Todo, because Todo is the queue."
+needs: user
+errors:
+  task_missing: {status: 404, message: There is no such task., fix: "Read the ids from GET /api/tasks."}
+  no_work: {status: 409, message: "This task has no blueprint and no project group, so nothing could work on it. It stays where it is.", fix: "Set factory_id or project with PATCH /api/tasks/{id}."}
+  definition_missing: {status: 409, message: The blueprint of this task has no definition on disk., fix: "Add teams/<team>/<activity>/factory.yaml, or choose another blueprint."}
+  task_moved: {status: 409, message: Someone else moved this task just now., fix: Read it again.}
+  factory_missing: {status: 404, message: There is no such blueprint., fix: "Read the ids from GET /api/factory/factories."}
+  project_missing: {status: 404, message: There is no such project group., fix: "Read the names from GET /api/projects."}
+  both: {status: 422, message: "A task has a blueprint or a project group, and not both."}
+routes:
+  list:
+    get: ""
+    doc: "Tasks, those that changed their column last first. Archived ones are only there on request."
+    tool: true
+    in:
+      kanban: {type: enum, options: [backlog, todo, doing, review, done], doc: Only of this column., example: review}
+      archived: {type: bool, default: false, doc: The archived ones in place of the others.}
+      find: {type: str, max: 200, doc: Only with this text in the summary.}
+      limit: {type: int, min: 1, max: 500, default: 100}
+      offset: {type: int, min: 0, default: 0}
+    sql: |
+      SELECT * FROM (SELECT w.*, w.kanban = 'done' AND w.last_transition_at < strftime('%Y-%m-%dT%H:%M:%fZ', (:now - (SELECT archive_after_ms FROM line WHERE id = 1)) / 1000.0, 'unixepoch') AS archived,
+             (SELECT status FROM conversation c WHERE c.id = w.session_id) AS session_state
+      FROM workunit w WHERE (:kanban IS NULL OR w.kanban = :kanban) AND (:find IS NULL OR instr(lower(w.summary), lower(:find)) > 0))
+      WHERE archived = :archived ORDER BY last_transition_at DESC, id LIMIT :limit OFFSET :offset
+    out: [{..: workunit, archived: bool, session_state: str}]
+  counts:
+    get: /counts
+    doc: How many tasks are in each column.
+    sql: |
+      SELECT coalesce(sum(kanban = 'backlog'), 0) AS backlog, coalesce(sum(kanban = 'todo'), 0) AS todo, coalesce(sum(kanban = 'doing'), 0) AS doing, coalesce(sum(kanban = 'review'), 0) AS review,
+             coalesce(sum(kanban = 'done' AND NOT old), 0) AS done, coalesce(sum(old), 0) AS archived, coalesce(sum(kanban = 'backlog' AND factory_id IS NULL AND project IS NULL), 0) AS no_work
+      FROM (SELECT kanban, factory_id, project, kanban = 'done' AND last_transition_at < strftime('%Y-%m-%dT%H:%M:%fZ', (:now - (SELECT archive_after_ms FROM line WHERE id = 1)) / 1000.0, 'unixepoch') AS old FROM workunit)
+    one: true
+    out: {backlog: int, todo: int, doing: int, review: int, done: int, archived: int, no_work: int}
+  board:
+    get: /board
+    doc: "The board: how many tasks are in each column, and the first ones of each. Todo is in the order of the queue, and in the others the newest is on top. Backlog is only there on request, and what is archived is not."
+    in:
+      limit: {type: int, min: 1, max: 100, default: 50, doc: The most of each column.}
+      long: {type: enum, options: [backlog, todo, doing, review, done], doc: The one column that may be longer than the others.}
+      most: {type: int, min: 1, max: 500, default: 50, doc: The most of that column.}
+      backlog: {type: bool, default: false, doc: Whether the tasks of Backlog come too.}
+    sql: |
+      SELECT coalesce(sum(kanban = 'backlog'), 0) AS backlog_count, coalesce(sum(kanban = 'backlog' AND (factory_id IS NOT NULL OR project IS NOT NULL)), 0) AS ready_count, coalesce(sum(kanban = 'todo'), 0) AS todo_count, coalesce(sum(kanban = 'doing'), 0) AS doing_count, coalesce(sum(kanban = 'review'), 0) AS review_count,
+             coalesce(sum(kanban = 'done' AND last_transition_at >= strftime('%Y-%m-%dT%H:%M:%fZ', (:now - (SELECT archive_after_ms FROM line WHERE id = 1)) / 1000.0, 'unixepoch')), 0) AS done_count
+      FROM workunit
+    one: true
+    parts:
+      backlog: "SELECT w.id, w.summary, w.kanban, w.error, w.error_message, w.last_transition_at, w.factory_id, w.project, w.external_key, w.important, w.urgent, f.team_id AS team, f.slug AS factory, c.status AS session_state, (SELECT k.stage_title FROM run_tasks k WHERE k.run_id = w.run_id ORDER BY k.id DESC LIMIT 1) AS stage FROM workunit w LEFT JOIN factories f ON f.id = w.factory_id LEFT JOIN conversation c ON c.id = w.session_id WHERE w.kanban = 'backlog' AND :backlog ORDER BY w.last_transition_at DESC, w.id LIMIT CASE WHEN :long = 'backlog' THEN :most ELSE :limit END"
+      todo: "SELECT w.id, w.summary, w.kanban, w.error, w.error_message, w.last_transition_at, w.factory_id, w.project, w.external_key, w.important, w.urgent, f.team_id AS team, f.slug AS factory, c.status AS session_state, (SELECT k.stage_title FROM run_tasks k WHERE k.run_id = w.run_id ORDER BY k.id DESC LIMIT 1) AS stage, t.id AS turn_id, t.held FROM workunit w LEFT JOIN factories f ON f.id = w.factory_id LEFT JOIN conversation c ON c.id = w.session_id LEFT JOIN turns t ON t.session_id = w.session_id AND t.state = 'waiting' WHERE w.kanban = 'todo' ORDER BY t.id, w.id LIMIT CASE WHEN :long = 'todo' THEN :most ELSE :limit END"
+      doing: "SELECT w.id, w.summary, w.kanban, w.error, w.error_message, w.last_transition_at, w.factory_id, w.project, w.external_key, w.important, w.urgent, f.team_id AS team, f.slug AS factory, c.status AS session_state, (SELECT k.stage_title FROM run_tasks k WHERE k.run_id = w.run_id ORDER BY k.id DESC LIMIT 1) AS stage FROM workunit w LEFT JOIN factories f ON f.id = w.factory_id LEFT JOIN conversation c ON c.id = w.session_id WHERE w.kanban = 'doing' ORDER BY w.last_transition_at DESC, w.id LIMIT CASE WHEN :long = 'doing' THEN :most ELSE :limit END"
+      review: "SELECT w.id, w.summary, w.kanban, w.error, w.error_message, w.last_transition_at, w.factory_id, w.project, w.external_key, w.important, w.urgent, f.team_id AS team, f.slug AS factory, c.status AS session_state, (SELECT k.stage_title FROM run_tasks k WHERE k.run_id = w.run_id ORDER BY k.id DESC LIMIT 1) AS stage FROM workunit w LEFT JOIN factories f ON f.id = w.factory_id LEFT JOIN conversation c ON c.id = w.session_id WHERE w.kanban = 'review' ORDER BY w.last_transition_at DESC, w.id LIMIT CASE WHEN :long = 'review' THEN :most ELSE :limit END"
+      done: "SELECT w.id, w.summary, w.kanban, w.error, w.error_message, w.last_transition_at, w.factory_id, w.project, w.external_key, w.important, w.urgent, f.team_id AS team, f.slug AS factory, c.status AS session_state, (SELECT k.stage_title FROM run_tasks k WHERE k.run_id = w.run_id ORDER BY k.id DESC LIMIT 1) AS stage FROM workunit w LEFT JOIN factories f ON f.id = w.factory_id LEFT JOIN conversation c ON c.id = w.session_id WHERE w.kanban = 'done' AND w.last_transition_at >= strftime('%Y-%m-%dT%H:%M:%fZ', (:now - (SELECT archive_after_ms FROM line WHERE id = 1)) / 1000.0, 'unixepoch') ORDER BY w.last_transition_at DESC, w.id LIMIT CASE WHEN :long = 'done' THEN :most ELSE :limit END"
+    out: {backlog_count: int, ready_count: int, todo_count: int, doing_count: int, review_count: int, done_count: int, backlog: [workunit], todo: [workunit], doing: [workunit], review: [workunit], done: [workunit]}
+  one:
+    get: /{id}
+    doc: "One task with its items, its cycles and its chat sessions."
+    tool: true
+    in:
+      id: {type: str, example: 9f8e7d6c5b4a3902}
+    sql: |
+      SELECT w.*, w.kanban = 'done' AND w.last_transition_at < strftime('%Y-%m-%dT%H:%M:%fZ', (:now - (SELECT archive_after_ms FROM line WHERE id = 1)) / 1000.0, 'unixepoch') AS archived,
+             (SELECT status FROM conversation c WHERE c.id = w.session_id) AS session_state
+      FROM workunit w WHERE w.id = :id
+    one: true
+    none: task_missing
+    parts:
+      items: SELECT i.id, i.kind, i.source, i.title, i.external_key, i.created_at FROM item_tasks t JOIN inbox_items i ON i.id = t.item_id WHERE t.task_id = :id ORDER BY i.created_at DESC
+      cycles: SELECT id, factory_id, number, title, state, error, session_id, created_at, started_at, ended_at FROM runs WHERE task_id = :id ORDER BY id DESC
+      sessions: SELECT id, title, agent, status, created_at, updated_at FROM conversation WHERE task_id = :id ORDER BY ordinal DESC
+      turns: SELECT id, session_id, run_id, state, held, attempts, created_at, started_at, ended_at FROM turns WHERE task_id = :id ORDER BY id DESC LIMIT 200
+    out: {..: workunit, archived: bool, session_state: str, items: any, cycles: any, sessions: any, turns: any}
+  create:
+    post: ""
+    doc: Makes a task in Backlog. Move it to Todo when it is ready.
+    needs: inbox.manage
+    tool: true
+    status: 201
+    in:
+      summary: {type: str, required: true, min: 1, max: 300, example: Show the scale of the map}
+      description: {type: str, max: 100000, default: ""}
+      factory_id: {type: str, doc: The blueprint that a cycle for it follows., example: f-maps}
+      project: {type: str, doc: The project group that a chat session for it begins in.}
+      important: {type: bool, default: false}
+      urgent: {type: bool, default: false}
+    check:
+      - {if: "factory_id != null && project != null", error: both}
+    sql:
+      - {must: "SELECT 1 WHERE :factory_id IS NULL OR EXISTS (SELECT 1 FROM factories WHERE id = :factory_id)", error: factory_missing}
+      - {must: "SELECT 1 WHERE :project IS NULL OR EXISTS (SELECT 1 FROM projects WHERE name = :project)", error: project_missing}
+      - |
+        INSERT INTO workunit (id, summary, description, factory_id, project, important, urgent, rank, last_transition_at, created_at, updated_at)
+        SELECT :new_id, :summary, :description, :factory_id, :project, :important, :urgent, coalesce((SELECT rank FROM workunit WHERE parent_id = '' ORDER BY rank DESC LIMIT 1), 0) + 1000, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        RETURNING *
+    one: true
+    out: workunit
+    touches: [tasks]
+  update:
+    patch: /{id}
+    doc: "Changes a task. What is left out stays. A blueprint takes the place of a project group, and the other way round."
+    needs: inbox.manage
+    in:
+      id: {type: str, example: 9f8e7d6c5b4a3902}
+      summary: {type: str, min: 1, max: 300}
+      description: {type: str, max: 100000}
+      factory_id: {type: str, example: f-maps}
+      project: {type: str}
+      important: {type: bool}
+      urgent: {type: bool}
+    check:
+      - {if: "factory_id != null && project != null", error: both}
+    sql:
+      - {must: SELECT 1 FROM workunit WHERE id = :id, error: task_missing}
+      - {must: "SELECT 1 WHERE :factory_id IS NULL OR EXISTS (SELECT 1 FROM factories WHERE id = :factory_id)", error: factory_missing}
+      - {must: "SELECT 1 WHERE :project IS NULL OR EXISTS (SELECT 1 FROM projects WHERE name = :project)", error: project_missing}
+      - |
+        UPDATE workunit SET summary = coalesce(:summary, summary), description = coalesce(:description, description), important = coalesce(:important, important), urgent = coalesce(:urgent, urgent),
+          factory_id = CASE WHEN :project IS NOT NULL THEN NULL ELSE coalesce(:factory_id, factory_id) END, project = CASE WHEN :factory_id IS NOT NULL THEN NULL ELSE coalesce(:project, project) END, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE id = :id RETURNING *
+    one: true
+    out: workunit
+    touches: [tasks]
+  move:
+    post: /{id}/move
+    doc: "Moves a task to another column. Todo puts it into the queue with a new cycle or chat session. A task that leaves Todo leaves the queue. Work that has begun goes on, and does not move the task any more."
+    needs: inbox.manage
+    tool: true
+    in:
+      id: {type: str, example: 9f8e7d6c5b4a3902}
+      to: {type: enum, options: [backlog, todo, doing, review, done], required: true, example: todo}
+    run: line.move
+    out: workunit
+    touches: [tasks, queue, sessions]
+  release:
+    post: /release
+    doc: "Moves the tasks of Backlog to Todo, the oldest first. Those without a blueprint or a project group stay, and `left` counts them."
+    needs: inbox.manage
+    in:
+      ids: {type: any, doc: Only these. Without it all of Backlog., example: ["9f8e7d6c5b4a3902"]}
+      limit: {type: int, min: 1, max: 10000, default: 10000}
+    run: line.release
+    out: {moved: int, left: int}
+    touches: [tasks, queue, sessions]

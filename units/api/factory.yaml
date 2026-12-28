@@ -17,6 +17,18 @@ errors:
   suggestion_missing: {status: 404, message: This factory has no such suggestion., fix: "Read the ids from GET /api/factory/factories/{team}/{slug}/suggestions."}
   judge_missing: {status: 404, message: This factory has no such judge., fix: "Read the slugs from GET /api/factory/factories/{team}/{slug}/judges."}
   benchmark_missing: {status: 404, message: This factory has no such benchmark., fix: "Read the slugs from GET /api/factory/factories/{team}/{slug}/benchmarks."}
+  not_judged: {status: 409, message: "This judge does not look at this session, or the session has not ended.", fix: "Only sessions of cycles are judged. Read which ones wait from GET /api/factory/factories/{team}/{slug}/judges/{judge}."}
+  judge_waits: {status: 409, message: This judge has a turn for this session in the queue already., fix: Wait for what it says.}
+  too_many_runs: {status: 422, message: At most 500 runs can be judged at once., fix: Choose fewer days.}
+  no_improver: {status: 409, message: No agent looks for improvements here., fix: "Choose one with PUT /api/factory/factories/{team}/{slug}/improvement."}
+  nothing_failed: {status: 409, message: "No run failed at a judge that takes part in this, so there is nothing to look at.", fix: "Turn on self_improvement for a judge, and wait until a run does not pass."}
+  improving: {status: 409, message: An agent looks for improvements here already., fix: Wait for what it says.}
+  benchmark_taken: {status: 409, message: This factory has a benchmark with this name already., fix: Choose another name.}
+  exercise_taken: {status: 409, message: This factory has an exercise with this name already., fix: Choose another name.}
+  exercise_missing: {status: 409, message: The benchmark names an exercise that is not there., fix: Add it to the folder exercises of the factory.}
+  nothing_to_try: {status: 409, message: "The benchmark has no exercise, or no worker that does it.", fix: "Give it an exercise and a configuration with a worker."}
+  too_many_trials: {status: 422, message: At most 500 trials can run at once., fix: "Take fewer exercises, configurations or repeats."}
+  run_ended: {status: 409, message: "This run has ended, or it is not one of this factory.", fix: "Read the runs from GET /api/factory/factories/{team}/{slug}/benchmarks/{benchmark}."}
   automation_missing: {status: 404, message: There is no such automation., fix: Read the names from the list of the automations.}
   automation_taken: {status: 409, message: An automation has this name already., fix: "Choose another name, or send the old one in `previous`."}
   webhook_missing: {status: 404, message: This factory has no such webhook., fix: "Read the names from GET /api/factory/factories/{team}/{slug}/webhooks."}
@@ -194,6 +206,36 @@ routes:
       state: {type: any, required: true, doc: An object., example: {build: {x: 40, y: 80}}}
     run: factory.graph_set
     touches: [factory]
+  all_cycles:
+    get: /cycles
+    doc: "The cycles of all factories of your teams, the newest first, each with the stage where it is."
+    tool: true
+    in:
+      state: {type: enum, options: [queued, running, blocked, posting, stopping, success, failure, aborted], doc: Only in this state.}
+      find: {type: str, max: 200, doc: Only with this text in the title.}
+      before: {type: int, doc: "Only those with a lower id, for the next page."}
+      limit: {type: int, min: 1, max: 500, default: 100}
+    sql: |
+      SELECT r.id, r.number, r.title, r.state, r.error, r.trigger_source, r.session_id, r.task_id, r.created_at, r.started_at, r.ended_at, r.updated_at, f.team_id AS team, f.slug, f.name AS factory, (SELECT k.stage_title FROM run_tasks k WHERE k.run_id = r.id ORDER BY k.id DESC LIMIT 1) AS stage, (SELECT count(*) FROM run_tasks k WHERE k.run_id = r.id) AS visits
+      FROM runs r JOIN factories f ON f.id = r.factory_id
+      WHERE r.kind = 'cycle' AND (:before IS NULL OR r.id < :before) AND (:state IS NULL OR r.state = :state) AND (:find IS NULL OR instr(lower(r.title), lower(:find)) > 0) AND (:admin OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = f.team_id AND m.user_id = :me_name COLLATE NOCASE))
+      ORDER BY r.id DESC LIMIT :limit
+    out: [{id: int, number: int, title: str, state: str, error: str, trigger_source: str, session_id: str, task_id: str, created_at: time, started_at: time, ended_at: time, updated_at: time, team: str, slug: str, factory: str, stage: str, visits: int}]
+  one_cycle:
+    get: /cycles/{id}
+    doc: "One cycle by its id alone, with every visit of a stage in its order."
+    tool: true
+    in:
+      id: {type: int, example: 4}
+    sql: |
+      SELECT r.id, r.number, r.title, r.state, r.error, r.trigger_source, r.created_by, r.session_id, r.task_id, r.created_at, r.started_at, r.ended_at, f.team_id AS team, f.slug, f.name AS factory, (SELECT k.stage_title FROM run_tasks k WHERE k.run_id = r.id ORDER BY k.id DESC LIMIT 1) AS stage, (SELECT count(*) FROM run_tasks k WHERE k.run_id = r.id) AS visits,
+             (SELECT w.kanban FROM workunit w WHERE w.id = r.task_id) AS kanban, (SELECT count(*) FROM turns t WHERE t.run_id = r.id AND t.state = 'waiting') AS waiting
+      FROM runs r JOIN factories f ON f.id = r.factory_id WHERE r.id = :id AND r.kind = 'cycle' AND (:admin OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = f.team_id AND m.user_id = :me_name COLLATE NOCASE))
+    one: true
+    none: cycle_missing
+    parts:
+      steps: SELECT id, stage_path, stage_title, worker, session_id, state, error, created_at, started_at, ended_at FROM run_tasks WHERE run_id = :id ORDER BY id
+    out: {id: int, number: int, title: str, state: str, error: str, trigger_source: str, created_by: str, session_id: str, task_id: str, created_at: time, started_at: time, ended_at: time, team: str, slug: str, factory: str, stage: str, visits: int, kanban: str, waiting: int, steps: any}
   cycles:
     get: /factories/{team}/{slug}/cycles
     doc: "The cycles of a factory, the newest first."
@@ -325,6 +367,44 @@ routes:
       rubric: {type: str, required: true, min: 1, max: 100000, example: Look whether the tests pass.}
     run: factory.judge_save
     touches: [factory]
+  quality:
+    get: /factories/{team}/{slug}/quality
+    doc: "The exercises, the judges and the workers that a benchmark can use."
+    guard: member
+    in:
+      team: {type: str, max: 64, example: mock}
+      slug: {type: str, max: 100, example: delivery}
+    run: quality.options
+    out: {exercises: any, judges: any, workers: any}
+  judge_run:
+    post: /factories/{team}/{slug}/judges/{judge}/judge
+    doc: "Lets a judge look at one session. It gets a turn in the queue, and what it says takes the place of what it said before."
+    guard: [member, factory]
+    status: 202
+    in:
+      team: {type: str, max: 64, example: mock}
+      slug: {type: str, max: 100, example: delivery}
+      judge: {type: str, max: 100, example: clear}
+      session: {type: str, required: true, max: 100, doc: "The session of a cycle, or of one of its stages.", example: s-cycle}
+    run: quality.judge
+    out: {queued: int}
+    touches: [quality, queue]
+  judge_past:
+    post: /factories/{team}/{slug}/judges/{judge}/past
+    doc: "Lets a judge look at the runs of some days. The days are UTC, and each run gets a turn in the queue. A preview only counts."
+    guard: [member, factory]
+    status: 202
+    in:
+      team: {type: str, max: 64, example: mock}
+      slug: {type: str, max: 100, example: delivery}
+      judge: {type: str, max: 100, example: clear}
+      from: {type: str, required: true, min: 10, max: 10, doc: The first day., example: "2026-12-01"}
+      to: {type: str, required: true, min: 10, max: 10, doc: The last day., example: "2026-12-31"}
+      rejudge: {type: bool, default: false, doc: Also those that it judged already.}
+      preview: {type: bool, default: false, example: true}
+    run: quality.judge_past
+    out: {total: int, judged: int, eligible: int, queued: int}
+    touches: [quality, queue]
   benchmarks:
     get: /factories/{team}/{slug}/benchmarks
     doc: "The benchmarks of a factory, each with its last run."
@@ -346,6 +426,61 @@ routes:
       benchmark: {type: str, max: 100, example: small-fixes}
       limit: {type: int, min: 1, max: 100, default: 20}
     run: factory.benchmark
+  benchmark_save:
+    put: /factories/{team}/{slug}/benchmarks
+    doc: "Writes the file of a benchmark. The whole factory is checked first, and the change goes into the history. With --mock there is no history."
+    guard: [member, factory]
+    in:
+      team: {type: str, max: 64, example: mock}
+      slug: {type: str, max: 100, example: delivery}
+      original: {type: str, max: 100, default: "", doc: The slug that it has now. Empty for a new one.}
+      benchmark: {type: str, max: 100, default: "", doc: The slug. Empty takes it from the name.}
+      name: {type: str, required: true, min: 1, max: 100, example: Small fixes}
+      description: {type: str, max: 1000, default: ""}
+      scope_mode: {type: enum, options: [worker, stage, scope_mode], default: worker, doc: What the target is.}
+      target: {type: str, required: true, max: 200, doc: "The worker, the stage, or task.", example: builder}
+      trials: {type: int, min: 1, max: 20, default: 1, doc: How often each worker does each exercise.}
+      configs: {type: any, required: true, doc: "What is compared, each {name, worker, model}.", example: [{name: Baseline, worker: builder}]}
+      exercises: {type: any, required: true, doc: A list of slugs., example: [off-by-one]}
+      judges: {type: any, required: true, doc: A list of slugs., example: [clear]}
+    run: quality.bench_save
+    touches: [factory]
+  exercise_save:
+    post: /factories/{team}/{slug}/exercises
+    doc: Adds an exercise that benchmarks can use.
+    guard: [member, factory]
+    status: 201
+    in:
+      team: {type: str, max: 64, example: mock}
+      slug: {type: str, max: 100, example: delivery}
+      name: {type: str, required: true, min: 1, max: 100, example: Off by one}
+      prompt: {type: str, required: true, min: 1, max: 20000, doc: "What the worker is told. {{rng}} is another text each time.", example: Find the mistake in the loop.}
+    run: quality.exercise_save
+    out: {slug: str, name: str, prompt: str, provenance: str}
+    touches: [factory]
+  benchmark_run:
+    post: /factories/{team}/{slug}/benchmarks/{benchmark}/run
+    doc: "Starts a benchmark. Each trial is a chat session with a turn in the queue, and so is each judge that scores it."
+    guard: [member, factory]
+    status: 202
+    in:
+      team: {type: str, max: 64, example: mock}
+      slug: {type: str, max: 100, example: delivery}
+      benchmark: {type: str, max: 100, example: small-fixes}
+    run: quality.bench_run
+    out: {id: str, suite_slug: str, state: str, tasks_count: int, started_at: time}
+    touches: [quality, queue]
+  benchmark_stop:
+    post: /factories/{team}/{slug}/benchmark-runs/{run}/stop
+    doc: Ends a run of a benchmark at once. The scores that it has stay.
+    guard: [member, factory]
+    in:
+      team: {type: str, max: 64, example: mock}
+      slug: {type: str, max: 100, example: delivery}
+      run: {type: str, max: 100, example: b-1}
+    run: quality.bench_stop
+    out: {id: str, suite_slug: str, state: str, tasks_count: int, started_at: time}
+    touches: [quality, queue]
   suggestions:
     get: /factories/{team}/{slug}/suggestions
     doc: "What the factory could do better, the newest first."
@@ -371,6 +506,29 @@ routes:
     none: suggestion_missing
     out: improvement_suggestions
     touches: [factory]
+  suggestion_cycle:
+    post: /factories/{team}/{slug}/suggestions/{id}/cycle
+    doc: Starts a cycle of the factory that does what the suggestion says.
+    guard: [member, factory]
+    status: 202
+    in:
+      team: {type: str, max: 64, example: mock}
+      slug: {type: str, max: 100, example: delivery}
+      id: {type: str, max: 100, example: i-1}
+    run: quality.cycle
+    out: {id: int, session_id: str, title: str, state: str}
+    touches: [data, queue]
+  improvement_run:
+    post: /factories/{team}/{slug}/improvement/run
+    doc: "An agent reads up to 20 runs that did not pass, and files suggestions. Its turn waits in the queue."
+    guard: [member, factory]
+    status: 202
+    in:
+      team: {type: str, max: 64, example: mock}
+      slug: {type: str, max: 100, example: delivery}
+    run: quality.improve
+    out: {session_id: str, agent: str, failing: int}
+    touches: [quality, queue]
   improvement:
     get: /factories/{team}/{slug}/improvement
     doc: Which agent looks for improvements.
@@ -378,10 +536,10 @@ routes:
     in:
       team: {type: str, max: 64, example: platform}
       slug: {type: str, max: 100, example: maps}
-    sql: SELECT f.id AS factory_id, coalesce(s.agent, '') AS agent, s.updated_at FROM factories f LEFT JOIN si_settings s ON s.factory_id = f.id WHERE f.team_id = lower(trim(:team)) AND f.slug = :slug
+    sql: SELECT f.id AS factory_id, coalesce(s.agent, '') AS agent, EXISTS (SELECT 1 FROM measures m WHERE m.factory_id = f.id AND m.kind = 'improve' AND m.state = 'waiting') AS running, s.updated_at FROM factories f LEFT JOIN si_settings s ON s.factory_id = f.id WHERE f.team_id = lower(trim(:team)) AND f.slug = :slug
     one: true
     none: factory_missing
-    out: {factory_id: str, agent: str, updated_at: time}
+    out: {factory_id: str, agent: str, running: bool, updated_at: time}
   improvement_set:
     put: /factories/{team}/{slug}/improvement
     doc: Chooses the agent that looks for improvements.
@@ -461,7 +619,7 @@ routes:
       team: {type: str, max: 64, example: platform}
       slug: {type: str, max: 100, example: maps}
     run: factory.webhooks
-    out: [{name: str, description: str, path: str, url: str, enabled: bool, anonymous: bool, secret_name: str, deliveries: int, last_delivery_at: time, last_outcome: str, automations: any}]
+    out: [{name: str, description: str, path: str, url: str, enabled: bool, anonymous: bool, secret_name: str, spec: any, deliveries: int, last_delivery_at: time, last_outcome: str, automations: any}]
   webhook_add:
     post: /factories/{team}/{slug}/webhooks
     doc: "Makes a webhook. With the name of a secret and no value the server makes one, and only this answer has it. Without a secret everyone who knows the address can call it."
@@ -475,8 +633,17 @@ routes:
       secret_name: {type: str, max: 100, example: TILES_SECRET}
       secret_value: {type: str, max: 1000, doc: A secret that the sender has already.}
       enabled: {type: bool}
+      inbox: {type: str, max: 100, doc: "The inbox that keeps what comes in. It is made when it is not there.", example: Chat}
+      list: {type: str, max: 100, doc: "The list in it.", example: Slack}
+      column: {type: enum, options: ["", backlog, todo], doc: "Where a task for it begins. Empty leaves that to a person."}
+      project: {type: str, max: 200, doc: "The project group that works on it, in place of this factory."}
+      chat: {type: bool, doc: "Each event begins a chat, without a task."}
+      title_template: {type: str, max: 500, doc: "The title, with {{path.to.a.field}} of the event."}
+      prompt_template: {type: str, max: 5000, doc: "What the agent is told, with the same."}
+      reference_id: {type: str, max: 500, doc: "What the event is about, with the same. Events with the same one share a task or a chat.", example: "jira:{{issue.key}}"}
+      events: {type: any, doc: "The kinds of event that begin work, as a list. Without it, those that UB3 calls new do."}
     run: factory.webhook_add
-    out: {name: str, description: str, path: str, url: str, enabled: bool, anonymous: bool, secret_name: str, deliveries: int, last_delivery_at: time, last_outcome: str, automations: any, secret: str}
+    out: {name: str, description: str, path: str, url: str, enabled: bool, anonymous: bool, secret_name: str, spec: any, deliveries: int, last_delivery_at: time, last_outcome: str, automations: any, secret: str}
     touches: [factory]
   webhook_save:
     patch: /factories/{team}/{slug}/webhooks/{name}
@@ -490,8 +657,17 @@ routes:
       secret_name: {type: str, max: 100}
       secret_value: {type: str, max: 1000}
       enabled: {type: bool, example: true}
+      inbox: {type: str, max: 100, doc: "The inbox that keeps what comes in. It is made when it is not there.", example: Chat}
+      list: {type: str, max: 100, doc: "The list in it.", example: Slack}
+      column: {type: enum, options: ["", backlog, todo], doc: "Where a task for it begins. Empty leaves that to a person."}
+      project: {type: str, max: 200, doc: "The project group that works on it, in place of this factory."}
+      chat: {type: bool, doc: "Each event begins a chat, without a task."}
+      title_template: {type: str, max: 500, doc: "The title, with {{path.to.a.field}} of the event."}
+      prompt_template: {type: str, max: 5000, doc: "What the agent is told, with the same."}
+      reference_id: {type: str, max: 500, doc: "What the event is about, with the same. Events with the same one share a task or a chat.", example: "jira:{{issue.key}}"}
+      events: {type: any, doc: "The kinds of event that begin work, as a list. Without it, those that UB3 calls new do."}
     run: factory.webhook_save
-    out: {name: str, description: str, path: str, url: str, enabled: bool, anonymous: bool, secret_name: str, deliveries: int, last_delivery_at: time, last_outcome: str, automations: any, secret: str}
+    out: {name: str, description: str, path: str, url: str, enabled: bool, anonymous: bool, secret_name: str, spec: any, deliveries: int, last_delivery_at: time, last_outcome: str, automations: any, secret: str}
     touches: [factory]
   webhook_remove:
     delete: /factories/{team}/{slug}/webhooks/{name}

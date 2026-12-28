@@ -141,14 +141,15 @@ priv fn World.commit_in(w: World, dir: str, message: str, who: str, paths: Vec<s
 }
 
 /// Writes some files or takes them away, checks the whole factory, and commits. When it is wrong, everything is as it was.
+/// The mock commits nothing: its team is a part of this project, and a repository of its own inside would hide the files from the project.
 pub fn World.change(w: World, mut h: vein.Heap, f: Fac, edits: Vec<(str, Option<str>)>, message: str, who: str) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
-    w.ensure_history(f.dir, who)?
+    if !w.mock { w.ensure_history(f.dir, who)? }
     let before: Vec<(str, Option<str>)> = []
     for (rel, _) in edits { let .Some(path) = inside(f.dir, rel) else { fail Stop.Refused { code: "bad_path" } }; before.push((path, (try std.sys.Fs.read_text(path)).ok())) }
     for i in 0..edits.len() { set_file(before[i].0, edits[i].1)? }
     let (_, problems) = w.problems_in(mut h, f.team, f.dir)
     if !problems.is_empty() { for (path, old) in before { set_file(path, old)? }; fail refuse_problems(problems) }
-    let _ = w.commit_in(f.dir, message, who, [e.0.clone() for e in edits])?
+    if !w.mock { let _ = w.commit_in(f.dir, message, who, [e.0.clone() for e in edits])? }
 }
 
 priv fn set_file(path: str, text: Option<str>) needs { std.sys.Fs } fails { Stop } {

@@ -1,0 +1,134 @@
+namespace harness
+
+priv fn hook_send(w: World, hook: str, id: str, body: str) -> str needs { Data, std.sys.Fs, std.sys.Random } {
+    let h = vein.Heap.new()
+    let p = hook.split("/")
+    let args: Vec<(str, vein.Val)> = [("team", h.str(p[0])), ("name", h.str(p[1])), ("event", h.str(body)), ("webhook_id", h.str(id)), ("authorization", h.str(if p.len() > 2 { p[2] } else { "" }))]
+    match (try w.hooks("hooks.deliver", mut h, args)) { .Ok(v) => if h.field(v, "duplicate") is .Bool(true) { "again: ${h.field_str(v, "outcome")}" } else { h.field_str(v, "outcome") }, .Err(e) => stop_why(e) }
+}
+/// A data folder of its own with these webhooks in the folder of the factory triage.
+priv fn hook_world(name: str, hooks: Vec<(str, str)>) -> World needs { Data, std.sys.Fs, std.sys.Process } fails { Stop, DbError, std.sys.IoError } {
+    let w = World.load("units")
+    w.files = ".build/test-line-$name/files"
+    let dir = "${w.files}/teams/mock/triage"
+    std.sys.Fs.make_dir_all("$dir/webhooks")?
+    std.sys.Fs.make_dir_all("$dir/workers")?
+    write_text("$dir/factory.yaml", std.sys.Fs.read_text(".factory/teams/mock/triage/factory.yaml") ?? "")?
+    write_text("$dir/.secrets.yaml", "HOOK: s3cret\n")?
+    for (n, spec) in hooks { write_text("$dir/webhooks/$n.yaml", "apiVersion: chat/v1\nkind: Webhook\nmetadata: {name: $n, team: mock, activity: triage}\nspec: $spec\n")? }
+    let _ = migrate(w.heap, w.tables)?
+    let h = vein.Heap.new()
+    w.factories_sync(mut h)?
+    line_sql("DELETE FROM workunit")?
+    line_sql("DELETE FROM inbox_items")?
+    line_sql("DELETE FROM webhook_log_entries")?
+    w
+}
+priv fn ub3(event: str, subject: str, dedupe: str, normalized: str) -> str { "{\"eventKind\": \"$event\", \"subjectType\": \"$subject\", \"dedupeKey\": \"$dedupe\", \"normalized\": $normalized}" }
+
+test "slack, mail and tickets are understood, and anything else is kept as it is" {
+    let h = vein.Heap.new()
+    let cases: Vec<(str, str, str, str)> = [
+        (ub3("message.created", "slack.message", "a", "{\"channel\": \"C1\", \"ts\": \"5.1\", \"user\": \"ann\", \"text\": \"It jumps\\nagain\"}"), "slack.message", "slack:C1:5.1", "ann: It jumps"),
+        (ub3("message.created", "slack.message", "a", "{\"channel\": \"C1\", \"ts\": \"5.2\", \"threadTs\": \"5.1\", \"user\": \"ben\", \"text\": \"Yes\"}"), "slack.message", "slack:C1:5.1", "ben: Yes"),
+        (ub3("email.created", "email.message", "a", "{\"id\": \"m1\", \"conversationId\": \"c1\", \"subject\": \"Print\", \"from\": {\"name\": \"A\", \"address\": \"a@x.test\"}, \"bodyPreview\": \"How?\"}"), "email.message", "email:c1", "Print"),
+        (ub3("ticket.created", "jira.issue", "a", "{\"key\": \"MAP-1\", \"summary\": \"Scale\", \"description\": \"A bar\"}"), "jira.issue", "jira:MAP-1", "MAP-1 Scale"),
+        ("{\"title\": \"Disk\", \"host\": \"t1\"}", "", "", "Disk"),
+        ("[1, 2]", "", "", ""),
+        // Holes in an event that is known are no reason to fail.
+        (ub3("message.created", "slack.message", "", "{}"), "slack.message", "", "someone: "),
+    ]
+    for (body, kind, key, title) in cases {
+        let seen = seen_of(h, h.parse(body) ?? vein.Val.Null)
+        assert seen.kind == kind
+        assert seen.key == key
+        assert seen.title == title
+        assert seen.starts
+    }
+    let read = seen_of(h, h.parse(ub3("email.read_changed", "email.message", "a", "{\"id\": \"m1\"}")) ?? vein.Val.Null)
+    assert !read.starts
+    let body = h.parse("{\"alert\": {\"id\": 7, \"host\": \"t1\"}}") ?? vein.Val.Null
+    assert fill(h, "a:{{alert.id}} {{ alert.host }}!", body) == ("a:7 t1!", true)
+    assert fill(h, "a:{{alert.none}}", body) == ("a:", false)
+    assert fill(h, "a {{ b", body) == ("a {{ b", true)
+}
+
+priv fn ticket(n: u64) -> str { ub3("ticket.created", "jira.issue", "d$n", "{\"key\": \"MAP-1\", \"summary\": \"Scale\", \"description\": \"text $n\"}") }
+
+test "a repeat ticket starts its task again, and the same delivery changes nothing" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live } {
+        provide { SqliteData(line_dir("hook")?) } {
+            let w = hook_world("hook", [("jira", "{inbox: Tickets, list: Jira, column: todo}"), ("later", "{inbox: Tickets, list: Jira, column: backlog}")])?
+            assert hook_send(w, "mock/jira", "", ticket(1)) == "a task is in todo"
+            assert hook_send(w, "mock/jira", "", ticket(1)) == "again: a task is in todo"
+            assert line_is("SELECT count(*), (SELECT count(*) FROM inbox_items), (SELECT count(*) FROM turns), (SELECT count(*) FROM inboxes WHERE name = 'Tickets') FROM workunit")? == "1 1 1 1"
+            // It waits still, so the turn that waits hears of it, and there is no second one.
+            assert hook_send(w, "mock/jira", "", ticket(2)) == "the task is in todo again"
+            assert line_is("SELECT count(*), sum(prompt LIKE '%text 1%text 2%') FROM turns WHERE state = 'waiting'")? == "1 1"
+            line_sql("UPDATE workunit SET kanban = 'done'")?
+            line_sql("UPDATE turns SET state = 'done'")?
+            assert hook_send(w, "mock/jira", "", ticket(3)) == "the task is in todo again"
+            assert line_is("SELECT count(*), (SELECT count(*) FROM runs WHERE task_id = w.id), (SELECT count(*) FROM item_tasks) FROM workunit w")? == "1 2 3"
+            assert line_is("SELECT count(*) FROM turns WHERE state = 'waiting' AND prompt LIKE '%text 1%text 3%'")? == "1"
+            // Another webhook sends it to backlog. What came in there is told when the task starts.
+            assert hook_send(w, "mock/later", "", ticket(4)) == "the task is in backlog again"
+            assert line_is("SELECT kanban FROM workunit")? == "backlog"
+            let _ = line_run(w, "line.release", "{}")
+            assert line_is("SELECT count(*) FROM turns WHERE state = 'waiting' AND prompt LIKE '%text 1%text 4%'")? == "1"
+            // Something that asks for no work is linked, and starts nothing.
+            line_sql("UPDATE workunit SET kanban = 'review'")?
+            assert hook_send(w, "mock/jira", "", ub3("ticket.status_changed", "jira.issue", "d5", "{\"issueKey\": \"MAP-1\"}")) == "kept"
+            assert line_is("SELECT kanban, (SELECT count(*) FROM item_tasks) FROM workunit")? == "review 5"
+        }
+    }
+}
+
+test "a webhook has a secret, can be off, and loses nothing when its blueprint is gone" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live } {
+        provide { SqliteData(line_dir("hook2")?) } {
+            let w = hook_world("hook2", [("safe", "{secretName: HOOK, inbox: A}"), ("lost", "{secretName: NONE, inbox: A}"), ("off", "{enabled: false, inbox: A}"), ("aimless", "{}"), ("wrong", "{inbox: A, column: doing}"), ("gone", "{inbox: A, column: todo, factory: nope}"), ("raw", "{inbox: A, column: todo, titleTemplate: \"Alert {{id}}\", referenceId: \"alert:{{id}}\"}")])?
+            let some = "{\"id\": 7}"
+            for (to, want) in [("mock/safe", "webhook_secret"), ("mock/safe/Bearer nope", "webhook_secret"), ("mock/safe/Bearer s3cret", "kept"), ("mock/lost/Bearer ", "webhook_secret"), ("mock/off", "webhook_off"), ("mock/aimless", "webhook_aimless"), ("mock/none", "webhook_missing"), ("../safe", "webhook_missing"), ("mock/gone", "kept, and nothing began: factory_missing"), ("mock/raw", "a task is in todo")] {
+                assert hook_send(w, to, "", some) == want
+            }
+            assert hook_send(w, "mock/wrong", "", some).contains("column is backlog or todo")
+            assert hook_send(w, "mock/raw", "", "nope") == "not_json"
+            assert line_is("SELECT summary, external_key FROM workunit")? == "Alert 7 alert:7"
+            // What was refused is not in the log, so the sender can try it again.
+            assert line_is("SELECT webhook, status FROM webhook_log_entries ORDER BY id")? == "safe 202, gone 202, raw 202"
+        }
+    }
+}
+
+test "a question is a chat, and its thread goes on in the same one, one turn at a time" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemStdio, MockBrain(1_000, 1_000) } {
+        provide { SqliteData(line_dir("hook3")?) } {
+            let w = hook_world("hook3", [("ask", "{chat: true, titleTemplate: \"{{q}}\", promptTemplate: \"{{q}}\", referenceId: \"q:{{thread}}\"}")])?
+            line_sql("UPDATE turns SET state = 'done'")?
+            assert hook_send(w, "mock/ask", "1", "{\"q\": \"Why?\", \"thread\": 1}") == "a chat began"
+            assert hook_send(w, "mock/ask", "2", "{\"q\": \"And how?\", \"thread\": 1}") == "the chat goes on"
+            // Without a thread each one is a chat of its own.
+            for id in ["3", "4"] { assert hook_send(w, "mock/ask", id, "{\"q\": \"Where?\"}") == "a chat began" }
+            assert line_is("SELECT count(DISTINCT session_id), count(*), (SELECT count(*) FROM workunit), (SELECT count(*) FROM inbox_items) FROM turns WHERE state = 'waiting'")? == "3 4 0 0"
+            assert w.tick(0)? == (0u64, 3u64)
+            assert w.tick(1_000)? == (3u64, 1u64)
+            assert w.tick(2_000)? == (1u64, 0u64)
+            assert line_is("SELECT n.kind FROM nodes n JOIN conversation c ON c.id = n.conversation_id WHERE c.webhook_ref = 'q:1' AND n.kind <> 'session' ORDER BY n.seq")? == "user, gen_info, assistant, user, gen_info, assistant"
+        }
+    }
+}
+
+test "every mock goes in through its webhook, and can come again" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live } {
+        provide { SqliteData(line_dir("feed")?) } {
+            let w = line_world("")?
+            line_sql("DELETE FROM workunit")?
+            let feeds = w.feeds()?
+            assert feeds.len() == 6
+            for f in feeds { for i in 0..60u64 { w.send_mock(f, i > 5)? } }
+            assert line_is("SELECT count(*) FROM webhook_log_entries WHERE outcome LIKE '%nothing began%'")? == "0"
+            assert line_is("SELECT count(DISTINCT webhook) FROM webhook_log_entries WHERE outcome LIKE '%again%'")? == "4"
+            assert line_is("SELECT count(*) FROM inbox_items WHERE id <> 'it-scale' AND (title = '' OR text = '' OR external_key IS NULL OR body LIKE '%{n}%')")? == "0"
+        }
+    }
+}

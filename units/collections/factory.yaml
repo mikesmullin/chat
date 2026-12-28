@@ -1,0 +1,12 @@
+collection: factory
+title: Factory setup
+icon: factory
+doc: "What a factory is made of: its files, its workers and its runners."
+cover: {component: workers-grid, state: "Workers"}
+components:
+  - factory-definition
+  - file-tree
+  - code-editor
+  - workers-grid
+  - worker-form
+  - runners-list

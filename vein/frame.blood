@@ -62,6 +62,12 @@ pub fn Frame.cut(mut f: Frame, s: [u8]) -> Cut {
 
 pub fn Frame.of(f: Frame, c: Cut) -> [u8] from { f } { f.text.view_range(c.off.to_u64(), c.off.to_u64() + c.len.to_u64()) }
 
+pub fn Frame.has_attr(f: Frame, at: u32, name: str) -> bool {
+    let n = f.nodes[at.to_u64()]
+    for i in 0..n.attrs.len.to_u64() { if same(f.of(f.attrs[n.attrs.off.to_u64() + i].name), name) { return true } }
+    false
+}
+
 pub fn Frame.add(mut f: Frame, n: VNode) -> u32 {
     let at = f.nodes.len().to_u32()
     f.nodes.push(n)

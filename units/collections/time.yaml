@@ -1,0 +1,11 @@
+collection: time
+title: Time
+icon: clock
+doc: How long ago, how long it took, and from when to when.
+cover: {component: date-range, state: "Nothing picked"}
+components:
+  - reltime
+  - relative-timestamp
+  - ui-duration
+  - card-clock
+  - date-range

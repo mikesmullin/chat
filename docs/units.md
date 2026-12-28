@@ -61,8 +61,30 @@ What the contract refuses:
 - `data-keys="Enter ArrowUp"`: the component takes these keys over. Shift and Enter is still a new line.
 - `data-grow` on a text area: it is as high as its text. Give it a `max-height`.
 - `data-stick` on a list: it stays at its end until the reader scrolls up
+- `data-rows={n}` on an element that scrolls, with `@window`: see *Long lists*
 - `autofocus`: it gets the focus when it appears. Not on a canvas, where many components are open at once.
 - `data-view`: it scrolls into sight when it appears
+
+### Long lists
+
+A list with thousands of rows draws only those near the view. The element that scrolls says how many there are, each row says which one it is, and the host measures them and sends `@window` with `{from, to, above, below, end}` when other rows are needed. Rows can have any height. What is in sight keeps its place, also when rows above it get their real height. `session` and the page `cycles` do it like this:
+
+    state:
+      win: null
+    derive:
+      from: "win ? min(win.from, max(len(rows) - 1, 0)) : max(len(rows) - 60, 0)"
+      to: "!win || win.end ? len(rows) : min(win.to, len(rows))"
+      part: "slice(rows, from, to)"
+    on:
+      window: "set win = {from: event.from, to: event.to, above: event.above, below: event.below, end: event.end}"
+    template: |
+      <div class="list" data-stick data-rows={len(rows)} @window="window">
+        <div :if="from > 0" class="gap" style="height:{win.above ?? from * 80}px"/>
+        <div :for="r, i in part" :key="r.id" data-row={from + i}>…</div>
+        <div :if="to < len(rows)" class="gap" style="height:{win.below ?? 0}px"/>
+      </div>
+
+The rows are direct children. In a flex column, `.gap` and the rows need `flex: 0 0 auto`, and the list `overflow-anchor: none`. Without `data-stick` a list starts at its top, so the first `from` is 0. Another list in the same place needs another `:key`, or it begins where the last one was.
 
 ### Statements
 
@@ -74,6 +96,21 @@ len upper lower trim round floor ceil min max abs sum join split contains starts
 
 `md(text)` `code(text, language)` for `<rich>`. For times, which are milliseconds or ISO text: `time(x)`, `date(x, form, shift)`, `ago(x, now)` ("5min ago"), `since(x, now)` ("5m"). `count(n)` is "41.0k". `md(text, 'line')` is Markdown without paragraphs, for a title. `group(list, x => key)` splits a list into `{key: [..]}` in one walk: use it in place of a `filter` inside of a loop, which takes the square of the time. `search(list, query, keys)` filters the rows of a table: words, `key:value` and `-key:value`. `grouped(list, keys, shut)` gives rows and the heads of their groups as one flat list, and `outline(levels)` numbers a tree as 1, 1.1, 1.2. A component has no clock: the page gives it `now`.
 
+## Collection
+
+A tile on the wall of the storybook: components that a person is likely to look at together. The storybook draws only the open one, so it never draws all of them at once.
+
+    collection: board
+    title: Task board
+    icon: kanban
+    doc: Tasks by column, and one task with what worked on it.
+    cover: {component: kanban-card, state: Doing}     # what its tile shows
+    components:
+      - kanban-card
+      - task-detail
+
+It is in `units/collections`. It has fewer than 50 components, and one can be in several. `group` of a component is only the heading above it on the canvas. A new component that is in none shows up in the tile "In no collection yet", and the checks of the pages fail until it has a place.
+
 ## Page
 
 A page is a component with effects. It has `page:` in place of `component:`, and more statements: `call operation {inputs} -> state`, `copy text`, `go path`, `query {name: value}`, `reveal instance`, `fit instance`, `mark instance`, `title text`, `keep {name: value}`, `save {name, type, text}` and `after ms handler`. It is the only place that talks to the API, and it does so by the name of an operation in an API unit.
@@ -81,7 +118,7 @@ A page is a component with effects. It has `page:` in place of `component:`, and
 - `load` runs when it opens, `live` when another client changed something (`event.topic`), and `<state>_done` after an answer
 - `route` runs when the page is open and its address changes, by a link or the back button
 - an answer is `{ok, status, data, loading}`
-- `$route` is `{path, query, kept}`
+- `$route` is `{path, query, kept, zone}`. `zone` is the offset of the reader in minutes, for `date(x, form, $route.zone)`
 - `keep` puts values in this browser, and `$route.kept` has them at the next visit. For a draft or the columns of a table, and not for data.
 - `after` runs a handler later, and starts again when it is called again. When the page closes first, the handler runs then, so an edit is not lost.
 - `save` gives the user a file
@@ -94,7 +131,9 @@ A page is a component with effects. It has `page:` in place of `component:`, and
 - `$units` are all units, and `$tree` is what is on the canvas. `shown` is false for a component that draws nothing at the moment.
 - `key`, a handler with this name, gets each key that no field takes, such as Escape. `event.code` names the place on the keyboard, such as `NumpadDecimal`
 
-**What it costs.** A component whose props, state and slot are what they were is not drawn again: the engine copies its part of the last frame. When a second goes by, only what reads `$now` is drawn. So give `now` only to what shows a time.
+**What it costs.** A component whose props, state and slot are what they were is not drawn again: the engine copies its part of the last frame. When a second goes by, only what reads `$now` is drawn. So give `now` only to what shows a time. Time goes by in whole seconds.
+
+A derived value is worked out again only when a name that it reads has another value. So a walk over a long list belongs in `derive`, and not in the template or a handler. What needs only the rows on the screen reads the slice and not the list.
 
 ## Table
 
@@ -139,7 +178,9 @@ A check inside of the statements is `{must: SELECT …, error: code}`. When it f
 
 What several routes check is a **guard**. The API names it once in `guards: {read: {must: SELECT …, error: code}}`, and a route says `guard: read`. It runs before the statements, and also before a function of the host. A guard that needs an input that its route does not have is an error.
 
-Every rule and statement also knows `:now` (milliseconds), `:new_id`, `:me` (the id of the person), `:me_name`, `:me_handle` (their name in a mention), `:admin` and `:device`. A route with `token: pat_` makes a new token: the statement gets `:token_hash` and `:token_hint`, and the answer has `token`, or `cookie: set` puts it in the cookie.
+Every rule and statement also knows `:now` (milliseconds), `:new_id`, `:me` (the id of the person), `:me_name`, `:me_handle` (their name in a mention), `:admin`, `:device` and `:mock` (whether the server runs with `--mock`). A route with `token: pat_` makes a new token: the statement gets `:token_hash` and `:token_hint`, and the answer has `token`, or `cookie: set` puts it in the cookie.
+
+An input is in the path, the query or the body. `at: header` reads it from a header (`webhook_id` is `Webhook-Id`), and `at: raw` is the whole body as text, for a route that takes any object. A route with `open: true` finds out by itself who calls, so the token in its header is not one of a user.
 
 Inputs are always parameters and never text in the statement. SQLite prepares each statement at the start, so a wrong column is an error of the unit and not of a caller. A route with an error does not start, and the others do. The same definition serves HTTP, `/openapi.json` and `/mcp`.
 

@@ -92,7 +92,7 @@ routes:
     touches: [data]
   enqueue:
     post: /{id}/runs
-    doc: "Puts a run of a job into the queue. It stays there, because nothing runs jobs yet."
+    doc: "Puts a run of a job into the queue. With --mock it runs: its agents are chat sessions with turns in the queue, and its scripts are only pretended. Without the mock it stays there, because nothing runs jobs yet."
     needs: job.trigger
     status: 201
     run: jobs.enqueue
@@ -107,26 +107,28 @@ routes:
       pr_missing: {status: 404, message: There is no pull request with this id., fix: "Read the ids from GET /api/vcs/prs."}
       branch_wrong: {status: 422, message: This is no good name for a branch., fix: "Use letters, digits and `. _ / -`."}
     out: {id: int, job_id: int, name: str, number: int, state: str, queue_item_id: int, repo_id: str, pr_id: int, created_by: str, created_at: time}
-    touches: [data]
+    touches: [data, queue, jobs]
   runs:
     get: /runs
     doc: "Runs of jobs and cycles of factories, the newest first."
     tool: true
     in:
       job: {type: str, doc: Only of this job. An id or a name., example: nightly-review}
+      kind: {type: enum, options: [job, cycle], doc: Only runs of jobs or only cycles.}
       state: {type: enum, options: [queued, running, blocked, posting, stopping, success, failure, aborted, active, all], doc: "Only in this state. `active` is every one that has not ended."}
       team: {type: str, doc: Only of this team., example: platform}
       activity: {type: str, doc: Only of this activity. A cycle has only a team., example: maps}
       limit: {type: int, min: 1, max: 500, default: 50}
     sql: |
       SELECT r.id, r.kind, r.job_id, r.factory_id, r.name, r.number, CASE WHEN coalesce(j.basedir, '') IN ('', 'jobs') THEN '' ELSE j.basedir || ':' END || r.name || '#' || r.number AS label,
-             r.trigger_source, r.state, r.error, r.repo_id, r.pr_id, r.created_by, r.title, r.session_id, r.created_at, r.started_at, r.ended_at, r.updated_at
+             r.trigger_source, r.state, r.error, r.repo_id, r.pr_id, r.created_by, r.title, r.session_id, r.created_at, r.started_at, r.ended_at, r.updated_at,
+             (SELECT g.name FROM run_stages g WHERE g.run_id = r.id AND g.state IN ('running', 'blocked') ORDER BY g.state = 'blocked' DESC, g.position DESC LIMIT 1) AS stage
       FROM runs r LEFT JOIN jobs j ON j.id = r.job_id LEFT JOIN factories f ON f.id = r.factory_id
-      WHERE (:job IS NULL OR j.name = :job OR CAST(j.id AS TEXT) = :job)
+      WHERE (:job IS NULL OR j.name = :job OR CAST(j.id AS TEXT) = :job) AND (:kind IS NULL OR r.kind = :kind)
         AND (:state IS NULL OR :state = 'all' OR r.state = :state OR (:state = 'active' AND r.state IN ('queued', 'running', 'blocked', 'posting', 'stopping')))
         AND (:team IS NULL OR j.team = :team OR f.team_id = :team) AND (:activity IS NULL OR r.kind = 'cycle' OR j.activity = :activity)
       ORDER BY r.id DESC LIMIT :limit
-    out: [{id: int, kind: str, job_id: int, factory_id: str, name: str, number: int, label: str, trigger_source: str, state: str, error: str, repo_id: str, pr_id: int, created_by: str, title: str, session_id: str, created_at: time, started_at: time, ended_at: time, updated_at: time}]
+    out: [{id: int, kind: str, job_id: int, factory_id: str, name: str, number: int, label: str, trigger_source: str, state: str, error: str, repo_id: str, pr_id: int, created_by: str, title: str, session_id: str, created_at: time, started_at: time, ended_at: time, updated_at: time, stage: str}]
   run:
     get: /runs/{id}
     doc: "One run, with its stages and the end of its log. `pending_question` is what it waits for."
@@ -136,38 +138,36 @@ routes:
       journal: {type: int, min: 0, max: 1000, default: 20, doc: How many lines of the log.}
     sql: |
       SELECT r.*, CASE WHEN coalesce(j.basedir, '') IN ('', 'jobs') THEN '' ELSE j.basedir || ':' END || r.name || '#' || r.number AS label,
-             (SELECT CASE WHEN json_extract(e.data, '$.answer') IS NULL THEN e.data END FROM journal_entries e WHERE e.run_id = r.id AND e.kind = 'qa' ORDER BY e.id DESC LIMIT 1) AS pending_question
+             (SELECT s.text FROM run_steps s WHERE s.run_id = r.id AND s.kind = 'input' AND s.state = 'running' AND s.due_at IS NULL ORDER BY s.id LIMIT 1) AS pending_question
       FROM runs r LEFT JOIN jobs j ON j.id = r.job_id WHERE r.id = :id
     one: true
     none: run_missing
     parts:
       stages: SELECT id, name, position, group_name, state, sandbox_id, session_id, artifacts, error, started_at, ended_at FROM run_stages WHERE run_id = :id ORDER BY position, id
       log: SELECT * FROM (SELECT id, stage_name, kind, level, message, data, created_at FROM journal_entries WHERE run_id = :id ORDER BY id DESC LIMIT :journal) ORDER BY id
-    out: {..: runs, label: str, pending_question: json, stages: [{id: int, name: str, position: int, group_name: str, state: str, sandbox_id: str, session_id: str, artifacts: json, error: str, started_at: time, ended_at: time}], log: [{id: int, stage_name: str, kind: str, level: str, message: str, data: json, created_at: time}]}
+    out: {..: runs, label: str, pending_question: str, stages: [{id: int, name: str, position: int, group_name: str, state: str, sandbox_id: str, session_id: str, artifacts: json, error: str, started_at: time, ended_at: time}], log: [{id: int, stage_name: str, kind: str, level: str, message: str, data: json, created_at: time}]}
   stop:
     post: /runs/{id}/stop
-    doc: "Stops a run. One that waits in the queue ends at once, and one that runs is asked to end. With `force` that one ends here too. A run that has ended stays as it is."
+    doc: "Stops a run of a job or a cycle. One that waits in the queue ends at once, and one that runs is asked to end: the queue does it in its next look. With `force` that one ends here too. A run that has ended stays as it is."
     needs: job.trigger
     in:
       id: {type: int, doc: The id of the run., example: 3}
       force: {type: bool, default: false, doc: Whether it ends now.}
-    sql:
-      - {must: SELECT 1 FROM runs WHERE id = :id, error: run_missing}
-      - "UPDATE run_queue_items SET state = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE state = 'queued' AND id = (SELECT queue_item_id FROM runs WHERE id = :id AND state = 'queued')"
-      - |
-        UPDATE run_stages SET state = CASE state WHEN 'pending' THEN 'skipped' ELSE 'aborted' END, ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-        WHERE run_id = :id AND state IN ('pending', 'provisioning', 'running', 'blocked')
-          AND EXISTS (SELECT 1 FROM runs WHERE id = :id AND (state = 'queued' OR (:force AND state IN ('running', 'blocked', 'posting', 'stopping'))))
-      - |
-        UPDATE runs SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
-          ended_at = CASE WHEN state = 'queued' OR :force THEN strftime('%Y-%m-%dT%H:%M:%SZ', 'now') ELSE ended_at END,
-          error = CASE WHEN state = 'queued' OR :force THEN 'stopped' ELSE error END,
-          state = CASE WHEN state = 'queued' OR :force THEN 'aborted' ELSE 'stopping' END
-        WHERE id = :id AND state IN ('queued', 'running', 'blocked', 'posting', 'stopping')
-      - SELECT * FROM runs WHERE id = :id
-    one: true
+    run: jobs.stop
     out: runs
-    touches: [data]
+    touches: [data, queue, jobs, tasks, sessions]
+  answer:
+    post: /runs/{id}/answer
+    doc: "Answers what a run asks. With more than one question at the same time it is the oldest one, which is also `pending_question` of the run."
+    needs: job.trigger
+    in:
+      id: {type: int, doc: The id of the run., example: 3}
+      answer: {type: str, required: true, min: 1, max: 10000, example: "yes"}
+    run: jobs.answer
+    errors:
+      no_question: {status: 409, message: This run asks nothing., fix: "Read `pending_question` from GET /api/jobs/runs/{id}."}
+    out: runs
+    touches: [data, queue, jobs]
   queue:
     get: /queue
     doc: "The last things in the queue, and how many there are in each state."

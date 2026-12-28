@@ -1,0 +1,16 @@
+component: task-priority
+group: Inference
+doc: The priority of a task-board ticket, shown separately from the assignee.
+props:
+  priority: {type: enum, options: [Low, Medium, High], required: true}
+template: |
+  <span class="task-priority p-{priority}">{priority}</span>
+css: |
+  .task-priority { display: inline-flex; align-items: center; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; font-size: 10px; font-weight: 600; white-space: nowrap; }
+  .task-priority.p-Low { color: var(--gray-dim); }
+  .task-priority.p-Medium { color: var(--pastel-amber); }
+  .task-priority.p-High { color: var(--pastel-red); }
+states:
+  - {name: Low, props: {priority: Low}}
+  - {name: Medium, props: {priority: Medium}}
+  - {name: High, props: {priority: High}}

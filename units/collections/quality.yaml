@@ -1,0 +1,12 @@
+collection: quality
+title: Judges and benchmarks
+icon: scales
+doc: How the work is judged, what should get better, and what a benchmark says.
+cover: {component: judges-table, state: "Judges"}
+components:
+  - judges-table
+  - judge-detail
+  - suggestions-table
+  - benchmarks-table
+  - suite-detail
+  - dot-plot

@@ -1,0 +1,23 @@
+schemaVersion: v1alpha2
+name: triage
+description: Reads what came in, and answers it or hands it on
+repositories: [atlas]
+blueprint:
+  worker: planner
+  start: {to: read}
+  stages:
+    read:
+      displayName: Read it
+      worker: planner
+      prompt: Read what came in. Say what it is about and what has to happen.
+      to: [{stage: answer, when: a text is enough}, {stage: look, when: someone has to look first}]
+    look:
+      displayName: Look into it
+      worker: builder
+      prompt: Find out what the cause is.
+      to: [{stage: answer, when: the cause is known}, {stage: read, when: it is about something else}]
+    answer:
+      displayName: Answer
+      worker: planner
+      prompt: Write the answer.
+      to: end

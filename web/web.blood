@@ -46,7 +46,7 @@ priv fn with<R>(handle: u64, move other: R, f: (mut State) -> R) -> R {
 /// Draws when something changed, and gives the length of the patch for [[vein_read]].
 @export("vein_draw") pub fn vein_draw(h: u64, now: f64) -> u32 {
     with(h, 0, { mut s =>
-        s.app.rt.now = now
+        s.app.rt.now = (now / 1000.0).floor() * 1000.0
         s.app.draw()
         s.app.settle()
         s.app.draw()
@@ -91,8 +91,10 @@ priv fn with<R>(handle: u64, move other: R, f: (mut State) -> R) -> R {
     })
 }
 
+/// The element that a canvas moves. It is 0 when `dom` is gone, or when its number belongs to something else by now.
 priv fn State.child_of(s: State, dom: u32) -> u32 {
     let at = s.app.rt.by_dom.get_cloned(dom.to_u64()) ?? 0
+    if at == 0 || !s.app.rt.old.has_attr(at, "data-canvas") { return 0 }
     let kid = s.app.rt.old.nodes[at.to_u64()].first
     s.app.rt.old.nodes[kid.to_u64()].dom
 }
@@ -117,8 +119,11 @@ priv fn State.place(mut s: State, at: u64) {
 /// A second went by. Says whether something on the page shows the time.
 @export("vein_tick") pub fn vein_tick(h: u64) -> bool { with(h, false, { mut s => s.app.tick() }) }
 
-/// After a patch the element that a canvas moves can be another one.
+/// After a patch the element that a canvas moves can be another one. A canvas that is gone is forgotten:
+/// its place would go to the page itself, or to the next canvas that gets its number.
 priv fn State.follow(mut s: State) {
+    let here: Vec<Canvas> = [c for c in s.canvases if s.child_of(c.dom) != 0]
+    s.canvases = here
     for i in 0..s.canvases.len() {
         let child = s.child_of(s.canvases[i].dom)
         if child != s.canvases[i].child { s.canvases[i].child = child; s.place(i) }

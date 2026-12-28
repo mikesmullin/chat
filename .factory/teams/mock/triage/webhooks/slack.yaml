@@ -1,0 +1,12 @@
+apiVersion: chat/v1
+kind: Webhook
+metadata:
+  name: slack
+  team: mock
+  activity: triage
+  description: Messages of Slack. A thread is one task.
+spec:
+  enabled: true
+  inbox: Chat
+  list: Slack
+  column: todo      # or backlog, where it waits for a person

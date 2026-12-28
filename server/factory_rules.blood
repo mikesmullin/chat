@@ -12,7 +12,7 @@ const WORKER_KEYS: str = "name team activity mcp tools allowlist toolAcl isolati
 const AUTOMATION_KEYS: str = "name description enabled team activity params request requester note continueExistingConversation worker harness runner environmentId secrets mcpServers workerHost computerUseModel idleTimeoutMinutes required_repos requiredRepos triggers stage extends"
 const JUDGE_KEYS: str = "scope_mode scopeMode name description runner secrets mcpServers workers agents output labels passingScore samplingRate model selfImprovement stages extends"
 const RUNNER_KEYS: str = "name team activity prewarmedPool workerHost capabilities description setupCommands instanceShape failureSessionRetentionMinutes platform extends"
-const WEBHOOK_KEYS: str = "name team activity description secretName enabled"
+const WEBHOOK_KEYS: str = "name team activity description secretName enabled inbox list column factory project chat titleTemplate promptTemplate referenceId events"
 
 /// What an automation can wait for.
 const EVENTS: [(str, str); 10] = [
@@ -105,8 +105,8 @@ pub fn defs_of(mut h: vein.Heap, path: str, text: str, mut out: Vec<Def>, mut pr
     for d in docs {
         let said = h.field_str(d, "kind")
         let of = match said { "Factory" | "Blueprint" => "factory", "Worker" | "Agent" => "worker", "Judge" => "judge", "Automation" => "automation", "StagePrompt" => "stage_prompt", "Runner" => "runner", "Benchmark" => "benchmark", "Exercise" => "exercise", "Webhook" => "webhook", "" => kind, _ => "" }
-        // A cron, a job or a project is no part of the factory.
-        if of.is_empty() { continue }
+        // A cron, a job or a project is no part of the factory, and neither is an agent that only jobs use.
+        if of.is_empty() || of == "worker" && path.starts_with("jobs/") { continue }
         if !is_map(d) { bad_def(mut problems, path, "it has to be a mapping"); continue }
         if of == "factory" || of == "benchmark" || of == "exercise" { out.push(Def { path: path.clone(), kind: of.clone(), name: if of == "factory" { "" } else { name.clone() }, doc: d, alone: docs.len() == 1 }); continue }
         let doc = flat(mut h, d)
@@ -440,7 +440,8 @@ pub fn check_defs(h: vein.Heap, defs: Vec<Def>, files: Vec<str>, team_workers: V
             "runner" => { check_keys(h, d, RUNNER_KEYS, mut out); check_runner(h, d, mut out) },
             "webhook" => {
                 check_keys(h, d, WEBHOOK_KEYS, mut out)
-                if there(h, d.doc, "secretName") && !is_text(h, h.field(d.doc, "secretName")) { bad_def(mut out, d.path, "secretName has to be text") }
+                let why = hook_why(h, d.doc)
+                if !why.is_empty() { bad_def(mut out, d.path, why) }
                 if there(h, d.doc, "enabled") && !(h.field(d.doc, "enabled") is .Bool(_)) { bad_def(mut out, d.path, "enabled is true or false") }
             },
             _ => {},

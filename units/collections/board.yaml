@@ -1,0 +1,13 @@
+collection: board
+title: Task board
+icon: kanban
+doc: Tasks by column, and one task with what worked on it.
+cover: {component: kanban-card, state: "Doing"}
+components:
+  - kanban-card
+  - task-detail
+  - task-row
+  - task-priority
+  - task-wait-dashboard
+  - backlog-gate
+  - session-state

@@ -71,8 +71,8 @@ pub fn is_ref(s: str) -> bool {
 
 /// Takes the definitions for one writer. The others wait.
 pub fn hold(root: str) -> std.os.Fd from {} needs { std.sys.Fs } fails { Stop } {
-    let fd = std.sys.Fs.open("$root/.lock", .ReadWriteCreate) catch { e => fail Stop.Broken { why: "$root/.lock: ${e}" } }
-    if (try std.sys.Fs.lock(fd, .Exclusive)).err() is .Some(e) { let _ = (try std.sys.Fs.close(move fd)).ok(); fail Stop.Broken { why: "$root/.lock: ${e}" } }
+    let fd = std.sys.Fs.open("$root/.files.lock", .ReadWriteCreate) catch { e => fail Stop.Broken { why: "$root/.files.lock: ${e}" } }
+    if (try std.sys.Fs.lock(fd, .Exclusive)).err() is .Some(e) { let _ = (try std.sys.Fs.close(move fd)).ok(); fail Stop.Broken { why: "$root/.files.lock: ${e}" } }
     fd
 }
 pub fn let_go(move fd: std.os.Fd) needs { std.sys.Fs } { let _ = (try std.sys.Fs.close(move fd)).ok() }

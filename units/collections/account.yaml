@@ -1,0 +1,12 @@
+collection: account
+title: Account and settings
+icon: user-circle
+doc: Who is signed in, their tokens, and the settings of the instance.
+cover: {component: profile-panel, state: "Profile"}
+components:
+  - profile-panel
+  - identity-switcher
+  - pat-section
+  - settings-panel
+  - presence
+  - perf-badge

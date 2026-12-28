@@ -41,14 +41,14 @@ priv fn text(s: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(s) }
 
 // ── The tree of a session ───────────────────────────────────────────────────────────────────────
 
-const NODES: str = "SELECT n.id, n.parent_id, n.seq, n.depth, n.kind, n.participant_id, p.handle, n.content, n.role, n.payload, n.meta, n.visible, n.goto_enabled, n.goto_label, n.ts, n.duration_ms, n.tool_name, n.tool_call_id, n.ok, n.denied FROM nodes n LEFT JOIN participants p ON p.id = n.participant_id WHERE n.conversation_id = ? ORDER BY n.seq"
+const NODES: str = "SELECT n.id, n.conversation_id AS session_id, n.parent_id, n.seq, n.depth, n.kind, n.participant_id, p.handle, n.content, n.role, n.payload, n.meta, n.visible, n.goto_enabled, n.goto_label, n.ts, n.duration_ms, n.tool_name, n.tool_call_id, n.ok, n.denied FROM nodes n LEFT JOIN participants p ON p.id = n.participant_id WHERE n.conversation_id = ? AND n.seq > ? ORDER BY n.seq"
 const NODE_CASTS: [(str, str); 6] = [("payload", "json"), ("meta", "json"), ("visible", "bool"), ("goto_enabled", "bool"), ("ok", "bool"), ("denied", "bool")]
 
 /// The events in their order. A parent is always older than its child, so one walk from the newest finds the branch.
 priv fn session_tree(mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
     let id = arg_str(h, args, "id")
     let at = ask_rows("SELECT event_id FROM cursor WHERE conversation_id = ? AND participant_id = 0", [text(id)])?
-    let rows = from_rows(mut h, ask_rows(NODES, [text(id)])?, [c.clone() for c in NODE_CASTS])
+    let rows = from_rows(mut h, ask_rows(NODES, [text(id), int(arg(h, args, "after").num().to_i64())])?, [c.clone() for c in NODE_CASTS])
     let want = if at.items.is_empty() { "" } else { let v = from_sql(mut h, at.items[0][0]); h.text_of(v) }
     let on: Vec<bool> = [false for _ in 0..rows.len()]
     let i = rows.len()

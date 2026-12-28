@@ -1,0 +1,29 @@
+collection: tool-calls
+title: Tool calls
+icon: wrench
+doc: "What an agent did, as cards in a chat: commands, scripts, the browser, workers and plans."
+cover: {component: tool-bash-card, state: "Expanded"}
+components:
+  - card
+  - fold-card
+  - fold-pre
+  - group-card
+  - item-group
+  - group-item
+  - work-group-card
+  - tool-card
+  - tool-call-card
+  - tool-bash-card
+  - tool-browser-open-card
+  - tool-browser-evaluate-card
+  - tool-codemode-card
+  - tool-vcs-pr-card
+  - tool-label-card
+  - tool-group-card
+  - tool-count
+  - slack-tool-card
+  - diff-card
+  - task-card
+  - task-list
+  - task-state
+  - stage-event-card

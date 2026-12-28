@@ -1,0 +1,9 @@
+apiVersion: chat/v1
+kind: Webhook
+metadata:
+  name: deploys
+  team: mock
+  activity: delivery
+  description: Says that a new version is out. It has no inbox, because only the automation after-deploy waits for it.
+spec:
+  enabled: true

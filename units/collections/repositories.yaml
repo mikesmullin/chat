@@ -1,0 +1,12 @@
+collection: repositories
+title: Repositories
+icon: git-branch
+doc: The repositories, their worktrees and their settings.
+cover: {component: repo-card, state: "Open"}
+components:
+  - repos-menu
+  - repo-card
+  - repo-panel
+  - worktrees-menu
+  - worktree-config
+  - target-form

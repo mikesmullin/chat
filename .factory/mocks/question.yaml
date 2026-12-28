@@ -1,0 +1,11 @@
+# General questions. Each one is a chat.
+# The mock sends one of them at random. {n} is the number of the ticket or thread, and {id} is new each time.
+# What is in later comes about the same thing again.
+team: mock
+webhook: question
+send:
+  - first: {"title":"Which tests cover the tiles?","question":"Which tests cover the code that draws the tiles, and what do they leave out?","asked":"{id}"}
+  - first: {"title":"What does the cache keep?","question":"Explain in three sentences what the cache of atlas keeps, and for how long.","asked":"{id}"}
+  - first: {"title":"Name for the new layer","question":"We need a short name for the layer with the footpaths. Give me five.","asked":"{id}"}
+  - first: {"title":"Summary of the week","question":"Sum up what changed in lantern this week, for people who do not write code.","asked":"{id}"}
+  - first: {"title":"Who knows the import?","question":"Who changed the import last, and why?","asked":"{id}"}

@@ -43,7 +43,7 @@ pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sy
     fn handle(mut c: hyper.Ctx) -> http.Response {
         let id = c.route()
         // The pages are single-page, so any path gets the HTML. A wrong path of the API must not.
-        if id == http.NO_ROUTE && c.path().starts_with("/api/") { return hyper.problem(404, "route_missing", "There is no such route.", "GET /openapi.json lists them.") }
+        if id == http.NO_ROUTE && (c.path().starts_with("/api/") || c.path().starts_with("/wh/")) { return hyper.problem(404, "route_missing", "There is no such route.", "GET /openapi.json lists them.") }
         if id == http.NO_ROUTE || id < first || (id - first).to_u64() >= w.routes.len() { return hyper.App.handle(mut c) }
         let r = w.routes[(id - first).to_u64()]
         if !(c.method() is .Get | .Head) && is_foreign(c) { return hyper.problem(403, "other_site", "Another site sent this request.", "Send it from the page of this server.") }
@@ -86,12 +86,12 @@ priv fn file_answer(a: Answer) -> http.Response needs { std.sys.Fs } {
 priv fn answer(w: World, r: Route, c: hyper.Ctx) -> Answer needs { Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { Stop } {
     let h = r.heap.clone()
     // A sign-in and a sign-out work with an old token too. Everything else needs one that is good, or none.
-    let who = if r.cookie.is_empty() { actor_of(c)? } else { actor_of(c) catch { Stop.Refused { .. } => Actor {}, e => fail e } }
+    let who = if r.open { Actor {} } else if r.cookie.is_empty() { actor_of(c)? } else { actor_of(c) catch { Stop.Refused { .. } => Actor {}, e => fail e } }
     who.may(r.needs)?
     let args = r.inputs_of(c, mut h)?
     args.push(("now", vein.Val.Num((std.sys.Clock.wall().ns / 1_000_000).to_f64())))
     args.push(("new_id", h.str(std.text.to_hex(std.sys.Random.bytes(8) ?? []))))
-    for (n, v) in [("me", vein.Val.Num(who.id.to_f64())), ("me_name", h.str(who.name)), ("me_handle", h.str(handle_of(who.name))), ("admin", vein.Val.Bool(who.admin)), ("device", vein.Val.Num(who.device.to_f64()))] { args.push((n.clone(), v)) }
+    for (n, v) in [("me", vein.Val.Num(who.id.to_f64())), ("me_name", h.str(who.name)), ("me_handle", h.str(handle_of(who.name))), ("admin", vein.Val.Bool(who.admin)), ("device", vein.Val.Num(who.device.to_f64())), ("mock", vein.Val.Bool(w.mock))] { args.push((n.clone(), v)) }
     let token = vein.Val.Null
     if r.token is .Some(mark) { for (n, v) in token_new(mut h, mark)? { if n == "token" { token = v } else { args.push((n.clone(), v)) } } }
     let code = r.code.clone()
@@ -128,7 +128,6 @@ priv fn watch(dir: str) needs { std.sys.Fs, std.sys.Process, http.SseHub, std.ta
 const RESTART: u8 = 75
 
 const UNITS: str = "units"
-const DATABASE: str = "data/app.db"
 /// Not 3040, which is the port of the Rust app.
 const PORT: u16 = 3041
 
@@ -147,30 +146,54 @@ priv fn keep_copy(database: str, tables: Vec<Table>) needs { Data, std.sys.Fs, s
     std.sys.Stdio.eprintln("the schema changes, so there is a copy: $dir/backups/$stamp-$name")
 }
 
+/// What is wrong with the units. Without it, one wrong character in a unit takes all its routes away, and nobody knows why.
+priv fn tell_issues(w: World) needs { std.sys.Stdio } {
+    for (path, why) in w.broken { std.sys.Stdio.eprintln("$path: $why") }
+    for r in w.routes { for i in r.issues { std.sys.Stdio.eprintln("${r.file} ${r.name} ${i.at}: ${i.why}") } }
+    for t in w.tables { for i in t.issues { if i.level == .Error { std.sys.Stdio.eprintln("${t.file} ${i.at}: ${i.why}") } } }
+}
+
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, hyper.BadConfig, DbError } {
-    let port = std.num.parse_u64((try std.os.env("HARNESS_PORT")).ok() ?? "") ?? PORT.to_u64()
-    let database = (try std.os.env("HARNESS_DATA")).ok() ?? DATABASE
-    let .Some(options) = hyper.supervise(hyper.Serve { port: port.to_u16(), max_body: MAX_BODY })? else { return }
+    let c = cli_of(std.os.args())
+    // The supervisor starts this program again, with the same arguments, as its child. Only the parent has the lock.
+    let parent = !hyper.internal.sp_inside()
+    if parent {
+        if cli_run(c) is .Some(code) { std.sys.Process.exit(code) }
+        std.sys.Fs.make_dir_all(c.root)?
+        if !c.nolock { let why = lock_take(c.root, c.mock); if !why.is_empty() { std.sys.Stdio.eprintln("chat: $why"); std.sys.Process.exit(1) } }
+    }
+    defer { if parent && !c.nolock { lock_drop(c.root) } }
+    let config = config_of(c.root) catch { e => { std.sys.Stdio.eprintln("chat: ${stop_why(e)}"); Config {} } }
+    let port = if c.port > 0 { c.port } else { config.port }
+    let .Some(options) = hyper.supervise(hyper.Serve { port, max_body: MAX_BODY })? else { return }
     let w = World.load(UNITS)
-    if (try std.os.env("HARNESS_FILES")).ok() is .Some(dir) { w.files = dir }
-    std.sys.Fs.make_dir_all(w.files)?
-    std.sys.Fs.make_dir_all("data")?
-    provide { std.tasks.PoolTasks, SqliteData(database), http.SseHub.Memory(http.SseHubConfig {}), hyper.Source.None } {
-        // Without this line, one wrong character in a unit takes all its routes away, and nobody knows why.
-        for (path, why) in w.broken { std.sys.Stdio.eprintln("$path: $why") }
+    w.files = c.root.clone()
+    w.mock = c.mock
+    w.model = config.model.clone()
+    w.limits = config.limits.clone()
+    let database = if c.mock { "${c.root}/mock.db" } else { "${c.root}/app.db" }
+    provide { std.tasks.PoolTasks, SqliteData(database), http.SseHub.Memory(http.SseHubConfig {}), hyper.Source.None, MockBrain(3_000, 9_000) } {
         keep_copy(database, w.tables)?
         for line in migrate(w.heap, w.tables) catch { e => { std.sys.Stdio.eprintln("harness: the database does not take the schema: ${e.why()}"); fail e } } { std.sys.Stdio.eprintln("migrated $line") }
         check_sql(mut w.routes)
-        for r in w.routes { for i in r.issues { std.sys.Stdio.eprintln("${r.file} ${r.name} ${i.at}: ${i.why}") } }
-        for t in w.tables { for i in t.issues { if i.level == .Error { std.sys.Stdio.eprintln("${t.file} ${i.at}: ${i.why}") } } }
+        tell_issues(w)
+        let h = vein.Heap.new()
+        w.factories_sync(mut h) catch { e => std.sys.Stdio.eprintln("the factories: ${stop_why(e)}") }
+        match (try w.jobs("jobs.sync", mut h, [])) {
+            .Ok(said) => { let bad = h.field(said, "problems"); for i in 0..bad.len() { std.sys.Stdio.eprintln("a job: ${h.json_str(h.at(bad, i))}") } },
+            .Err(e) => std.sys.Stdio.eprintln("the jobs: ${stop_why(e)}"),
+        }
         provide {
             // Units is outside of the files, so it can refuse a wrong path of the API before the files answer with the page.
             EngineLive(UNITS), Engine.App, hyper.static_files.Plugin(hyper.static_files.Config { root: "web/public", fallback: "index.html" }), Units(w), hyper.openapi.Serve(hyper.openapi.Options { docs_path: "" }), hyper.mcp.Mcp(hyper.mcp.Options {}),
         } {
-            std.sys.Stdio.eprintln("http://127.0.0.1:$port/storybook  /db  /api  /openapi.json  /mcp")
+            std.sys.Stdio.eprintln("http://127.0.0.1:$port/  /inbox  /board  /cycles  /jobs  /chats  /storybook  /db  /api  /openapi.json  /mcp")
             scope {
                 let eyes = fork { watch(UNITS)? }
                 defer std.tasks.Task.cancel(move eyes)
+                // Without the mock nothing can answer a turn yet, so the queue only fills.
+                let hands = fork { if w.mock { w.run_line()? } }
+                defer std.tasks.Task.cancel(move hands)
                 hyper.run_live(options)?
             }
         }

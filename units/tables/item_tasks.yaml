@@ -1,0 +1,10 @@
+table: item_tasks
+group: Queue
+doc: Which tasks were made from an item. An item can have many tasks, and a task can have many items.
+key: [item_id, task_id]
+columns:
+  item_id: {type: text, not_null: true, ref: inbox_items.id, on_delete: cascade, doc: The item.}
+  task_id: {type: text, not_null: true, ref: workunit.id, on_delete: cascade, doc: The task.}
+  created_at: {type: time, not_null: true, doc: When they were linked.}
+indexes:
+  item_tasks_by_task: [task_id]

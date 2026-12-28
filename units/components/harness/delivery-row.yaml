@@ -1,0 +1,37 @@
+component: delivery-row
+group: Queue
+doc: One event that came in on a webhook, and what it began.
+width: 420px
+props:
+  entry: {type: obj, required: true, doc: "{webhook, team, activity, kind, title, outcome, created_at, task_id}, as GET /api/inbox/recent has it."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  open: "{task_id}, when it belongs to a task."
+derive:
+  look: "{'slack.message': ['slack-logo', 'Slack'], 'email.message': ['envelope-simple', 'Mail'], 'jira.issue': ['ticket', 'Ticket'], 'jira.comment': ['ticket', 'Ticket']}[entry.kind ?? ''] ?? (entry.kind == null ? ['chat-circle', 'Question'] : ['brackets-curly', 'JSON'])"
+  bad: "contains(entry.outcome ?? '', 'nothing began')"
+on:
+  open: "when entry.task_id: emit open {task_id: entry.task_id}"
+template: |
+  <div class="dl {entry.task_id ? 'is-link' : ''}" @click="open">
+    <i class="ph ph-{look[0]} dl-icon" title={look[1]}/>
+    <div class="dl-text"><span class="dl-title">{entry.title}</span><span class="dl-out {bad ? 'is-bad' : ''}">{entry.webhook} · {entry.outcome}</span></div>
+    <span class="dl-time"><Reltime at={entry.created_at} now={now}/></span>
+  </div>
+css: |
+  .dl { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 4px 12px; border-top: 1px solid var(--line); }
+  .dl.is-link { cursor: pointer; }
+  .dl.is-link:hover .dl-title { text-decoration: underline; }
+  .dl-icon { flex: none; font-size: 17px; color: var(--muted); }
+  .dl-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+  .dl-title, .dl-out { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dl-title { font-size: 13px; }
+  .dl-out { color: var(--gray-dim); font-size: 11.5px; }
+  .dl-out.is-bad { color: var(--pastel-red); }
+  .dl-time { flex: none; min-width: 26px; text-align: right; color: var(--gray-dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+states:
+  - {name: Slack, props: {now: 1798300830000, entry: {webhook: slack, kind: slack.message, title: "ann: The map jumps two levels when I scroll once.", outcome: a task is in todo, task_id: a1, created_at: 1798300826000}}}
+  - {name: Mail, props: {now: 1798300830000, entry: {webhook: email, kind: email.message, title: "Re: Wrong street name", outcome: the task is in todo again, task_id: a2, created_at: 1798300800000}}}
+  - {name: Ticket, props: {now: 1798300830000, entry: {webhook: jira, kind: jira.issue, title: "MAP-31 Show the scale of the map", outcome: "kept, and nothing began: factory_missing", created_at: 1798300700000}}}
+  - {name: Unknown shape, props: {now: 1798300830000, entry: {webhook: alerts, kind: "", title: "Alert: Disk almost full on tiles-2", outcome: a task is in todo, task_id: a3, created_at: 1798300400000}}}
+  - {name: Question, props: {now: 1798300830000, entry: {webhook: question, title: "Which tests cover the tiles?", outcome: a chat began, created_at: 1798290830000}}}

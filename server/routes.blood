@@ -31,6 +31,8 @@ pub struct Route {
     /// How a new token starts, for a route that makes one, and what happens to the cookie: `set` or `clear`.
     pub token: Option<str> = .None
     pub cookie: str = ""
+    /// The route finds out by itself who calls, so a token in its header is none of a user.
+    pub open: bool = false
     /// A function of the host, in place of statements.
     pub run: str = ""
     /// The host function answers with a `path` and a `type`, and the caller gets the bytes of that file.
@@ -132,6 +134,8 @@ pub fn read_api(h: vein.Heap, unit: vein.Val, file: str) -> Vec<Route> {
         if own.has(u, "status") { r.status = own.field(u, "status").num().to_u64().to_u16() }
         r.tool = own.truthy(own.field(u, "tool"))
         r.one = own.truthy(own.field(u, "one"))
+        r.open = own.truthy(own.field(u, "open"))
+        if r.open && (r.needs.len() != 1 || r.needs[0] != "anyone") { r.issues.push(bad("open", "it asks nobody who they are, so `needs` is anyone")) }
         r.heap = move own
         r.code = move code
         out.push(r)
@@ -187,10 +191,11 @@ priv fn read_inputs(own: vein.Heap, mut r: Route) {
         let at = if r.path.contains("{$iname}") { "path" } else if own.has(x, "at") { own.field_str(x, "at") } else if verb == "GET" || verb == "DELETE" { "query" } else { "body" }
         let ty = own.field_str(x, "type")
         match ty { "str" | "int" | "num" | "bool" | "enum" | "any" => {}, _ => r.issues.push(bad("in.$iname", "`$ty` is no type: use str, int, num, bool, enum or any")) }
-        match at { "path" | "query" | "body" => {}, _ => r.issues.push(bad("in.$iname", "`at` is path, query or body")) }
+        match at { "path" | "query" | "body" => {}, "header" | "raw" => if ty != "str" { r.issues.push(bad("in.$iname", "a header and a raw body are text, so the type is str")) }, _ => r.issues.push(bad("in.$iname", "`at` is path, query, body, header or raw")) }
         if ty == "enum" && own.field(x, "options").len() == 0 { r.issues.push(bad("in.$iname", "an enum needs `options`")) }
         r.inputs.push(Input { name: iname, at: at.clone(), ty, required: at == "path" || own.truthy(own.field(x, "required")), spec: x })
     }
+    if r.inputs.any({ x => x.at == "raw" }) && r.inputs.any({ x => x.at == "body" }) { r.issues.push(bad("in", "a raw body is all of the body, so there are no other fields")) }
     for part in r.path.split("{") {
         if part.contains("}") {
             let hole = part.split("}")[0].clone()
@@ -421,6 +426,8 @@ pub fn Route.inputs_of(r: Route, c: hyper.Ctx, mut h: vein.Heap) -> Vec<(str, ve
                 hole = holes.find_index({ n => n == x.name }) ?? 0
                 match c.req.param(hole) { .Some(s) => { let raw: [u8] = s; let t = percent(raw); .Some(h.str(t)) }, .None => .None }
             },
+            "header" => match c.header(x.name.replace("_", "-")) { .Some(s) => .Some(h.str(s)), .None => .None },
+            "raw" => match (try std.text.from_utf8(c.req.body_bytes().to_vec())) { .Ok(s) => .Some(h.str(s)), .Err(_) => { issues.push(wrong(x, "malformed", "The body has to be UTF-8.")); .None } },
             "query" => match query.find({ q => q.0 == x.name }) { .Some(q) => .Some(h.str(q.1)), .None => .None },
             _ => if h.has(body, x.name) { .Some(h.field(body, x.name)) } else { .None },
         }
@@ -440,18 +447,20 @@ priv fn Route.checks(_r: Route, steps: Vec<Step>) needs { Data } fails { Stop } 
 }
 
 /// The checks of a route that a function of the host does.
-pub fn Route.guarded(r: Route, h: vein.Heap, args: Vec<(str, vein.Val)>) needs { Data } fails { Stop } {
+pub fn Route.guarded(r: Route, h: vein.Heap, args: Vec<(str, vein.Val)>) needs { Data } fails { Stop } { r.checks(r.steps(h, args))? }
+
+/// The statements with their values, for a write that does more than the route.
+pub fn Route.steps(r: Route, h: vein.Heap, args: Vec<(str, vein.Val)>) -> Vec<Step> {
     let steps: Vec<Step> = []
     for k in 0..r.sql.len() { let (text, names) = r.sql[k]; steps.push(Step { sql: text.clone(), params: bind(h, args, names), must: r.must[k].clone() }) }
-    r.checks(steps)?
+    steps
 }
 
 priv fn bind(h: vein.Heap, args: Vec<(str, vein.Val)>, names: Vec<str>) -> Vec<bsqlite.OwnedVal> { [match args.find({ a => a.0 == n }) { .Some(a) => to_sql(h, a.1), .None => bsqlite.OwnedVal.Null } for n in names] }
 
 /// Runs the statements, all or none, and shapes the last answer.
 pub fn Route.statements(r: Route, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
-    let steps: Vec<Step> = []
-    for k in 0..r.sql.len() { let (text, names) = r.sql[k]; steps.push(Step { sql: text.clone(), params: bind(h, args, names), must: r.must[k].clone() }) }
+    let steps = r.steps(h, args)
     // A route that only reads never waits for one that writes.
     let done = if r.verb == "GET" { r.checks(steps)?; let last = steps[steps.len() - 1]; try Data.read(last.sql, last.params) } else { try Data.write(steps) }
     let rows = match done {
@@ -548,7 +557,8 @@ pub fn Route.endpoint(r: Route, world: vein.Heap, id: u32, tables: Vec<Table>, m
         let default = h.field(x.spec, "default")
         let default_json = if default is .Null { "" } else { h.json_str(default) }
         if x.at == "body" { fields.push(hyper.Field { name: x.name.clone(), ty: type_of(x.ty), required: x.required, doc: h.field_str(x.spec, "doc"), rules: rules_of(h, x), default_json }) }
-        else { e.params.push(hyper.Param { name: x.name.clone(), wire: x.name.clone(), at: if x.at == "path" { .Path } else { .Query }, ty: type_of(x.ty), required: x.required, doc: h.field_str(x.spec, "doc"), rules: rules_of(h, x), default_json }) }
+        else if x.at == "raw" { e.body = hyper.Payload { media: "application/json", ty: .Any } }
+        else { e.params.push(hyper.Param { name: x.name.clone(), wire: if x.at == "header" { x.name.replace("_", "-") } else { x.name.clone() }, at: match x.at { "path" => .Path, "header" => .Header, _ => .Query }, ty: type_of(x.ty), required: x.required, doc: h.field_str(x.spec, "doc"), rules: rules_of(h, x), default_json }) }
     }
     if !fields.is_empty() {
         let name = "${r.id()}_input"

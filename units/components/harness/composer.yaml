@@ -11,6 +11,7 @@ props:
   history: {type: list, default: [], doc: "What this person sent before, oldest first. Arrow up goes back through it."}
   reply: {type: obj, doc: "Who a direct reply goes to: {name, icon, accent}."}
   image: {type: str, default: "", doc: The address of the picture that goes along.}
+  pictures: {type: bool, default: true, doc: The button for a picture. A page that cannot take one hides it.}
   waiting: {type: bool, doc: A turn runs. The button stops it.}
   stopping: {type: bool, doc: The stop is on its way.}
   tree_open: {type: bool, doc: The history tree is open and takes the arrows and Enter.}
@@ -89,7 +90,7 @@ template: |
         </div>
         <div class="composer-row">
           <slot/>
-          <button type="button" class="composer-attach" title="Attach an image" aria-label="Attach an image" @click="attach"><i class="ph ph-image-square"/></button>
+          <button :if="pictures" type="button" class="composer-attach" title="Attach an image" aria-label="Attach an image" @click="attach"><i class="ph ph-image-square"/></button>
           <button :if="waiting && !new_chat" type="button" class="btn-stop" disabled={stopping} title={stopping ? 'Stopping…' : 'Stop'} @click="stop"><i class="ph ph-stop"/></button>
           <button :else type="button" class="btn-primary" disabled={empty || (tree_open && !new_chat)} title="Send" @click="send"><i class="ph ph-arrow-up"/></button>
         </div>
@@ -283,7 +284,7 @@ css: |
   .is-new.composer::before { display: none; }
   .is-new .draft-ta { height: 96px; }
   .is-new .composer-attach { order: -1; margin-right: 0; }
-  .is-new .btn-primary { margin-left: auto; }
+  .is-new .btn-primary, .composer-row > .btn-primary:first-child { margin-left: auto; }
   .is-new.composer:has(.draft-ta:focus) .composer-box {
     box-shadow:
       0 0 20px 3px color-mix(in srgb, var(--composer-glow) 35%, transparent),
@@ -291,6 +292,7 @@ css: |
   }
 states:
   - {name: Empty, props: {history: [Read the config and tell me which model it points at., Now run the tests.]}}
+  - {name: Without pictures, props: {pictures: false}}
   - {name: Draft, props: {draft: Keep the tiles for a day and not for ten minutes.}}
   - name: Phrases and a reply
     props:

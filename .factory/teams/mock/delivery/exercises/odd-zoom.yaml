@@ -1,0 +1,5 @@
+apiVersion: chat/v1
+kind: Exercise
+metadata: {name: Odd zoom}
+spec:
+  prompt: At zoom level 0 the map is empty. Say why.

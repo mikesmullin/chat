@@ -5,7 +5,7 @@ namespace harness
 pub const CAPABILITIES: [str; 14] = ["session.create", "session.invite", "agent.create", "automation.create", "project.create", "sandbox.create", "repo.manage", "pr.create", "pr.review", "pr.merge", "job.manage", "job.trigger", "inbox.manage", "mcp.manage"]
 
 /// The names that every rule and statement of a route can use besides its inputs.
-pub const GIVEN: [str; 7] = ["now", "new_id", "me", "me_name", "me_handle", "admin", "device"]
+pub const GIVEN: [str; 8] = ["now", "new_id", "me", "me_name", "me_handle", "admin", "device", "mock"]
 
 // Not the name that the Rust harness has: a browser sends the cookies of 127.0.0.1 to every port.
 const COOKIE: str = "harness_blood"

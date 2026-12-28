@@ -1,0 +1,101 @@
+api: inbox
+base: /api/inbox
+doc: "What came in, by inbox and list. An item becomes a task and stays, until a person deletes it."
+needs: user
+errors:
+  list_missing: {status: 404, message: There is no such list., fix: "Read the ids from GET /api/inbox."}
+  item_missing: {status: 404, message: There is no such item., fix: "Read the ids from GET /api/inbox/lists/{id}/items."}
+  no_work: {status: 409, message: "A task needs a blueprint or a project group before it can go to Todo.", fix: "Send factory_id or project, or let it begin in backlog."}
+  definition_missing: {status: 409, message: The blueprint has no definition on disk., fix: Choose another one.}
+  task_moved: {status: 409, message: Someone else moved this task just now., fix: Read it again.}
+  factory_missing: {status: 404, message: There is no such blueprint., fix: "Read the ids from GET /api/factory/factories."}
+  project_missing: {status: 404, message: There is no such project group., fix: "Read the names from GET /api/projects."}
+  both: {status: 422, message: "A task has a blueprint or a project group, and not both."}
+routes:
+  lists:
+    get: ""
+    doc: "Every list with its inbox, and how many of its items have no task yet."
+    tool: true
+    sql: |
+      SELECT l.id, l.name, l.inbox_id, i.name AS inbox, i.team, i.activity,
+             (SELECT count(*) FROM inbox_items x WHERE x.list_id = l.id) AS items,
+             (SELECT count(*) FROM inbox_items x WHERE x.list_id = l.id AND NOT EXISTS (SELECT 1 FROM item_tasks t WHERE t.item_id = x.id)) AS fresh
+      FROM inbox_lists l JOIN inboxes i ON i.id = l.inbox_id ORDER BY i.team, i.activity, i.name, l.name
+    out: [{id: str, name: str, inbox_id: str, inbox: str, team: str, activity: str, items: int, fresh: int}]
+  recent:
+    get: /recent
+    doc: "What came in last on the webhooks, and what it began. An event without an item is one that began a chat."
+    tool: true
+    in:
+      limit: {type: int, min: 1, max: 200, default: 30}
+    sql: |
+      SELECT l.id, l.team, l.activity, l.webhook, l.outcome, l.created_at, l.item_id, l.task_id, l.session_id, i.kind, i.event, coalesce(nullif(i.title, ''), c.title, l.webhook) AS title
+      FROM webhook_log_entries l LEFT JOIN inbox_items i ON i.id = l.item_id LEFT JOIN conversation c ON c.id = l.session_id
+      ORDER BY l.id DESC LIMIT :limit
+    out: [{id: int, team: str, activity: str, webhook: str, outcome: str, created_at: time, item_id: str, task_id: str, session_id: str, kind: str, event: str, title: str}]
+  all:
+    get: /items
+    doc: "The items of every list, or of one, the newest first, with the beginning of what they say."
+    tool: true
+    in:
+      list: {type: str, doc: Only of this list., example: li-tickets}
+      fresh: {type: bool, default: false, doc: Only those without a task.}
+      find: {type: str, max: 200, doc: Only with this text in the title.}
+      limit: {type: int, min: 1, max: 500, default: 100}
+    sql: |
+      SELECT i.id, i.list_id, i.source, i.kind, i.event, i.external_key, i.title, substr(i.text, 1, 160) AS preview, i.created_at, (SELECT count(*) FROM item_tasks t WHERE t.item_id = i.id) AS tasks
+      FROM inbox_items i
+      WHERE (:list IS NULL OR i.list_id = :list) AND (:find IS NULL OR instr(lower(i.title), lower(:find)) > 0) AND (NOT :fresh OR NOT EXISTS (SELECT 1 FROM item_tasks t WHERE t.item_id = i.id))
+      ORDER BY i.created_at DESC, i.id LIMIT :limit
+    out: [{id: str, list_id: str, source: str, kind: str, event: str, external_key: str, title: str, preview: str, created_at: time, tasks: int}]
+  items:
+    get: /lists/{id}/items
+    doc: "The items of a list, the newest first."
+    tool: true
+    in:
+      id: {type: str, example: li-tickets}
+      limit: {type: int, min: 1, max: 500, default: 100}
+      offset: {type: int, min: 0, default: 0}
+    sql: |
+      SELECT i.id, i.source, i.kind, i.event, i.external_key, i.title, i.created_at, (SELECT count(*) FROM item_tasks t WHERE t.item_id = i.id) AS tasks
+      FROM inbox_items i WHERE i.list_id = :id ORDER BY i.created_at DESC, i.id LIMIT :limit OFFSET :offset
+    out: [{id: str, source: str, kind: str, event: str, external_key: str, title: str, created_at: time, tasks: int}]
+  item:
+    get: /items/{id}
+    doc: "One item as it came, with the tasks that were made from it, and with everything that came in about the same thing."
+    tool: true
+    in:
+      id: {type: str, example: it-scale}
+    sql: SELECT * FROM inbox_items WHERE id = :id
+    one: true
+    none: item_missing
+    parts:
+      tasks: SELECT w.id, w.summary, w.kanban, w.error, w.session_id, w.run_id FROM item_tasks t JOIN workunit w ON w.id = t.task_id WHERE t.item_id = :id ORDER BY t.created_at
+      thread: SELECT * FROM inbox_items WHERE external_key = (SELECT external_key FROM inbox_items WHERE id = :id) ORDER BY created_at, id LIMIT 100
+    out: {..: inbox_items, tasks: any, thread: [inbox_items]}
+  transfer:
+    post: /items/{id}/tasks
+    doc: "Makes a task from an item. The item stays and refers to it. When a task has the same external key already, the item is linked to that one, and it moves to the column."
+    needs: inbox.manage
+    tool: true
+    in:
+      id: {type: str, example: it-scale}
+      to: {type: enum, options: [backlog, todo], default: backlog}
+      factory_id: {type: str, example: f-maps}
+      project: {type: str}
+    check:
+      - {if: "factory_id != null && project != null", error: both}
+    run: line.transfer
+    out: workunit
+    touches: [inbox, tasks, queue, sessions]
+  delete:
+    delete: /items/{id}
+    doc: Deletes an item. The tasks that were made from it stay.
+    needs: inbox.manage
+    in:
+      id: {type: str, example: it-scale}
+    sql: DELETE FROM inbox_items WHERE id = :id RETURNING id
+    one: true
+    none: item_missing
+    out: {id: str}
+    touches: [inbox]

@@ -1,0 +1,7 @@
+apiVersion: chat/v1
+kind: Agent
+agent:
+  name: reviewer
+  description: Reads what others made
+  model: mock:none
+  system_prompt: You read what others made, and say what has to change.

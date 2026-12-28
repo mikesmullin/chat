@@ -1,0 +1,23 @@
+table: run_steps
+group: Jobs
+doc: "The steps of the stages of a job. A run has all of them from its start, and the queue moves them one after the other."
+columns:
+  id: {type: int, pk: true, auto: true, doc: "The number of the row, which is also the order of the steps."}
+  run_id: {type: int, not_null: true, ref: runs.id, on_delete: cascade, doc: The run.}
+  stage_id: {type: int, not_null: true, ref: run_stages.id, on_delete: cascade, doc: The stage that it belongs to.}
+  fork_id: {type: int, not_null: true, default: 0, doc: "The step that its stage branches from. 0 is a stage of the main line."}
+  kind: {type: text, not_null: true, options: [agent, shell, input, pr, fork], doc: "What does it: an agent, a script, a person, a pull request, or stages at the same time."}
+  text: {type: text, not_null: true, default: "", doc: "The prompt, the script or the question."}
+  agent: {type: text, not_null: true, default: "", doc: The agent of the stage.}
+  model: {type: text, not_null: true, default: "", doc: The model of that agent.}
+  budget_ms: {type: int, not_null: true, default: 0, doc: "How long the stage may take, in milliseconds. After that no step of it begins. 0 is no limit."}
+  state: {type: text, not_null: true, default: waiting, options: [waiting, running, success, failure, aborted, skipped], doc: How far it is.}
+  due_at: {type: int, doc: "When to look for the end of a script, in milliseconds since 1970. A question gets it with its answer."}
+  session_id: {type: text, doc: The chat session of its agent.}
+  error: {type: text, doc: Why it failed.}
+  started_at: {type: time, doc: When it began.}
+  ended_at: {type: time, doc: When it ended.}
+indexes:
+  run_steps_by_run: [run_id, id]
+  run_steps_by_session: [session_id]
+  run_steps_by_due: {on: [due_at], where: "state = 'running'"}

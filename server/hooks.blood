@@ -1,0 +1,278 @@
+/// What comes in on a webhook: who may send it, what it is, and what it begins.
+///
+/// One delivery is one transaction. Either everything that it has to begin is in the database, or nothing is, and the sender can send it again.
+namespace harness
+
+/// A webhook, from webhooks/<name>.yaml below an activity.
+pub struct Hook {
+    pub team: str
+    pub activity: str
+    pub name: str
+    pub on: bool = true
+    /// What the sender has to know. .None is a webhook for everyone, and an empty one is a secret that is missing.
+    pub secret: Option<str> = .None
+    pub inbox: str = ""
+    pub list: str = ""
+    /// Where the task of an item begins. Empty leaves it to a person.
+    pub column: str = ""
+    pub factory: str = ""
+    pub project: str = ""
+    pub chat: bool = false
+    pub title: str = ""
+    pub prompt: str = ""
+    pub key: str = ""
+    pub events: Vec<str> = []
+}
+
+const HOOK_TEXTS: [str; 9] = ["inbox", "list", "column", "factory", "project", "titleTemplate", "promptTemplate", "referenceId", "secretName"]
+
+priv fn hook_str(h: vein.Heap, doc: vein.Val, key: str) -> str { h.text_of(spec(h, doc, key)).trim().clone() }
+
+/// What is wrong with the keys of a webhook, or nothing.
+pub fn hook_why(h: vein.Heap, doc: vein.Val) -> str {
+    for k in HOOK_TEXTS { let v = spec(h, doc, k); if !(v is .Null | .Str { .. }) { return "$k has to be text" } }
+    let (column, chat) = (hook_str(h, doc, "column"), spec(h, doc, "chat"))
+    let has = [k.clone() for k in HOOK_TEXTS if !hook_str(h, doc, k).is_empty()]
+    if !(chat is .Null | .Bool(_)) { return "chat is true or false" }
+    if !["", "backlog", "todo"].any({ c => c == column }) { return "column is backlog or todo" }
+    if !(spec(h, doc, "events") is .Null | .List { .. }) { return "events is a list of event kinds" }
+    if has.contains("factory") && has.contains("project") { return "a webhook has a factory or a project, and not both" }
+    if has.contains("column") && !has.contains("inbox") { return "a task begins with an item, so column needs an inbox" }
+    if chat is .Bool(true) && (has.contains("column") || has.contains("factory")) { return "a chat has no column and no factory" }
+    ""
+}
+
+/// The webhook of this address. The team and the name say which one it is.
+pub fn World.hook_of(w: World, mut h: vein.Heap, team: str, name: str) -> Hook needs { Data, std.sys.Fs } fails { Stop } {
+    if !is_slug(team) || !is_slug(name) { fail refuse("webhook_missing") }
+    // Nearly always it is in the file with its name, so this does not read every file of the data folder.
+    for a in std.sys.Fs.list("${w.files}/teams/$team") ?? [] {
+        if a.kind != .Dir || a.name.starts_with(".") { continue }
+        let .Some(path) = inside(w.files, "teams/$team/${a.name}/webhooks/$name.yaml") else { continue }
+        let text = std.sys.Fs.read_text(path) ?? continue
+        let (docs, _) = docs_of(mut h, text)
+        if docs.len() != 1 || !among(" $name", scalar(h, meta(h, docs[0], "name"))) { continue }
+        return w.hook_read(mut h, docs[0], Hook { team: team.clone(), activity: a.name.clone(), name: name.clone() })?
+    }
+    for r in resources(mut h, w.files, "Webhook") {
+        if r.team == low(team) && scalar(h, meta(h, r.doc, "name")) == name { return w.hook_read(mut h, r.doc, Hook { team: r.team.clone(), activity: r.activity.clone(), name: name.clone() })? }
+    }
+    fail refuse("webhook_missing")
+}
+
+priv fn World.hook_read(w: World, mut h: vein.Heap, doc: vein.Val, base: Hook) -> Hook needs { Data, std.sys.Fs } fails { Stop } {
+    let why = hook_why(h, doc)
+    if !why.is_empty() { fail Stop.Broken { why: "the webhook ${base.team}/${base.name}: $why" } }
+    let own = "teams/${base.team}/${base.activity}"
+    let secret: Option<str> = .None
+    let named = hook_str(h, doc, "secretName")
+    if !named.is_empty() {
+        // The file of the activity comes first, then the one of the whole data folder.
+        let value = h.field_str(secrets_of(mut h, "${w.files}/$own"), named)
+        if value.is_empty() { value = h.field_str(secrets_of(mut h, w.files), named) }
+        secret = .Some(value)
+    }
+    let (project, chat) = (hook_str(h, doc, "project"), spec(h, doc, "chat") is .Bool(true))
+    let factory = ""
+    if !chat && project.is_empty() {
+        // Without a word about it, it is the blueprint of the folder that it is in.
+        let said = hook_str(h, doc, "factory")
+        let p = said.split("/")
+        let rows = if said.is_empty() { ask_now("SELECT id FROM factories WHERE source_path = ?", [t(own)])? } else { ask_now("SELECT id FROM factories WHERE team_id = ? AND slug = ?", [t(if p.len() > 1 { low(p[0]) } else { low(base.team) }), t(p[p.len() - 1])])? }
+        factory = if rows.is_empty() { said } else { cell_str(rows[0][0]) }
+    }
+    let list = hook_str(h, doc, "list")
+    Hook {
+        on: !(spec(h, doc, "enabled") is .Bool(false)), secret, inbox: hook_str(h, doc, "inbox"), list: if list.is_empty() { "Items" } else { list }, column: hook_str(h, doc, "column"), factory, project, chat,
+        title: hook_str(h, doc, "titleTemplate"), prompt: hook_str(h, doc, "promptTemplate"), key: hook_str(h, doc, "referenceId"), events: words(h, spec(h, doc, "events")), ..base.clone()
+    }
+}
+
+// ── What it is ──────────────────────────────────────────────────────────────────────────────────
+
+/// What the server understood of one object. An object of a shape that it does not know has no kind and no key, and its text is the object.
+pub struct Seen { pub kind: str = "", pub event: str = "", pub key: str = "", pub title: str = "", pub text: str = "", pub dedupe: str = "", pub starts: bool = true }
+
+/// The events of UB3 that ask for work. The others say that something was read, moved, changed or deleted, and are only kept.
+const ASKS: [str; 5] = ["message.created", "email.created", "ticket.created", "ticket.updated", "ticket.comment_added"]
+
+pub fn seen_of(h: vein.Heap, body: vein.Val) -> Seen {
+    let n = h.field(body, "normalized")
+    let event = h.field_str(body, "eventKind")
+    if event.is_empty() || !(n is .Obj { .. }) { return Seen { title: any_title(h, body), text: h.yaml_str(body) } }
+    let dedupe = h.field_str(body, "dedupeKey")
+    let base = Seen { kind: h.field_str(body, "subjectType"), event: event.clone(), dedupe: if dedupe.is_empty() { h.field_str(body, "sourceEventId") } else { dedupe }, starts: ASKS.any({ a => a == event }) || !(among("slack.message email.message jira.issue jira.comment", h.field_str(body, "subjectType"))) }
+    match base.kind {
+        "slack.message" => {
+            let (who, said, thread) = (first_of([scalar_at(h, n, "username"), scalar_at(h, n, "user"), "someone"]), scalar_at(h, n, "text"), first_of([scalar_at(h, n, "threadTs"), scalar_at(h, n, "ts")]))
+            Seen { key: if scalar_at(h, n, "channel").is_empty() || thread.is_empty() { "" } else { "slack:${scalar_at(h, n, "channel")}:$thread" }, title: first_of([scalar_at(h, n, "title"), "$who: ${one_line(said)}"]), text: "$who wrote in ${first_of([scalar_at(h, n, "channelName"), scalar_at(h, n, "channel"), "Slack"])}:\n\n$said", ..base }
+        },
+        "email.message" => {
+            let (from, thread) = (h.field(n, "from"), first_of([scalar_at(h, n, "conversationId"), scalar_at(h, n, "id")]))
+            let who = first_of([h.field_str(from, "name"), h.field_str(from, "address"), "someone"])
+            Seen { key: if thread.is_empty() { "" } else { "email:$thread" }, title: first_of([scalar_at(h, n, "subject"), "Mail from $who"]), text: "From: $who <${h.field_str(from, "address")}>\nSubject: ${scalar_at(h, n, "subject")}\n\n${first_of([scalar_at(h, n, "body"), scalar_at(h, n, "bodyPreview")])}", ..base }
+        },
+        "jira.issue" | "jira.comment" => jira_seen(h, n, base),
+        _ => Seen { title: first_of([any_title(h, n), event]), text: h.yaml_str(n), ..base },
+    }
+}
+
+priv fn jira_seen(h: vein.Heap, n: vein.Val, base: Seen) -> Seen {
+    let key = first_of([scalar_at(h, n, "key"), scalar_at(h, n, "issueKey")])
+    let author = h.field(n, "author")
+    let who = first_of([h.field_str(author, "displayName"), h.field_str(author, "name")])
+    let said = h.field(n, "body")
+    let parts: Vec<str> = []
+    for p in [scalar_at(h, n, "description"), if said is .Obj { .. } { h.json_str(said) } else { scalar_at(h, n, "body") }] { if !p.is_empty() { parts.push(p.clone()) } }
+    // A change of the status has no text of its own.
+    if parts.is_empty() && h.field(n, "to") is .Obj { .. } { parts.push("${first_of([scalar_at(h, n, "field"), "status"])}: ${h.field_str(h.field(n, "from"), "name")} → ${h.field_str(h.field(n, "to"), "name")}") }
+    let text = if parts.is_empty() { h.yaml_str(n) } else { std.text.join(parts, "\n\n") }
+    Seen { key: if key.is_empty() { "" } else { "jira:$key" }, title: "$key ${first_of([scalar_at(h, n, "summary"), base.event.clone()])}".trim().clone(), text: if base.kind == "jira.comment" && !who.is_empty() { "$who wrote:\n\n$text" } else { text }, ..base.clone() }
+}
+
+priv fn first_of(all: Vec<str>) -> str { match all.find({ s => !s.trim().is_empty() }) { .Some(s) => s.clone(), .None => "" } }
+priv fn one_line(s: str) -> str { let line = first_of([l.clone() for l in s.lines()]).trim(); if std.text.char_count(line) <= 100 { line.clone() } else { "${std.text.join([w.clone() for w in line.split(" ")][0..std.num.min(line.split(" ").len(), 14)].to_vec(), " ")} …" } }
+priv fn any_title(h: vein.Heap, v: vein.Val) -> str { one_line(first_of([scalar(h, h.field(v, k)) for k in ["title", "subject", "summary", "name", "message", "text"]])) }
+
+/// A text with {{path.to.a.field}} of the object in it, and whether every one of them was there.
+pub fn fill(h: vein.Heap, template: str, body: vein.Val) -> (str, bool) {
+    let (out, all) = ("", true)
+    let parts = template.split("{{")
+    for i in 0..parts.len() {
+        if i == 0 { out.push(parts[0]); continue }
+        let half = parts[i].split("}}")
+        if half.len() < 2 { out.push("{{${parts[i]}"); continue }
+        let v = body
+        for step in half[0].trim().split(".") { v = h.field(v, step) }
+        let s = if v is .Obj { .. } | .List { .. } { h.json_str(v) } else { scalar(h, v).trim().clone() }
+        if s.is_empty() { all = false }
+        out.push(s)
+        out.push(std.text.join(half[1..].to_vec(), "}}"))
+    }
+    (out, all)
+}
+
+// ── What it begins ──────────────────────────────────────────────────────────────────────────────
+
+pub struct Got { pub duplicate: bool = false, pub id: str, pub event: str = "", pub outcome: str = "", pub item: str = "", pub task: str = "", pub session: str = "" }
+
+/// Takes one delivery in. The same delivery again changes nothing, and says what came of the first one.
+pub fn World.deliver(w: World, mut h: vein.Heap, hook: Hook, id: str, raw: str) -> Got needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    if hook.inbox.is_empty() && !hook.chat && !w.has_waiting(mut h, hook)? { fail refuse("webhook_aimless") }
+    let bytes: [u8] = raw
+    let body = h.parse(bytes) ?? vein.Val.Null
+    if !(body is .Obj { .. } | .List { .. }) { fail refuse("not_json") }
+    let seen = seen_of(h, body)
+    if !hook.title.is_empty() { let (s, all) = fill(h, hook.title, body); if all { seen.title = s } }
+    if !hook.prompt.is_empty() { seen.text = fill(h, hook.prompt, body).0 }
+    // A key with a hole in it would bring things together that have nothing to do with each other.
+    if !hook.key.is_empty() { let (s, all) = fill(h, hook.key, body); seen.key = if all { s } else { "" } }
+    if !hook.events.is_empty() { seen.starts = hook.events.contains(seen.event) }
+    let waiting = w.waiting_for(mut h, hook, body)?
+    let delivery = first_of([id.clone(), seen.dedupe.clone(), "sha256:${hash_of(raw)[0..32]}"])
+    // Two that are about the same ticket can come in the same moment. The second one looks again, and finds the task of the first.
+    for _ in 0..5u64 {
+        let old = ask_now("SELECT outcome, coalesce(item_id, ''), coalesce(task_id, ''), coalesce(session_id, '') FROM webhook_log_entries WHERE team = ? AND activity = ? AND webhook = ? AND delivery_id = ?", [t(hook.team), t(hook.activity), t(hook.name), t(delivery)])?
+        if !old.is_empty() { let r = old[0]; return Got { duplicate: true, id: delivery, event: seen.event.clone(), outcome: cell_str(r[0]), item: cell_str(r[1]), task: cell_str(r[2]), session: cell_str(r[3]) } }
+        let got = Got { id: delivery.clone(), event: seen.event.clone() }
+        let steps = w.begun(mut h, hook, seen, raw, mut got)?
+        for s in w.wakes(mut h, waiting, body, mut got)? { steps.push(s.clone()) }
+        steps.push(step("INSERT INTO webhook_log_entries (team, activity, webhook, delivery_id, status, outcome, run_id, session_id, item_id, task_id, bytes, created_at) VALUES (?1, ?2, ?3, ?4, 202, ?5, NULL, nullif(?6, ''), nullif(?7, ''), nullif(?8, ''), ?9, $NOW)", [t(hook.team), t(hook.activity), t(hook.name), t(delivery), t(got.outcome), t(got.session), t(got.item), t(got.task), int(bytes.len().to_i64())]))
+        if !got.session.is_empty() { steps.push(step("UPDATE webhook_log_entries SET run_id = (SELECT id FROM runs WHERE session_id = ?1) WHERE team = ?2 AND activity = ?3 AND webhook = ?4 AND delivery_id = ?5", [t(got.session), t(hook.team), t(hook.activity), t(hook.name), t(delivery)])) }
+        match (try Data.write(steps)) {
+            .Ok(_) => return got,
+            .Err(e) => match e { .Unique | .Must { .. } => {}, other => fail Stop.Broken { why: other.why() } },
+        }
+    }
+    fail Stop.Broken { why: "the delivery $delivery of ${hook.team}/${hook.name} finds no quiet moment" }
+}
+
+/// What the automations start that wait for the webhook. The log says it behind what else came of the delivery.
+priv fn World.wakes(w: World, mut h: vein.Heap, waiting: Vec<Auto>, body: vein.Val, mut got: Got) -> Vec<Step> needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    let steps: Vec<Step> = []
+    let said: Vec<str> = if got.outcome.is_empty() { [] } else { [got.outcome.clone()] }
+    for a in waiting {
+        let more = w.fire(mut h, a, "webhook", body)?
+        for s in more.steps { steps.push(s.clone()) }
+        if got.session.is_empty() { got.session = more.session.clone() }
+        said.push("${a.name}: ${more.outcome}")
+    }
+    got.outcome = if said.is_empty() { "nothing to do" } else { std.text.join(said, "; ") }
+    steps
+}
+
+/// Everything that a delivery writes, but for its line in the log.
+priv fn World.begun(w: World, mut h: vein.Heap, hook: Hook, seen: Seen, raw: str, mut got: Got) -> Vec<Step> needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    if hook.inbox.is_empty() && !hook.chat { return [] }
+    let by: Vec<(str, vein.Val)> = [("me", vein.Val.Num(1.0)), ("me_name", h.str("webhook ${hook.team}/${hook.name}"))]
+    let steps: Vec<Step> = []
+    if !hook.inbox.is_empty() {
+        got.item = new_id()
+        got.outcome = "kept"
+        let list = [t(hook.team), t(hook.activity), t(hook.inbox), t(hook.list)]
+        steps.push(step("INSERT OR IGNORE INTO inboxes (id, team, activity, name, created_at) VALUES (?, ?, ?, ?, $NOW)", [t(new_id()), list[0].clone(), list[1].clone(), list[2].clone()]))
+        steps.push(step("INSERT OR IGNORE INTO inbox_lists (id, inbox_id, name, created_at) SELECT ?5, id, ?4, $NOW FROM inboxes WHERE team = ?1 AND activity = ?2 AND name = ?3", [list[0].clone(), list[1].clone(), list[2].clone(), list[3].clone(), t(new_id())]))
+        steps.push(step("INSERT INTO inbox_items (id, list_id, source, kind, event, dedupe_key, external_key, title, text, body, created_at) SELECT ?5, l.id, ?6, ?7, ?8, ?9, nullif(?10, ''), ?11, ?12, ?13, $NOW FROM inbox_lists l JOIN inboxes i ON i.id = l.inbox_id WHERE i.team = ?1 AND i.activity = ?2 AND i.name = ?3 AND l.name = ?4", [
+            list[0].clone(), list[1].clone(), list[2].clone(), list[3].clone(), t(got.item), t("${hook.team}/${hook.name}"), t(seen.kind), t(seen.event), t(got.id), t(seen.key), t(seen.title), t(seen.text), t(raw),
+        ]))
+    }
+    if !seen.starts {
+        // It says something about a task, and is no reason to begin again.
+        if !got.item.is_empty() && !seen.key.is_empty() { steps.push(step("INSERT OR IGNORE INTO item_tasks (item_id, task_id, created_at) SELECT ?, id, $NOW FROM workunit WHERE external_key = ?", [t(got.item), t(seen.key)])) }
+        if got.outcome.is_empty() { got.outcome = "nothing to do" }
+        return steps
+    }
+    let more = (try w.starts(mut h, by, hook, seen, mut got))
+    match more {
+        .Ok(all) => for s in all { steps.push(s.clone()) },
+        // What came in is not lost because its blueprint is. A person finds it in the inbox, and the log says why.
+        .Err(e) => match e { .Refused { code } if !got.item.is_empty() => got.outcome = "kept, and nothing began: $code", other => fail other },
+    }
+    steps
+}
+
+/// The task, the cycle or the chat of a delivery.
+priv fn World.starts(w: World, mut h: vein.Heap, by: Vec<(str, vein.Val)>, hook: Hook, seen: Seen, mut got: Got) -> Vec<Step> needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    if hook.chat {
+        if !hook.project.is_empty() && ask_now("SELECT 1 FROM projects WHERE name = ?", [t(hook.project)])?.is_empty() { fail refuse("project_missing") }
+        let old_one = "SELECT id FROM conversation WHERE webhook_ref = ? AND team = ? AND activity = ?"
+        let of: Vec<bsqlite.OwnedVal> = [t(seen.key), t(hook.team), t(hook.activity)]
+        let old = if seen.key.is_empty() { [] } else { ask_now("$old_one ORDER BY created_at DESC LIMIT 1", of)? }
+        if !old.is_empty() { got.session = cell_str(old[0][0]); got.outcome = "the chat goes on"; return [w.enqueue(got.session, seen.text)] }
+        let id = new_id()
+        let steps = w.session_steps(mut h, by, id, About { title: seen.title.clone(), project: hook.project.clone(), team: hook.team.clone(), activity: hook.activity.clone() })?
+        if !seen.key.is_empty() {
+            steps.push(need("SELECT 1 WHERE NOT EXISTS ($old_one)", of, "chat_there"))
+            steps.push(step("UPDATE conversation SET webhook_ref = ? WHERE id = ?", [t(seen.key), t(id)]))
+        }
+        steps.push(w.enqueue(id, seen.text))
+        got.session = id
+        got.outcome = "a chat began"
+        return steps
+    }
+    if hook.column.is_empty() { return [] }
+    let work = w.item_work(mut h, by, Item { id: got.item.clone(), title: seen.title.clone(), text: seen.text.clone(), key: seen.key.clone() }, Aim { to: hook.column.clone(), factory: hook.factory.clone(), project: hook.project.clone() })?
+    got.task = work.task.clone()
+    got.session = work.session.clone()
+    got.outcome = if work.again { "the task is in ${hook.column} again" } else { "a task is in ${hook.column}" }
+    work.steps
+}
+
+/// POST /wh/{team}/{name}. The sender proves who it is with the secret of the webhook, and is no user here.
+pub fn World.hooks(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    if name != "hooks.deliver" { fail Stop.Broken { why: "no such host function" } }
+    let hook = w.hook_of(mut h, arg_str(h, args, "team"), arg_str(h, args, "name"))?
+    if !hook.on { fail refuse("webhook_off") }
+    if hook.secret is .Some(secret) {
+        let said = arg_str(h, args, "authorization").trim()
+        let (a, b): (str, str) = (if low(said).starts_with("bearer ") { said[7..].trim().clone() } else { said.clone() }, secret.clone())
+        // The hashes have the same length, so the time says nothing about the secret.
+        let (x, y) = (hash_of(a), hash_of(b))
+        if secret.is_empty() || !std.crypto.ct_eq(x, y) { fail refuse("webhook_secret") }
+    }
+    let got = w.deliver(mut h, hook, first_of([arg_str(h, args, "webhook_id"), arg_str(h, args, "x_github_delivery")]), arg_str(h, args, "event"))?
+    let ids: Vec<vein.Val> = []
+    for s in [got.item.clone(), got.task.clone(), got.session.clone()] { ids.push(if s.is_empty() { vein.Val.Null } else { h.str(s) }) }
+    let out: Vec<(str, vein.Val)> = [("accepted", vein.Val.Bool(true)), ("duplicate", vein.Val.Bool(got.duplicate)), ("delivery_id", h.str(got.id)), ("event", h.str(got.event)), ("outcome", h.str(got.outcome)), ("item_id", ids[0]), ("task_id", ids[1]), ("session_id", ids[2])]
+    pack(mut h, out)
+}

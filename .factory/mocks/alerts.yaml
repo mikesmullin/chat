@@ -1,0 +1,15 @@
+# Alerts, in a shape that the server does not know.
+# The mock sends one of them at random. {n} is the number of the ticket or thread, and {id} is new each time.
+# What is in later comes about the same thing again.
+team: mock
+webhook: alerts
+send:
+  - first: {"alert":{"id":"{n}","name":"Slow answers","host":"tiles-1","state":"firing","text":"The slowest answers took 4.2 seconds for 10 minutes."},"sent":"{id}"}
+    later:
+      - {"alert":{"id":"{n}","name":"Slow answers","host":"tiles-1","state":"firing again","text":"The slowest answers took 4.2 seconds for 10 minutes."},"sent":"{id}"}
+  - first: {"alert":{"id":"{n}","name":"Disk almost full","host":"tiles-2","state":"firing","text":"91 percent of /var is used."},"sent":"{id}"}
+    later:
+      - {"alert":{"id":"{n}","name":"Disk almost full","host":"tiles-2","state":"firing again","text":"91 percent of /var is used."},"sent":"{id}"}
+  - first: {"alert":{"id":"{n}","name":"Certificate ends soon","host":"web-1","state":"firing","text":"The certificate of maps.example.test ends in 6 days."},"sent":"{id}"}
+    later:
+      - {"alert":{"id":"{n}","name":"Certificate ends soon","host":"web-1","state":"firing again","text":"The certificate of maps.example.test ends in 6 days."},"sent":"{id}"}

@@ -1,0 +1,67 @@
+/// What the mock sends: the entries of mocks/*.yaml below the data folder. Each one goes in through a webhook, as if someone had sent it.
+namespace harness
+
+/// The first object, and those that can follow it about the same ticket, thread or mail. {n} is the number of that, and {id} is new each time.
+pub struct Mock { pub first: str, pub later: Vec<str> }
+/// The mocks for one webhook.
+pub struct Feed { pub hook: Hook, pub all: Vec<Mock> }
+
+pub fn World.feeds(w: World) -> Vec<Feed> needs { Data, std.sys.Fs } fails { Stop } {
+    let out: Vec<Feed> = []
+    let h = vein.Heap.new()
+    for e in std.sys.Fs.list("${w.files}/mocks") ?? [] {
+        if !is_yaml(e.name) { continue }
+        let doc = h.yaml(std.sys.Fs.read_text("${w.files}/mocks/${e.name}") ?? "") catch { x => fail Stop.Broken { why: "mocks/${e.name}: ${x.why}" } }
+        let (send, all): (vein.Val, Vec<Mock>) = (h.field(doc, "send"), [])
+        for i in 0..send.len() { let m = h.at(send, i); let later = h.field(m, "later"); all.push(Mock { first: h.json_str(h.field(m, "first")), later: [h.json_str(h.at(later, k)) for k in 0..later.len()] }) }
+        if all.is_empty() { continue }
+        let hook = w.hook_of(mut h, h.field_str(doc, "team"), h.field_str(doc, "webhook")) catch { Stop.Refused { .. } => fail Stop.Broken { why: "mocks/${e.name} names a webhook that is not there" }, x => fail x }
+        if hook.on { out.push(Feed { hook, all }) }
+    }
+    out
+}
+
+/// Sends one. When it is about something that came in before, the number says which one that was, and so which mock.
+pub fn World.send_mock(w: World, f: Feed, again: bool) needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    let len = f.all.len()
+    let last = cell_num(ask_now("SELECT coalesce(max(id), 0) FROM webhook_log_entries", [])?[0][0]).to_u64()
+    let n = (last + 1) * len + below_n(len)
+    let old = false
+    if again && last > 0 {
+        let before = ask_now("SELECT delivery_id FROM webhook_log_entries WHERE team = ? AND activity = ? AND webhook = ? AND id >= ? AND delivery_id LIKE 'mock-%' ORDER BY id LIMIT 1", [t(f.hook.team), t(f.hook.activity), t(f.hook.name), int((last - std.num.min(below_n(100), last - 1)).to_i64())])?
+        let k = if before.is_empty() { 0 } else { std.text.parse_u64(cell_str(before[0][0]).split("-")[1]) ?? 0 }
+        if k > 0 && !f.all[k % len].later.is_empty() { n = k; old = true }
+    }
+    let m = f.all[n % len]
+    let id = new_id()
+    let text = if old { m.later[below_n(m.later.len())].clone() } else { m.first.clone() }
+    let h = vein.Heap.new()
+    let _ = w.deliver(mut h, f.hook, "mock-$n-$id", text.replace("{n}", "$n").replace("{id}", id))?
+}
+
+/// The automations that the mock starts before their time, as mocks/clock.yaml names them.
+pub fn World.mock_autos(w: World, mut h: vein.Heap) -> Vec<Auto> needs { Data, std.sys.Fs } fails { Stop } {
+    let doc = h.yaml(std.sys.Fs.read_text("${w.files}/mocks/clock.yaml") ?? "") catch { x => fail Stop.Broken { why: "mocks/clock.yaml: ${x.why}" } }
+    let ids = names_in(h, h.field(doc, "start"))
+    if ids.is_empty() { return [] }
+    [a.clone() for a in w.autos(mut h, "", "")? if ids.contains(a.id) && is_on(h, a.doc)]
+}
+
+/// Many at once. A chat is what a webhook with chat makes, a cycle what one with an inbox makes, and a job what an automation of the clock starts.
+pub fn World.burst(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    let feeds = w.feeds()?
+    let out: Vec<(str, vein.Val)> = []
+    for (name, chat) in [("chats", true), ("cycles", false)] {
+        let some = feeds.filter { f => f.hook.chat == chat && (chat || !f.hook.inbox.is_empty()) }
+        let n = arg(h, args, name).num().to_u64()
+        if n > 0 && some.is_empty() { fail refuse("no_mocks") }
+        for i in 0..n { w.send_mock(some[i % some.len()], false)? }
+        out.push((name.clone(), vein.Val.of_u64(n)))
+    }
+    let n = arg(h, args, "jobs").num().to_u64()
+    let jobs = if n == 0 { [] } else { w.mock_autos(mut h)?.filter { a => !h.field_str(a.doc, "job").is_empty() } }
+    if n > 0 && jobs.is_empty() { fail refuse("no_mocks") }
+    for i in 0..n { let _ = w.fire_now(mut h, jobs[i % jobs.len()], "cron")? }
+    out.push(("jobs", vein.Val.of_u64(n)))
+    pack(mut h, out)
+}

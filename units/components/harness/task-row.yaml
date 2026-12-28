@@ -1,0 +1,88 @@
+component: task-row
+group: Inference
+doc: One task-board row. Review rows expand in place; other rows stay collapsed.
+width: 700px
+props:
+  task: {type: obj, required: true, doc: "{id, title, column, assignee, icon, accent, priority, date, ...}"}
+  timeline: {type: list, default: [], doc: "Default segments when the task has none."}
+  expanded: {type: bool, default: false, doc: "Whether the row is expanded."}
+emits:
+  toggle: "{task}, the row that was clicked."
+  approve: "{task_id}, approve the task."
+  request_changes: "{task_id}, ask for changes to the task."
+on:
+  toggle: "emit toggle {task: task}"
+  approve: "emit approve {task_id: task.id}"
+  request_changes: "emit request_changes {task_id: task.id}"
+template: |
+  <div class="tr-root">
+    <div :if="!expanded" class="tr-main" @click="toggle">
+      <div class="tr-title"><div class="tr-name-cell"><span class="tr-dot"></span><span class="tr-name">{task.title}</span><TaskPriority priority={task.priority}/></div><NameTag name={task.assignee} icon={task.icon} accent={task.accent} clip={true}/></div>
+      <div class="tr-track"><span :for="segment in task.segments ?? timeline" :key="segment.key" class="tr-segment is-{segment.kind}" style="width:{segment.width}"></span></div>
+      <span class="tr-date">{task.date}</span>
+    </div>
+    <div :else class="tr-expanded">
+      <div class="tr-main tr-expanded-row" @click="toggle">
+        <div class="tr-title"><div class="tr-name-cell"><span class="tr-dot"></span><span class="tr-name">{task.title}</span><TaskPriority priority={task.priority}/></div><NameTag name={task.assignee} icon={task.icon} accent={task.accent} clip={true}/></div>
+        <div class="tr-track"><span :for="segment in task.segments ?? timeline" :key="segment.key" class="tr-segment is-{segment.kind}" style="width:{segment.width}"></span></div>
+        <span class="tr-date">{task.date}</span>
+      </div>
+      <div class="tr-detail">
+        <div class="tr-detail-head"><span>{task.title}</span><span>{task.agent} · {task.work_time}</span></div>
+        <p>{task.detail}</p>
+        <div class="tr-checklist"><div :for="item in task.activities ?? []" :key="item.text"><i class="ph ph-check"/><span>{item.text}</span></div></div>
+        <div class="tr-actions">
+          <button type="button" class="tr-approve" @click="approve"><i class="ph ph-check"/><span>Approve</span></button>
+          <button type="button" class="tr-request" @click="request_changes"><i class="ph ph-pencil-simple"/><span>Request changes</span></button>
+          <span class="tr-draft">{task.draft}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+css: |
+  .tr-root { border-top: 1px solid var(--border); padding: 8px 0; min-width: 0; }
+  .tr-main { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(140px, 1fr) 64px; gap: 10px; align-items: center; cursor: pointer; }
+  .tr-title { display: grid; grid-template-columns: minmax(0, 1fr) 96px; align-items: center; gap: 7px; min-width: 0; }
+  .tr-name-cell { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .tr-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+  .tr-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tr-title > .name-tag-root { justify-self: start; }
+  .tr-track { display: flex; align-items: center; min-width: 0; height: 10px; }
+  .tr-segment { display: block; flex: none; height: 10px; box-sizing: border-box; border: 2px solid #000; border-radius: 1px; }
+  .tr-segment.is-accent { background: var(--accent); }
+  .tr-segment.is-tape { background: repeating-linear-gradient(135deg, #f5d8a6 0 6px, #4a3a10 6px 12px); }
+  .tr-segment.is-grey { background: #555560; }
+  .tr-segment.is-grey_tape { background: repeating-linear-gradient(135deg, #555560 0 6px, #2a2a2e 6px 12px); }
+  .tr-date { text-align: right; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tr-expanded { border: 1px solid var(--accent); border-radius: 8px; padding: 10px; background: var(--panel-2); }
+  .tr-expanded-row { margin-bottom: 10px; }
+  .tr-detail-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+  .tr-detail p { margin: 7px 0; color: var(--muted); }
+  .tr-checklist { display: flex; flex-direction: column; gap: 5px; }
+  .tr-checklist div { display: flex; gap: 6px; color: var(--muted); }
+  .tr-checklist i { color: var(--pastel-green); }
+  .tr-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .tr-actions button { display: inline-flex; align-items: center; gap: 5px; border-radius: 7px; padding: 6px 10px; cursor: pointer; font: inherit; }
+  .tr-approve { border: 1px solid var(--pastel-green); background: var(--pastel-green); color: #0b0b14; }
+  .tr-request { border: 1px solid var(--border); background: transparent; color: var(--text); }
+  .tr-draft { color: var(--gray-dim); font-size: 11px; }
+  @media (max-width: 800px) { .tr-main { grid-template-columns: minmax(0, 1fr) 64px; } .tr-track { grid-column: 1 / -1; } }
+states:
+  - name: Collapsed
+    props:
+      expanded: false
+      timeline:
+        - {key: work, kind: accent, width: "20%"}
+        - {key: construction, kind: tape, width: "35%"}
+        - {key: person, kind: grey, width: "20%"}
+        - {key: review, kind: grey_tape, width: "25%"}
+      task: {id: 10, title: "Update error messages", column: Review, assignee: Ann, icon: user, accent: "#aaaaaa", priority: Medium, date: "1 day"}
+  - name: Expanded
+    props:
+      expanded: true
+      timeline:
+        - {key: work, kind: accent, width: "20%"}
+        - {key: construction, kind: tape, width: "35%"}
+        - {key: person, kind: grey, width: "20%"}
+        - {key: review, kind: grey_tape, width: "25%"}
+      task: {id: 8, title: "Polish settings navigation", column: Review, assignee: planner, icon: compass, accent: "#a78bfa", priority: Medium, date: "2 days", agent: planner, work_time: "38 min", detail: "Done in 38 min. It has waited 2 days for you.", activities: [{text: "Audited 14 settings pages"}, {text: "Drafted a 4-section navigation in Docs"}, {text: "Asked for review in #product · Tue 2:10 PM"}], draft: "Settings navigation, draft · 2"}

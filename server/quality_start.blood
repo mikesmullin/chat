@@ -1,0 +1,222 @@
+/// What a person starts of what measures the work: a judge for a run of the past, the look for improvements, a cycle for a suggestion, a benchmark.
+namespace harness
+
+const QUALITY_FUNS: [str; 9] = ["quality.options", "quality.judge", "quality.judge_past", "quality.improve", "quality.cycle", "quality.bench_run", "quality.bench_stop", "quality.bench_save", "quality.exercise_save"]
+
+pub fn World.quality(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Process, std.sys.Random } fails { Stop } {
+    let f = w.factory_of(mut h, args)?
+    match name {
+        "quality.options" => { let (defs, _) = defs_in(mut h, f.dir); bench_options(mut h, defs) },
+        "quality.judge" => w.judge_again(mut h, f, args)?,
+        "quality.judge_past" => w.judge_past(mut h, f, args)?,
+        "quality.improve" => w.improve(mut h, f, args)?,
+        "quality.cycle" => w.suggestion_cycle(mut h, f, args)?,
+        "quality.bench_run" => w.bench_run(mut h, f, args)?,
+        "quality.bench_stop" => bench_stop(mut h, f, args)?,
+        "quality.bench_save" => { let lock = hold(w.files)?; defer let_go(move lock); w.bench_save(mut h, f, args)? },
+        "quality.exercise_save" => { let lock = hold(w.files)?; defer let_go(move lock); w.exercise_save(mut h, f, args)? },
+        _ => fail Stop.Broken { why: "no such host function" },
+    }
+}
+
+/// The most sessions that one click can put into the queue.
+const MOST_AT_ONCE: u64 = 500
+
+// ── Judges ──────────────────────────────────────────────────────────────────────────────────────
+
+/// A session of a cycle that a judge can look at.
+priv struct Run { session: str, title: str, judged: bool, waits: bool }
+
+/// The sessions of cycles that the judge covers and that have ended, the oldest first. The days are UTC.
+priv fn runs_for(f: Fac, j: Judge, from: str, to: str, only: str) -> Vec<Run> needs { Data } fails { Stop } {
+    let rows = ask_now("SELECT c.id, coalesce(c.title, ''), ${worker_in("c.id")}, coalesce((SELECT k.stage_path FROM run_tasks k WHERE k.session_id = c.id LIMIT 1), ''), EXISTS (SELECT 1 FROM judgements v WHERE v.source_session = c.id AND v.judge_slug = ?2), EXISTS (SELECT 1 FROM measures m WHERE m.source_session = c.id AND m.judge_slug = ?2 AND m.state = 'waiting' AND m.trial_id IS NULL) FROM session_factory sf JOIN conversation c ON c.id = sf.session_id WHERE sf.factory_id = ?1 AND c.status IN ('success', 'error', 'ready') AND (?3 = '' OR substr(c.created_at, 1, 10) >= ?3) AND (?4 = '' OR substr(c.created_at, 1, 10) <= ?4) AND (?5 = '' OR c.id = ?5) AND ${in_cycle("c.id")} ORDER BY c.created_at, c.id", [t(f.id), t(j.slug), t(from), t(to), t(only)])?
+    [Run { session: cell_str(r[0]), title: cell_str(r[1]), judged: cell_num(r[4]) != 0.0, waits: cell_num(r[5]) != 0.0 } for r in rows if j.covers(cell_str(r[3]), cell_str(r[2]))]
+}
+
+priv fn World.judge_named(w: World, f: Fac, slug: str) -> Judge needs { Data, std.sys.Fs } fails { Stop } { w.judges_of(f.id)?.find({ j => j.slug == slug }) ?? fail gone("judge_missing") }
+
+priv fn World.judge_run(w: World, mut h: vein.Heap, f: Fac, j: Judge, r: Run, me: vein.Val) needs { Data, std.sys.Random } fails { Stop } {
+    let of = Source { factory: f.id.clone(), team: f.team.clone(), activity: f.slug.clone(), session: r.session.clone(), title: r.title.clone(), owner: me.num() }
+    let steps: Vec<Step> = [need("SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM measures WHERE source_session = ? AND judge_slug = ? AND state = 'waiting' AND trial_id IS NULL)", [t(r.session), t(j.slug)], "judge_waits")]
+    for s in w.judging(mut h, j, of, transcript_of(r.session, 2_000)?, 0)? { steps.push(s.clone()) }
+    let _ = put(steps)?
+}
+
+/// One run, also one that has a judgement. The new one takes its place.
+priv fn World.judge_again(w: World, mut h: vein.Heap, f: Fac, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    let j = w.judge_named(f, arg_str(h, args, "judge"))?
+    let id = arg_str(h, args, "session")
+    let runs = if id.is_empty() { [] } else { runs_for(f, j, "", "", id)? }
+    if runs.is_empty() { fail refuse("not_judged") }
+    w.judge_run(mut h, f, j, runs[0], arg(h, args, "me"))?
+    let out: Vec<(str, vein.Val)> = [("queued", vein.Val.Num(1.0))]
+    pack(mut h, out)
+}
+
+/// The runs of some days. A preview only counts them.
+priv fn World.judge_past(w: World, mut h: vein.Heap, f: Fac, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    let j = w.judge_named(f, arg_str(h, args, "judge"))?
+    let (from, to) = (arg_str(h, args, "from"), arg_str(h, args, "to"))
+    if from > to { fail wrong_input("body.to", "The last day is before the first one.") }
+    let all = runs_for(f, j, from, to, "")?
+    let again = h.truthy(arg(h, args, "rejudge"))
+    let next = all.filter { r => !r.waits && (again || !r.judged) }
+    let ask = h.truthy(arg(h, args, "preview"))
+    if !ask {
+        if next.len() > MOST_AT_ONCE { fail refuse("too_many_runs") }
+        for r in next { w.judge_run(mut h, f, j, r, arg(h, args, "me"))? }
+    }
+    let out: Vec<(str, vein.Val)> = [("total", vein.Val.of_u64(all.len())), ("judged", vein.Val.of_u64(all.filter({ r => r.judged }).len())), ("eligible", vein.Val.of_u64(next.len())), ("queued", vein.Val.of_u64(if ask { 0 } else { next.len() }))]
+    pack(mut h, out)
+}
+
+// ── Improvements ────────────────────────────────────────────────────────────────────────────────
+
+/// An agent reads what the judges were not content with, and says what could be better.
+priv fn World.improve(w: World, mut h: vein.Heap, f: Fac, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    let who = ask_now("SELECT agent FROM si_settings WHERE factory_id = ? AND agent <> ''", [t(f.id)])?
+    if who.is_empty() { fail refuse("no_improver") }
+    let watched = [j.slug.clone() for j in w.judges_of(f.id)? if j.improves]
+    let list = h.json_str(strs(mut h, watched))
+    let bad = ask_now("SELECT v.judge_slug, v.classification, v.score, v.result, v.source_session, coalesce((SELECT c.title FROM conversation c WHERE c.id = v.source_session), '') FROM judgements v WHERE v.factory_id = ?1 AND v.passed = 0 AND v.judge_slug IN (SELECT value FROM json_each(?2)) ORDER BY v.created_at DESC, v.id DESC LIMIT 20", [t(f.id), t(list)])?
+    if bad.is_empty() { fail refuse("nothing_failed") }
+    let (parts, failing): (Vec<str>, Vec<vein.Val>) = ([], [])
+    for r in bad { parts.push("### ${cell_str(r[0])} · ${cell_str(r[1])} · ${cell_num(r[2])}\n\nThe run: ${cell_str(r[5])}\n\nThe judge says: ${cell_str(r[3])}\n\n${transcript_of(cell_str(r[4]), 400)?}") }
+    for s in watched {
+        let n = bad.filter({ r => cell_str(r[0]) == s }).len()
+        if n > 0 { let v: Vec<(str, vein.Val)> = [("judge", h.str(s)), ("runs", vein.Val.of_u64(n))]; failing.push(pack(mut h, v)) }
+    }
+    let (id, agent) = (new_id(), cell_str(who[0][0]))
+    let of = Source { factory: f.id.clone(), team: f.team.clone(), activity: f.slug.clone(), session: "", title: f.slug.clone(), owner: arg(h, args, "me").num() }
+    let steps: Vec<Step> = [need("SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM measures WHERE factory_id = ? AND kind = 'improve' AND state = 'waiting')", [t(f.id)], "improving")]
+    for s in w.measure_session(mut h, id, of, "Improve ${f.slug}", (agent.clone(), ""))? { steps.push(s.clone()) }
+    steps.push(step("INSERT INTO measures (session_id, kind, factory_id, failing, created_at) VALUES (?, 'improve', ?, ?, $NOW)", [t(id), t(f.id), t(h.json_str(h.list(failing)))]))
+    steps.push(w.enqueue(id, "Read what the judges of ${f.slug} were not content with. Say with chat__si_suggest what goes wrong, and which change would help. A few exact suggestions are better than many vague ones.\n\n## ${bad.len()} runs that did not pass\n\n${std.text.join(parts, "\n\n")}"))
+    let _ = put(steps)?
+    let out: Vec<(str, vein.Val)> = [("session_id", h.str(id)), ("agent", h.str(agent)), ("failing", vein.Val.of_u64(bad.len()))]
+    pack(mut h, out)
+}
+
+/// A cycle that does what a suggestion says.
+priv fn World.suggestion_cycle(w: World, mut h: vein.Heap, f: Fac, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    let rows = ask_now("SELECT problem, solution FROM improvement_suggestions WHERE id = ? AND factory_id = ?", [t(arg_str(h, args, "id")), t(f.id)])?
+    if rows.is_empty() { fail gone("suggestion_missing") }
+    let _ = w.graph(f.id)?
+    let (id, problem, title) = (new_id(), cell_str(rows[0][0]), cell_str(ask_now("SELECT 'Improve: ' || substr(?, 1, 80)", [rows[0][0].clone()])?[0][0]))
+    let steps = w.session_steps(mut h, args, id, About { title: title.clone(), team: f.team.clone(), activity: f.slug.clone() })?
+    for s in cycle_run(id, f.id, "", title, ("manual", "{}", arg_str(h, args, "me_name"))) { steps.push(s.clone()) }
+    steps.push(w.enqueue(id, "Make this better.\n\n## What goes wrong\n\n$problem\n\n## What would help\n\n${cell_str(rows[0][1])}"))
+    steps.push(step("SELECT id, session_id, title, state FROM runs WHERE session_id = ?", [t(id)]))
+    h.at(from_rows(mut h, tell_rows(steps)?, []), 0)
+}
+
+// ── Benchmarks ──────────────────────────────────────────────────────────────────────────────────
+
+/// One exercise with one worker of one configuration.
+priv struct Trial { config: str, worker: str, model: str, exercise: str, prompt: str, n: i64 }
+
+/// Every configuration does every exercise. All trials go into the queue at once, and each gets a slot when one is free.
+priv fn World.bench_run(w: World, mut h: vein.Heap, f: Fac, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    let want = arg_str(h, args, "benchmark")
+    let (defs, _) = defs_in(mut h, f.dir)
+    let .Some(d) = defs.find({ d => d.kind == "benchmark" && d.name == want }) else { fail gone("benchmark_missing") }
+    let b = bench_val(mut h, d)
+    let judges = words(h, h.field(b, "judges"))
+    for j in judges { if !defs.any({ d => d.kind == "judge" && d.name == j }) { fail gone("judge_missing") } }
+    let trials = trials_for(h, defs, b)?
+    if trials.is_empty() { fail refuse("nothing_to_try") }
+    if trials.len() > MOST_AT_ONCE { fail refuse("too_many_trials") }
+    let run = "b-${new_id()}"
+    let names = h.field(b, "configs")
+    let configs = strs(mut h, [h.field_str(h.at(names, i), "name") for i in 0..names.len()])
+    let steps: Vec<Step> = [step("INSERT INTO benchmark_runs (id, factory_id, suite_slug, state, configs, judges, tasks_count, started_at) VALUES (?, ?, ?, 'running', ?, ?, ?, $NOW)", [t(run), t(f.id), t(want), t(h.json_str(configs)), t(h.json_str(h.field(b, "judges"))), int(trials.len().to_i64())])]
+    for x in trials {
+        let id = new_id()
+        let title = "Benchmark: ${h.field_str(b, "name")} · ${x.config} · ${x.exercise}${if x.n > 1 { " · ${x.n}" } else { "" }}"
+        let of = Source { factory: f.id.clone(), team: f.team.clone(), activity: f.slug.clone(), session: "", title: "", owner: arg(h, args, "me").num() }
+        for s in w.measure_session(mut h, id, of, title, (x.worker.clone(), x.model.clone()))? { steps.push(s.clone()) }
+        steps.push(step("INSERT INTO benchmark_trials (run_id, config_name, worker, model, exercise, session_id, created_at) VALUES (?, ?, ?, ?, ?, ?, $NOW)", [t(run), t(x.config), t(x.worker), t(x.model), t(x.exercise), t(id)]))
+        steps.push(w.enqueue(id, x.prompt.replace("{{rng}}", new_id())))
+    }
+    steps.push(step("SELECT id, suite_slug, state, tasks_count, started_at FROM benchmark_runs WHERE id = ?", [t(run)]))
+    h.at(from_rows(mut h, tell_rows(steps)?, []), 0)
+}
+
+priv fn trials_for(h: vein.Heap, defs: Vec<Def>, b: vein.Val) -> Vec<Trial> fails { Stop } {
+    let out: Vec<Trial> = []
+    let (configs, times) = (h.field(b, "configs"), h.field(b, "trials").num().to_i64())
+    for name in words(h, h.field(b, "exercises")) {
+        let .Some(e) = defs.find({ d => d.kind == "exercise" && d.name == name }) else { fail refuse("exercise_missing") }
+        let prompt = h.field_str(h.field(e.doc, "spec"), "prompt")
+        for i in 0..configs.len() {
+            let c = h.at(configs, i)
+            let crew = h.field(c, "workers")
+            for k in 0..crew.len() {
+                let worker = h.field_str(h.at(crew, k), "worker")
+                if !defs.any({ d => d.kind == "worker" && d.name == worker }) { fail gone("worker_missing") }
+                for n in 1..times + 1 { out.push(Trial { config: h.field_str(c, "name"), worker: worker.clone(), model: h.field_str(h.at(crew, k), "model"), exercise: name.clone(), prompt: prompt.clone(), n }) }
+            }
+        }
+    }
+    out
+}
+
+/// The sessions of the trials of a run, and of the judges that score them. bsqlite refuses a UNION here, in an UPDATE.
+priv fn of_bench(session: str) -> str { "($session IN (SELECT session_id FROM benchmark_trials WHERE run_id = ?1) OR $session IN (SELECT m.session_id FROM measures m WHERE m.trial_id IN (SELECT id FROM benchmark_trials WHERE run_id = ?1)))" }
+
+/// Ends a run now. What it has already stays.
+priv fn bench_stop(mut h: vein.Heap, f: Fac, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
+    let id = t(arg_str(h, args, "run"))
+    let rows = tell_rows([
+        need("SELECT 1 FROM benchmark_runs WHERE id = ? AND factory_id = ? AND state = 'running'", [id.clone(), t(f.id)], "run_ended"),
+        step("UPDATE conversation SET status = 'error', updated_at = $NOW WHERE status = 'running' AND ${of_bench("id")}", [id.clone()]),
+        step("UPDATE turns SET state = 'cancelled', held = 0, answer_at = NULL, ended_at = $NOW WHERE state IN ('waiting', 'running') AND ${of_bench("session_id")}", [id.clone()]),
+        step("UPDATE measures SET state = 'cancelled', ended_at = $NOW WHERE state = 'waiting' AND ${of_bench("session_id")}", [id.clone()]),
+        step("UPDATE benchmark_trials SET state = 'cancelled', updated_at = $NOW WHERE run_id = ? AND state IN ('queued', 'running')", [id.clone()]),
+        step("UPDATE benchmark_runs SET state = 'cancelled', finished_at = $NOW, summary = 'A person stopped it.' WHERE id = ?", [id.clone()]),
+        step("SELECT id, suite_slug, state, tasks_count, started_at FROM benchmark_runs WHERE id = ?", [id.clone()]),
+    ])?
+    h.at(from_rows(mut h, rows, []), 0)
+}
+
+/// Writes the file of a benchmark. With another slug than before, the file moves.
+priv fn World.bench_save(w: World, mut h: vein.Heap, f: Fac, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let (old, name) = (arg_str(h, args, "original"), arg_str(h, args, "name").trim().clone())
+    let want = slug(if arg_str(h, args, "benchmark").is_empty() { name.clone() } else { arg_str(h, args, "benchmark") })
+    if want.is_empty() { fail wrong_input("body.name", "It needs a name with a letter or a digit.") }
+    let (defs, _) = defs_in(mut h, f.dir)
+    if want != old && defs.any({ d => d.kind == "benchmark" && d.name == want }) { fail refuse("benchmark_taken") }
+    let was = defs.find({ d => d.kind == "benchmark" && d.name == old })
+    if !old.is_empty() { match was { .Some(d) => if !d.alone || d.path != "benchmarks/$old.yaml" { fail gone("defined_elsewhere") }, .None => fail gone("benchmark_missing") } }
+    let given = arg(h, args, "configs")
+    let configs: Vec<vein.Val> = []
+    for i in 0..given.len() {
+        let c = h.at(given, i)
+        let crew: Vec<(str, vein.Val)> = [("worker", h.field(c, "worker"))]
+        if !h.field_str(c, "model").is_empty() { crew.push(("model", h.field(c, "model"))) }
+        let one: Vec<(str, vein.Val)> = [("name", h.field(c, "name")), ("workers", h.list([pack(mut h, crew)]))]
+        configs.push(pack(mut h, one))
+    }
+    let meta: Vec<(str, vein.Val)> = [("name", h.str(name)), ("description", h.str(arg_str(h, args, "description")))]
+    let aim: Vec<(str, vein.Val)> = [(arg_str(h, args, "scope_mode"), h.str(arg_str(h, args, "target")))]
+    let spec: Vec<(str, vein.Val)> = [("blueprint", pack(mut h, aim)), ("benchmarks", h.list(configs)), ("exercises", arg(h, args, "exercises")), ("judges", arg(h, args, "judges")), ("trials", arg(h, args, "trials"))]
+    let doc: Vec<(str, vein.Val)> = [("apiVersion", h.str("chat/v1")), ("kind", h.str("Benchmark")), ("metadata", pack(mut h, meta)), ("spec", pack(mut h, spec))]
+    let v = pack(mut h, doc)
+    let edits: Vec<(str, Option<str>)> = [("benchmarks/$want.yaml", .Some(h.yaml_str(v)))]
+    if !old.is_empty() && old != want { edits.push(("benchmarks/$old.yaml", .None)) }
+    w.change(mut h, f, edits, "benchmark: save $want", arg_str(h, args, "me_name"))?
+    bench_val(mut h, Def { path: "benchmarks/$want.yaml", kind: "benchmark", name: want, doc: v })
+}
+
+priv fn World.exercise_save(w: World, mut h: vein.Heap, f: Fac, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let name = arg_str(h, args, "name").trim().clone()
+    let id = slug(name)
+    if id.is_empty() { fail wrong_input("body.name", "It needs a name with a letter or a digit.") }
+    let (defs, _) = defs_in(mut h, f.dir)
+    if defs.any({ d => d.kind == "exercise" && d.name == id }) { fail refuse("exercise_taken") }
+    let (meta, spec): (Vec<(str, vein.Val)>, Vec<(str, vein.Val)>) = ([("name", h.str(name))], [("prompt", h.str(arg_str(h, args, "prompt")))])
+    let doc: Vec<(str, vein.Val)> = [("apiVersion", h.str("chat/v1")), ("kind", h.str("Exercise")), ("metadata", pack(mut h, meta)), ("spec", pack(mut h, spec))]
+    let v = pack(mut h, doc)
+    w.change(mut h, f, [("exercises/$id.yaml", .Some(h.yaml_str(v)))], "exercise: add $id", arg_str(h, args, "me_name"))?
+    exercise_val(mut h, Def { path: "exercises/$id.yaml", kind: "exercise", name: id, doc: v })
+}

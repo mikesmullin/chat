@@ -1,0 +1,18 @@
+schemaVersion: v1alpha2
+name: support
+description: One answer to one message
+repositories: [lantern]
+blueprint:
+  worker: planner
+  start: {to: reply}
+  stages:
+    reply:
+      displayName: Reply
+      worker: planner
+      prompt: Write a reply.
+      to: [{stage: end, when: the reply is good}, {stage: check, when: someone should read it first}]
+    check:
+      displayName: Check
+      worker: reviewer
+      prompt: Read the reply.
+      to: [{stage: end, when: it can go out}, {stage: reply, when: it has to change}]

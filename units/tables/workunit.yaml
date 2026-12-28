@@ -1,0 +1,57 @@
+table: workunit
+group: Tasks
+doc: One task, and its place in the outline.
+columns:
+  id: {type: text, pk: true, doc: 16 or 40 hex characters. The pages show the first 8.}
+  summary: {type: text, not_null: true, doc: What needs doing.}
+  description: {type: text, not_null: true, default: "", doc: "Markdown. A checklist at its end is the checklist of the task."}
+  kanban: {type: text, not_null: true, default: backlog, options: [backlog, todo, doing, review, done], doc: "Its column. Todo is in the queue, doing has had a first turn, and review waits for a person. A person may move it anywhere."}
+  last_transition_at: {type: text, not_null: true, default: "", doc: "When it came into this column, UTC."}
+  error: {type: bool, not_null: true, default: false, doc: Whether the last work on it failed or was flushed.}
+  error_message: {type: text, not_null: true, default: "", doc: Why.}
+  factory_id: {type: text, ref: factories.id, on_delete: "null", doc: The blueprint that a cycle for it follows.}
+  project: {type: text, ref: projects.name, on_delete: "null", doc: "The project group that a chat session for it begins in, when it has no blueprint."}
+  external_key: {type: text, doc: "What it is about in another system, such as jira:MAP-12. A webhook finds the task by it."}
+  session_id: {type: text, ref: conversation.id, on_delete: "null", doc: "The session that works on it now. Its state says how the work goes: idle, running, success or error. Others are in conversation.task_id."}
+  run_id: {type: int, ref: runs.id, on_delete: "null", doc: The cycle that works on it now. Others are in runs.task_id.}
+  important: {type: bool, not_null: true, default: false, doc: "With urgent it makes the priority: A is both, B important, C urgent, D neither."}
+  urgent: {type: bool, not_null: true, default: false, doc: See important.}
+  rank: {type: int, not_null: true, default: 0, doc: The place among its siblings. The highest is at the top.}
+  tags: {type: json, not_null: true, default: "[]", doc: "A list of words. today, critical, research, someday and blocked change the score."}
+  stakeholders: {type: json, not_null: true, default: "[]", doc: "A list of people, as Person/ann."}
+  worker: {type: text, not_null: true, default: "", doc: Who does it.}
+  due: {type: text, not_null: true, default: "", doc: A date like 2026-08-15.}
+  estimate_optimistic: {type: text, not_null: true, default: "", doc: The date when all goes well.}
+  estimate_likely: {type: text, not_null: true, default: "", doc: The date to count on.}
+  estimate_pessimistic: {type: text, not_null: true, default: "", doc: The date when little goes well.}
+  correlations: {type: json, not_null: true, default: "[]", doc: "What the text names as {{Kind/id}}."}
+  journal: {type: json, not_null: true, default: "[]", doc: "What happened, one text for each entry."}
+  created_at: {type: text, not_null: true, doc: "UTC, as 2026-08-15T09:30:00Z."}
+  updated_at: {type: text, not_null: true, doc: The last change of a field. A move is none.}
+  parent_id: {type: text, not_null: true, default: "", doc: "The task that this one is a part of. Empty is the top level, and never NULL, because two NULLs could share a rank."}
+unique:
+  - [parent_id, rank]
+indexes:
+  workunit_kanban: [kanban, last_transition_at desc]
+  workunit_external: {on: [external_key], unique: true, where: external_key IS NOT NULL}
+  workunit_session: [session_id]
+  workunit_created: [created_at desc]
+seed:
+  - {id: "9f8e7d6c5b4a3901", summary: "Write launch announcement", kanban: backlog, last_transition_at: "2026-12-24T09:30:00Z", important: true, urgent: false, rank: 1000, tags: [product], stakeholders: ["Person/ann"], worker: ann, journal: ["Drafted the launch post"], created_at: "2026-12-24T09:00:00Z", updated_at: "2026-12-24T09:30:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3902", summary: "Polish invitation flow", kanban: backlog, last_transition_at: "2026-12-26T14:00:00Z", important: true, urgent: true, rank: 2000, tags: [product, engineering], stakeholders: ["Person/ann"], worker: planner, journal: ["Reviewed the invitation states"], created_at: "2026-12-24T09:05:00Z", updated_at: "2026-12-26T14:00:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3903", summary: "Update onboarding guide", kanban: backlog, last_transition_at: "2026-12-25T10:00:00Z", important: true, urgent: false, rank: 3000, tags: [product], stakeholders: ["Person/ann"], worker: ann, journal: ["Collected the first-run notes"], created_at: "2026-12-24T09:10:00Z", updated_at: "2026-12-25T10:00:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3904", summary: "Add labels to organize tasks", kanban: backlog, last_transition_at: "2026-12-24T09:45:00Z", important: false, urgent: false, rank: 1000, tags: [engineering], stakeholders: ["Person/ben"], worker: ben, created_at: "2026-12-24T09:15:00Z", updated_at: "2026-12-24T09:45:00Z", parent_id: "9f8e7d6c5b4a3903"}
+  - {id: "9f8e7d6c5b4a3905", summary: "Review welcome email", kanban: doing, last_transition_at: "2026-12-26T14:00:00Z", important: true, urgent: false, rank: 4000, tags: [product], stakeholders: ["Person/ben"], worker: ben, created_at: "2026-12-24T09:20:00Z", updated_at: "2026-12-26T14:00:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3906", summary: "Connect the product repository", kanban: doing, last_transition_at: "2026-12-26T14:09:00Z", important: true, urgent: true, rank: 5000, tags: [engineering], stakeholders: ["Person/ann"], worker: planner, journal: ["Read the repository: 212 files", "Indexing open pull requests"], created_at: "2026-12-24T09:25:00Z", updated_at: "2026-12-26T14:09:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3907", summary: "Design empty state for projects", kanban: doing, last_transition_at: "2026-12-26T14:00:00Z", important: true, urgent: false, rank: 1000, tags: [design], stakeholders: ["Person/ben"], worker: ann, created_at: "2026-12-24T09:30:00Z", updated_at: "2026-12-26T14:00:00Z", parent_id: "9f8e7d6c5b4a3906"}
+  - {id: "9f8e7d6c5b4a3908", summary: "Polish settings navigation", description: "Settings navigation draft.\n\n- [x] Audited 14 settings pages\n- [x] Drafted a 4-section navigation in Docs\n- [ ] Ask for review in #product", kanban: backlog, last_transition_at: "2026-12-26T14:10:00Z", important: true, urgent: false, rank: 6000, tags: [product, design], stakeholders: ["Person/ann"], worker: planner, journal: ["Audited 14 settings pages", "Drafted a 4-section navigation in Docs", "Asked for review in #product"], created_at: "2026-12-24T09:35:00Z", updated_at: "2026-12-26T14:10:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3909", summary: "Improve search experience across tasks", kanban: backlog, last_transition_at: "2026-12-26T14:00:00Z", important: false, urgent: false, rank: 7000, tags: [product], stakeholders: ["Person/ann"], worker: ben, created_at: "2026-12-24T09:40:00Z", updated_at: "2026-12-26T14:00:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3910", summary: "Update error messages", kanban: doing, last_transition_at: "2026-12-26T14:00:00Z", important: true, urgent: false, rank: 8000, tags: [engineering], stakeholders: ["Person/ann"], worker: ann, created_at: "2026-12-24T09:45:00Z", updated_at: "2026-12-26T14:00:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3911", summary: "Refine mobile layout", kanban: doing, last_transition_at: "2026-12-26T14:00:00Z", important: false, urgent: false, rank: 9000, tags: [design], stakeholders: ["Person/ben"], worker: ben, created_at: "2026-12-24T09:50:00Z", updated_at: "2026-12-26T14:00:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3912", summary: "Publish the changelog", kanban: done, last_transition_at: "2026-12-24T10:17:00Z", important: false, urgent: false, rank: 10000, tags: [product], stakeholders: ["Person/ben"], worker: ben, created_at: "2026-12-24T09:55:00Z", updated_at: "2026-12-24T10:17:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3913", summary: "Finalize branding assets", kanban: done, last_transition_at: "2026-12-25T11:00:00Z", important: true, urgent: false, rank: 11000, tags: [design], stakeholders: ["Person/ann"], worker: ann, created_at: "2026-12-24T10:00:00Z", updated_at: "2026-12-25T11:00:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3914", summary: "Enable analytics tracking", kanban: done, last_transition_at: "2026-12-25T10:00:00Z", important: true, urgent: false, rank: 12000, tags: [engineering], stakeholders: ["Person/ann"], worker: planner, created_at: "2026-12-24T10:05:00Z", updated_at: "2026-12-25T10:00:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3915", summary: "Draft release notes", kanban: review, last_transition_at: "2026-12-26T14:00:00Z", error: true, error_message: "The release has no notes yet.", important: true, urgent: true, rank: 13000, tags: [marketing], stakeholders: ["Person/ann"], worker: ben, created_at: "2026-12-24T10:10:00Z", updated_at: "2026-12-26T14:00:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3916", summary: "Prepare support answer", kanban: backlog, last_transition_at: "2026-12-26T14:00:00Z", important: true, urgent: false, rank: 14000, tags: [support], stakeholders: ["Person/ben"], worker: ann, created_at: "2026-12-24T10:15:00Z", updated_at: "2026-12-26T14:00:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3917", summary: "Archive old onboarding draft", kanban: done, last_transition_at: "2026-12-26T14:00:00Z", important: false, urgent: false, rank: 15000, tags: [product], stakeholders: ["Person/ben"], worker: ben, created_at: "2026-12-24T10:20:00Z", updated_at: "2026-12-26T14:00:00Z", parent_id: ""}
+  - {id: "9f8e7d6c5b4a3918", summary: "Clarify navigation labels", kanban: backlog, last_transition_at: "2026-12-26T14:00:00Z", important: true, urgent: false, rank: 16000, tags: [design], stakeholders: ["Person/ann"], worker: ann, created_at: "2026-12-24T10:25:00Z", updated_at: "2026-12-26T14:00:00Z", parent_id: ""}

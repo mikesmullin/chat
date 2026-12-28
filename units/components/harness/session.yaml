@@ -7,6 +7,7 @@ height: 560px
 props:
   rows: {type: list, default: [], doc: "Each one is {id, kind, turn, handle, accent, from, event, direct, reply, notice, props}. `kind` picks the card and `props` go to it; a tool takes the kind or the name as ToolCard does. Rows beside each other with the same `turn` are one turn. `direct` is an answer to the row above it, `reply` puts the Reply button beside a row, and `notice` is a system row that everyone sees."}
   threads: {type: list, doc: "The short form in place of the rows. Each one is {id, depth, message} with a row, or {id, depth, label, ref, text, open, built, clipped, loading} as Thread takes it."}
+  levels: {type: obj, default: {}, doc: "How far a person opened a card, by the id of its row. So a page does not make all rows again for one click."}
   me: {type: str, default: "", doc: The name of the user. The messages of other people are at the left.}
   advanced: {type: bool, doc: "It also shows system rows, prompts and the thinking."}
   stream: {type: obj, default: {}, doc: "The answer that is on its way: {handle, accent, text, reasoning}."}
@@ -23,17 +24,22 @@ emits:
   thread: "{id}, a click on a thread."
   open_session: "{session}, a click on the stage that runs."
   dequeue: "{id}"
+state:
+  win: null
 derive:
   cards: "{thread: 'thread', user: 'user-card', assistant: 'assistant-card', error: 'error-card', system: 'system-card', reasoning: 'reasoning-card', system_prompt: 'prompt-card', agent_prompt: 'prompt-card', decision: 'decision-card', work_group: 'work-group-card', thought_group: 'thought-group-card', tool_group: 'tool-group-card', task: 'task-card', stage_event: 'stage-event-card'}"
   short: threads != null
   list: "short ? map(threads, t => t.message ? merge(t.message, {id: t.id, depth: t.depth}) : {id: t.id, kind: 'thread', props: t}) : rows"
   seen: "filter(list, m => m.kind != 'tool_result' && (advanced || m.notice || !contains(['system', 'system_prompt', 'agent_prompt'], m.kind)))"
-  shown: "map(seen, m => merge(m, {card: cards[m.kind] ?? 'tool-card', theirs: !!(me && m.from && m.from != me), props: merge(m.props, m.kind == 'user' ? {direct: !!m.direct, other: !!(me && m.from && m.from != me)} : m.kind == 'assistant' ? {target: !!(m.handle && m.event && m.event == reply_to)} : m.kind == 'system_prompt' ? {kind: 'system'} : m.kind == 'agent_prompt' ? {kind: 'user'} : cards[m.kind] ? {} : {row: merge(m.props, {id: m.id, kind: m.kind})})}))"
-  marks: "map(range(len(shown)), i => {first: i == 0 || shown[i].turn != shown[i - 1].turn, last: i == len(shown) - 1 || shown[i].turn != shown[i + 1].turn, above: i < len(shown) - 1 && !!shown[i + 1].direct})"
-  before: "find(reverse(shown), m => m.kind == 'user' || !!m.turn)"
+  from: "win ? min(win.from, max(len(seen) - 1, 0)) : max(len(seen) - 60, 0)"
+  to: "!win || win.end ? len(seen) : min(win.to, len(seen))"
+  part: "map(slice(seen, from, to), m => merge(m, {card: cards[m.kind] ?? 'tool-card', theirs: !!(me && m.from && m.from != me), props: merge(levels[m.id] ? put(m.props, 'level', levels[m.id]) : m.props, m.kind == 'user' ? {direct: !!m.direct, other: !!(me && m.from && m.from != me)} : m.kind == 'assistant' ? {target: !!(m.handle && m.event && m.event == reply_to)} : m.kind == 'system_prompt' ? {kind: 'system'} : m.kind == 'agent_prompt' ? {kind: 'user'} : cards[m.kind] ? {} : {row: merge(m.props, {id: m.id, kind: m.kind})})}))"
+  marks: "map(range(len(part)), i => {first: from + i == 0 || seen[from + i].turn != seen[from + i - 1].turn, last: from + i == len(seen) - 1 || seen[from + i].turn != seen[from + i + 1].turn, above: from + i < len(seen) - 1 && !!seen[from + i + 1].direct})"
+  before: "find(reverse(slice(seen, max(len(seen) - 50, 0))), m => m.kind == 'user' || !!m.turn)"
   begun: "!!before && before.kind != 'user'"
   thinking: "advanced && !!stream.reasoning"
 on:
+  window: "set win = {from: event.from, to: event.to, above: event.above, below: event.below, end: event.end}"
   card(m): |
     when event.name == 'reply': emit reply {handle: m.handle, event: m.event}
     when event.name == 'act': emit card {id: event.value.id, name: event.value.name, value: event.value.value}
@@ -45,12 +51,14 @@ on:
 template: |
   <div class="mjs-chat" aria-label="Session">
     <section class="main">
-      <div class="messages" data-stick>
-        <div :for="m, i in shown" :key="m.id" class="{short ? (m.kind == 'thread' ? 'thread-line' : 'thread-row') : 'turn-row'} {m.kind == 'assistant' ? 'is-assistant' : ''}" style="--agent-accent:{m.accent || '#a78bfa'};--d:{m.depth ?? 0}">
+      <div class="messages" data-stick data-rows={len(seen)} @window="window">
+        <div :if="from > 0" class="gap" style="height:{win.above ?? from * 80}px"/>
+        <div :for="m, i in part" :key="m.id" data-row={from + i} class="{short ? (m.kind == 'thread' ? 'thread-line' : 'thread-row') : 'turn-row'} {m.kind == 'assistant' ? 'is-assistant' : ''}" style="--agent-accent:{m.accent || '#a78bfa'};--d:{m.depth ?? 0}">
           <Rail :if="!short" turn={!!(m.turn || m.direct)} dot={m.kind == 'assistant' && !m.direct} first={marks[i].above || (!m.direct && marks[i].first)} last={!marks[i].above && !m.direct && marks[i].last}/>
           <div class="{m.kind == 'thread' ? 'thread-slot' : 'msg-block'} {m.kind == 'user' ? 'msg-user' : ''}"><component :is="m.card" :props="m.props" advanced={advanced} now={now} @any="card(m)"/></div>
           <button :if="m.reply && !short" type="button" class="byline-reply {m.handle && m.event && m.event == reply_to ? 'is-target' : ''}" title="Enter direct reply — messages go to this agent only until you exit" aria-label="Reply to this agent" @click="reply(m)"><i class="ph ph-arrow-elbow-left"/><span>Reply</span></button>
         </div>
+        <div :if="to < len(seen)" class="gap" style="height:{win.below ?? 0}px"/>
         <StageEventCard :if="stage.session" event={{stageTitle: stage.title, session: stage.session}} running={true} started={stage.started} now={now} @open="stage"/>
         <div :if="thinking && !short" class="turn-row" style="--agent-accent:{stream.accent || '#a78bfa'}">
           <Rail turn={true} dot={false} first={!begun} last={!stream.text}/>
@@ -74,7 +82,7 @@ css: |
   }
   .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .messages { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px; display: flex; flex-direction: column; gap: 4px; overscroll-behavior: contain; overflow-anchor: none; }
-  .messages > .turn-row, .messages > .thread-row { flex: 0 0 auto; }
+  .messages > .turn-row, .messages > .thread-row, .messages > .gap { flex: 0 0 auto; }
   .stop-note { align-self: flex-start; color: var(--mjs-dim); font-size: 13px; padding: 4px 0; }
   .turn-row { display: flex; align-items: stretch; gap: 10px; --turn-gap: 4px; --dot-center: 10px; }
   .turn-row.is-assistant { --dot-center: 14px; }

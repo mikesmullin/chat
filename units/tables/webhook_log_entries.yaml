@@ -14,6 +14,8 @@ columns:
   outcome: {type: text, not_null: true, default: "", doc: What came of it.}
   run_id: {type: int, doc: The run it started.}
   session_id: {type: text, doc: The session it started.}
+  item_id: {type: text, doc: The item it was kept as.}
+  task_id: {type: text, doc: The task it belongs to.}
   bytes: {type: int, not_null: true, default: 0, doc: The size of the request.}
   created_at: {type: time, not_null: true, doc: When it was made.}
 seed:

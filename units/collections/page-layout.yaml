@@ -1,0 +1,14 @@
+collection: page-layout
+title: Page layout
+icon: layout
+doc: The frame of a page and of a dialog.
+cover: {component: modal, state: "Open"}
+components:
+  - page
+  - page-title
+  - page-toolbar
+  - page-nav
+  - page-action
+  - modal
+  - modal-button
+  - confirm-delete

@@ -144,7 +144,7 @@ priv fn hook_val(mut h: vein.Heap, d: Def, f: Fac, bound: Vec<str>) -> vein.Val 
     let log = rows_as(mut h, "SELECT count(*) AS n, max(created_at) AS last_at, (SELECT outcome FROM webhook_log_entries x WHERE x.team = ?1 AND x.webhook = ?2 AND x.activity IN (?3, ?4) ORDER BY id DESC LIMIT 1) AS last_outcome FROM webhook_log_entries WHERE team = ?1 AND webhook = ?2 AND activity IN (?3, ?4)", [t(f.team), t(d.name), t(act), t(f.slug)], [])?
     let row = h.at(log, 0)
     let v: Vec<(str, vein.Val)> = [
-        ("name", h.str(d.name)), ("description", h.str(h.field_str(d.doc, "description"))), ("path", h.str(d.path)), ("url", h.str("/wh/${f.team}/${d.name}")), ("enabled", vein.Val.Bool(is_on(h, d.doc))), ("anonymous", vein.Val.Bool(secret.is_empty())), ("secret_name", h.str(secret)),
+        ("name", h.str(d.name)), ("description", h.str(h.field_str(d.doc, "description"))), ("path", h.str(d.path)), ("url", h.str("/wh/${f.team}/${d.name}")), ("enabled", vein.Val.Bool(is_on(h, d.doc))), ("anonymous", vein.Val.Bool(secret.is_empty())), ("secret_name", h.str(secret)), ("spec", without(mut h, d.doc, ["name", "team", "activity", "description", "enabled", "secretName"])),
         ("deliveries", h.field(row, "n")), ("last_delivery_at", h.field(row, "last_at")), ("last_outcome", h.field(row, "last_outcome")), ("automations", strs(mut h, bound)),
     ]
     pack(mut h, v)
@@ -158,6 +158,21 @@ priv fn hook_text(mut h: vein.Heap, f: Fac, name: str, doc: vein.Val) -> str {
     if !about.is_empty() { m.push(("description", h.str(about))) }
     let v: Vec<(str, vein.Val)> = [("apiVersion", h.str("chat/v1")), ("kind", h.str("Webhook")), ("metadata", pack(mut h, m)), ("spec", without(mut h, doc, ["name", "team", "activity", "description", "authMode", "signatureScheme", "deliveryIdHeader"]))]
     h.yaml_str(pack(mut h, v))
+}
+
+/// What a webhook does with an event: the inputs of the routes, and the keys of the file.
+const HOOK_INPUTS: [(str, str); 9] = [("inbox", "inbox"), ("list", "list"), ("column", "column"), ("project", "project"), ("chat", "chat"), ("title_template", "titleTemplate"), ("prompt_template", "promptTemplate"), ("reference_id", "referenceId"), ("events", "events")]
+
+priv fn hook_aims(mut h: vein.Heap, was: vein.Val, args: Vec<(str, vein.Val)>) -> vein.Val fails { Stop } {
+    let doc = was
+    for (name, key) in HOOK_INPUTS {
+        let v = arg(h, args, name)
+        if v is .Null { continue }
+        doc = if h.truthy(v) { set_key(mut h, doc, key.clone(), v) } else { without(mut h, doc, [key.clone()]) }
+    }
+    let why = hook_why(h, doc)
+    if !why.is_empty() { fail wrong_input("body", "${why}.") }
+    doc
 }
 
 /// Makes a webhook or changes one. A new secret is in this one answer, and then only in the file of the secrets.
@@ -175,6 +190,7 @@ priv fn World.hook_save(w: World, mut h: vein.Heap, f: Fac, args: Vec<(str, vein
     let doc = match was { .Some(d) => d.doc, .None => set_key(mut h, no_fields(mut h), "enabled", vein.Val.Bool(true)) }
     if !(arg(h, args, "description") is .Null) { doc = set_text(mut h, doc, "description", arg_str(h, args, "description").trim()) }
     if arg(h, args, "enabled") is .Bool(on) { doc = set_key(mut h, doc, "enabled", vein.Val.Bool(on)) }
+    doc = hook_aims(mut h, doc, args)?
     let (named, value) = (arg(h, args, "secret_name"), arg_str(h, args, "secret_value").trim())
     let key = if named is .Null { let old = h.field_str(doc, "secretName"); if old.is_empty() && !value.is_empty() { "WEBHOOK_${std.text.ascii_upper_str(name).replace("-", "_")}" } else { old } } else { h.text_of(named).trim().clone() }
     let b: [u8] = key
@@ -375,6 +391,7 @@ pub fn World.activity_auto(w: World, name: str, mut h: vein.Heap, args: Vec<(str
             let new = scalar_at(h, m, "name").trim()
             if new.is_empty() || !is_slug(new) || !is_slug(id) { fail wrong_input("body.text", "metadata.name has letters, digits, dots, dashes and underscores.") }
             for (key, v) in [("secret", "a secret"), ("secretValue", "a secret")] { if h.has(h.field(doc, "spec"), key) || h.has(doc, key) { fail wrong_input("body.text", "This file is no place for $v. It has the name of one, in secretName.") } }
+            if kind == "Webhook" { let why = hook_why(h, doc); if !why.is_empty() { fail wrong_input("body.text", "${why}.") } }
             if kind == "Cron" { let s = spec(h, doc, "schedule"); let c = if s is .Str { .. } { h.text_of(s) } else { scalar(h, spec(h, doc, "cron")) }; let why = if c.is_empty() { "" } else { cron_why(c) }; if !why.is_empty() { fail wrong_input("body.text", "The schedule: $why.") } }
             let path = "teams/$team/$activity/$folder/$new.yaml"
             let all = resources(mut h, w.files, kind)

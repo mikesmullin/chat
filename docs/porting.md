@@ -24,8 +24,8 @@ Check each one: `scripts/units.sh <name>` has to say ok, and `scripts/shot.sh <n
 2. Same rules as the Rust: who may do it, what is refused, and in which order things happen. Paths can be better (`DELETE /api/x/{id}` in place of `POST /api/x-delete`), and the names of fields are those of the columns.
 3. Every error has a code, a message that a person can read and, where it helps, a `fix`. Every route has `needs`, `doc`, `out` and examples for its inputs.
 4. `bsqlite` is not all of SQLite. It has no `json_group_array`: use `parts`, or `group_concat`. It has no recursive query, and it refuses some subqueries that look at a column two levels up. The server names each statement that it refuses at the start.
-5. Files are below `w.files` (`data/files`), with the layout that the Rust has below `.factory`. A path or a name of a caller goes through `place`, `is_slug` or `is_ref` in `server/disk.blood` before anything uses it. Git runs with `git(dir, args)`. There is never a shell.
-6. A route that needs the agent engine (a model, a sandbox, a running session, an MCP connection) cannot work here yet. **Leave it out and list it.** Do not write a route that only pretends.
+5. Files are below `w.files` (`.factory`), with the layout that the Rust has below `.factory`. A path or a name of a caller goes through `place`, `is_slug` or `is_ref` in `server/disk.blood` before anything uses it. Git runs with `git(dir, args)`. There is never a shell.
+6. A route that needs the agent engine (a model, a sandbox, a running session, an MCP connection) cannot work here yet. **Leave it out and list it.** Do not write a route that only pretends. A message to a chat is the exception that shows how: it is a turn in the queue (`World.enqueue`), and who answers is the `Brain`.
 7. Tests for functions that write to disk or run git are in `server/<area>_tests.blood`, in a folder below `.build/`.
 
-Try each route on a server of your own: build with `blood build harness.main -o .build/server-<area>`, and start it with `HARNESS_PORT`, `HARNESS_DATA` and `HARNESS_FILES` of your own.
+Try each route on a server of your own: build with `blood build harness.main -o .build/server-<area>`, and start it with `server start --root .build/<area> --port <port>`.

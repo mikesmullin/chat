@@ -1,0 +1,46 @@
+component: turn-row
+group: Queue
+doc: One turn of the queue. It has a slot, or it waits for one. A turn that waits can be paused by itself, and flushed when its task is in Todo.
+width: 420px
+props:
+  turn: {type: obj, required: true, doc: "{id, title, state, held, kanban, stage, worker, agent, team, activity, created_at, started_at}, as GET /api/queue/now has it."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+emits:
+  hold: "{id, held}"
+  flush: "{id}"
+  open: "{session_id}, the chat that it is a turn of."
+derive:
+  runs: "turn.state == 'running'"
+  where: "join(filter([turn.stage || turn.agent, turn.team ? turn.team + '/' + turn.activity : 'chat'], s => s), ' · ')"
+on:
+  hold: "emit hold {id: turn.id, held: !turn.held}"
+  flush: "emit flush {id: turn.id}"
+  open: "emit open {session_id: turn.session_id}"
+template: |
+  <div class="tn {turn.held ? 'is-held' : ''}">
+    <SessionState tone={runs ? 'working' : turn.held ? 'blocked' : 'idle'} title={runs ? 'It has a slot' : turn.held ? 'A person paused it' : 'It waits for a slot'}/>
+    <div class="tn-text is-link" @click="open"><span class="tn-title">{turn.title || 'Untitled'}</span><span class="tn-where">{where}</span></div>
+    <span :if="!runs" class="tn-acts">
+      <button type="button" title={turn.held ? 'Let it go on' : 'Pause this one'} aria-label={turn.held ? 'Let it go on' : 'Pause this one'} @click="hold"><i class="ph ph-{turn.held ? 'play' : 'pause'}"/></button>
+      <button :if="turn.kanban == 'todo'" type="button" title="Flush this one" aria-label="Flush this one" @click="flush"><i class="ph ph-broom"/></button>
+    </span>
+    <span class="tn-time"><Reltime at={runs ? turn.started_at : turn.created_at} now={now}/></span>
+  </div>
+css: |
+  .tn { display: flex; align-items: center; gap: 9px; min-height: 42px; padding: 4px 12px; border-top: 1px solid var(--line); }
+  .tn.is-held { opacity: .65; }
+  .tn-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+  .tn-text.is-link { cursor: pointer; }
+  .tn-text.is-link:hover .tn-title { text-decoration: underline; }
+  .tn-title, .tn-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tn-title { font-size: 13px; }
+  .tn-where { color: var(--gray-dim); font-size: 11.5px; }
+  .tn-acts { display: inline-flex; gap: 2px; }
+  .tn-acts button { display: inline-flex; padding: 5px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+  .tn-acts button:hover { background: var(--panel-2); color: var(--text); }
+  .tn-time { flex: none; min-width: 26px; text-align: right; color: var(--gray-dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+states:
+  - {name: Running, props: {now: 1798300830000, turn: {id: 7, title: "MAP-31 Show the scale of the map", state: running, held: false, kanban: doing, stage: Build it, worker: builder, team: mock, activity: delivery, task_id: a1, started_at: 1798300824000}}}
+  - {name: A chat, props: {now: 1798300830000, turn: {id: 8, title: "Which tests cover the tiles?", state: running, held: false, started_at: 1798300828000}}}
+  - {name: Waiting in Todo, props: {now: 1798300830000, turn: {id: 9, title: "#maps: grey tiles in the north", state: waiting, held: false, kanban: todo, team: mock, activity: triage, task_id: a2, created_at: 1798300790000}}}
+  - {name: Held, props: {now: 1798300830000, turn: {id: 10, title: "A very long title that does not fit into the row of a queue on a narrow screen", state: waiting, held: true, kanban: todo, team: mock, activity: support, task_id: a3, created_at: 1798300490000}}}

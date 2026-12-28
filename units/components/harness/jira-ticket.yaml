@@ -1,0 +1,56 @@
+component: jira-ticket
+group: Queue
+doc: "What happened to a ticket of Jira, as it came in on a webhook: the ticket itself, a comment, or a change of its state."
+width: 560px
+props:
+  item: {type: obj, required: true, doc: "{kind, event, body, title, text, created_at}. The body has the shape jira.issue or jira.comment of UB3."}
+  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
+derive:
+  n: "item.body.normalized ?? {}"
+  key: "n.key ?? n.issueKey ?? ''"
+  form: "item.kind == 'jira.comment' || n.commentId ? 'comment' : n.field ? 'change' : 'ticket'"
+  words: "type(n.description) == 'str' ? n.description : item.text ?? ''"
+  author: "n.author.displayName ?? n.author.name ?? 'Someone'"
+  tones: "{new: 'is-new', indeterminate: 'is-doing', done: 'is-done'}"
+template: |
+  <article class="jt">
+    <div :if="form == 'ticket'" class="jt-ticket">
+      <div class="jt-top"><span class="jt-key"><i class="ph ph-ticket"/>{key}</span><span :if="n.project.name" class="jt-dim">{n.project.name}</span><span class="jt-dim jt-when"><Reltime at={item.created_at} suffix=" ago" now={now}/></span></div>
+      <h3>{n.summary ?? item.title}</h3>
+      <div class="jt-facts"><span :if="n.status.name" class="jt-state {tones[n.status.category] ?? 'is-new'}">{n.status.name}</span><span :for="l in n.labels ?? []" :key="l" class="jt-label">{l}</span></div>
+      <p class="jt-text">{words || 'No description.'}</p>
+      <dl :if="n.reporter || n.assignee || n.dueDate || n.priority" class="jt-more">
+        <div :for="f in filter([['Reporter', n.reporter.displayName ?? n.reporter], ['Assignee', n.assignee.displayName ?? n.assignee], ['Due', n.dueDate], ['Priority', n.priority.name ?? n.priority]], f => f[1])" :key="f[0]"><dt>{f[0]}</dt><dd>{f[1]}</dd></div>
+      </dl>
+    </div>
+    <div :if="form == 'comment'" class="jt-comment">
+      <span class="jt-face" style="background:hsl({hash(author) % 360} 42% 38%)">{upper(slice(author, 0, 1))}</span>
+      <div><div><strong>{author}</strong> <span class="jt-dim">commented on {key} · <Reltime at={n.createdAt ?? item.created_at} suffix=" ago" now={now}/></span></div><p class="jt-text">{type(n.body) == 'str' ? n.body : item.text}</p></div>
+    </div>
+    <div :if="form == 'change'" class="jt-change"><i class="ph ph-arrows-left-right"/><span class="jt-dim">{key} {n.field}</span><span class="jt-state {tones[n.from.category] ?? 'is-new'}">{n.from.name ?? n.from ?? 'nothing'}</span><i class="ph ph-arrow-right"/><span class="jt-state {tones[n.to.category] ?? 'is-new'}">{n.to.name ?? n.to ?? 'nothing'}</span><span class="jt-dim jt-when"><Reltime at={item.created_at} suffix=" ago" now={now}/></span></div>
+  </article>
+css: |
+  .jt { font-size: 13.5px; }
+  .jt-ticket { display: flex; flex-direction: column; gap: 10px; }
+  .jt h3 { margin: 0; font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
+  .jt-top, .jt-facts, .jt-change { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .jt-key { display: inline-flex; align-items: center; gap: 6px; color: #7fb0f5; font-weight: 600; }
+  .jt-dim { color: var(--gray-dim); font-size: 12.5px; }
+  .jt-when { margin-left: auto; }
+  .jt-state { padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 650; }
+  .jt-state.is-new { background: #343944; color: #cdd3df; }
+  .jt-state.is-doing { background: #1d3a66; color: #9cc4ff; }
+  .jt-state.is-done { background: #17432b; color: #93e0b0; }
+  .jt-label { padding: 1px 7px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-size: 12px; }
+  .jt-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+  .jt-more { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px 16px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+  .jt-more dt { color: var(--gray-dim); font-size: 12px; }
+  .jt-more dd { margin: 0; }
+  .jt-comment { display: flex; gap: 11px; }
+  .jt-comment > div { flex: 1; min-width: 0; }
+  .jt-face { display: flex; align-items: center; justify-content: center; flex: 0 0 30px; height: 30px; border-radius: 50%; color: #fff; font-weight: 700; font-size: 13px; }
+states:
+  - {name: A ticket, props: {now: 1798300830000, item: {kind: jira.issue, event: ticket.created, created_at: 1798300230000, body: {normalized: {key: MAP-31, project: {name: Maps}, summary: Show the scale of the map, description: "A bar in the lower left corner with the scale, in metres and in feet.", status: {name: To Do, category: new}, labels: [ui, print], reporter: ann, assignee: {displayName: Ben}, dueDate: "2027-01-15"}}}}}
+  - {name: A comment, props: {now: 1798300830000, item: {kind: jira.comment, event: ticket.comment_added, created_at: 1798300530000, body: {normalized: {issueKey: MAP-31, commentId: "7", author: {displayName: Ben}, body: Please also show it in the print view.}}}}}
+  - {name: A change, props: {now: 1798300830000, item: {kind: jira.issue, event: ticket.status_changed, created_at: 1798300730000, body: {normalized: {issueKey: MAP-31, field: status, from: {name: To Do, category: new}, to: {name: In Progress, category: indeterminate}}}}}}
+  - {name: Closed, props: {now: 1798300830000, item: {kind: jira.issue, title: "MAP-12 Load the tiles early", created_at: 1798290830000, body: {normalized: {key: MAP-12, status: {name: Done, category: done}}}}}}

@@ -5,7 +5,13 @@ namespace harness
 pub struct World {
     pub dir: str
     /// Where the definitions are that people edit as files: teams, agents, jobs and the rest.
-    pub files: str = "data/files"
+    pub files: str = ".factory"
+    /// Whether the mock answers in place of a model.
+    pub mock: bool = false
+    /// The model of a session that names none.
+    pub model: str = ""
+    /// The most turns at once for a model. One that is not here has only the throttle.
+    pub limits: Vec<(str, u64)> = []
     pub heap: vein.Heap
     pub tables: Vec<Table>
     pub routes: Vec<Route>
@@ -52,12 +58,24 @@ pub fn issue_val(mut h: vein.Heap, i: vein.Issue) -> vein.Val {
     h.obj(row)
 }
 
+priv fn unit_kind(path: str) -> str { if path.contains("/pages/") { "page" } else if path.contains("/collections/") { "collection" } else { "component" } }
+
+/// A unit as the browser gets it, with its file and with what the contract says about it.
+priv fn with_issues(mut h: vein.Heap, unit: vein.Val, path: str, found: Vec<vein.Issue>) -> vein.Val {
+    let issues: Vec<vein.Val> = []
+    for x in found { issues.push(issue_val(mut h, x)) }
+    let (fk, fv, ik, iv) = (h.str("file"), h.str(path), h.str("issues"), h.list(issues))
+    let u = h.with(unit, fk, fv)
+    h.with(u, ik, iv)
+}
+
 /// What the browser loads: the components and pages with what the contract says about them, and how to call each route.
 pub fn bundle(w: World) -> str needs { std.sys.Fs } {
     let h = vein.Heap.new()
     let lib = vein.Lib.new()
     for n in vein.PAGE_NAMES { let _ = lib.code.sym(n) }
     let paths: Vec<str> = []
+    let sets: Vec<(str, vein.Val)> = []
     for path in unit_files(w.dir) {
         if is_server_unit(path) { continue }
         let text = std.sys.Fs.read_text(path) ?? ""
@@ -65,8 +83,9 @@ pub fn bundle(w: World) -> str needs { std.sys.Fs } {
         let unit = match (try h.yaml(text)) {
             .Ok(v) => v,
             // A file that YAML cannot read is a component that says so.
-            .Err(e) => { let kind = if path.contains("/pages/") { "page" } else { "component" }; let row: Vec<vein.Val> = [h.str(kind), h.str(name), h.str("template"), h.str("<i/>"), h.str("broken"), h.str(e.why)]; h.obj(row) },
+            .Err(e) => { let kind = unit_kind(path); let row: Vec<vein.Val> = [h.str(kind), h.str(name), h.str("template"), h.str("<i/>"), h.str("broken"), h.str(e.why)]; h.obj(row) },
         }
+        if h.has(unit, "collection") { sets.push((path.clone(), unit)); continue }
         lib.add(mut h, unit)
         paths.push(path.clone())
     }
@@ -81,12 +100,10 @@ pub fn bundle(w: World) -> str needs { std.sys.Fs } {
     }
     let units: Vec<vein.Val> = []
     for i in 0..lib.units.len() {
-        let issues: Vec<vein.Val> = []
-        for x in lib.units[i].issues { issues.push(issue_val(mut h, x)) }
-        let (fk, fv, ik, iv) = (h.str("file"), h.str(paths[i]), h.str("issues"), h.list(issues))
-        let u = h.with(lib.units[i].json, fk, fv)
-        units.push(h.with(u, ik, iv))
+        let u = with_issues(mut h, lib.units[i].json, paths[i], lib.units[i].issues)
+        units.push(u)
     }
+    for (path, unit) in sets { let u = with_issues(mut h, unit, path, lib.check_collection(h, unit)); units.push(u) }
     let ops: Vec<vein.Val> = []
     for r in w.routes {
         let ins: Vec<vein.Val> = []

@@ -41,13 +41,17 @@ routes:
       activity: {type: str, doc: Only of this activity., example: maps}
       project: {type: str, doc: Only of this project and those below it.}
       find: {type: str, max: 200, doc: Only with this text in the title.}
+      status: {type: enum, options: [idle, running, success, error], doc: Only in this state.}
+      kind: {type: enum, options: [chat, cycle, stage, job, measure], doc: "Only plain chats, only the coordinators of cycles, only the workers of their stages, only the agents of jobs, or only what measures: judges, benchmarks and the look for improvements."}
+      before: {type: int, doc: "Only those with a lower ordinal, for the next page."}
       limit: {type: int, min: 1, max: 1000, default: 200}
     sql: |
-      SELECT c.id, c.ordinal, c.title, c.agent, c.model, c.status, c.project, c.team, c.activity, c.turns, c.routing, c.lead, c.sandbox, c.branch_ref, c.webhook_ref, c.created_at, c.updated_at,
+      SELECT CASE WHEN EXISTS (SELECT 1 FROM run_tasks k WHERE k.session_id = c.id) THEN 'stage' WHEN EXISTS (SELECT 1 FROM runs r WHERE r.session_id = c.id) THEN 'cycle' WHEN EXISTS (SELECT 1 FROM run_steps s WHERE s.session_id = c.id) THEN 'job' WHEN EXISTS (SELECT 1 FROM measures m WHERE m.session_id = c.id) OR EXISTS (SELECT 1 FROM benchmark_trials b WHERE b.session_id = c.id) THEN 'measure' ELSE 'chat' END AS kind, c.task_id, c.id, c.ordinal, c.title, c.agent, c.model, c.status, c.project, c.team, c.activity, c.turns, c.routing, c.lead, c.sandbox, c.branch_ref, c.webhook_ref, c.created_at, c.updated_at,
              (SELECT count(*) FROM nodes n WHERE n.conversation_id = c.id) AS events,
              (SELECT owner_id FROM resource r WHERE r.kind = 'session' AND r.name = c.id) AS owner_id
       FROM conversation c
-      WHERE (:team IS NULL OR c.team = :team) AND (:activity IS NULL OR c.activity = :activity)
+      WHERE (:before IS NULL OR c.ordinal < :before) AND (:status IS NULL OR c.status = :status) AND (:kind IS NULL OR :kind = CASE WHEN EXISTS (SELECT 1 FROM run_tasks k WHERE k.session_id = c.id) THEN 'stage' WHEN EXISTS (SELECT 1 FROM runs r WHERE r.session_id = c.id) THEN 'cycle' WHEN EXISTS (SELECT 1 FROM run_steps s WHERE s.session_id = c.id) THEN 'job' WHEN EXISTS (SELECT 1 FROM measures m WHERE m.session_id = c.id) OR EXISTS (SELECT 1 FROM benchmark_trials b WHERE b.session_id = c.id) THEN 'measure' ELSE 'chat' END)
+        AND (:team IS NULL OR c.team = :team) AND (:activity IS NULL OR c.activity = :activity)
         AND (:project IS NULL OR c.project = :project OR substr(c.project, 1, length(:project) + 1) = :project || '/')
         AND (:find IS NULL OR instr(lower(coalesce(c.title, '')), lower(:find)) > 0)
         AND (:admin
@@ -55,7 +59,7 @@ routes:
           OR EXISTS (SELECT 1 FROM participants p WHERE p.conversation_id = c.id AND p.kind = 'user' AND p.handle = :me_handle)
           OR (:team IS NOT NULL AND :activity IS NOT NULL AND EXISTS (SELECT 1 FROM webhook_log_entries w WHERE w.session_id = c.id AND w.team = :team AND w.activity = :activity)))
       ORDER BY c.ordinal DESC LIMIT :limit
-    out: [{id: str, ordinal: int, title: str, agent: str, model: str, status: str, project: str, team: str, activity: str, turns: int, routing: str, lead: str, sandbox: str, branch_ref: str, webhook_ref: str, created_at: time, updated_at: time, events: int, owner_id: int}]
+    out: [{kind: str, task_id: str, id: str, ordinal: int, title: str, agent: str, model: str, status: str, project: str, team: str, activity: str, turns: int, routing: str, lead: str, sandbox: str, branch_ref: str, webhook_ref: str, created_at: time, updated_at: time, events: int, owner_id: int}]
   create:
     post: ""
     doc: Begins a session. In a project it gets the settings and the participants of the project.
@@ -75,7 +79,7 @@ routes:
       - {must: "SELECT 1 WHERE :agent IS NULL OR EXISTS (SELECT 1 FROM agents WHERE name = :agent COLLATE NOCASE)", error: agent_missing}
       - |
         INSERT INTO conversation (id, ordinal, title, agent, model, project_root, project, team, activity, allowlist_mode, mcp, routing, created_at, updated_at)
-        SELECT :new_id, coalesce(max(ordinal), 0) + 1, :title, :agent, :model, '', :project, :team, :activity, 'allowlist', '[]', CASE WHEN :project IS NULL THEN '' ELSE 'everyone' END, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM conversation
+        SELECT :new_id, coalesce((SELECT ordinal FROM conversation ORDER BY ordinal DESC LIMIT 1), 0) + 1, :title, :agent, :model, '', :project, :team, :activity, 'allowlist', '[]', CASE WHEN :project IS NULL THEN '' ELSE 'everyone' END, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       - |
         UPDATE conversation SET
           purpose = (SELECT json_extract(settings, '$.purpose') FROM projects WHERE name = :project),
@@ -131,7 +135,15 @@ routes:
       queue: SELECT * FROM queue_items WHERE conversation_id = :id ORDER BY seq
       asks: SELECT * FROM asks WHERE session_id = :id OR id IN (SELECT ask_id FROM ask_mirrors WHERE session_id = :id) ORDER BY created_at
       artifacts: SELECT id, kind, name, mime, size, path, source, created_at FROM artifacts WHERE session_id = :id OR (owner_kind = 'session' AND owner_id = :id) ORDER BY created_at DESC
-    out: {..: conversation, events: int, cursor: str, last_prompt_tokens: int, last_completion_tokens: int, last_total_tokens: int, participants: [participants], queue: [queue_items], asks: [asks], artifacts: [artifacts]}
+      waits: SELECT id, prompt, held, created_at FROM turns WHERE session_id = :id AND state = 'waiting' ORDER BY id
+      cycles: |
+        SELECT r.id, r.number, r.title, r.state, f.team_id AS team, f.slug, CASE WHEN r.session_id = :id THEN NULL ELSE (SELECT k.stage_title FROM run_tasks k WHERE k.session_id = :id) END AS stage
+        FROM runs r JOIN factories f ON f.id = r.factory_id WHERE r.id IN (SELECT id FROM runs WHERE session_id = :id UNION SELECT run_id FROM run_tasks WHERE session_id = :id)
+      measures: |
+        SELECT m.kind, m.judge_slug AS judge, m.source_session AS source, f.team_id AS team, f.slug, coalesce(b.suite_slug, '') AS benchmark FROM measures m JOIN factories f ON f.id = m.factory_id LEFT JOIN benchmark_trials t ON t.id = m.trial_id LEFT JOIN benchmark_runs b ON b.id = t.run_id WHERE m.session_id = :id
+        UNION ALL SELECT 'trial', '', '', f.team_id, f.slug, b.suite_slug FROM benchmark_trials t JOIN benchmark_runs b ON b.id = t.run_id JOIN factories f ON f.id = b.factory_id WHERE t.session_id = :id
+      jobs: SELECT r.id, r.number, r.name, r.state, g.name AS stage FROM run_steps s JOIN runs r ON r.id = s.run_id JOIN run_stages g ON g.id = s.stage_id WHERE s.session_id = :id
+    out: {..: conversation, events: int, cursor: str, last_prompt_tokens: int, last_completion_tokens: int, last_total_tokens: int, participants: [participants], queue: [queue_items], asks: [asks], artifacts: [artifacts], waits: any, cycles: any, measures: any, jobs: any}
   tree:
     get: /{id}/tree
     doc: "Every event of a session, and whether it is on the branch where the session is now."
@@ -139,8 +151,38 @@ routes:
     in:
       id: {type: str, example: s-tiles}
       branch: {type: bool, default: false, doc: Only the events on that branch.}
+      after: {type: int, default: 0, doc: "Only the events with a higher seq. A page that has the others asks for what is new."}
     run: sessions.tree
-    out: [{id: str, parent_id: str, seq: int, depth: int, kind: str, participant_id: int, handle: str, content: str, role: str, payload: json, meta: json, visible: bool, goto_enabled: bool, goto_label: str, ts: time, duration_ms: real, tool_name: str, tool_call_id: str, ok: bool, denied: bool, on_path: bool}]
+    out: [{id: str, session_id: str, parent_id: str, seq: int, depth: int, kind: str, participant_id: int, handle: str, content: str, role: str, payload: json, meta: json, visible: bool, goto_enabled: bool, goto_label: str, ts: time, duration_ms: real, tool_name: str, tool_call_id: str, ok: bool, denied: bool, on_path: bool}]
+  say:
+    post: /{id}/messages
+    doc: "Sends a message to a chat. It is a turn in the queue, and the agent answers when it has a slot. A session of a cycle or a job takes no messages, because those say what is next."
+    guard: change
+    in:
+      id: {type: str, example: s-tiles}
+      text: {type: str, required: true, min: 1, max: 100000, example: And how long do they stay?}
+    run: line.say
+    errors:
+      session_of_cycle: {status: 409, message: "This session belongs to a cycle, a job, a judge or a benchmark.", fix: Begin a chat of your own with POST /api/sessions.}
+    out: {id: int, session_id: str, state: str}
+    touches: [queue, sessions, tasks]
+  unsay:
+    delete: /{id}/messages/{turn}
+    doc: "Takes back a message that still waits in the queue. The answer has its text, so that it can be written again."
+    guard: change
+    in:
+      id: {type: str, example: s-tiles}
+      turn: {type: int, example: 12}
+    sql:
+      - {must: "SELECT 1 FROM turns WHERE id = :turn AND session_id = :id AND state = 'waiting' AND run_id IS NULL", error: message_gone}
+      - {must: "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM workunit WHERE session_id = :id AND kanban = 'todo')", error: starts_task}
+      - "UPDATE turns SET state = 'cancelled', held = 0, ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = :turn RETURNING id, prompt AS text"
+    one: true
+    errors:
+      message_gone: {status: 409, message: "This message does not wait any more, or it belongs to a cycle."}
+      starts_task: {status: 409, message: This message starts a task that is in Todo., fix: Flush the task or move it back to Backlog.}
+    out: {id: int, text: str}
+    touches: [queue, sessions]
   update:
     patch: /{id}
     doc: Changes the settings of a session. What is not sent stays. An empty text removes a setting.

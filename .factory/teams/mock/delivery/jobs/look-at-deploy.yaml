@@ -1,0 +1,14 @@
+apiVersion: chat/v1
+kind: Job
+name: look-at-deploy
+description: Looks at a version that has just gone out.
+params:
+  version: {default: unknown}
+stages:
+  - name: smoke
+    steps:
+      - shell: ./scripts/smoke.sh "$version"
+  - name: judge
+    agent: agents/reviewer.yaml
+    steps:
+      - agent: Say whether the new version is well.

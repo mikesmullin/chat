@@ -15,6 +15,7 @@ props:
   level: {type: enum, options: [collapsed, partial, expanded]}
   advanced: {type: bool}
   nested: {type: bool}
+  forks: {type: bool, default: true, doc: The button that changes the prompt on a new branch. A page that has no branches hides it.}
 emits:
   level: "{level}, after a click."
   fork: "{}, the person wants to change this prompt on a new branch."
@@ -34,7 +35,7 @@ template: |
       </div>
     </Card></div>
     <div class="byline"><NameTag name={name + (note ? ' ' + note : '')} icon="user" accent="#aaaaaa" when={when} at={at}>
-      <button class="bubble-fork" type="button" title="Edit this prompt on a new branch" aria-label="Edit this prompt on a new branch" @click="fork"><i class="ph ph-git-branch"/></button>
+      <button :if="forks" class="bubble-fork" type="button" title="Edit this prompt on a new branch" aria-label="Edit this prompt on a new branch" @click="fork"><i class="ph ph-git-branch"/></button>
       <AutomationChip :if="automation" name={automation} @open="automation"/>
     </NameTag></div>
   </div>
@@ -67,6 +68,7 @@ css: |
 states:
   - {name: One line, props: {text: Keep the tiles for a day., when: 5min ago, at: "2026-12-24T14:02:00Z"}}
   - {name: Collapsed, props: {level: collapsed, when: 5min ago, text: "Keep the tiles for a day.\n\n- the key needs the style\n- measure it before and after"}}
+  - {name: Without branches, props: {forks: false, text: Keep the tiles for a day., when: 5min ago}}
   - {name: Expanded, props: {level: expanded, when: 5min ago, text: "Keep the tiles for a day.\n\n- the key needs the **style**\n- measure it before and after"}}
   - {name: Another person, props: {other: true, name: ben, when: just now, text: "Can it be a week?\nNobody looks at old maps."}}
   - {name: Direct reply, props: {direct: true, when: just now, text: "Only for you.\nDo it now."}}

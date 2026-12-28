@@ -134,13 +134,21 @@ pub fn Heap.truthy(_h: Heap, v: Val) -> bool {
     }
 }
 
-pub fn Heap.eq(h: Heap, a: Val, b: Val) -> bool {
-    // The same place is the same value, because nothing in the heap ever changes.
-    match a {
-        .List { off, len } => if b is .List { off: o, len: n } && o == off && n == len { return true },
-        .Obj { off, len } => if b is .Obj { off: o, len: n } && o == off && n == len { return true },
-        _ => {},
+/// Whether it is the same value at the same place. Nothing in the heap changes, so then it has the same content too.
+pub fn is_it(a: Val, b: Val) -> bool {
+    match (a, b) {
+        (.Null, .Null) => true,
+        (.Bool(x), .Bool(y)) => x == y,
+        (.Num(x), .Num(y)) => x == y,
+        (.Str { off, len }, .Str { off: o, len: n }) => off == o && len == n,
+        (.List { off, len }, .List { off: o, len: n }) => off == o && len == n,
+        (.Obj { off, len }, .Obj { off: o, len: n }) => off == o && len == n,
+        _ => false,
     }
+}
+
+pub fn Heap.eq(h: Heap, a: Val, b: Val) -> bool {
+    if is_it(a, b) { return true }
     match a {
         .Null => b is .Null,
         .Bool(x) => if b is .Bool(y) { x == y } else { false },

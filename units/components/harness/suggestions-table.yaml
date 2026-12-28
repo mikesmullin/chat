@@ -90,7 +90,7 @@ css: |
   .sg-form-actions { display: flex; gap: 8px; }
   .sg-count { margin-left: 6px; opacity: .6; font-variant-numeric: tabular-nums; }
   .sg-cols, .sg-row {
-    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px 16px; align-items: start;
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 250px; gap: 8px 16px; align-items: start;
   }
   .sg-row { padding: 10px 0; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
   .sg-cols { padding: 0; font-size: 11px; color: var(--gray-dim); }

@@ -1,0 +1,15 @@
+collection: metrics-pages
+title: Metrics pages
+icon: presentation-chart
+doc: Whole pages of numbers, for everything, for one cycle and for one chat.
+cover: {component: metrics-session-card, state: "Three sessions"}
+components:
+  - global-metrics-page
+  - metrics-page
+  - cycle-metrics-page
+  - session-metrics-page
+  - metrics-session-card
+  - metrics-shared
+  - metrics-tally
+  - metrics-tool-perf
+  - metrics-usage

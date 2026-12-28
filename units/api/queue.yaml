@@ -1,0 +1,181 @@
+api: queue
+base: /api/queue
+doc: "The queue: which turns wait for a slot, which have one, and the controls. A turn begins when the queue is not paused, and the throttle and the limit of its model have room."
+needs: user
+errors:
+  turn_missing: {status: 404, message: There is no such turn in the queue., fix: "Read the ids from GET /api/queue/turns."}
+routes:
+  state:
+    get: ""
+    doc: "The controls, and how many turns are in each state."
+    tool: true
+    sql: |
+      SELECT l.paused, l.throttle, l.mock_per_minute, l.archive_after_ms, :mock AS mock,
+             (SELECT count(*) FROM turns WHERE state = 'waiting' AND held = 0) AS waiting,
+             (SELECT count(*) FROM turns WHERE state = 'waiting' AND held = 1) AS held,
+             (SELECT count(*) FROM turns WHERE state = 'running') AS running,
+             (SELECT count(*) FROM turns WHERE state = 'done') AS done,
+             (SELECT count(*) FROM turns WHERE state = 'failed') AS failed,
+             (SELECT count(*) FROM turns WHERE ended_at >= strftime('%Y-%m-%dT%H:%M:%fZ', (:now - 60000) / 1000.0, 'unixepoch')) AS last_minute,
+             (SELECT min(created_at) FROM turns WHERE state = 'waiting') AS oldest
+      FROM line l WHERE l.id = 1
+    one: true
+    parts:
+      models: SELECT model, count(*) AS running FROM turns WHERE state = 'running' GROUP BY model ORDER BY model
+    out: {paused: bool, throttle: int, mock_per_minute: num, archive_after_ms: int, mock: bool, waiting: int, held: int, running: int, done: int, failed: int, last_minute: int, oldest: time, models: any}
+  now:
+    get: /now
+    doc: "What a person looks at: the turns that have a slot, the longest first, and those that are next. It is fast also when there are very many."
+    in:
+      limit: {type: int, min: 1, max: 200, default: 30, doc: The most of each.}
+    sql: SELECT (SELECT count(*) FROM turns WHERE state = 'running') AS running_count, (SELECT count(*) FROM turns WHERE state = 'waiting') AS waiting_count
+    one: true
+    parts:
+      running: SELECT t.id, t.session_id, t.task_id, t.run_id, t.model, t.state, t.held, t.created_at, t.started_at, c.title, c.agent, c.team, c.activity, w.kanban, coalesce(k.stage_title, (SELECT g.name FROM run_steps s JOIN run_stages g ON g.id = s.stage_id WHERE s.session_id = t.session_id)) AS stage, k.worker FROM turns t JOIN conversation c ON c.id = t.session_id LEFT JOIN workunit w ON w.id = t.task_id LEFT JOIN run_tasks k ON k.id = t.visit_id WHERE t.state = 'running' ORDER BY t.id LIMIT :limit
+      waiting: SELECT t.id, t.session_id, t.task_id, t.run_id, t.model, t.state, t.held, t.created_at, t.started_at, c.title, c.agent, c.team, c.activity, w.kanban, coalesce(k.stage_title, (SELECT g.name FROM run_steps s JOIN run_stages g ON g.id = s.stage_id WHERE s.session_id = t.session_id)) AS stage, k.worker FROM turns t JOIN conversation c ON c.id = t.session_id LEFT JOIN workunit w ON w.id = t.task_id LEFT JOIN run_tasks k ON k.id = t.visit_id WHERE t.state = 'waiting' ORDER BY t.id LIMIT :limit
+    out: {running_count: int, waiting_count: int, running: [turns], waiting: [turns]}
+  turns:
+    get: /turns
+    doc: "The turns that have a slot and those that wait, in the order they go. Another state shows the newest first."
+    tool: true
+    in:
+      state: {type: enum, options: [open, waiting, running, done, failed, cancelled, flushed], default: open, doc: Open is waiting and running.}
+      limit: {type: int, min: 1, max: 500, default: 100}
+      offset: {type: int, min: 0, default: 0}
+    sql: |
+      SELECT t.id, t.session_id, t.task_id, t.run_id, t.model, t.state, t.held, t.attempts, t.error, t.created_at, t.started_at, t.ended_at,
+             c.title, c.agent, c.team, c.activity, w.summary AS task, w.kanban
+      FROM turns t JOIN conversation c ON c.id = t.session_id LEFT JOIN workunit w ON w.id = t.task_id
+      WHERE CASE WHEN :state = 'open' THEN t.state IN ('waiting', 'running') ELSE t.state = :state END
+      ORDER BY t.state = 'running' DESC, CASE WHEN :state IN ('open', 'waiting') THEN t.id ELSE -t.id END LIMIT :limit OFFSET :offset
+    out: [{id: int, session_id: str, task_id: str, run_id: int, model: str, state: str, held: bool, attempts: int, error: str, created_at: time, started_at: time, ended_at: time, title: str, agent: str, team: str, activity: str, task: str, kanban: str}]
+  control:
+    patch: ""
+    doc: "Pauses the queue or lets it go on, and sets the throttle. What is left out stays."
+    needs: admin
+    tool: true
+    in:
+      paused: {type: bool, doc: "No turn begins while it is on. What runs goes on to its end.", example: true}
+      throttle: {type: int, min: 0, max: 10000, doc: The most turns that run at once., example: 4}
+      mock_per_minute: {type: num, min: 0, max: 600, doc: How many submissions the mock makes in a minute. 0 stops them., example: 12}
+      archive_after_ms: {type: int, min: 0, doc: How long a task stays in Done before it counts as archived., example: 86400000}
+    sql: |
+      UPDATE line SET paused = coalesce(:paused, paused), throttle = coalesce(:throttle, throttle), mock_per_minute = coalesce(:mock_per_minute, mock_per_minute), archive_after_ms = coalesce(:archive_after_ms, archive_after_ms)
+      WHERE id = 1 RETURNING paused, throttle, mock_per_minute, archive_after_ms
+    one: true
+    out: {paused: bool, throttle: int, mock_per_minute: num, archive_after_ms: int}
+    touches: [queue]
+  flush:
+    post: /flush
+    doc: "Empties the Todo column. Each task in it moves to Done with an error that says who flushed it. Work that has begun is not touched."
+    needs: admin
+    sql:
+      - "UPDATE turns SET state = 'flushed', held = 0, error = 'Flushed by ' || :me_name || '.', ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE state = 'waiting' AND session_id IN (SELECT session_id FROM workunit WHERE kanban = 'todo')"
+      - "UPDATE conversation SET status = 'error', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id IN (SELECT session_id FROM workunit WHERE kanban = 'todo')"
+      - "UPDATE runs SET state = 'aborted', error = 'Flushed by ' || :me_name || '.', ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id IN (SELECT run_id FROM workunit WHERE kanban = 'todo')"
+      - "UPDATE workunit SET kanban = 'done', error = 1, error_message = 'Flushed by ' || :me_name || '.', last_transition_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE kanban = 'todo' RETURNING id"
+    out: [{id: str}]
+    touches: [queue, tasks, sessions]
+  nuke:
+    post: /nuke
+    doc: "Empties the database for a new start: every item, task, chat session and cycle, with all that belongs to them, such as the runs of jobs, the log of the webhooks, the judgements, the suggestions and the benchmarks. People, teams, projects, blueprints, agents, repositories, pull requests, inboxes with their lists and the levers of the queue stay. It cannot be undone, and there is no copy."
+    needs: admin
+    in:
+      sure: {type: bool, required: true, doc: "Has to be true, so that nobody does this by accident.", example: false}
+    check:
+      - {if: "!sure", error: not_sure}
+    sql:
+      - DELETE FROM webhook_log_entries
+      - DELETE FROM item_tasks
+      - DELETE FROM inbox_items
+      - DELETE FROM workunit_dep
+      - DELETE FROM turns
+      - DELETE FROM workunit
+      - DELETE FROM asks
+      - DELETE FROM ask_mirrors
+      - DELETE FROM artifacts
+      - DELETE FROM queue_items
+      - DELETE FROM session_outcomes
+      - DELETE FROM session_factory
+      - DELETE FROM measures
+      - DELETE FROM judgements
+      - DELETE FROM improvement_suggestions
+      - DELETE FROM benchmark_trials
+      - DELETE FROM benchmark_runs
+      - DELETE FROM task_messages
+      - DELETE FROM automation_runs
+      - DELETE FROM journal_entries
+      - DELETE FROM run_steps
+      - DELETE FROM run_tasks
+      - DELETE FROM run_stages
+      - DELETE FROM runs
+      - DELETE FROM run_queue_items
+      - DELETE FROM session_sandbox
+      - DELETE FROM inherited_worktree
+      - DELETE FROM memory_leaves
+      - DELETE FROM memory_view
+      - DELETE FROM memory_nodes
+      - DELETE FROM participant_session
+      - DELETE FROM participant_view
+      - DELETE FROM cursor
+      - DELETE FROM nodes
+      - DELETE FROM participants
+      - DELETE FROM conversation
+      - DELETE FROM grant_ WHERE object_id IN (SELECT id FROM resource WHERE kind = 'session')
+      - DELETE FROM resource WHERE kind = 'session'
+      - SELECT (SELECT count(*) FROM inbox_items) + (SELECT count(*) FROM workunit) + (SELECT count(*) FROM conversation) + (SELECT count(*) FROM runs) AS rows_left
+    one: true
+    errors:
+      not_sure: {status: 422, message: "This deletes every item, task, chat session and cycle.", fix: Send sure as true when you mean it.}
+    out: {rows_left: int}
+    touches: [queue, tasks, sessions, inbox, factory, jobs]
+  hold:
+    patch: /turns/{id}
+    doc: "Pauses one turn that waits, or lets it go on. It keeps its place."
+    needs: admin
+    in:
+      id: {type: int, example: 1}
+      held: {type: bool, required: true, example: true}
+    sql:
+      - {must: SELECT 1 FROM turns WHERE id = :id, error: turn_missing}
+      - UPDATE turns SET held = :held WHERE id = :id AND state = 'waiting' RETURNING id, held
+    one: true
+    none: turn_begun
+    errors:
+      turn_begun: {status: 409, message: This turn does not wait any more.}
+    out: {id: int, held: bool}
+    touches: [queue]
+  flush_one:
+    post: /turns/{id}/flush
+    doc: Takes one task out of the Todo column. It moves to Done with an error that says who flushed it.
+    needs: admin
+    in:
+      id: {type: int, example: 1}
+    sql:
+      - {must: SELECT 1 FROM turns WHERE id = :id, error: turn_missing}
+      - {must: "SELECT 1 FROM turns t JOIN workunit w ON w.id = t.task_id WHERE t.id = :id AND t.state = 'waiting' AND w.kanban = 'todo' AND w.session_id = t.session_id", error: not_in_todo}
+      - "UPDATE conversation SET status = 'error', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = (SELECT session_id FROM turns WHERE id = :id)"
+      - "UPDATE runs SET state = 'aborted', error = 'Flushed by ' || :me_name || '.', ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = (SELECT run_id FROM turns WHERE id = :id)"
+      - "UPDATE turns SET state = 'flushed', held = 0, error = 'Flushed by ' || :me_name || '.', ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = :id"
+      - "UPDATE workunit SET kanban = 'done', error = 1, error_message = 'Flushed by ' || :me_name || '.', last_transition_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = (SELECT task_id FROM turns WHERE id = :id) RETURNING id"
+    one: true
+    errors:
+      not_in_todo: {status: 409, message: "Only a task in Todo can be flushed, and this turn is no part of one.", fix: Pause the turn in place of it.}
+    out: {id: str}
+    touches: [queue, tasks, sessions]
+  burst:
+    post: /burst
+    doc: "Puts many submissions of the mock into the queue at once, to see how the system bears it. Only a server with --mock has it."
+    needs: admin
+    in:
+      chats: {type: int, min: 0, max: 5000, default: 0, example: 100}
+      cycles: {type: int, min: 0, max: 5000, default: 0, example: 100}
+      jobs: {type: int, min: 0, max: 5000, default: 0, doc: "Runs of jobs, as if their cron had come.", example: 50}
+    check:
+      - {if: "!mock", error: not_mock}
+    run: line.burst
+    errors:
+      not_mock: {status: 409, message: This server does not run with --mock., fix: "Start it with: chat server start --mock"}
+      no_mocks: {status: 409, message: There is no submission of this kind., fix: Add one to .factory/mocks.}
+    out: {chats: int, cycles: int, jobs: int}
+    touches: [queue, tasks, sessions, inbox]

@@ -11,6 +11,7 @@ props:
 emits:
   stage: "{stage}, the name of the stage that was clicked, or nothing when it was picked."
   open_sandbox: "{id}"
+  open_session: "{id}, the chat of the agent of a stage."
   open_pr: "{repo, number}"
 derive:
   timed: "map(stages, s => merge(s, {live: s.state == 'provisioning' || (s.started_at && !s.ended_at && contains(['running', 'blocked', 'posting', 'stopping'], s.state) ? true : false), ms: s.started_at && !contains(['pending', 'queued', 'skipped'], s.state) ? max(0, (s.ended_at ? time(s.ended_at) : now ?? $now) - time(s.started_at)) : null}))"
@@ -28,6 +29,7 @@ on:
   pick(n): "emit stage {stage: n == stage ? '' : n}"
   key(n): "when event.key == 'Enter' || event.key == ' ': emit stage {stage: n == stage ? '' : n}"
   sandbox(id): "emit open_sandbox {id: id}"
+  session(id): "emit open_session {id: id}"
   pr(a): "emit open_pr {repo: a.repo, number: a.number}"
 template: |
   <div class="pg">
@@ -43,7 +45,7 @@ template: |
             <span :if="b.rec.dur" class="pg-dur {b.rec.live ? 'live' : ''}">{b.rec.dur}</span>
             <span :if="b.rec.sandbox_id || b.rec.session_id || len(b.rec.artifacts || []) > 0" class="pg-chips">
               <button :if="b.rec.sandbox_id" class="pg-chip pg-chip-link" type="button" title="sandbox {b.rec.sandbox_id} — {sandboxes[b.rec.sandbox_id] || 'unknown'}" @click="sandbox(b.rec.sandbox_id)"><SandboxDot id={b.rec.sandbox_id} state={sandboxes[b.rec.sandbox_id] || ''}/><i class="ph ph-cube"/><span>{b.rec.sandbox_id}</span></button>
-              <span :if="b.rec.session_id" class="pg-chip" title="agent session ref"><i class="ph ph-cpu"/><span>{len(b.rec.session_id) == 32 ? slice(b.rec.session_id, 0, 6) : b.rec.session_id}</span></span>
+              <button :if="b.rec.session_id" class="pg-chip pg-chip-link" type="button" title="Open the chat of its agent" @click="session(b.rec.session_id)"><i class="ph ph-chat-circle-text"/><span>{len(b.rec.session_id) > 8 ? slice(b.rec.session_id, 0, 6) : b.rec.session_id}</span></button>
               <span :for="a in b.rec.artifacts || []" :key="a.repo + '#' + a.number" class="pg-chip pg-chip-link" title="open PR {a.repo}#{a.number}" @click="pr(a)"><i class="ph ph-git-pull-request"/><span>{a.repo}#{a.number}</span></span>
             </span>
           </div>
@@ -65,7 +67,7 @@ template: |
             <div class="pg-head"><span class="pg-name">{x.name}</span><JobRunChip state={x.state}/><span :if="x.dur" class="pg-dur {x.live ? 'live' : ''}">{x.dur}</span></div>
             <span :if="x.sandbox_id || x.session_id || len(x.artifacts || []) > 0" class="pg-chips">
               <button :if="x.sandbox_id" class="pg-chip pg-chip-link" type="button" title="sandbox {x.sandbox_id} — {sandboxes[x.sandbox_id] || 'unknown'}" @click="sandbox(x.sandbox_id)"><SandboxDot id={x.sandbox_id} state={sandboxes[x.sandbox_id] || ''}/><i class="ph ph-cube"/><span>{x.sandbox_id}</span></button>
-              <span :if="x.session_id" class="pg-chip" title="agent session ref"><i class="ph ph-cpu"/><span>{len(x.session_id) == 32 ? slice(x.session_id, 0, 6) : x.session_id}</span></span>
+              <button :if="x.session_id" class="pg-chip pg-chip-link" type="button" title="Open the chat of its agent" @click="session(x.session_id)"><i class="ph ph-chat-circle-text"/><span>{len(x.session_id) > 8 ? slice(x.session_id, 0, 6) : x.session_id}</span></button>
               <span :for="a in x.artifacts || []" :key="a.repo + '#' + a.number" class="pg-chip pg-chip-link" title="open PR {a.repo}#{a.number}" @click="pr(a)"><i class="ph ph-git-pull-request"/><span>{a.repo}#{a.number}</span></span>
             </span>
             <p :if="x.error" class="pg-err">{x.error}</p>

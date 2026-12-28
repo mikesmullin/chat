@@ -1,0 +1,18 @@
+collection: navigation
+title: Navigation
+icon: compass
+doc: How a person gets from one place to another.
+cover: {component: project-tree, state: "Projects"}
+components:
+  - app-bar
+  - nav-rail
+  - rail-head
+  - page-nav
+  - scope-switcher
+  - chats-panel
+  - project-tree
+  - settings-menu-item
+  - search-input
+  - tab-bar
+  - tree-row
+  - counter

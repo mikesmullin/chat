@@ -1,0 +1,15 @@
+apiVersion: chat/v1
+kind: Job
+name: release-lantern
+description: Makes a release, and asks a person before it goes out. The mock does not start it by itself.
+stages:
+  - name: notes
+    agent: agents/planner.yaml
+    steps:
+      - agent: Write the notes of the release.
+  - name: ask
+    steps:
+      - input: {question: "Shall it go out? Expect: yes or no."}
+  - name: publish
+    steps:
+      - shell: ./scripts/release.sh

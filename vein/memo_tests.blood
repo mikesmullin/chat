@@ -1,0 +1,63 @@
+namespace vein
+
+/// Derived values that read props, state, the time and each other, in rows that come and go.
+const SUMS: str = r#"{"rev":"1","units":[
+ {"component":"row","props":{"list":{"type":"list"},"n":{"type":"num"}},"state":{"add":0},"derive":{"mine":"filter(list, x => x % 2 == n % 2)","total":"sum(mine) + add","text":"join(map(mine, x => x + add), '-')","late":"since(0, $now)"},"on":{"more":"set add = add + 1"},"template":"<b @click=\"more\">{total} {text} {late}</b>","states":[{"name":"A"}]},
+ {"page":"home","state":{"rows":[1,2,3],"win":0},"derive":{"seen":"filter(rows, r => r != win)","part":"map(slice(seen, win), r => {r: r, of: len(seen)})","word":"part ? part[0].of + win : 'none'"},"on":{"add":"set rows = rows + [len(rows) + 1]","turn":"set rows = reverse(rows)","move":"set win = (win + 1) % 3","twice":"set win = 0; when len(part): set rows = map(seen, r => r + 1)"},
+  "template":"<main><s @click=\"add\">a</s><s @click=\"turn\">t</s><s @click=\"move\">m</s><s @click=\"twice\">w</s><q>{word}</q><Row :for=\"x in part\" :key=\"x.r\" list={seen} n={x.r}/></main>"}
+],"ops":{}}"#
+
+test "a derived value that is kept is what a new one would be" (seed: u64, mut random: std.Tape) {
+    let (a, b) = (App.new(), App.new())
+    a.load(SUMS)?
+    b.load(SUMS)?
+    a.open("home")
+    b.open("home")
+    a.rt.now = 1000.0
+    b.rt.now = 1000.0
+    for u in a.lib.units { assert "${u.name} ${u.issues}" == "${u.name} []" }
+    for step in 0..40 {
+        a.draw()
+        b.rt.forget_derived()
+        b.draw()
+        let (p, q) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+        a.rt.old.html(mut p)
+        b.rt.old.html(mut q)
+        assert std.bytes.Bytes.into_str_lossy(move p) == std.bytes.Bytes.into_str_lossy(move q)
+        let dom = a.rt.old.nodes[random.pick(a.rt.old.nodes.len())].dom
+        b.rt.forget_derived()
+        assert a.event(dom, "click", "{}") == b.event(dom, "click", "{}")
+        if random.pick(4) == 0 { a.rt.now += 60000.0; b.rt.now += 60000.0; let _ = a.tick(); let _ = b.tick() }
+    }
+}
+
+test "a list is walked once for many events" {
+    let a = App.new()
+    a.load(SUMS)?
+    a.open("home")
+    a.draw()
+    let seen = a.rt.memo[1]
+    let _ = a.tick()
+    a.rt.now = 5000.0
+    a.draw()
+    assert is_it(a.rt.memo[1], seen)
+}
+
+test "within a second, what shows the time is taken over, and after it everything is drawn again" {
+    let a = App.new()
+    a.load(SUMS)?
+    a.open("home")
+    a.rt.now = 1000.0
+    a.draw()
+    // The page changes, and its rows show the time but did not change.
+    let add = a.rt.old.nodes.find({ n => same(a.rt.old.of(n.tag), "s") }) ?? a.rt.old.nodes[0]
+    let _ = a.event(add.dom, "dblclick", "{}")
+    a.rt.dirty = true
+    a.rt.touch(0)
+    a.draw()
+    assert a.rt.copied == 3
+    let _ = a.tick()
+    a.rt.now = 2000.0
+    a.draw()
+    assert a.rt.copied == 0
+}

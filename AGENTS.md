@@ -5,6 +5,9 @@ How to build, check and look at this project. Every output below is from a real 
 - What the project is, and where things are: [README.md](README.md)
 - The format of components, pages, tables and APIs: [docs/units.md](docs/units.md). Read it before you write a unit.
 - Why these libraries, and what they cannot do: [docs/stack.md](docs/stack.md)
+- What comes in from other systems, and what it begins: [docs/webhooks.md](docs/webhooks.md)
+- What starts by itself, and what a job does: [docs/automations.md](docs/automations.md)
+- How the work is judged, and what a benchmark is: [docs/quality.md](docs/quality.md)
 - Porting from the Rust app: [docs/porting.md](docs/porting.md)
 
 ## Which command, after which change
@@ -12,6 +15,7 @@ How to build, check and look at this project. Every output below is from a real 
 | You changed | Build | Check with |
 |---|---|---|
 | `units/components`, `units/pages` | none: open pages take it over in about 0.1 s | `scripts/units.sh <name>`, then `scripts/shot.sh <name> <file.png>` and look at the picture |
+| `units/collections` | none | `scripts/units.sh`, then `/storybook` |
 | `units/tables`, `units/api` | none: the server restarts by itself | the log of `dev.sh`, then `curl` |
 | `server/*.blood` | `dev.sh` does it, 3 to 5 s | `blood check server/`, `blood test server/` |
 | `vein/*.blood`, `web/web.blood` | `dev.sh` does it, about 2 s for the wasm | `blood check vein/ web/`, `blood test vein/` |
@@ -40,19 +44,23 @@ blood-browser 0.1.3
 $ ./scripts/dev.sh
 ok: built vein.web -> web/public/vein.wasm
 ok: built harness.main -> .build/server
-http://127.0.0.1:3041/storybook  /db  /api  /openapi.json  /mcp
+http://127.0.0.1:3041/  /inbox  /board  /cycles  /chats  /storybook  /db  /api  /openapi.json  /mcp
 ```
 
-It stays in the foreground, and builds again when a `.blood` file changes. **See if it runs already before you start it:** `ss -ltn | grep 3041`. The user often has a page of it open.
+`./scripts/dev.sh --mock` runs it with the mock: see [The queue and the mock](#the-queue-and-the-mock). It stays in the foreground, and builds again when a `.blood` file changes. **See if it runs already before you start it:** `ss -ltn | grep 3041`. The user often has a page of it open.
 
 To try something without touching that server or its data, start one of your own. It needs a `web/public/vein.wasm`, which `wasm --release` makes.
 
 ```console
 $ blood build harness.main -o .build/server-try --dev
 ok: built harness.main -> .build/server-try
-$ HARNESS_PORT=3050 HARNESS_DATA=.build/try.db HARNESS_FILES=.build/try-files .build/server-try
-…
-http://127.0.0.1:3050/storybook  /db  /api  /openapi.json  /mcp
+$ mkdir -p .build/try/teams && cp -r .factory/mocks .build/try && cp -r .factory/teams/mock .build/try/teams
+$ .build/server-try server start --mock --root .build/try --port 3050
+reading .build/try
+factory online with the mock
+listening on http://127.0.0.1:3050/
+$ .build/server-try server stop --root .build/try
+stopped chat server (pid 3505188)
 ```
 
 It still reads the same `units/`. Stop only what you started.
@@ -135,7 +143,7 @@ callers of vein.Rt.fire (1 direct):
 $ bandage
 no findings in 46 files
 0.0% duplicated
-59 functions over the complexity limit; `bandage complexity` lists them
+58 functions over the complexity limit; `bandage complexity` lists them
 ```
 
 An error ends with exit code 1 and stops the pipeline:
@@ -149,12 +157,12 @@ error unused-function (1)  A function or method nothing reaches.
 1 error, 0 warnings in 46 files
 ```
 
-**Only what you made worse**, against `blood` on GitHub. Run it before you finish, and do not add to the 59:
+**Only what you made worse**, against `blood` on GitHub. Run it before you finish, and do not add to the 58:
 
 ```console
 $ bandage audit
 no new findings in 46 files since 6d8a75eb95 (origin/HEAD)
-0.0% duplicated, 59 already there
+0.0% duplicated, 58 already there
 ```
 
 **Before you delete or change a function**, see who needs it. `--cut` also shows what breaks and what else can go.
@@ -173,7 +181,7 @@ function harness.is_slug  server/disk.blood:13
 
 ```console
 $ bandage complexity --top 3
-warn high-complexity (59)  A function whose cognitive complexity is over the limit (25).
+warn high-complexity (58)  A function whose cognitive complexity is over the limit (25).
   server/factory_auto.blood:107  harness.World.auto_save  cognitive complexity 34, over the limit of 25
   …
 $ bandage explain unused-function
@@ -186,6 +194,43 @@ Suppress: // bandage-ignore-next-line unused-function -- reason
 Fix the cause. Nothing is suppressed here so far.
 
 Bandage reads only `.blood` files. The contract does the same job for units:
+
+## The queue and the mock
+
+The binary has the command line of the Rust app: `init`, `server start|stop|status`, with `--root`, `--port`, `-fg` and `--nolock`. Everything it keeps is below `.factory/`: `app.db`, or `mock.db` with `--mock`. Only one server runs on one `.factory/`.
+
+Every turn of a chat session is a row in `turns` and waits there for a slot. `World.enqueue` in `server/line.blood` is the only place that makes one. One loop in `server/engine.blood` gives the slots away, takes the answers, and moves cycles, tasks and jobs. A turn that ran when the server died waits again after the next start.
+
+`Brain` is who answers. Today that is only `MockBrain`: it waits 3 to 9 seconds, says one fixed sentence, and takes a random way through a blueprint. Without `--mock` nothing answers, so the queue only fills.
+
+```console
+$ curl -s http://127.0.0.1:3041/api/queue
+{"paused":false,"throttle":4,"mock_per_minute":12,"archive_after_ms":86400000,"mock":true,"waiting":1,"held":0,"running":2,…}
+$ curl -s -X PATCH http://127.0.0.1:3041/api/queue -H 'content-type: application/json' -d '{"throttle": 50, "mock_per_minute": 60}'
+```
+
+The mock sends the events in `.factory/mocks` through the webhooks in `.factory/teams/mock`, and starts the automations in `mocks/clock.yaml`. With `mock_per_minute` at 0 nothing starts by itself, also no cron. You can do it by hand, and see what came of it:
+
+```console
+$ curl -s http://127.0.0.1:3041/wh/mock/alerts -H 'content-type: application/json' -d '{"alert": {"id": "a1", "name": "Disk", "host": "tiles-2"}}'
+{"accepted":true,"duplicate":false,"delivery_id":"sha256:…","event":"","outcome":"a task is in todo","item_id":"…","task_id":"…","session_id":"…"}
+```
+
+`scripts/load.mjs` sends many at once and watches them until they are done. It wants a server with `--mock` of your own, built with `server --release`:
+
+```console
+$ node scripts/load.mjs http://127.0.0.1:3050 1000 1000 2000
+sent {"chats":1000,"cycles":1000} in 6021 ms
+10 s: 0 wait, 1032 run, 1488 done, 0 failed | …
+```
+
+Look at `/` and `/board` while it runs: they read again whenever the engine says that something changed, at most twice a second.
+
+The journal of the database (`mock.db-wal`) grows while someone always reads, and at 1 GB no write works any more. `fold` in `server/data.blood` empties it after every 1,000 writes.
+
+Only the writer checks the whole file, once at the start. The connections that read are opened as `trusted`: without that, bsqlite walks through all of the database again after each write, before the smallest question. Do not change that in `connect`.
+
+Inside of the engine, ask with `ask_now` and not with `ask`: the first question of another connection after a write costs about 3 ms, and the engine asks after every write.
 
 ## Units: the contract
 
@@ -252,18 +297,18 @@ $ blood-browser run /tmp/try.js --allow-private-networks
 | `goto: Navigation failed: net::ERR_BLOCKED_BY_CLIENT` | `run` refuses this machine without `--allow-private-networks` |
 | `fill: No match` | The page has not drawn yet. `wait` for a selector first |
 | `click: More than one match` | A selector has to fit one element. `tap` in `scripts/e2e.js` takes the first |
-| `evaluate: Timed out` | Too many elements. Open `?find=<name>` or `?group=<group>`, never the whole storybook |
+| `evaluate: Timed out` | Too many elements. Open `/storybook?find=<name>` or `?collection=<name>`. A search with 50 answers or more draws none of them |
 
 It draws some short labels with an ellipsis that Chromium and Firefox do not. Trust its DOM more than its pixels, and check looks and speed in a real browser too.
 
-**All checks of the pages**, against the server on 3041. They save a unit and a comment on the way, and put both back.
+**All checks of the pages**, against the server on 3041. They save a unit and a comment on the way, and put both back. They pause the queue while they use the board, flush what is in Todo, and leave one task in Done and one stopped run of a benchmark.
 
 ```console
 $ blood-browser run scripts/e2e.js --allow-private-networks
 …
 ok   a wrong input has an error by name
 ok   a route can be cited, with the last try
-60 checks passed
+165 checks passed
 ```
 
 It stops at the first check that fails, and prints what it saw instead: `FAIL after 31 checks: numpad . fits the selection  [[0,0],1.3391212549678997,0.999609375]`. When you change what a page does, add a check there.
@@ -293,7 +338,7 @@ ok: check
 …
 ── pages
 …
-60 checks passed
+165 checks passed
    17541 ms
 ```
 

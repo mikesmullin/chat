@@ -1,0 +1,28 @@
+collection: chat-session
+title: Chat session
+icon: chats
+doc: What is said in a chat, and the parts around it.
+cover: {component: assistant-card, state: "Message"}
+components:
+  - session
+  - session-panel
+  - user-card
+  - assistant-card
+  - reasoning-card
+  - thought-group-card
+  - system-card
+  - error-card
+  - queued-card
+  - composer
+  - rail
+  - name-tag
+  - roster
+  - presence
+  - session-state
+  - card-clock
+  - markdown
+  - lightbox
+  - history-tree
+  - chat-row
+  - thread
+  - reltime

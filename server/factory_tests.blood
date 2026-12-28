@@ -108,6 +108,10 @@ test "a team, a factory and a webhook are files, and a secret is in no list" {
         assert fac_run(w, "factory.webhook_add", "{$at, \"name\": \"done\"}") == "webhook_taken"
         let secret = std.sys.Fs.read_text("$dir/files/teams/night/tiles/.secrets.yaml")?
         assert secret.contains("whsec_")
+        // It says what to do with an event, and a task needs an inbox.
+        assert fac_run(w, "factory.webhook_save", "{$at, \"name\": \"done\", \"column\": \"todo\"}").starts_with("bad")
+        assert fac_run(w, "factory.webhook_save", "{$at, \"name\": \"done\", \"column\": \"todo\", \"inbox\": \"Chat\"}").contains("\"column\":\"todo\"")
+        assert !fac_run(w, "factory.webhook_save", "{$at, \"name\": \"done\", \"column\": \"\"}").contains("\"column\"")
         for name in ["factory.webhooks", "factory.files", "factory.get"] { assert !fac_run(w, name, "{$at}").contains("whsec_") }
         assert !git("$dir/files/teams/night/tiles", ["ls-files"]).out.contains("secrets")
 

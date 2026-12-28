@@ -1,0 +1,10 @@
+# Only what the mock needs is in git. Everything else here is data.
+/*
+!/.gitignore
+!/config.yaml
+!/mocks/
+!/teams/
+/teams/*
+!/teams/mock/
+.git/
+.secrets.yaml

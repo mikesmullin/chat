@@ -22,19 +22,21 @@ pub shareable service Data {
     fn write(steps: Vec<Step>) -> Rows fails { DbError }
 }
 
-priv linear struct Conn { open: Vec<bsqlite.Database> }
+priv linear struct Conn { open: Vec<bsqlite.Database>, writes: u64 }
 
-priv fn connect(path: str) -> std.sync.Shared<std.sync.Mutex<Conn>> needs { std.sys.Fs } fails { DbError } {
-    let db = bsqlite.Database.open_rw(path) catch { e => fail DbError.Other { why: "${path}: ${bsqlite.error_text(e)}" } }
+/// The writer comes first and checks the whole file. A reader trusts that: without `checked`, it would walk through all of the database
+/// again after each write of another connection, for the smallest question too, which took 0.25 s with 24 MB.
+priv fn connect(path: str, checked: bool) -> std.sync.Shared<std.sync.Mutex<Conn>> needs { std.sys.Fs } fails { DbError } {
+    let db = try { if checked { bsqlite.Database.open_rw_trusted(path)? } else { bsqlite.Database.open_rw(path)? } } catch { e => fail DbError.Other { why: "${path}: ${bsqlite.error_text(e)}" } }
     db.set_busy_timeout(std.time.millis(2_000))
     for s in ["PRAGMA journal_mode = WAL", "PRAGMA synchronous = NORMAL", "PRAGMA foreign_keys = ON"] { let _ = (try db.exec(s)).ok() }
     let open: Vec<bsqlite.Database> = Vec.new_linear()
     open.push_linear(move db)
-    std.sync.Shared.new_mutex<Conn>(Conn { open: move open })
+    std.sync.Shared.new_mutex<Conn>(Conn { open: move open, writes: 0 })
 }
 
 priv fn close(move c: std.sync.Shared<std.sync.Mutex<Conn>>) needs { std.sys.Fs } {
-    std.sync.Shared.release_mutex_with(move c, { move s => let Conn { open } = move s; open.drain_with { move db => bsqlite.Database.close(move db) } })
+    std.sync.Shared.release_mutex_with(move c, { move s => let Conn { open, writes: _ } = move s; open.drain_with { move db => bsqlite.Database.close(move db) } })
 }
 
 priv fn why(db: bsqlite.Database, e: bsqlite.Error) -> DbError {
@@ -62,13 +64,13 @@ priv fn rows_from(set: bsqlite.RowSet) -> Rows {
 priv fn has_rows(sql: str) -> bool { let s = std.text.ascii_lower_str(sql); s.contains("returning") || s.trim().starts_with("select") || s.trim().starts_with("with") }
 
 pub layer SqliteData(path: str): Data needs { std.sys.Fs, std.sys.Clock } fails { DbError } {
-    let writer: std.sync.Shared<std.sync.Mutex<Conn>> = connect(path)?
+    let writer: std.sync.Shared<std.sync.Mutex<Conn>> = connect(path, false)?
     defer close(move writer)
-    let r0: std.sync.Shared<std.sync.Mutex<Conn>> = connect(path)?
+    let r0: std.sync.Shared<std.sync.Mutex<Conn>> = connect(path, true)?
     defer close(move r0)
-    let r1: std.sync.Shared<std.sync.Mutex<Conn>> = connect(path)?
+    let r1: std.sync.Shared<std.sync.Mutex<Conn>> = connect(path, true)?
     defer close(move r1)
-    let r2: std.sync.Shared<std.sync.Mutex<Conn>> = connect(path)?
+    let r2: std.sync.Shared<std.sync.Mutex<Conn>> = connect(path, true)?
     defer close(move r2)
 
     fn read(sql: str, params: Vec<bsqlite.OwnedVal>) -> Rows fails { DbError } {
@@ -79,9 +81,30 @@ pub layer SqliteData(path: str): Data needs { std.sys.Fs, std.sys.Clock } fails 
     }
     fn check(sql: str) fails { DbError } { std.sync.Shared.with_mutex(writer, { mut c => check_on(mut c, sql)? }) }
     fn write(steps: Vec<Step>) -> Rows fails { DbError } {
-        std.sync.Shared.with_mutex(writer, { mut c => write_on(mut c, steps, std.sys.Clock.wall().ns)? })
+        let done = std.sync.Shared.with_mutex(writer, { mut c => write_on(mut c, steps, std.sys.Clock.wall().ns)? })
+        let due = std.sync.Shared.with_mutex(writer, { mut c => c.writes += 1; if c.writes >= FOLD_AFTER { c.writes = 0; true } else { false } })
+        if due { fold(writer, r0, r1, r2) }
+        done
     }
 }
+
+/// How many writes there are between two folds.
+const FOLD_AFTER: u64 = 1_000
+
+/// Puts the journal back into the database and empties it. SQLite does this by itself, but only in a moment when nobody reads. With many
+/// readers there is no such moment: the journal gets longer, which makes each read slower, which leaves even fewer moments. At 1 GB no
+/// write works any more. So everything waits here until the reads that go on have ended. What fails is done by the next fold.
+priv fn fold(writer: std.sync.Shared<std.sync.Mutex<Conn>>, r0: std.sync.Shared<std.sync.Mutex<Conn>>, r1: std.sync.Shared<std.sync.Mutex<Conn>>, r2: std.sync.Shared<std.sync.Mutex<Conn>>) needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex(r0, { mut a => std.sync.Shared.with_mutex(r1, { mut b => std.sync.Shared.with_mutex(r2, { mut c => std.sync.Shared.with_mutex(writer, { mut w =>
+        leave_place(mut a)
+        leave_place(mut b)
+        leave_place(mut c)
+        let _ = (try w.open[0].exec("PRAGMA wal_checkpoint(TRUNCATE)")).ok()
+    }) }) }) })
+}
+
+/// A checkpoint that waits for nobody. Before it begins, the connection gives its place in the journal back.
+priv fn leave_place(mut c: Conn) needs { std.sys.Fs } { let _ = (try c.open[0].exec("PRAGMA wal_checkpoint(PASSIVE)")).ok() }
 
 priv fn read_try(c: std.sync.Shared<std.sync.Mutex<Conn>>, sql: str, params: Vec<bsqlite.OwnedVal>) -> Option<Rows> needs { std.sys.Fs } fails { DbError } {
     std.sync.Shared.try_with_mutex(c, { mut s => read_on(mut s, sql, params)? })

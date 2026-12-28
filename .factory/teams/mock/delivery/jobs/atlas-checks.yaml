@@ -1,0 +1,25 @@
+apiVersion: chat/v1
+kind: Job
+name: atlas-checks
+description: Runs the checks of atlas at the same time, and lets an agent read what they say.
+stages:
+  - name: fetch
+    steps:
+      - shell: git fetch --all --prune
+  - name: checks
+    parallel:
+      - name: unit-tests
+        steps:
+          - shell: cargo test --workspace
+      - name: links
+        steps:
+          - shell: ./scripts/check-links.sh docs
+      - name: read-changes
+        agent: agents/reviewer.yaml
+        steps:
+          - agent: Read what changed since yesterday, and name what looks risky.
+  - name: report
+    agent: agents/planner.yaml
+    steps:
+      - agent: Write three sentences about the checks of <job>#<run_number>.
+      - shell: ./scripts/publish-report.sh
