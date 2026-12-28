@@ -183,12 +183,13 @@ priv fn below(prefix: str, name: str) -> str { if prefix.is_empty() { name.clone
 priv fn leaf(path: str) -> str { let p = path.split("/"); p[p.len() - 1].clone() }
 priv fn scope_part(path: str) -> str { let l = leaf(path); if l.len() == path.len() { "" } else { path[0..path.len() - l.len() - 1].clone() } }
 priv fn keys_sorted(h: vein.Heap, v: vein.Val) -> Vec<str> { let out = [h.text_of(h.key_at(v, i)) for i in 0..(if v is .Obj { .. } { v.len() } else { 0 })]; out.sort(); out }
+priv fn keys_in_order(h: vein.Heap, v: vein.Val) -> Vec<str> { [h.text_of(h.key_at(v, i)) for i in 0..(if v is .Obj { .. } { v.len() } else { 0 })] }
 
 /// Every scope has a start and an end beside its stages.
 priv fn all_nodes(h: vein.Heap, dir: str, stages: vein.Val, prefix: str, worker: str, mut out: Vec<Node>) needs { std.sys.Fs } {
     out.push(Node { path: below(prefix, "start"), id: "start", title: "Start", worker: worker.clone(), reserved: true })
     out.push(Node { path: below(prefix, "end"), id: "end", title: "End", worker: worker.clone(), reserved: true })
-    for name in keys_sorted(h, stages) {
+    for name in keys_in_order(h, stages) {
         let s = h.field(stages, name)
         let (inner, p, title, who) = (h.field(s, "stages"), h.field(s, "prompt"), h.field_str(s, "displayName"), h.field_str(s, "worker"))
         let file = h.field_str(p, "file")
@@ -213,7 +214,7 @@ priv fn lead(h: vein.Heap, to: vein.Val, from: str, nodes: Vec<Node>, mut out: V
 
 priv fn all_edges(h: vein.Heap, stages: vein.Val, prefix: str, start: vein.Val, nodes: Vec<Node>, mut out: Vec<Edge>) {
     lead(h, if start is .Obj { .. } { h.field(start, "to") } else { start }, below(prefix, "start"), nodes, mut out)
-    for name in keys_sorted(h, stages) {
+    for name in keys_in_order(h, stages) {
         let s = h.field(stages, name)
         let path = below(prefix, name)
         if !(h.field(s, "stages") is .Obj { .. }) { lead(h, h.field(s, "to"), path, nodes, mut out); continue }

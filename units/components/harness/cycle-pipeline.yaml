@@ -1,29 +1,49 @@
 component: cycle-pipeline
 group: Factory
-doc: The stages of a cycle as a pipeline board. A title and legend sit above, then a segmented progress row, then one column per stage holding its visits as cards. Cards show duration and a progress bar, a tooltip on hover, and a colored edge leaves each card toward the next column. A stage with an unanswered question is in approval.
+doc: The stages of a cycle as a pipeline board. Every root-level stage is a column; nested stages share their root column as cards in definition order. Blueprint transitions are drawn as elbows, forward or backward.
 source: harness/app/src/components/cycle_pipeline.rs
 width: 900px
 height: 560px
 props:
   cycle: {type: obj, required: true, doc: "{id, number, title, state, started_at, ended_at, team, slug, stage, visits}."}
-  blueprint: {type: obj, default: {}, doc: "{nodes: [{path, title, worker, scope, reserved}], edges}."}
+  blueprint: {type: obj, default: {}, doc: "{nodes: [{path, title, worker, scope, reserved}], edges: [{from, to, when}]}."}
   steps: {type: list, default: [], doc: "The visits, as the cycle returns them: {stage_path, stage_title, worker, state, started_at, ended_at}."}
   now: {type: num, doc: "Another clock than the real one, in milliseconds."}
 emits:
   select: "{path}, the stage that was clicked."
+state:
+  hovered: ""
 derive:
   nodes: "blueprint.nodes ?? []"
-  top: "filter(nodes, n => !n.reserved && len(split(n.path, '/')) == 1)"
-  col: "map(top, s => map([s.scope ? filter(nodes, c => starts(c.path, s.path + '/') && !c.reserved) : [s]], kids => map(kids, c => merge(c, {step: find(steps, t => t.stage_path == c.path), ms: find(steps, t => t.stage_path == c.path) && find(steps, t => t.stage_path == c.path).started_at ? (find(steps, t => t.stage_path == c.path).ended_at ? time(find(steps, t => t.stage_path == c.path).ended_at) - time(find(steps, t => t.stage_path == c.path).started_at) : (now ?? $now) - time(find(steps, t => t.stage_path == c.path).started_at)) : null})))[0])"
+  stages: "filter(nodes, n => !n.reserved)"
+  roots: "filter(stages, s => len(split(s.path, '/')) == 1)"
+  cardNodes: "map(roots, s => map([filter(stages, c => s.scope ? starts(c.path, s.path + '/') : c.path == s.path)], list => len(list) == 0 ? [s] : list)[0])"
+  col: "map(cardNodes, list => map(list, c => merge(c, {step: find(steps, t => t.stage_path == c.path), ms: find(steps, t => t.stage_path == c.path) && find(steps, t => t.stage_path == c.path).started_at ? (find(steps, t => t.stage_path == c.path).ended_at ? time(find(steps, t => t.stage_path == c.path).ended_at) - time(find(steps, t => t.stage_path == c.path).started_at) : (now ?? $now) - time(find(steps, t => t.stage_path == c.path).started_at)) : null})))"
   colc: "map(col, list => map(list, c => merge(c, {st: c.step ? c.step.state : 'pending', pct: c.step && contains(['success', 'failure', 'aborted'], c.step.state) ? 100 : c.step && contains(['running', 'posting', 'stopping'], c.step.state) ? ((find(filter(steps, t => t.stage_path == c.path && contains(['success', 'failure', 'aborted'], t.state) && t.started_at && t.ended_at), t => time(t.ended_at) - time(t.started_at))) ?? 0) > 0 ? min(95, round(100 * (c.ms ?? 0) / (find(filter(steps, t => t.stage_path == c.path && contains(['success', 'failure', 'aborted'], t.state) && t.started_at && t.ended_at), t => time(t.ended_at) - time(t.started_at))))) : 55 : c.step && c.step.state == 'blocked' ? 40 : 0, dur: c.ms == null ? '' : (floor(round(c.ms / 1000) / 3600) > 0 ? floor(round(c.ms / 1000) / 3600) + 'h ' + (floor(round(c.ms / 1000) % 3600 / 60) < 10 ? '0' : '') + floor(round(c.ms / 1000) % 3600 / 60) + 'm ' : floor(round(c.ms / 1000) % 3600 / 60) > 0 ? floor(round(c.ms / 1000) % 3600 / 60) + 'm ' + (round(c.ms / 1000) % 60 < 10 ? '0' : '') + round(c.ms / 1000) % 60 + 's' : round(c.ms / 1000) % 60 + 's')})))"
-  col2: "map(range(len(colc)), i => {path: top[i].path, title: top[i].title, worker: top[i].worker, cards: colc[i], last: i == len(colc) - 1, done: len(filter(colc[i], c => contains(['success', 'failure', 'aborted'], c.st))), total: len(colc[i]), appr: len(filter(colc[i], c => c.st == 'blocked')), state: some(colc[i], c => contains(['running', 'posting', 'stopping'], c.st)) ? 'running' : some(colc[i], c => c.st == 'blocked') ? 'approval' : every(colc[i], c => contains(['success', 'failure', 'aborted'], c.st)) ? 'success' : some(colc[i], c => c.step) ? 'running' : 'queued', pct: len(colc[i]) ? round(100 * len(filter(colc[i], c => contains(['success', 'failure', 'aborted'], c.st))) / len(colc[i])) : 0, ms: (find(colc[i], c => c.ms != null) ?? {ms: null}).ms})"
-  col3: "map(col2, c => merge(c, {dur: c.ms == null ? '' : (floor(round(c.ms / 1000) / 3600) > 0 ? floor(round(c.ms / 1000) / 3600) + 'h ' + (floor(round(c.ms / 1000) % 3600 / 60) < 10 ? '0' : '') + floor(round(c.ms / 1000) % 3600 / 60) + 'm ' : floor(round(c.ms / 1000) % 3600 / 60) > 0 ? floor(round(c.ms / 1000) % 3600 / 60) + 'm ' + (round(c.ms / 1000) % 60 < 10 ? '0' : '') + round(c.ms / 1000) % 60 + 's' : round(c.ms / 1000) % 60 + 's')}))"
+  col2: "map(range(len(colc)), i => {path: roots[i].path, title: roots[i].title, worker: roots[i].worker, cards: colc[i], done: len(filter(colc[i], c => contains(['success', 'failure', 'aborted'], c.st))), total: len(colc[i]), appr: len(filter(colc[i], c => c.st == 'blocked')), state: some(colc[i], c => contains(['running', 'posting', 'stopping'], c.st)) ? 'running' : some(colc[i], c => c.st == 'blocked') ? 'approval' : every(colc[i], c => contains(['success', 'failure', 'aborted'], c.st)) ? 'success' : some(colc[i], c => c.step) ? 'running' : 'queued', pct: len(colc[i]) ? round(100 * len(filter(colc[i], c => contains(['success', 'failure', 'aborted'], c.st))) / len(colc[i])) : 0})"
+  col3: "map(col2, c => merge(c, {dur: c.cards[0].dur}))"
   jobs: "flat(map(col3, c => c.cards))"
   jobs_done: "len(filter(jobs, c => contains(['success', 'failure', 'aborted'], c.st)))"
   stages_done: "len(filter(col3, c => c.state == 'success'))"
   elapsed: "cycle.started_at ? max(0, (cycle.ended_at ? time(cycle.ended_at) : now ?? $now) - time(cycle.started_at)) : 0"
   el: "floor(round(elapsed / 1000) / 3600) > 0 ? floor(round(elapsed / 1000) / 3600) + 'h ' + (floor(round(elapsed / 1000) % 3600 / 60) < 10 ? '0' : '') + floor(round(elapsed / 1000) % 3600 / 60) + 'm ' : floor(round(elapsed / 1000) % 3600 / 60) > 0 ? floor(round(elapsed / 1000) % 3600 / 60) + 'm ' + (round(elapsed / 1000) % 60 < 10 ? '0' : '') + round(elapsed / 1000) % 60 + 's' : round(elapsed / 1000) % 60 + 's'"
+  ports: "map(range(len(col3)), i => merge(col3[i], {ci: i, st: col3[i].state}))"
+  edgeList: "blueprint.edges ?? []"
+  edgeKeys: "map(range(len(edgeList)), i => {e: edgeList[i], i: i, a: find(ports, p => edgeList[i].from == p.path || starts(edgeList[i].from, p.path + '/')), b: find(ports, p => edgeList[i].to == p.path || starts(edgeList[i].to, p.path + '/'))})"
+  edgeEnds: "map(range(len(edgeKeys)), i => {e: edgeKeys[i].e, i: i, a: edgeKeys[i].a, b: edgeKeys[i].b})"
+  linked: "filter(edgeEnds, x => x.a && x.b && x.a.ci != x.b.ci)"
+  ranked: "map(range(len(linked)), i => merge(linked[i], {rank: i}))"
+  geometry: "map(ranked, x => {e: x.e, i: x.i, rank: x.rank, a: x.a, b: x.b, forward: x.b.ci > x.a.ci, adjacent: abs(x.b.ci - x.a.ci) == 1, direct: abs(x.b.ci - x.a.ci) == 1, sx: x.a.ci * 300 + (x.b.ci > x.a.ci ? 240 : 15), sy: 76 + x.rank * 4, tx: x.b.ci * 300 + (x.b.ci > x.a.ci ? 15 : 240), ty: 76 + x.rank * 4, below: 117 + max(0, max([1] + map(colc, l => len(l))) - 1) * 74, sg: x.b.ci > x.a.ci ? x.a.ci * 300 + 260 + x.rank * 4 : x.a.ci * 300 - 6 - x.rank * 4, tg: x.b.ci > x.a.ci ? x.b.ci * 300 - 6 - x.rank * 4 : x.b.ci * 300 + 260 + x.rank * 4})"
+  routed: "map(geometry, g => merge(g, {lane: g.below + g.rank * 8}))"
+  ways: "map(routed, g => g.direct ? [{x: g.sx, y: g.sy}, {x: g.tx, y: g.ty}] : [{x: g.sx, y: g.sy}, {x: g.sg, y: g.sy}, {x: g.sg, y: g.lane}, {x: g.tg, y: g.lane}, {x: g.tg, y: g.ty}, {x: g.tx, y: g.ty}])"
+  curved: "map(ways, w => map(range(max(len(w) - 2, 0)), i => map([{a: w[i], c: w[i + 1], n: w[i + 2]}], v => map([{d: abs(v.c.x - v.a.x) + abs(v.c.y - v.a.y), t: abs(v.n.x - v.c.x) + abs(v.n.y - v.c.y)}], l => map([min(4, min(l.d / 2, l.t / 2))], r => r <= 0.1 ? ' L ' + fixed(v.c.x, 1) + ' ' + fixed(v.c.y, 1) : ' L ' + fixed(v.c.x - (v.c.x - v.a.x) / l.d * r, 1) + ' ' + fixed(v.c.y - (v.c.y - v.a.y) / l.d * r, 1) + ' Q ' + fixed(v.c.x, 1) + ' ' + fixed(v.c.y, 1) + ' ' + fixed(v.c.x + (v.n.x - v.c.x) / l.t * r, 1) + ' ' + fixed(v.c.y + (v.n.y - v.c.y) / l.t * r, 1))[0])[0])[0]))"
+  geoms: "map(range(len(geometry)), i => map([{g: geometry[i], w: ways[i]}], v => map([{last: v.w[len(v.w) - 1], prev: v.w[len(v.w) - 2]}], p => map([{dx: p.last.x - p.prev.x, dy: p.last.y - p.prev.y}], u => map([{len: max(sqrt(u.dx * u.dx + u.dy * u.dy), 0.01)}], l => {key: v.g.e.from + '>' + v.g.e.to + ':' + v.g.e.when + ':' + v.g.i, fromTitle: v.g.a.title, toTitle: v.g.b.title, when: v.g.e.when, backward: v.g.forward == false, st: v.g.a.st, tone: v.g.a.st == 'success' ? 'past' : contains(['running', 'approval'], v.g.a.st) ? 'outgoing' : v.g.a.st == 'failure' || v.g.a.st == 'aborted' ? 'error' : 'pending', d: 'M ' + fixed(v.w[0].x, 1) + ' ' + fixed(v.w[0].y, 1) + join(curved[i], '') + ' L ' + fixed(p.last.x - u.dx / l.len * 7, 1) + ' ' + fixed(p.last.y - u.dy / l.len * 7, 1), arrow: 'M ' + fixed(p.last.x + u.dx / l.len * 1.5, 1) + ' ' + fixed(p.last.y + u.dy / l.len * 1.5, 1) + ' L ' + fixed(p.last.x - u.dx / l.len * 7 - u.dy / l.len * 3, 1) + ' ' + fixed(p.last.y - u.dy / l.len * 7 + u.dx / l.len * 3, 1) + ' L ' + fixed(p.last.x - u.dx / l.len * 7 + u.dy / l.len * 3, 1) + ' ' + fixed(p.last.y - u.dy / l.len * 7 - u.dx / l.len * 3, 1) + ' z'})[0])[0])[0])[0])"
+  hoveredEdge: "find(geoms, e => e.key == hovered)"
+  eW: "len(col3) * 300"
+  eH: "119 + max(0, max([1] + map(colc, l => len(l))) - 1) * 74 + max(0, len(ranked) - 1) * 8"
 on:
+  over(key): "set hovered = key"
+  out: "set hovered = ''"
   pick(p): "emit select {path: p}"
 template: |
   <div class="cp">
@@ -44,14 +64,16 @@ template: |
     <div class="cp-panel cp-grow">
     <div class="cp-top">
       <div class="cp-title">Stages <span class="cp-sub">{len(col3)} stages · {len(jobs)} jobs</span></div>
-      <div class="cp-legend">
+      <div :if="hoveredEdge" class="cp-edge-readout"><i class="ph ph-paper-plane-tilt"/><span>{hoveredEdge.backward ? hoveredEdge.toTitle : hoveredEdge.fromTitle}<i class="ph ph-{hoveredEdge.backward ? 'arrow-left' : 'arrow-right'} cp-edge-arrow"/>{hoveredEdge.backward ? hoveredEdge.fromTitle : hoveredEdge.toTitle}<span :if="hoveredEdge.when" class="cp-edge-when">: {hoveredEdge.when}</span></span></div>
+      <div :else class="cp-legend">
         <span class="lg"><i class="lg-dot lg-done"/></span>done
         <span class="lg"><i class="lg-dot lg-run"/></span>running
         <span class="lg"><i class="lg-dot lg-queue"/></span>queued
         <span class="lg"><i class="lg-dot lg-appr"/></span>needs approval
       </div>
     </div>
-    <div class="cp-cols">
+    <div class="cp-cols" style="--cw: {len(col3) > 0 ? 100 / len(col3) : 100}cqw; --edge: {len(col3) > 0 ? 20 / len(col3) : 20}cqw; --pad: {len(col3) > 0 ? 14 / (3 * len(col3)) : 4.6667}cqw">
+      <svg class="cp-edges" width="100%" height={str(eH)} viewBox="0 0 {eW} {eH}" preserveAspectRatio="none"><g :for="e in geoms" :key="e.key" class="{hovered == e.key ? 'is-hovered' : ''}" @enter="over(e.key)" @leave="out"><path class="cp-edge tone-{e.tone}" d={e.d} vector-effect="non-scaling-stroke"/><path class="cp-arrow tone-{e.tone}" d={e.arrow}/><path class="cp-edge-hit" d={e.d}/></g></svg>
       <div :for="c in col3" :key="c.path" class="cp-col st-{c.state}" @click="pick(c.path)">
         <div class="cp-head">
           <span class="cp-dot"/><span class="cp-name">{c.title}</span>
@@ -62,14 +84,13 @@ template: |
         </div>
         <div class="cp-bar"><span class="cp-fill" style="width:{c.pct}%"/></div>
         <div class="cp-cards">
-          <div :for="k in c.cards" :key="k.path" class="cp-card st-{k.st} {c.last ? '' : 'has-next'}">
+          <div :for="k in c.cards" :key="k.path" class="cp-card st-{k.st}">
             <span class="cp-ico"><i class="ph ph-{contains(['success'], k.st) ? 'check-circle' : k.st == 'blocked' ? 'seal-question' : 'circle'}"/></span>
             <span class="cp-card-main">
               <b>{k.title}</b>
               <small>{k.dur ? k.dur : k.worker}</small>
               <span class="cp-card-prog"><span style="width:{k.pct}%"/></span>
             </span>
-            <span class="cp-tip">{k.title} · {k.st}{k.dur ? ' · ' + k.dur : ''}</span>
           </div>
         </div>
       </div>
@@ -104,37 +125,50 @@ css: |
   .cp-seg-bar.st-success > span { background: var(--pastel-green, #a8e4b4); }
   .cp-seg-bar.st-approval > span { background: #f5d8a6; }
   .cp-seg-label { color: var(--gray-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cp-cols { flex: 1; min-height: 0; display: flex; overflow-x: auto; border-radius: 10px; background-color: var(--panel-2);
+  .cp-cols { flex: 1; min-height: 0; display: flex; overflow-x: hidden; border-radius: 10px; background-color: var(--panel-2); container-type: inline-size; --pad: 14px; cursor: crosshair; position: relative;
     background-image: radial-gradient(circle, color-mix(in srgb, var(--gray-dim) 30%, transparent) 1.1px, transparent 1.4px);
     background-size: 24px 24px; }
-  .cp-col { flex: 1 0 180px; min-width: 180px; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-left: 1px dashed color-mix(in srgb, var(--gray-dim) 45%, transparent); cursor: pointer; }
+  .cp-edges { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; z-index: 2; }
+  .cp-edge { fill: none; stroke-width: 2; stroke: color-mix(in srgb, var(--gray-dim) 55%, transparent); stroke-linecap: round; stroke-linejoin: round; }
+  .cp-edge-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+  .cp-arrow { fill: color-mix(in srgb, var(--gray-dim) 55%, transparent); stroke: none; }
+  .cp-arrow.tone-past { fill: var(--pastel-green, #a8e4b4); }
+  .cp-arrow.tone-outgoing { fill: var(--accent); }
+  .cp-arrow.tone-error { fill: var(--pastel-red, #f2adab); }
+  .cp-arrow.tone-pending { fill: color-mix(in srgb, var(--gray-dim) 55%, transparent); }
+  .cp-edges:has(.is-hovered) > g:not(.is-hovered) .cp-edge, .cp-edges:has(.is-hovered) > g:not(.is-hovered) .cp-arrow { opacity: 0.25; }
+  .cp-edge-readout { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); font: 500 12px var(--mono); }
+  .cp-edge-readout i { color: var(--accent); }
+  .cp-edge-arrow { margin: 0 3px; }
+  .cp-edge-readout .cp-edge-arrow { color: var(--gray-dim); }
+  .cp-edge-when { font-family: var(--sans); font-style: italic; color: var(--gray-dim); }
+  .cp-edge.tone-past { stroke: var(--pastel-green, #a8e4b4); }
+  .cp-edge.tone-outgoing { stroke: var(--accent); stroke-dasharray: 6 5; }
+  .cp-edge.tone-error { stroke: var(--pastel-red, #f2adab); }
+  .cp-edge.tone-pending { stroke: color-mix(in srgb, var(--gray-dim) 55%, transparent); }
+  .cp-col { flex: 0 0 var(--cw); box-sizing: border-box; width: var(--cw); min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px var(--edge) 12px var(--pad); border-left: 1px dashed color-mix(in srgb, var(--gray-dim) 45%, transparent); cursor: crosshair; }
   .cp-col:first-child { border-left: 0; }
   .cp-col.st-running { background: color-mix(in srgb, var(--accent) 7%, transparent); }
   .cp-col.st-approval { background: color-mix(in srgb, #f5d8a6 6%, transparent); }
-  .cp-head { display: flex; align-items: center; gap: 8px; }
+  .cp-head { display: flex; align-items: center; gap: 8px; min-width: 0; align-self: flex-start; width: calc(100% + var(--edge) - var(--pad)); }
   .cp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gray-dim); }
   .cp-col.st-running .cp-dot { background: var(--accent); }
   .cp-col.st-success .cp-dot { background: var(--pastel-green, #a8e4b4); }
   .cp-col.st-approval .cp-dot { background: #f5d8a6; }
-  .cp-name { font: 650 13px var(--mono); color: var(--text); }
+  .cp-name { font: 650 13px var(--mono); color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cp-note { color: var(--gray-dim); font: 500 11px var(--mono); }
   .cp-note.cp-appr { color: #f5d8a6; }
   .cp-dur { color: var(--gray-dim); font: 500 12px var(--mono); }
   .cp-count { margin-left: auto; color: var(--gray-dim); font: 600 12px var(--mono); }
-  .cp-bar { height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--gray-dim) 25%, transparent); overflow: hidden; }
+  .cp-bar { align-self: flex-start; width: calc(100% + var(--edge) - var(--pad)); height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--gray-dim) 25%, transparent); overflow: hidden; }
   .cp-fill { display: block; height: 100%; background: var(--accent); }
   .cp-col.st-success .cp-fill { background: var(--pastel-green, #a8e4b4); }
   .cp-col.st-approval .cp-fill { background: #f5d8a6; }
   .cp-cards { display: flex; flex-direction: column; gap: 10px; }
-  .cp-card { position: relative; display: flex; align-items: center; gap: 9px; padding: 9px 11px; border-radius: 9px; background: var(--panel); border: 1px solid var(--border); }
+  .cp-card { position: relative; display: flex; align-items: center; gap: 9px; padding: 9px 11px; border-radius: 9px; background: var(--panel); border: 1px solid var(--border); cursor: pointer; }
   .cp-card.st-running { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
   .cp-card.st-success { border-color: color-mix(in srgb, var(--pastel-green, #a8e4b4) 40%, transparent); }
   .cp-card.st-blocked { border-color: color-mix(in srgb, #f5d8a6 50%, transparent); }
-  .cp-card.has-next::after { content: ''; position: absolute; top: 50%; right: -28px; width: 28px; height: 2px; background: color-mix(in srgb, var(--gray-dim) 55%, transparent); }
-  .cp-card.st-running.has-next::after { background: var(--accent); }
-  .cp-card.st-success.has-next::after { background: var(--pastel-green, #a8e4b4); }
-  .cp-card.st-blocked.has-next::after { background: #f5d8a6; }
-  .cp-card.st-failure.has-next::after, .cp-card.st-aborted.has-next::after { background: var(--pastel-red, #f2adab); }
   .cp-ico { color: var(--gray-dim); }
   .cp-card.st-running .cp-ico { color: var(--accent); }
   .cp-card.st-success .cp-ico { color: var(--pastel-green, #a8e4b4); }
@@ -146,16 +180,18 @@ css: |
   .cp-card-prog > span { display: block; height: 100%; background: var(--accent); }
   .cp-card.st-success .cp-card-prog > span { background: var(--pastel-green, #a8e4b4); }
   .cp-card.st-blocked .cp-card-prog > span { background: #f5d8a6; }
-  .cp-tip { display: none; position: absolute; left: 8px; bottom: calc(100% + 6px); z-index: 5; white-space: nowrap;
-    padding: 6px 9px; border-radius: 7px; background: var(--panel); border: 1px solid var(--border); color: var(--text); font: 500 11.5px var(--mono); }
-  .cp-card:hover .cp-tip { display: block; }
 states:
   - name: Running
     props:
       now: 1798120920000
       cycle: {id: 48, number: 1, title: MAP-378, state: running, started_at: "2026-12-28T18:05:08Z"}
-      blueprint: {nodes: [{path: plan, title: Plan, worker: planner}, {path: make, title: Make it, worker: builder, scope: true}, {path: make/build, title: Build, worker: builder}, {path: make/test, title: Test, worker: builder}], edges: []}
+      blueprint: {nodes: [{path: plan, title: Plan, worker: planner}, {path: make, title: Make it, worker: builder, scope: true}, {path: make/build, title: Build, worker: builder}, {path: make/test, title: Test, worker: builder}], edges: [{from: plan, to: make}, {from: make/build, to: make/test}, {from: make/test, to: make/build}, {from: make, to: plan}]}
       steps: [{stage_path: plan, stage_title: Plan, worker: planner, state: success, started_at: "2026-12-28T18:05:12Z", ended_at: "2026-12-28T18:06:00Z"}, {stage_path: make/build, stage_title: Build, worker: builder, state: success, started_at: "2026-12-28T18:04:00Z", ended_at: "2026-12-28T18:05:00Z"}, {stage_path: make/build, stage_title: Build, worker: builder, state: running, started_at: "2026-12-28T18:06:01Z"}]
+  - name: Across columns
+    props:
+      cycle: {id: 49, number: 1, title: Routing, state: running, started_at: "2026-12-28T18:05:08Z"}
+      blueprint: {nodes: [{path: a, title: A}, {path: b, title: B}, {path: c, title: C}], edges: [{from: a, to: c}, {from: c, to: a}, {from: b, to: c}]}
+      steps: [{stage_path: a, stage_title: A, state: success, started_at: "2026-12-28T18:05:12Z", ended_at: "2026-12-28T18:06:00Z"}, {stage_path: b, stage_title: B, state: running, started_at: "2026-12-28T18:06:01Z"}]
   - name: Approval
     props:
       now: 1798120920000
