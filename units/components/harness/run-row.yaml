@@ -26,7 +26,7 @@ template: |
     <span class="rr-title" title="open run" @click="open">{run.title}</span>
     <div class="rr-spacer"/>
     <button class="rr-clone" type="button" title="Retry this prompt in a new cycle" @click="retry"><i class="ph ph-arrow-u-up-right"/><span>Retry</span></button>
-    <span :if="run.current_stage || run.run_state" class="rr-chip"><SessionState tone={tone} title={run.status}/><span>{run.run_state}{run.current_stage ? ' · ' + run.current_stage : ''}</span></span>
+    <span :if="run.current_stage || run.run_state" class="rr-chip"><CycleState :if="run.kind == 'run'" tone={tone} title={run.status}/><SessionState :if="run.kind != 'run'" tone={tone} title={run.status}/><span>{run.run_state}{run.current_stage ? ' · ' + run.current_stage : ''}</span></span>
     <Reltime at={run.updated_at} now={now}/>
   </div>
 css: |

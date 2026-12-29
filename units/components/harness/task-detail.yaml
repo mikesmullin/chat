@@ -159,7 +159,7 @@ template: |
     <div class="td-cols">
       <main class="td-main">
         <h1>{task.summary}</h1>
-        <p class="td-meta"><KanbanState state={task.kanban}/><span>{status} · <Reltime at={task.last_transition_at} now={now}/> in this column</span><span :if="latest_cycle.id" class="td-meta-cycle"><SessionState tone={tones[latest_cycle.state] ?? 'idle'} title={latest_cycle.state}/><a href="/cycles?cycle={latest_cycle.id}">Cycle {latest_cycle.number}, {latest_cycle.state}</a></span></p>
+        <p class="td-meta"><KanbanState state={task.kanban}/><span>{status} · <Reltime at={task.last_transition_at} now={now}/> in this column</span><span :if="latest_cycle.id" class="td-meta-cycle"><CycleState tone={tones[latest_cycle.state] ?? 'idle'} title={latest_cycle.state}/><a href="/cycles?cycle={latest_cycle.id}">Cycle {latest_cycle.number}, {latest_cycle.state}</a></span></p>
         <div :if="len(next)" class="td-acts"><button :for="n in next" :key="n[0]" type="button" class="td-btn {n[2] ? 'primary' : ''}" @click="next_move(n[0])"><KanbanState state={n[0]} size={14}/>{n[1]}</button></div>
         <p :if="task.error" class="td-bad">{task.error_message || 'The last work on it failed.'}</p>
         <p :if="error" class="td-bad">{error}</p>
@@ -182,7 +182,7 @@ template: |
         <section :if="len(task.cycles ?? [])" class="td-cycles">
           <h2>Cycles</h2>
           <div :for="c in task.cycles" :key="c.id" class="td-line">
-            <SessionState tone={tones[c.state] ?? 'idle'} title={c.state}/>
+            <CycleState tone={tones[c.state] ?? 'idle'} title={c.state}/>
             <span class="td-what">Cycle {c.number}, {c.state}</span>
             <span class="td-line-links"><a :if="c.session_id" href="/chats?chat={c.session_id}">Open chat</a><a href="/cycles?cycle={c.id}">Open cycle</a></span>
             <span class="td-when"><Reltime at={c.started_at ?? c.created_at} now={now}/></span>

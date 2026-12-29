@@ -4,6 +4,7 @@ icon: path
 doc: How a cycle goes, stage by stage and worker by worker.
 cover: {component: run-timeline, state: "A run with three workers"}
 components:
+  - cycle-state
   - cycle-row
   - cycle-pipeline
   - runs-panel

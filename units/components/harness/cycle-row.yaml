@@ -14,7 +14,7 @@ on:
   open: "emit open {id: cycle.id}"
 template: |
   <button type="button" class="cr {selected ? 'is-on' : ''}" @click="open">
-    <SessionState tone={look[0]} title={look[1]}/>
+    <CycleState tone={look[0]} title={look[1]}/>
     <span class="cr-main"><span class="cr-title">{cycle.title || 'Untitled'}</span><span class="cr-text">{cycle.team}/{cycle.slug} {cycle.number}{cycle.stage ? ' · ' + cycle.stage : ''}{cycle.visits ? ' · ' + plural(cycle.visits, 'visit') : ''}</span></span>
     <span class="cr-side"><Reltime at={cycle.updated_at} now={now}/></span>
   </button>

@@ -53,7 +53,7 @@ template: |
         <i class="ph ph-fan bp-run-cycle-icon"/>
         <span class="bp-run-id">{run.runId ? run.runId : run.sessionId}</span>
         <span class="bp-run-prompt">{run.request ? run.request : run.title}</span>
-        <span class="bp-run-state-chip"><SessionState tone={tone} title={run.state}/><span>{run.state}{run.currentStage ? ' · ' + run.currentStage : ''}</span></span>
+        <span class="bp-run-state-chip"><CycleState tone={tone} title={run.state}/><span>{run.state}{run.currentStage ? ' · ' + run.currentStage : ''}</span></span>
         <span class="bp-run-reltime"><Reltime at={run.startedAt} now={now}/></span>
       </span>
       <button :if="run" type="button" class="bp-metrics-link" title="Metrics for this cycle run" @click="metrics"><i class="ph ph-chart-bar"/><span>Metrics</span></button>
