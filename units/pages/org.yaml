@@ -1,0 +1,115 @@
+page: org
+doc: "The teams and their activities as a chart. One tile per activity, with what it is doing today."
+state:
+  teams: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_team: ""
+  ss_activity: ""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
+  chart: {}
+  agents: {}
+  boxes: {}
+  sessions: {}
+derive:
+  rows: "chart.data ?? []"
+  total_agents: "sum(map(rows, r => r.agents ?? 0))"
+  waiting: "sum(map(rows, r => r.tasks_review ?? 0))"
+  shown: "rows"
+  teams_shown: "uniq(map(shown, r => r.team))"
+  box_state: "parse('{' + join(map(boxes.data.boxes ?? [], b => json(b.id) + ':' + json(b.state)), ',') + '}')"
+  agents_of: "map(agents.data ?? [], a => a)"
+  failed: "find([chart, agents, boxes], x => x.ok == false)"
+on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssTeam: event.team, ssActivity: event.activity}
+    set ss_team = event.team
+    set ss_activity = event.activity
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
+  load: |
+    title 'Org Chart'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_team = $route.kept.ssTeam ?? ""
+    set ss_activity = $route.kept.ssActivity ?? ""
+    call auth_me -> me
+    call people_list -> people
+    call teams_list {all: true} -> teams
+    call org_chart -> chart
+    call agents_list -> agents
+    call sandboxes_list -> boxes
+    call sessions_list {limit: 1000} -> sessions
+  live: |
+    when event.topic == 'all' || event.topic == 'queue' || event.topic == 'tasks' || event.topic == 'sessions': call org_chart -> chart
+    when event.topic == 'all' || event.topic == 'sessions': call sessions_list {limit: 1000} -> sessions
+    when event.topic == 'all' || event.topic == 'sandboxes': call sandboxes_list -> boxes
+template: |
+  <div class="page">
+    <SideRail page="org" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <div class="main">
+    <div class="body">
+      <header class="head">
+        <h1>Org chart</h1>
+        <p>{len(teams_shown)} teams · {len(rows)} activities · {count(total_agents)} agents</p>
+        <span class="waiting"><i class="ph ph-circle-dot"/> {count(waiting)} waiting in Review</span>
+      </header>
+      <p :if="failed" class="bad">{failed.data.detail ?? 'The server does not answer.'} {failed.data.fix}</p>
+      <div :for="team in teams_shown" :key="team" class="team">
+        <div class="team-head"><h2>{team}</h2><span>{count(sum(map(filter(shown, r => r.team == team), r => r.agents ?? 0)))} agents</span></div>
+        <div class="tiles">
+          <section :for="r in filter(shown, x => x.team == team)" :key="r.slug" class="tile">
+            <header><span class="tile-icon"><i class="ph ph-squares-four"/></span><div><h3>{r.activity}</h3><p>{r.team} · {count(r.agents ?? 0)} agents</p></div></header>
+            <div class="tile-agents"><i :for="a in filter(agents_of, x => x.team == r.team && lower(x.activity) == lower(r.slug))" :key="a.id" class="ph ph-{a.icon || 'robot'}" style="color: {a.accent_color || '#a78bfa'}"/><span :if="len(filter(agents_of, x => x.team == r.team && lower(x.activity) == lower(r.slug))) > 8">+{len(filter(agents_of, x => x.team == r.team && lower(x.activity) == lower(r.slug))) - 8}</span></div>
+            <div class="tile-stats">
+              <p><span class="dot run"/> {count(r.cycles_running ?? 0)} cycles running · {count(r.cycles_done ?? 0)} done today</p>
+              <p><span class="dot run"/> {count(r.tasks_running ?? 0)} tasks running · {count(r.tasks_done ?? 0)} done today</p>
+              <p><span class="dot run"/> {count(r.chats_running ?? 0)} chats running · {count(r.chats_done ?? 0)} done today</p>
+              <p :if="len(uniq(map(filter(sessions.data ?? [], s => s.team == r.team && lower(s.activity ?? '') == lower(r.slug) && s.sandbox), s => s.sandbox)))"><span class="dot run"/> {count(len(filter(uniq(map(filter(sessions.data ?? [], s => s.team == r.team && lower(s.activity ?? '') == lower(r.slug) && s.sandbox), s => s.sandbox)), id => contains(['ready', 'starting'], get(box_state, id) ?? ''))))} sandboxes running · {count(len(uniq(map(filter(sessions.data ?? [], s => s.team == r.team && lower(s.activity ?? '') == lower(r.slug) && s.sandbox), s => s.sandbox))) - len(filter(uniq(map(filter(sessions.data ?? [], s => s.team == r.team && lower(s.activity ?? '') == lower(r.slug) && s.sandbox), s => s.sandbox)), id => contains(['ready', 'starting'], get(box_state, id) ?? ''))))} stopped</p>
+            </div>
+            <p :if="r.latest" class="tile-latest"><i class="ph ph-chat-circle"/><span>{slice(r.latest, 0, 60)}{len(r.latest) > 60 ? '…' : ''}</span></p>
+            <p :else class="tile-latest none">No assistant answer yet.</p>
+          </section>
+        </div>
+      </div>
+      <p :if="chart.ok && !len(shown)" class="none">No activity fits.</p>
+    </div>
+    </div>
+  </div>
+css: |
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .body { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 18px; }
+  .head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .head h1 { margin: 0; font-size: 17px; font-weight: 650; }
+  .head p { margin: 0; color: var(--gray-dim); font-size: 12.5px; }
+  .waiting { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--pastel-amber); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+  .waiting .ph { color: var(--warn); font-size: 11px; }
+  .team { display: flex; flex-direction: column; gap: 10px; }
+  .team-head { display: flex; align-items: baseline; gap: 10px; }
+  .team-head h2 { margin: 0; font-size: 14px; font-weight: 650; }
+  .team-head span { color: var(--gray-dim); font-size: 12.5px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .tile { min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .tile header { display: flex; align-items: center; gap: 10px; }
+  .tile-icon { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--panel-2); color: var(--muted); font-size: 16px; }
+  .tile h3 { margin: 0; font-size: 14px; font-weight: 650; }
+  .tile header p { margin: 2px 0 0; color: var(--gray-dim); font-size: 12px; }
+  .tile-agents { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-height: 18px; }
+  .tile-agents .ph { font-size: 16px; }
+  .tile-agents span { color: var(--gray-dim); font-size: 12px; }
+  .tile-stats { display: flex; flex-direction: column; gap: 5px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .tile-stats p { margin: 0; display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
+  .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pastel-green); }
+  .tile-latest { margin: 0; display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile-latest .ph { flex: none; margin-top: 1px; }
+  .tile-latest span { overflow: hidden; text-overflow: ellipsis; }
+  .tile-latest.none { color: var(--gray-dim); }
+  .bad { margin: 0; color: var(--pastel-red); font-size: 12.5px; }
+  .none { margin: 0; padding: 14px; color: var(--gray-dim); font-size: 12.5px; }

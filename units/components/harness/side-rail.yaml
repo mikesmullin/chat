@@ -5,7 +5,7 @@ source: harness/app/src/components/page_nav.rs
 width: 240px
 height: 560px
 props:
-  page: {type: enum, options: [home, overview, inbox, board, cycles, jobs, chats, sandboxes, judges, suggestions, benchmarks, metrics], required: true}
+  page: {type: enum, options: [home, overview, org, inbox, board, cycles, jobs, chats, sandboxes, judges, suggestions, benchmarks, metrics], required: true}
   teams: {type: list, default: [], doc: "The teams with their activities, from GET /api/teams."}
   team: {type: str, default: "", doc: The team that is picked at first.}
   activity: {type: str, default: "", doc: The activity that is picked at first.}
@@ -29,7 +29,7 @@ derive:
   icon: "ww < 60"
   ss_options: "[{value: {team: '', activity: ''}, label: 'All', icon: 'squares-four'}] + flat(map(teams ?? [], t => map(t.activities ?? [], a => {value: {team: t.name, activity: a.name}, label: t.name, sub: a.name, icon: 'cube'})))"
   ss_value: "{team: team, activity: activity}"
-  groups: "[{key: 'global', label: 'Global', open: g_global, items: [{name: 'home', to: '/ask', icon: 'house', label: 'Home'}, {name: 'overview', to: '/', icon: 'gauge', label: 'Overview'}, {name: 'metrics', to: '/metrics', icon: 'chart-donut', label: 'Metrics'}]}, {key: 'inference', label: 'Inference', open: g_inference, items: [{name: 'chats', to: '/chats', icon: 'chats-circle', label: 'Chats'}, {name: 'sandboxes', to: '/sandboxes', icon: 'cube', label: 'Sandboxes'}]}, {key: 'automation', label: 'Automation', open: g_automation, items: [{name: 'inbox', to: '/inbox', icon: 'tray', label: 'Inbox'}, {name: 'jobs', to: '/jobs', icon: 'briefcase', label: 'Jobs'}]}, {key: 'factory', label: 'Factory', open: g_factory, items: [{name: 'board', to: '/board', icon: 'kanban', label: 'Board'}, {name: 'cycles', to: '/cycles', icon: 'fan', label: 'Cycles'}, {name: 'judges', to: '/quality?tab=judges', icon: 'scales', label: 'Judges'}, {name: 'suggestions', to: '/quality?tab=suggestions', icon: 'lightbulb-filament', label: 'Suggestions'}, {name: 'benchmarks', to: '/quality?tab=benchmarks', icon: 'flag-checkered', label: 'Benchmarks'}]}]"
+  groups: "[{key: 'global', label: 'Global', open: g_global, items: [{name: 'home', to: '/ask', icon: 'house', label: 'Home'}, {name: 'overview', to: '/', icon: 'gauge', label: 'Overview'}, {name: 'org', to: '/org', icon: 'tree-structure', label: 'Org Chart'}, {name: 'metrics', to: '/metrics', icon: 'chart-donut', label: 'Metrics'}]}, {key: 'inference', label: 'Inference', open: g_inference, items: [{name: 'chats', to: '/chats', icon: 'chats-circle', label: 'Chats'}, {name: 'sandboxes', to: '/sandboxes', icon: 'cube', label: 'Sandboxes'}]}, {key: 'automation', label: 'Automation', open: g_automation, items: [{name: 'inbox', to: '/inbox', icon: 'tray', label: 'Inbox'}, {name: 'jobs', to: '/jobs', icon: 'briefcase', label: 'Jobs'}]}, {key: 'factory', label: 'Factory', open: g_factory, items: [{name: 'board', to: '/board', icon: 'kanban', label: 'Board'}, {name: 'cycles', to: '/cycles', icon: 'fan', label: 'Cycles'}, {name: 'judges', to: '/quality?tab=judges', icon: 'scales', label: 'Judges'}, {name: 'suggestions', to: '/quality?tab=suggestions', icon: 'lightbulb-filament', label: 'Suggestions'}, {name: 'benchmarks', to: '/quality?tab=benchmarks', icon: 'flag-checkered', label: 'Benchmarks'}]}]"
 emits:
   scope: "{team, activity}, the team and activity that were picked."
   resize: "{w}, the new width of the rail."
@@ -146,6 +146,7 @@ css: |
 states:
   - {name: Board, props: {page: board}}
   - {name: Overview, props: {page: overview}}
+  - {name: Org Chart, props: {page: org}}
   - {name: Home, props: {page: home}}
   - {name: Cycles, props: {page: cycles}}
   - {name: Inbox, props: {page: inbox}}
