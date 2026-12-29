@@ -15,7 +15,7 @@ on:
   open: "emit open {id: run.id}"
 template: |
   <button type="button" class="jr {selected ? 'is-on' : ''}" @click="open">
-    <SessionState tone={look[0]} title={look[1]}/>
+    <JobState tone={look[0]} title={look[1]}/>
     <span class="jr-main"><span class="jr-title">{run.name} <b>{run.number}</b></span><span class="jr-text">{run.stage ? run.stage : look[1]} · {by}</span></span>
     <span class="jr-side"><Reltime at={run.updated_at} now={now}/></span>
   </button>
