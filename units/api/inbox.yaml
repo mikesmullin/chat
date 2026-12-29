@@ -39,13 +39,16 @@ routes:
     tool: true
     in:
       list: {type: str, doc: Only of this list., example: li-tickets}
+      kind: {type: enum, options: [slack, mail, ticket, other], doc: Only items of this kind.}
+      team: {type: str, max: 64, doc: Only items of this team.}
+      activity: {type: str, max: 64, doc: Only items of this activity.}
       fresh: {type: bool, default: false, doc: Only those without a task.}
       find: {type: str, max: 200, doc: Only with this text in the title.}
       limit: {type: int, min: 1, max: 500, default: 100}
     sql: |
       SELECT i.id, i.list_id, i.source, i.kind, i.event, i.external_key, i.title, substr(i.text, 1, 160) AS preview, i.created_at, (SELECT count(*) FROM item_tasks t WHERE t.item_id = i.id) AS tasks
-      FROM inbox_items i
-      WHERE (:list IS NULL OR i.list_id = :list) AND (:find IS NULL OR instr(lower(i.title), lower(:find)) > 0) AND (NOT :fresh OR NOT EXISTS (SELECT 1 FROM item_tasks t WHERE t.item_id = i.id))
+      FROM inbox_items i JOIN inbox_lists l ON l.id = i.list_id JOIN inboxes b ON b.id = l.inbox_id
+      WHERE (:list IS NULL OR i.list_id = :list) AND (:kind IS NULL OR (:kind = 'slack' AND i.kind = 'slack.message') OR (:kind = 'mail' AND i.kind = 'email.message') OR (:kind = 'ticket' AND i.kind IN ('jira.issue', 'jira.comment')) OR (:kind = 'other' AND coalesce(i.kind, '') NOT IN ('slack.message', 'email.message', 'jira.issue', 'jira.comment'))) AND (:team IS NULL OR (b.team = :team AND (:activity IS NULL OR lower(b.activity) = lower(:activity)))) AND (:find IS NULL OR instr(lower(i.title), lower(:find)) > 0) AND (NOT :fresh OR NOT EXISTS (SELECT 1 FROM item_tasks t WHERE t.item_id = i.id))
       ORDER BY i.created_at DESC, i.id LIMIT :limit
     out: [{id: str, list_id: str, source: str, kind: str, event: str, external_key: str, title: str, preview: str, created_at: time, tasks: int}]
   items:

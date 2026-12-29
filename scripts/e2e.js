@@ -97,9 +97,10 @@ await until('the inbox has its lists', 'return document.querySelectorAll(".lists
 if (await js('return (await fetch("/api/inbox/items/it-scale")).ok')) {
   await fill({ selector: '.find', value: 'scale of the map' })
   await until('a search finds the ticket', 'return [...document.querySelectorAll(".ir-title")].some(e => e.textContent.startsWith("MAP-12 "))')
-  await open('/inbox?item=it-scale')
+  await open('/item?item=it-scale')
   await until('a ticket looks like a ticket', text('.jt-ticket') + 'return t.includes("MAP-12") && t.includes("To Do") && !document.querySelector(".ic-json") || t')
-  await js('[...document.querySelectorAll(".item-head .quiet")][0].click()')
+  await tap('.item-head [aria-label="Item actions"]')
+  await until('the item menu shows the JSON view', 'const e = [...document.querySelectorAll(".cp-row")].find(e => e.textContent.includes("Show the JSON")); if (e) e.click(); return !!e || document.querySelector(".cp-list")?.innerHTML')
   await until('and shows as it came on request', text('.ic-json pre') + 'return t.includes("\\"eventKind\\": \\"ticket.created\\"") || t')
   if (await js('return !!document.querySelector(".make .main")')) {
     await until('nothing starts before someone chooses what works on it', 'return document.querySelector(".make .main").disabled')

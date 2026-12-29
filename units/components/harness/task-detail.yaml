@@ -177,7 +177,7 @@ template: |
         </section>
         <section :if="len(task.items ?? [])" class="td-source">
           <h2>What came in</h2>
-          <a :for="i in task.items" :key="i.id" class="td-line" href="/inbox?item={i.id}"><span class="td-what">{i.title || i.source}</span><span class="td-when">{i.source} · <Reltime at={i.created_at} now={now}/></span></a>
+          <a :for="i in task.items" :key="i.id" class="td-line" href="/item?item={i.id}"><span class="td-what">{i.title || i.source}</span><span class="td-when">{i.source} · <Reltime at={i.created_at} now={now}/></span></a>
         </section>
         <section :if="len(task.cycles ?? [])" class="td-cycles">
           <h2>Cycles</h2>
