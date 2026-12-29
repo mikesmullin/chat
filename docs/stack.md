@@ -26,7 +26,8 @@
 ## What to know before you commit to it
 
 - **Blood is two weeks old** as a public repository (12 December 2026), and it changes daily. Versions are pinned here, and an update is a task. There is no formatter yet.
-- **Wasm cannot touch the DOM.** `web/public/host.js` (203 lines) does it. It holds no state and knows no component.
+- **Wasm cannot touch the DOM.** `web/public/host.js` (378 lines) does it. It holds no state and knows no component.
+- **The HTTP client for a server with workers is `http.ClientFetch`.** `http.Client.Live` does not build there. Environment variables cannot go to the workers either, so `main` reads them once at the start. See `server/boxes.blood`.
 - **`bsqlite` is not all of SQLite.** Missing here: `EXPLAIN`, `pragma_table_info()`, `json_group_array`, recursive queries, and some subqueries that look at a column two levels up. All SQL of the 162 routes works around that. The server checks each statement at its start and names the ones that it refuses.
 - **`bsqlite` refuses a `UNION` inside `IN (…)` of an `UPDATE`** with "usage error", and only when there are rows to change. Two `IN` with an `OR` do the same.
 - **`bsqlite` picks its index by simple rules.** A column of another row, such as `o.session_id = w.session_id` in a subquery, made it read every waiting turn to find one that was named by its id. Give such a value as a parameter, and measure with many rows.

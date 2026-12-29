@@ -1,0 +1,52 @@
+namespace harness
+
+const SBOX: str = "http://127.0.0.1:3000"
+
+/// Runs one function, and gives its answer as JSON or the code of its error.
+priv fn boxes_say(name: str, json: str) -> str needs { http.Client, std.sys.Stdio } {
+    let h = vein.Heap.new()
+    let given = h.parse(json) ?? vein.Val.Null
+    let args: Vec<(str, vein.Val)> = [(h.text_of(h.key_at(given, i)), h.val_at(given, i)) for i in 0..given.len()]
+    match (try boxes(SBOX, name, mut h, args)) { .Ok(v) => h.json_str(v), .Err(.Refused { code }) => code.clone(), .Err(_) => "another error" }
+}
+
+test "the list has what runs and what is still being made" {
+    provide { std.sys.Stdio.Null, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_get("/api/orchestration/sandboxes", 200, "{\"sandboxes\": [{\"id\": \"a\", \"kind\": \"headed\", \"image\": \"d\", \"state\": \"ready\", \"createdAt\": \"2026-01-05\"}, {\"id\": \"b\", \"kind\": \"headless\", \"image\": \"s\", \"state\": \"error\", \"error\": {\"message\": \"no image\"}}]}")
+        http.ClientStubCtrl.on_get("/api/containers", 200, "{\"containers\": [{\"id\": \"a\", \"kind\": \"headed\", \"image\": \"d\", \"ready\": true}, {\"id\": \"c\", \"kind\": \"headed\", \"image\": \"d\", \"ready\": false}]}")
+        let said = boxes_say("boxes.list", "{}")
+        assert said.contains("\"up\":true") && said.contains("\"made_at\":\"2026-01-05\"") && said.contains("no image")
+        let h = vein.Heap.new()
+        let rows = h.field(h.parse(said) ?? vein.Val.Null, "boxes")
+        assert rows.len() == 3
+        assert std.text.join([h.field_str(h.at(rows, i), "state") for i in 0..3], " ") == "ready starting error"
+    }
+}
+
+test "without sbox-b the list is empty, and everything else says so" {
+    provide { std.sys.Stdio.Null, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        assert boxes_say("boxes.list", "{}") == "{\"up\":false,\"boxes\":[]}"
+        assert boxes_say("boxes.make", "{\"kind\": \"headed\"}") == "sbox_down"
+    }
+}
+
+test "the token of a sandbox stays here" {
+    provide { std.sys.Stdio.Null, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/api/orchestration/sandboxes", 202, "{\"id\": \"a\", \"token\": \"secret\"}")
+        assert boxes_say("boxes.make", "{\"kind\": \"headless\"}") == "{\"id\":\"a\"}"
+    }
+}
+
+test "an id cannot lead to another address" {
+    provide { std.sys.Stdio.Null, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        for id in ["", "../containers", "a/b", "a?b", "-rf", "a b", "a%2fb"] {
+            for name in ["boxes.drop", "boxes.open"] { assert boxes_say(name, "{\"id\": \"$id\"}") == "box_missing" }
+        }
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "only an origin goes on to sbox-b" {
+    assert plain_origin("https://10.0.0.5:3041") == "https://10.0.0.5:3041"
+    for s in ["", "null", "http://a&x=1", "http://a b", "javascript:1"] { assert plain_origin(s) == "http://127.0.0.1" }
+}

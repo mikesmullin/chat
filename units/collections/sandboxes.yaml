@@ -4,6 +4,8 @@ icon: cube
 doc: The containers where agents work, and the desktop in them.
 cover: {component: sandboxes-menu, state: "Containers"}
 components:
+  - sandbox-tile
+  - desktop-view
   - sandboxes-menu
   - sandbox-dot
   - sandbox-chip-state

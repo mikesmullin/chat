@@ -1,6 +1,14 @@
 page: chats
 doc: "The chat sessions: what people asked, and what the coordinators and the workers of cycles said. A long history draws only what is near the view. A message to a chat waits in the queue like every turn."
 state:
+  teams: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_team: ""
+  ss_activity: ""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
   list: {}
   one: {}
   tree: {}
@@ -18,9 +26,12 @@ state:
   first: ""
   project: ""
   levels: {}
+  group_open: false
+  group_name: ""
+  made_group: {}
 derive:
   kinds: "[['chat', 'Chats'], ['cycle', 'Coordinators'], ['stage', 'Workers'], ['job', 'Jobs'], ['measure', 'Quality'], ['', 'All']]"
-  rows: "list.data ?? []"
+  rows: "ss_team ? filter(list.data ?? [], x => x.team == ss_team && x.activity == ss_activity) : (list.data ?? [])"
   chat: "one.ok && one.data.id == sel ? one.data : null"
   part: "chat ? chat.cycles[0] : null"
   job: "chat ? chat.jobs[0] : null"
@@ -32,11 +43,30 @@ derive:
   made_of: "map(filter(fresh, n => n.kind != 'session' && n.kind != 'gen_info' && n.kind != 'tool_result'), n => {id: n.id, kind: n.kind == 'tool_call' ? 'tool' : n.kind, turn: n.kind == 'user' ? null : 'a', handle: n.handle, props: n.kind == 'user' ? {text: n.content ?? '', name: part ? 'Cycle' : test ? 'Quality' : 'You', when: date(n.ts, 'HH:mm', zone), at: date(n.ts, 'YYYY-MM-DDTHH:mm:ssZ', zone), forks: false, level: 'partial'} : n.kind == 'tool_call' ? {name: n.tool_name ?? 'tool', doing: n.tool_name == 'factory__transit_blueprint' ? 'going to' : null, done: n.tool_name == 'factory__transit_blueprint' ? 'went to' : null, subject: n.payload.stage, args: n.payload, result: n.content ?? '', status: n.ok == false ? 'failed' : 'ok', took: n.duration_ms} : n.kind == 'assistant' ? {text: n.content ?? '', name: n.handle || chat.agent || 'agent', when: date(n.ts, 'HH:mm', zone), at: date(n.ts, 'YYYY-MM-DDTHH:mm:ssZ', zone), finish: 'stop', reply: false} : {text: n.content ?? ''}})"
   waits: "chat ? map(chat.waits ?? [], w => {id: w.id, text: w.prompt}) : []"
   choices: "[{value: '', label: 'No project group', icon: 'chat-circle'}] + map(projects.data ?? [], p => {value: p.name, label: p.name, icon: 'folder'})"
+  first_team: "(teams.data ?? [])[0] ?? {}"
+  act0: "((first_team.activities ?? [])[0]) ?? {}"
   tones: "{running: 'working', success: 'done', error: 'error'}"
   bad: "find([made, sent, back, list], x => x.ok == false)"
 on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssTeam: event.team, ssActivity: event.activity}
+    set ss_team = event.team
+    set ss_activity = event.activity
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
   load: |
     title 'Chats'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_team = $route.kept.ssTeam ?? ""
+    set ss_activity = $route.kept.ssActivity ?? ""
+    call auth_me -> me
+    call people_list -> people
+    call teams_list {all: true} -> teams
     set sel = $route.query.chat ?? ''
     call sessions_list {kind: 'chat', limit: 100} -> list
     call projects_list -> projects
@@ -85,14 +115,22 @@ on:
     when made.ok: set draft = ''
     when made.ok: go '/chats?chat=' + made.data.id
   project: set project = event.value
+  new_group: set group_open = !group_open
+  group_name: set group_name = event.value
+  group_create: "call projects_create {name: group_name, team: first_team.name ?? '', activity: act0.name ?? ''} -> made_group"
+  made_group_done: |
+    when made_group.ok: set group_open = false
+    when made_group.ok: set group_name = ''
+    when made_group.ok: call projects_list -> projects
   dequeue: "call sessions_unsay {id: sel, turn: event.id} -> back"
   back_done: "when back.ok: set draft = draft ? draft + '\n' + back.data.text : back.data.text"
 template: |
   <div class="page">
-    <AppBar page="chats"/>
+    <SideRail page="chats" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <div class="main">
     <div class="body {sel ? 'has-one' : ''}">
       <section class="side">
-        <div class="tools"><div class="line"><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/><a class="quiet" href="/chats"><i class="ph ph-plus"/>New chat</a></div><div class="tabs"><button :for="k in kinds" :key="k[0]" type="button" class="tab {kind == k[0] ? 'is-on' : ''}" @click="kind(k[0])">{k[1]}</button></div></div>
+        <div class="tools"><div class="line"><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/><button type="button" class="quiet" @click="new_group"><i class="ph ph-folder-plus"/>New Group</button><a class="quiet" href="/ask"><i class="ph ph-plus"/>New chat</a></div><div :if="group_open" class="line"><input class="find" placeholder="New group name" aria-label="New group name" value={group_name} @input="group_name"/><button type="button" class="quiet" @click="group_create">Create</button></div><div class="tabs"><button :for="k in kinds" :key="k[0]" type="button" class="tab {kind == k[0] ? 'is-on' : ''}" @click="kind(k[0])">{k[1]}</button></div></div>
         <div class="rows">
           <ChatRow :for="c in rows" :key="c.id" chat={c} selected={sel == c.id} now={$now} @open="open"/>
           <p :if="list.ok && !len(rows)" class="none">{find ? 'No chat fits.' : 'Nothing here yet.'}</p>
@@ -109,11 +147,12 @@ template: |
         <p :if="!own" class="none">The {job ? 'job' : test ? (test.kind == 'trial' ? 'benchmark' : 'factory') : 'cycle'} decides what is said here. To ask something, begin a chat of your own.</p>
       </section>
       <section :if="!chat && sel" class="one"><p class="none">{one.ok == false ? one.data.detail : 'Loading…'}</p></section>
-      <section :if="!sel" class="one start"><h1>What do you want to know?</h1><p :if="bad" class="bad">{bad.data.detail ?? 'The server does not answer.'} {bad.data.fix}</p><Composer new_chat={true} pictures={false} draft={draft} @draft="draft" @send="send"><Dropdown value={project || 'No project group'} options={choices} icon="folder" @pick="project"/></Composer></section>
+    </div>
     </div>
   </div>
 css: |
-  .page { height: 100%; display: flex; flex-direction: column; }
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 380px minmax(0, 1fr); }
   .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
   .tools { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }

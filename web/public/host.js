@@ -53,6 +53,7 @@ function apply(b) {
   for (const [el, row, off] of holds) if (row.isConnected && el.isConnected) { const top = row.offsetTop - off; if (Math.abs(top - el.scrollTop) > 1) el.scrollTop = top }
   for (const el of root.querySelectorAll('[data-stick]')) if (!el.away) el.scrollTop = el.scrollHeight
   windows()
+  screens()
   // On a canvas many components are open at once, and none of them may take the focus. `data-view` keeps a row of a list in sight.
   for (const [k, el] of late) if (!el.closest('[data-canvas]')) { if (k === 'data-view') el.scrollIntoView({ block: 'nearest' }); else { el.focus({ preventScroll: true }); if (el.dataset.select !== undefined) el.select?.() } }
   for (const t of todo) act[t.do](t)
@@ -208,7 +209,9 @@ for (const kind of ['click', 'dblclick', 'input', 'change', 'keydown', 'submit',
 async function chosen(el, e) {
   const input = e.target, f = input.files[0]; if (!f) return
   const text = f.size > 16e6 ? '' : await f.text()
-  if (tell(el, { target: input }, 'change', { name: f.name, size: f.size, text })) draw()
+  let data = ''
+  if (f.type.startsWith('image/') && f.size <= 16e6) data = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(''); fr.readAsDataURL(f) })
+  if (tell(el, { target: input }, 'change', { name: f.name, size: f.size, text, data })) draw()
   input.value = ''
 }
 
@@ -264,6 +267,90 @@ addEventListener('pointermove', e => {
   p.x = e.clientX; p.y = e.clientY
 })
 for (const k of ['pointerup', 'pointercancel']) addEventListener(k, e => touch.delete(e.pointerId))
+
+// The desktop of a sandbox. `img[data-live]` is the small picture, only to look at: it is asked for again while it is in sight, and keeps no connection.
+const LIVE_MS = 2000
+async function peek(el) {
+  const from = el.dataset.live, box = el.getBoundingClientRect()
+  if (el.busy || !box.width || box.bottom < 0 || box.top > innerHeight || el.closest('[data-canvas]')) return
+  if (el.from !== from) { el.from = from; el.tag = ''; el.removeAttribute('src') }
+  el.busy = true
+  try {
+    const r = await fetch(from, { cache: 'no-store', headers: el.tag ? { 'if-none-match': el.tag } : {} })
+    if (r.status === 200 && el.from === el.dataset.live) {
+      const old = el.src, blob = await r.blob()
+      el.tag = r.headers.get('etag') ?? ''; el.src = URL.createObjectURL(blob)
+      if (old) URL.revokeObjectURL(old)
+    }
+    el.dataset.state = r.ok || r.status === 304 ? 'live' : 'lost'
+  } catch { el.dataset.state = 'lost' }
+  el.busy = false
+  if (!el.isConnected && el.src) URL.revokeObjectURL(el.src)
+}
+const peeks = () => { if (!document.hidden) for (const el of root.querySelectorAll('img[data-live]')) peek(el) }
+setInterval(peeks, LIVE_MS)
+document.addEventListener('visibilitychange', peeks)
+// What comes into sight does not wait for the next round. It has to stay for a moment, so that a fast scroll past many of them asks for none.
+const sight = new IntersectionObserver(all => { for (const e of all) if (e.isIntersecting) setTimeout(peek, 150, e.target) })
+
+// `canvas[data-screen]` is the full size, with the mouse and the keyboard. Its value is the route that gives the address of the WebSocket.
+const wires = new Set()
+/** After each frame: connects what is new, and hangs up what is gone. */
+function screens() {
+  for (const x of wires) if (!x.el.isConnected || x.el.dataset.screen !== x.to) { wires.delete(x); clearTimeout(x.again); x.socket?.close(); if (x.el.wire === x) x.el.wire = null }
+  for (const el of root.querySelectorAll('canvas[data-screen]')) if (!el.wire && !el.closest('[data-canvas]')) { const x = { el, to: el.dataset.screen }; el.wire = x; wires.add(x); hands(el); connect(x) }
+  for (const el of root.querySelectorAll('img[data-live]')) if (el.from !== el.dataset.live) { sight.observe(el); peek(el) }
+}
+async function connect(x) {
+  const retry = () => { if (!wires.has(x)) return; x.el.dataset.state = 'lost'; x.again = setTimeout(connect, 2000, x) }
+  let url
+  try { const r = await fetch(x.to, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ origin: location.origin }) }); if (r.ok) url = (await r.json()).url } catch { /* The server may be starting again. */ }
+  if (!url) return retry()
+  if (!wires.has(x)) return
+  const s = x.socket = new WebSocket(url), pen = x.el.getContext('2d')
+  // The next picture comes only after this, so a slow page gets fewer of them and never old ones. A page that nobody sees gets none.
+  const more = () => { if (document.hidden) document.addEventListener('visibilitychange', more, { once: true }); else if (s.readyState === 1) s.send('{"t":"ok"}') }
+  s.onmessage = async e => {
+    if (typeof e.data === 'string') return
+    try {
+      const p = await createImageBitmap(e.data)
+      if (x.el.width !== p.width || x.el.height !== p.height) { x.el.width = p.width; x.el.height = p.height }
+      pen.drawImage(p, 0, 0); p.close(); x.el.dataset.state = 'live'
+    } catch { /* One broken picture is no reason to stop. */ }
+    more()
+  }
+  s.onclose = retry
+}
+/** What the mouse and the keyboard do on the picture goes to the sandbox, as long as the picture has the focus. */
+function hands(el) {
+  if (el.hands) return
+  el.hands = true
+  const say = m => { const s = el.wire?.socket; if (s?.readyState === 1) s.send(JSON.stringify(m)) }, down = new Map(), mine = () => document.activeElement === el
+  const at = e => { const r = el.getBoundingClientRect(); return { x: Math.round((e.clientX - r.left) * el.width / r.width), y: Math.round((e.clientY - r.top) * el.height / r.height) } }
+  let last = null, dx = 0, dy = 0
+  const on = (kind, f) => el.addEventListener(kind, e => { e.stopPropagation(); f(e) }, { passive: false })
+  on('pointerdown', e => { e.preventDefault(); el.focus({ preventScroll: true }); el.setPointerCapture(e.pointerId); say({ t: 'down', b: e.button + 1, ...at(e) }) })
+  on('pointermove', e => { if (!mine()) return; if (!last) requestAnimationFrame(() => { say({ t: 'move', ...last }); last = null }); last = at(e) })
+  for (const kind of ['pointerup', 'pointercancel']) on(kind, e => say({ t: 'up', b: Math.max(e.button, 0) + 1, ...at(e) }))
+  on('contextmenu', e => e.preventDefault())
+  on('wheel', e => {
+    if (!mine()) return
+    e.preventDefault()
+    const k = e.deltaMode ? 1 / 3 : 1 / 100; dx += e.deltaX * k; dy += e.deltaY * k
+    const [a, b] = [Math.trunc(dx), Math.trunc(dy)]; dx -= a; dy -= b
+    if (a || b) say({ t: 'wheel', dx: a, dy: b, ...at(e) })
+  })
+  on('keydown', e => {
+    // This key stays with the browser, so that it says what was copied here.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v') return
+    e.preventDefault(); if (e.isComposing) return
+    down.set(e.code, down.get(e.code) ?? e.key); say({ t: 'keydown', key: down.get(e.code) })
+  })
+  // A key can have another name when it comes up, because shift came up first.
+  on('keyup', e => { const key = down.get(e.code); if (key === undefined) return; e.preventDefault(); down.delete(e.code); say({ t: 'keyup', key }) })
+  on('paste', e => { e.preventDefault(); down.clear(); say({ t: 'release' }); say({ t: 'text', s: e.clipboardData.getData('text/plain') }) })
+  el.addEventListener('blur', () => { down.clear(); say({ t: 'release' }) })
+}
 
 function route() {
   const first = location.pathname.split('/')[1], next = first && call('vein_has', first) ? first : document.documentElement.dataset.home

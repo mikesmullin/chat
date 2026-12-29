@@ -1,0 +1,51 @@
+api: sandboxes
+base: /api/sandboxes
+doc: "The containers where agents work, and the desktop in them. sbox-b runs them, on this machine at SBOX_HOST and SBOX_PORT, or 127.0.0.1:3000."
+needs: user
+errors:
+  sbox_down: {status: 503, message: The sandbox service is not answering., fix: "Start sbox-b, or say where it is with SBOX_HOST and SBOX_PORT."}
+  box_missing: {status: 404, message: There is no sandbox with this id and a desktop that is ready., fix: Read the ids from GET /api/sandboxes.}
+  box_refused: {status: 502, message: "The sandbox service could not do this. The log of this server has its answer."}
+  bad_tag: {status: 400, message: The header If-None-Match is not readable.}
+routes:
+  list:
+    get: ""
+    tool: true
+    doc: "The sandboxes that run or start. `up` is false when sbox-b does not answer, and then the list is empty."
+    run: boxes.list
+    out: {up: bool, boxes: [{id: str, image: str, desktop: bool, ready: bool, state: str, error: str, made_at: str}]}
+  make:
+    post: ""
+    status: 201
+    doc: Makes a sandbox and starts it. A desktop is ready after some seconds. It takes up to 2 GB of memory.
+    needs: sandbox.create
+    in:
+      kind: {type: enum, options: [headed, headless], default: headed, doc: "With a desktop, or only with a shell."}
+    run: boxes.make
+    out: {id: str}
+    touches: [sandboxes]
+  drop:
+    delete: /{id}
+    doc: Stops a sandbox and deletes it, with everything that is only in it.
+    needs: sandbox.create
+    in:
+      id: {type: str, required: true, max: 100, example: sandbox2-1a2b3c4d}
+    run: boxes.drop
+    out: {id: str}
+    touches: [sandboxes]
+  picture:
+    get: /{id}/picture
+    file: true
+    doc: "The desktop as a JPEG, 480 pixels wide and at most a second old. It is for looking only. With If-None-Match the answer is 304 while nothing changed."
+    in:
+      id: {type: str, required: true, max: 100, example: sandbox2-1a2b3c4d}
+    run: boxes.picture
+  open:
+    post: /{id}/open
+    doc: "The address of a WebSocket with the desktop in full size, which also takes the mouse and the keyboard. It works once, within 30 seconds."
+    needs: sandbox.create
+    in:
+      id: {type: str, required: true, max: 100, example: sandbox2-1a2b3c4d}
+      origin: {type: str, max: 200, doc: "The origin of the page. A page from another machine gets an address with TLS.", example: "http://127.0.0.1:3041"}
+    run: boxes.open
+    out: {url: str}

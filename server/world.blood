@@ -8,6 +8,8 @@ pub struct World {
     pub files: str = ".factory"
     /// Whether the mock answers in place of a model.
     pub mock: bool = false
+    /// Where sbox-b listens.
+    pub sbox: str = ""
     /// The model of a session that names none.
     pub model: str = ""
     /// The most turns at once for a model. One that is not here has only the throttle.

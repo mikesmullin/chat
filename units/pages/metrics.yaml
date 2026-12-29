@@ -1,6 +1,14 @@
 page: metrics
 doc: "What all sessions used in some days, from the rows of the database. It reads again when somebody asks, because it walks through every event of those days."
 state:
+  teams: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_team: ""
+  ss_activity: ""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
   got: {}
   range: 30d
   query: ""
@@ -32,8 +40,25 @@ derive:
   sessions: "map(d.list ?? [], c => {key: c.id, id: c.id, title: c.title || 'Untitled', group: c.activity, team: c.team, project: c.project, agent: c.agent, model: c.model, updatedLabel: date(c.updated_at, 'MMM DD HH:mm', zone), composition: [], tokensDisplay: count(c.tokens), turnsDisplay: str(c.steps), costDisplay: '—', cacheHit: '—', contextPct: c.context_window ? fixed(c.context_used / c.context_window * 100, 1) + '%' : '—', toolCallsDisplay: str(c.tool_calls)})"
   view: "!got.data || got.ok == false ? {} : {note: 'No model has a price here yet, so nothing says what it cost. The days are UTC.' + (some(d.models ?? [], m => m.model == 'none') ? ' The mock counts four letters as one token.' : ''), kpi: {sessionsDisplay: count(d.sessions), sessionsSub: 'in ' + plural(len(d.groups ?? []), 'group'), tokensDisplay: count(used), turnsDisplay: count(d.turns), costDisplay: '—', inputDisplay: count(d.input_tokens), outputDisplay: count(d.output_tokens), cacheHit: d.input_tokens ? fixed(d.cached_tokens / d.input_tokens * 100, 1) + '%' : '—', cachedDisplay: count(d.cached_tokens), toolCallsDisplay: count(d.tool_calls), toolSub: d.tool_ms ? ms(d.tool_ms) : 'not timed', activeDisplay: ms(busy), activeSub: count(d.steps) + ' answers'}, usage: {title: 'Last ' + span + ' days', sub: 'Tokens of each day', days: map(days, x => {key: x.key, label: x.label, tokensDisplay: count(x.n), tokensFrac: x.n / top, costDisplay: 'no price', costFrac: 0, sessions: x.sessions})}, heatmap: {title: 'Activity', sub: 'Tokens by day. Click one to see only that day', weeks: weeks, months: months, days: cells}, tokens: {title: 'Token Stats', sub: count(used) + ' tokens in these days', totalDisplay: count(used), segments: parts, parts: parts}, timing: {activeDisplay: ms(busy), tpsDisplay: d.model_ms ? fixed(d.output_tokens / d.model_ms * 1000, 1) + ' tok/s' : '', ttftDisplay: d.ttft_ms ? ms(d.ttft_ms) : '', segments: times}, tallies: {skills: tallies[0], tools: tallies[1], commands: tallies[2]}, toolPerf: perf[0], commandPerf: perf[1], groups: map(d.groups ?? [], g => {key: g.name, label: g.name, countDisplay: count(g.sessions)}), sessions: sessions}"
 on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssTeam: event.team, ssActivity: event.activity}
+    set ss_team = event.team
+    set ss_activity = event.activity
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
   load: |
     title 'Metrics'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_team = $route.kept.ssTeam ?? ""
+    set ss_activity = $route.kept.ssActivity ?? ""
+    call auth_me -> me
+    call people_list -> people
+    call teams_list {all: true} -> teams
     call metrics_global {range: '30d', sort: 'updated', limit: 60} -> got
   read: "call metrics_global {range: range, q: query || null, group: group || null, day: day || null, sort: sort == 'recent' ? 'updated' : sort, limit: 60} -> got"
   range: |
@@ -55,12 +80,15 @@ on:
   open: go '/chats?chat=' + event.id
 template: |
   <div class="page">
-    <AppBar page="metrics" title={got.loading ? 'Counting…' : ''}/>
+    <SideRail page="metrics" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <div class="main">
     <p :if="got.ok == false" class="bad">{got.data.detail ?? 'The server does not answer.'} {got.data.fix}</p>
     <div class="body"><p :if="!got.data" class="none">Counting…</p><div :if="got.data" class="inner"><GlobalMetricsPage view={view} range={range} query={query} group={group} sort={sort} day={day} @range="range" @refresh="read" @query="query" @group="group" @sort="sort" @day="day" @open="open"/></div></div>
+    </div>
   </div>
 css: |
-  .page { height: 100%; display: flex; flex-direction: column; }
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; overflow: auto; }
   .inner { max-width: 1280px; margin: 0 auto; padding: 18px 20px 60px; }
   .none { margin: 0; padding: 40px 14px; text-align: center; color: var(--gray-dim); font-size: 13px; }

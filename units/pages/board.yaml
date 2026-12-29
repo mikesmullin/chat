@@ -1,6 +1,14 @@
 page: board
 doc: "The tasks by column. A person drags them, and only a person moves one from Review to Done. Backlog is hidden until someone asks for it."
 state:
+  teams: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_team: ""
+  ss_activity: ""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
   board: {}
   one: {}
   moved: {}
@@ -17,8 +25,25 @@ derive:
   columns: "(backlog ? [{key: 'backlog', name: 'Backlog', none: 'Backlog is empty.'}] : []) + [{key: 'todo', name: 'Todo', none: 'Nothing waits in the queue.'}, {key: 'doing', name: 'Doing', none: 'No agent works on a task.'}, {key: 'review', name: 'Review', none: 'Nothing waits for you.'}, {key: 'done', name: 'Done', none: 'Nothing was finished lately.'}]"
   why: "moved.ok == false ? moved.data.detail ?? 'The server does not answer.' : ''"
 on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssTeam: event.team, ssActivity: event.activity}
+    set ss_team = event.team
+    set ss_activity = event.activity
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
   load: |
     title 'Board'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_team = $route.kept.ssTeam ?? ""
+    set ss_activity = $route.kept.ssActivity ?? ""
+    call auth_me -> me
+    call people_list -> people
+    call teams_list {all: true} -> teams
     set backlog = $route.query.backlog == '1' || ($route.kept.backlog ?? false)
     set sel = $route.query.task ?? ''
     call tasks_board {backlog: $route.query.backlog == '1' || ($route.kept.backlog ?? false)} -> board
@@ -65,7 +90,8 @@ on:
     when event.phase == 'end': set held = null
 template: |
   <div class="page">
-    <AppBar page="board" title={board.data ? plural(b.todo_count + b.doing_count + b.review_count, 'open task') : ''}/>
+    <SideRail page="board" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <div class="main">
     <div class="top">
       <BacklogGate total={b.backlog_count ?? 0} ready={b.ready_count ?? 0} shown={backlog} busy={released.loading ?? false} @show="show" @release="release"/>
       <p :if="why && !sel" class="bad"><span>{why} {moved.data.fix}</span><button type="button" class="quiet" @click="forget">Close</button></p>
@@ -88,9 +114,11 @@ template: |
       </aside>
     </div>
     <div :if="held" class="ghost" style="left:{held.x + 10}px;top:{held.y + 8}px">{held.name}</div>
+    </div>
   </div>
 css: |
-  .page { height: 100%; display: flex; flex-direction: column; position: relative; }
+  .page { height: 100%; display: flex; flex-direction: row; position: relative; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .top { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 0; flex: none; }
   .body { flex: 1; min-height: 0; display: flex; }
   .columns { flex: 1; min-width: 0; display: flex; gap: 12px; padding: 12px 14px 14px; overflow-x: auto; }

@@ -1,0 +1,37 @@
+page: login
+doc: "Sign in with a name, the same process as the Rust login form. A new name becomes a new person."
+state:
+  name: ""
+  err: ""
+  made: {}
+on:
+  load: title 'Sign in'
+  name: set name = event.value
+  submit: |
+    when trim(name) == '': set err = 'A name is needed.'
+    when trim(name) != '': call auth_login {name: name, fingerprint: 'blood-web'} -> made
+  enter: |
+    when event.key == 'Enter': set err = trim(name) == '' ? 'A name is needed.' : err
+    when event.key == 'Enter' && trim(name) != '': call auth_login {name: name, fingerprint: 'blood-web'} -> made
+  made_done: |
+    when made.ok: go '/'
+    when made.ok == false: set err = made.data.detail ?? 'Sign-in failed.'
+template: |
+  <div class="gate">
+    <div class="gate-form">
+      <h1>harness</h1>
+      <p>Sign in with your name. Access is limited to the member lists in teams.yaml.</p>
+      <input class="gate-name" placeholder="your name" autocomplete="off" spellcheck="false" autofocus value={name} @input="name" @keydown="enter"/>
+      <p class="gate-err">{err}</p>
+      <button type="button" @click="submit">Sign in</button>
+    </div>
+  </div>
+css: |
+  .gate { height: 100%; display: flex; align-items: center; justify-content: center; background: var(--bg); }
+  .gate-form { display: grid; gap: 12px; width: min(320px, 86vw); }
+  .gate-form h1 { font-size: 17px; margin: 0 0 4px; color: var(--text); }
+  .gate-form p { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+  .gate-name { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 15px; }
+  .gate-name:focus-visible { outline: 2px solid var(--accent); }
+  .gate-err { color: var(--pastel-red); font-size: 13px; min-height: 18px; margin: 0; }
+  .gate-form button { padding: 10px 12px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font-size: 15px; cursor: pointer; }

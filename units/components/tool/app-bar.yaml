@@ -3,13 +3,12 @@ group: Tool
 doc: The top of each page. What is in it goes to the right. The pages of the app come first, and then those that show the units.
 width: 760px
 props:
-  page: {type: enum, options: [home, inbox, board, cycles, jobs, chats, quality, metrics, storybook, db, api], required: true}
+  page: {type: enum, options: [home, inbox, board, cycles, jobs, chats, sandboxes, quality, metrics, storybook, db, api], required: true}
   title: {type: str, doc: What the page shows now.}
 derive:
-  pages: "[{name: 'home', to: '/', icon: 'gauge', label: 'Overview'}, {name: 'inbox', to: '/inbox', icon: 'tray', label: 'Inbox'}, {name: 'board', to: '/board', icon: 'kanban', label: 'Board'}, {name: 'cycles', to: '/cycles', icon: 'flow-arrow', label: 'Cycles'}, {name: 'jobs', to: '/jobs', icon: 'stack', label: 'Jobs'}, {name: 'chats', to: '/chats', icon: 'chats-circle', label: 'Chats'}, {name: 'quality', to: '/quality', icon: 'scales', label: 'Quality'}, {name: 'metrics', to: '/metrics', icon: 'chart-donut', label: 'Metrics'}, {name: 'storybook', to: '/storybook', icon: 'swatches', label: 'Components', tool: true}, {name: 'db', to: '/db', icon: 'database', label: 'Database', tool: true}, {name: 'api', to: '/api', icon: 'plugs-connected', label: 'API', tool: true}]"
+  pages: "[{name: 'home', to: '/', icon: 'gauge', label: 'Overview'}, {name: 'inbox', to: '/inbox', icon: 'tray', label: 'Inbox'}, {name: 'board', to: '/board', icon: 'kanban', label: 'Board'}, {name: 'cycles', to: '/cycles', icon: 'flow-arrow', label: 'Cycles'}, {name: 'jobs', to: '/jobs', icon: 'stack', label: 'Jobs'}, {name: 'chats', to: '/chats', icon: 'chats-circle', label: 'Chats'}, {name: 'sandboxes', to: '/sandboxes', icon: 'cube', label: 'Sandboxes'}, {name: 'quality', to: '/quality', icon: 'scales', label: 'Quality'}, {name: 'metrics', to: '/metrics', icon: 'chart-donut', label: 'Metrics'}]"
 template: |
   <header class="bar">
-    <span class="mark"><i class="ph ph-fill ph-drop"/></span>
     <nav>
       <a :for="p in pages" :key="p.name" href={p.to} class="tab {p.name == page ? 'on' : ''} {p.tool ? 'tool' : ''}"><i class="ph ph-{p.icon}"/>{p.label}</a>
     </nav>
@@ -18,7 +17,6 @@ template: |
   </header>
 css: |
   .bar { display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--border); flex: 0 0 auto; }
-  .mark { color: #e5484d; font-size: 17px; display: inline-flex; }
   nav { display: flex; gap: 2px; }
   .tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 7px; font-size: 13px; color: var(--muted); }
   .tab:not(.tool) + .tab.tool { margin-left: 14px; }
@@ -33,6 +31,7 @@ states:
   - {name: Cycles, props: {page: cycles}}
   - {name: Jobs, props: {page: jobs}}
   - {name: Chats, props: {page: chats}}
+  - {name: Sandboxes, props: {page: sandboxes}}
   - {name: Quality, props: {page: quality}}
   - {name: Metrics, props: {page: metrics}}
   - {name: Components, props: {page: storybook, title: 16 components}}

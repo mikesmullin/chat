@@ -1,6 +1,14 @@
 page: cycles
 doc: "The cycles of all blueprints. An open one shows its blueprint with the stage where it is, and every visit of a stage with the chat that did the work."
 state:
+  teams: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_team: ""
+  ss_activity: ""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
   list: {}
   one: {}
   graph: {}
@@ -22,7 +30,7 @@ state:
   collapsed: false
 derive:
   tabs: "[['', 'All'], ['running', 'Running'], ['queued', 'Queued'], ['success', 'Done'], ['failure', 'Failed'], ['aborted', 'Stopped']]"
-  rows: "list.data ?? []"
+  rows: "ss_team ? filter(list.data ?? [], x => x.team == ss_team && x.activity == ss_activity) : (list.data ?? [])"
   cycle: "one.ok && str(one.data.id) == sel ? one.data : null"
   plan: "cycle && graph.ok && str(graph.data.cycle.id ?? '') == sel ? graph.data : null"
   styles: "plan ? parse('{' + join(map(plan.workers ?? [], w => json(w.name) + ':' + json({icon: w.icon || 'robot', accentColor: w.accent_color || '#a78bfa'})), ',') + '}') : {}"
@@ -37,8 +45,25 @@ derive:
   words: "{queued: 'waits in the queue', running: 'runs', blocked: 'waits for an answer', posting: 'ends', stopping: 'stops', success: 'is done', failure: 'failed', aborted: 'was stopped'}"
   bad: "find([list, one], x => x.ok == false)"
 on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssTeam: event.team, ssActivity: event.activity}
+    set ss_team = event.team
+    set ss_activity = event.activity
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
   load: |
     title 'Cycles'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_team = $route.kept.ssTeam ?? ""
+    set ss_activity = $route.kept.ssActivity ?? ""
+    call auth_me -> me
+    call people_list -> people
+    call teams_list {all: true} -> teams
     set sel = $route.query.cycle ?? ''
     call factory_all_cycles {limit: 100} -> list
     when sel: call factory_one_cycle {id: sel} -> one
@@ -94,7 +119,8 @@ on:
   window: "set win = {from: event.from, to: event.to, above: event.above, below: event.below, end: event.end}"
 template: |
   <div class="page">
-    <AppBar page="cycles"/>
+    <SideRail page="cycles" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <div class="main">
     <div class="body {sel ? 'has-one' : ''}" style="grid-template-columns: {side}px 6px minmax(0, 1fr)">
       <section class="side">
         <div class="tools"><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/><div class="tabs"><button :for="t in tabs" :key="t[0]" type="button" class="tab {tab == t[0] ? 'is-on' : ''}" @click="tab(t[0])">{t[1]}</button></div></div>
@@ -128,9 +154,11 @@ template: |
       </section>
       <section :else class="one"><p class="none">{sel ? (one.ok == false ? one.data.detail : 'Loading…') : 'Open a cycle to see where it is in its blueprint.'}</p></section>
     </div>
+    </div>
   </div>
 css: |
-  .page { height: 100%; display: flex; flex-direction: column; }
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 380px minmax(0, 1fr); }
   .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
   .tools { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }

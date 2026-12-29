@@ -23,7 +23,7 @@ pub layer EngineLive(dir: str): Engine needs { std.sys.Fs } {
 priv fn bundle_text(dir: str) -> str needs { std.sys.Fs } { bundle(World.load(dir)) }
 
 /// The routes of the units, as a plugin. They are in OpenAPI and are MCP tools like every other operation.
-pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.SseHub } {
+pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.SseHub, http.Client } {
     let first: u32 = hyper.route_id("harness.units", 0)
 
     fn spec() -> hyper.Spec {
@@ -49,6 +49,7 @@ pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sy
         if !(c.method() is .Get | .Head) && is_foreign(c) { return hyper.problem(403, "other_site", "Another site sent this request.", "Send it from the page of this server.") }
         match (try answer(w, r, c)) {
             .Ok(a) => {
+                if a.ready is .Some(done) { return done.clone() }
                 if r.file_out { return file_answer(a) }
                 for t in r.touches { let _ = hyper.publish("vein", hyper.Event { data: "{\"topic\":\"$t\"}", event: "data" }) }
                 let out = http.Response.text(r.status, a.text).with_content_type("application/json").with_header("Cache-Control", "no-store")
@@ -73,8 +74,8 @@ pub fn Route.starts(r: Route) -> bool { !r.issues.any({ i => i.level == .Error }
 /// Whether a page of another site sent the request. A browser says so by itself, and a program sends no such header.
 priv fn is_foreign(c: hyper.Ctx) -> bool { match c.header("Sec-Fetch-Site") { .Some(s) => s != "same-origin" && s != "none", .None => false } }
 
-/// The body of an answer. For a file `text` is its path and `mime` is its type.
-priv struct Answer { text: str, cookie: str = "", mime: str = "" }
+/// The body of an answer. For a file `text` is its path and `mime` is its type. `ready` is an answer that is only passed on.
+priv struct Answer { text: str, cookie: str = "", mime: str = "", ready: Option<http.Response> = .None }
 
 /// A picture is shown, and everything else that a browser could run is only downloaded. The sandbox stops the scripts of an SVG.
 priv fn file_answer(a: Answer) -> http.Response needs { std.sys.Fs } {
@@ -83,7 +84,7 @@ priv fn file_answer(a: Answer) -> http.Response needs { std.sys.Fs } {
     if a.mime == "application/octet-stream" { out.with_header("Content-Disposition", "attachment") } else { out }
 }
 
-priv fn answer(w: World, r: Route, c: hyper.Ctx) -> Answer needs { Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { Stop } {
+priv fn answer(w: World, r: Route, c: hyper.Ctx) -> Answer needs { Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } fails { Stop } {
     let h = r.heap.clone()
     // A sign-in and a sign-out work with an old token too. Everything else needs one that is good, or none.
     let who = if r.open { Actor {} } else if r.cookie.is_empty() { actor_of(c)? } else { actor_of(c) catch { Stop.Refused { .. } => Actor {}, e => fail e } }
@@ -99,7 +100,8 @@ priv fn answer(w: World, r: Route, c: hyper.Ctx) -> Answer needs { Data, std.sys
     for (n, v) in args { scope.add(code.sym(n), v) }
     for rule in r.rules { let v = code.run(mut h, mut scope, rule.cond); if h.truthy(v) { fail Stop.Refused { code: rule.code.clone() } } }
     for (n, e) in r.set { let v = code.run(mut h, mut scope, e); scope.add(code.sym(n), v); args.push((n.clone(), v)) }
-    let out = if r.run.is_empty() { r.statements(mut h, args)? } else { r.guarded(h, args)?; w.call(r.run, mut h, args)? }
+    if r.run == "boxes.picture" { return Answer { text: "", ready: .Some(box_picture(w.sbox, h, args, c.header("If-None-Match") ?? "")?) } }
+    let out = if r.run.is_empty() { r.statements(mut h, args)? } else { r.guarded(h, args)?; if r.run.starts_with("boxes.") { boxes(w.sbox, r.run, mut h, args)? } else { w.call(r.run, mut h, args)? } }
     // A browser gets its token in a cookie that no script can read, so it is not in the answer.
     if r.token is .Some(_) && r.cookie.is_empty() { let k = h.str("token"); out = h.with(out, k, token) }
     if r.file_out { return Answer { text: h.field_str(out, "path"), mime: h.field_str(out, "type") } }
@@ -169,10 +171,11 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     let w = World.load(UNITS)
     w.files = c.root.clone()
     w.mock = c.mock
+    w.sbox = sbox_at()
     w.model = config.model.clone()
     w.limits = config.limits.clone()
     let database = if c.mock { "${c.root}/mock.db" } else { "${c.root}/app.db" }
-    provide { std.tasks.PoolTasks, SqliteData(database), http.SseHub.Memory(http.SseHubConfig {}), hyper.Source.None, MockBrain(3_000, 9_000) } {
+    provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }), SqliteData(database), http.SseHub.Memory(http.SseHubConfig {}), hyper.Source.None, MockBrain(3_000, 9_000) } {
         keep_copy(database, w.tables)?
         for line in migrate(w.heap, w.tables) catch { e => { std.sys.Stdio.eprintln("harness: the database does not take the schema: ${e.why()}"); fail e } } { std.sys.Stdio.eprintln("migrated $line") }
         check_sql(mut w.routes)
@@ -187,7 +190,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
             // Units is outside of the files, so it can refuse a wrong path of the API before the files answer with the page.
             EngineLive(UNITS), Engine.App, hyper.static_files.Plugin(hyper.static_files.Config { root: "web/public", fallback: "index.html" }), Units(w), hyper.openapi.Serve(hyper.openapi.Options { docs_path: "" }), hyper.mcp.Mcp(hyper.mcp.Options {}),
         } {
-            std.sys.Stdio.eprintln("http://127.0.0.1:$port/  /inbox  /board  /cycles  /jobs  /chats  /storybook  /db  /api  /openapi.json  /mcp")
+            std.sys.Stdio.eprintln("http://127.0.0.1:$port/  /inbox  /board  /cycles  /jobs  /chats  /sandboxes  /storybook  /db  /api  /openapi.json  /mcp")
             scope {
                 let eyes = fork { watch(UNITS)? }
                 defer std.tasks.Task.cancel(move eyes)

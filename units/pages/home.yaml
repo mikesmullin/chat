@@ -1,6 +1,14 @@
 page: home
 doc: "What happens now, from left to right: what came in, what waits for a slot, and what runs. Above it are the levers of the queue."
 state:
+  teams: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_team: ""
+  ss_activity: ""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
   line: {}
   turns: {}
   recent: {}
@@ -13,12 +21,29 @@ derive:
   n: "tasks.data ?? {}"
   running: "turns.data.running ?? []"
   waiting: "turns.data.waiting ?? []"
-  entries: "recent.data ?? []"
+  entries: "ss_team ? filter(recent.data ?? [], x => x.team == ss_team && x.activity == ss_activity) : (recent.data ?? [])"
   columns: "[['backlog', 'Backlog'], ['todo', 'Todo'], ['doing', 'Doing'], ['review', 'Review'], ['done', 'Done']]"
   failed: "find([line, turns, recent, tasks, sent, burst, nuked], x => x.ok == false)"
 on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssTeam: event.team, ssActivity: event.activity}
+    set ss_team = event.team
+    set ss_activity = event.activity
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
   load: |
     title 'Overview'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_team = $route.kept.ssTeam ?? ""
+    set ss_activity = $route.kept.ssActivity ?? ""
+    call auth_me -> me
+    call people_list -> people
+    call teams_list {all: true} -> teams
     call queue_state -> line
     call queue_now {limit: 40} -> turns
     call inbox_recent {limit: 40} -> recent
@@ -46,7 +71,8 @@ on:
   chat: "go '/chats?chat=' + event.session_id"
 template: |
   <div class="page">
-    <AppBar page="home" title={line.data ? (q.mock ? 'With the mock in place of a model' : 'No model is connected yet, so the queue only fills. Start it with --mock to see it move.') : ''}/>
+    <SideRail page="overview" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <div class="main">
     <div class="body">
       <QueueControls :if="line.data" line={q} todo={n.todo ?? 0} busy={burst.loading ?? false} nuking={nuked.loading ?? false} @nuke="nuke" @pause="pause" @throttle="throttle" @rate="rate" @flush="flush" @burst="burst"/>
       <p :if="failed" class="bad">{failed.data.detail ?? 'The server does not answer.'} {failed.data.fix}</p>
@@ -63,9 +89,11 @@ template: |
         </section>
       </div>
     </div>
+    </div>
   </div>
 css: |
-  .page { height: 100%; display: flex; flex-direction: column; }
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px; overflow: auto; }
   .tasks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 12px; background: var(--panel); flex: none; }
   .tasks a { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 9px 16px; color: var(--muted); font-size: 13px; }

@@ -1,6 +1,14 @@
 page: jobs
 doc: "The runs of all jobs, and what starts them. An open run shows its stages, its log and what it asks."
 state:
+  teams: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_team: ""
+  ss_activity: ""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
   list: {}
   clock: {}
   jobs: {}
@@ -17,13 +25,30 @@ state:
   put: {}
 derive:
   tabs: "[['', 'All'], ['active', 'Active'], ['blocked', 'Asking'], ['success', 'Done'], ['failure', 'Failed'], ['aborted', 'Stopped']]"
-  rows: "list.data ?? []"
+  rows: "ss_team ? filter(list.data ?? [], x => x.team == ss_team && x.activity == ss_activity) : (list.data ?? [])"
   run: "one.ok && str(one.data.id) == sel ? merge(one.data, {job_name: one.data.name}) : null"
   known: "jobs.data ?? []"
   bad: "find([list, one, clock, jobs, said, stopped, begun, put], x => x.ok == false)"
 on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssTeam: event.team, ssActivity: event.activity}
+    set ss_team = event.team
+    set ss_activity = event.activity
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
   load: |
     title 'Jobs'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_team = $route.kept.ssTeam ?? ""
+    set ss_activity = $route.kept.ssActivity ?? ""
+    call auth_me -> me
+    call people_list -> people
+    call teams_list {all: true} -> teams
     set sel = $route.query.run ?? ''
     call jobs_runs {kind: 'job', limit: 100} -> list
     call automations_all -> clock
@@ -63,7 +88,8 @@ on:
   put_done: "when put.ok: go '/jobs?run=' + put.data.id"
 template: |
   <div class="page">
-    <AppBar page="jobs"/>
+    <SideRail page="jobs" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <div class="main">
     <div class="body {sel ? 'has-one' : ''}">
       <section class="side">
         <div class="tools"><div class="line"><h2>Runs</h2><a class="quiet" href="/jobs"><i class="ph ph-clock"/>What starts them</a></div><div class="tabs"><button :for="t in tabs" :key="t[0]" type="button" class="tab {tab == t[0] ? 'is-on' : ''}" @click="tab(t[0])">{t[1]}</button></div></div>
@@ -84,9 +110,11 @@ template: |
         <div class="list"><div :for="j in known" :key="j.id" class="job"><i class="ph ph-stack"/><span class="job-main"><b>{j.name}</b><small>{j.description}</small></span><span class="job-of">{j.team}/{j.activity}</span><button type="button" class="quiet" disabled={put.loading ?? false} @click="start(j.id)"><i class="ph ph-play"/>Run</button></div></div>
       </section>
     </div>
+    </div>
   </div>
 css: |
-  .page { height: 100%; display: flex; flex-direction: column; }
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 380px minmax(0, 1fr); }
   .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
   .tools { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }

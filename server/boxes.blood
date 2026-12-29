@@ -1,0 +1,126 @@
+/// The sandboxes. Another program, sbox-b, makes the containers. This server only passes on what a page asks for, so that a page needs no second address and no second sign-in.
+namespace harness
+
+pub const BOXES_FUNS: [str; 5] = ["boxes.list", "boxes.make", "boxes.drop", "boxes.open", "boxes.picture"]
+
+/// The most that a small picture may have.
+const PICTURE_MAX: u64 = 2_000_000
+
+/// Where sbox-b listens. The names of the variables are those of the Rust app.
+pub fn sbox_at() -> str needs { std.sys.Env } { "http://${std.sys.Env.var("SBOX_HOST") ?? "127.0.0.1"}:${std.sys.Env.var("SBOX_PORT") ?? "3000"}" }
+
+/// Making and destroying a container takes some seconds, and everything else has to be quick.
+priv fn sbox(at: str, method: http.Method, path: str, body: str, tag: str = "") -> http.ClientResponse needs { http.Client, std.sys.Stdio } fails { Stop } {
+    let quick = method is .Get
+    let r = http.ClientRequest.new(method, "$at$path").with_max_response_bytes(PICTURE_MAX)
+        .with_timeout(http.ClientTimeout { connect_ms: 2_000, headers_ms: if quick { 10_000 } else { 60_000 }, total_ms: if quick { 15_000 } else { 60_000 }, idle_ms: 10_000 })
+    if !body.is_empty() { r = r.with_json_body(body) }
+    if !tag.is_empty() { r = r.with_header("If-None-Match", tag) catch { _ => fail Stop.Refused { code: "bad_tag" } } }
+    let got = http.Client.execute(r) catch { _ => fail Stop.Refused { code: "sbox_down" } }
+    if got.status == 404 { fail Stop.Refused { code: "box_missing" } }
+    if got.status >= 400 { std.sys.Stdio.eprintln("sbox-b: ${got.status} for $path: ${got.text() ?? ""}"); fail Stop.Refused { code: "box_refused" } }
+    got
+}
+
+priv fn sbox_json(at: str, mut h: vein.Heap, method: http.Method, path: str, body: str = "") -> vein.Val needs { http.Client, std.sys.Stdio } fails { Stop } {
+    let got = sbox(at, method, path, body)?
+    h.parse(got.text() ?? "") ?? vein.Val.Null
+}
+
+/// An id becomes a part of an address, so it may only have what the name of a container has.
+priv fn box_id(h: vein.Heap, args: Vec<(str, vein.Val)>) -> str fails { Stop } {
+    let id = arg_str(h, args, "id")
+    if !is_slug(id) { fail Stop.Refused { code: "box_missing" } }
+    id
+}
+
+/// What sbox-b runs, and what it is still making, merged.
+priv fn boxes_combined(at: str, mut h: vein.Heap) -> vein.Val needs { http.Client, std.sys.Stdio } fails { Stop } {
+    let run = boxes_running(at, mut h)?
+    let made = boxes_made(at, mut h)?
+    let rows: Vec<vein.Val> = []
+    let seen: Vec<str> = []
+    for i in 0..run.len() {
+        let r = h.at(run, i)
+        seen.push(h.field_str(r, "id"))
+        rows.push(r)
+    }
+    for k in 0..made.len() {
+        let m = h.at(made, k)
+        if seen.contains(h.field_str(m, "id")) { continue }
+        rows.push(m)
+    }
+    h.list(rows)
+}
+
+/// What sbox-b runs now. Fast: one call to /api/containers.
+priv fn boxes_running(at: str, mut h: vein.Heap) -> vein.Val needs { http.Client, std.sys.Stdio } fails { Stop } {
+    let run = h.field(sbox_json(at, mut h, .Get, "/api/containers")?, "containers")
+    let rows: Vec<vein.Val> = []
+    for i in 0..run.len() {
+        let c = h.at(run, i)
+        let ready = h.truthy(h.field(c, "ready"))
+        let fields: Vec<(str, vein.Val)> = [("id", h.str(h.field_str(c, "id"))), ("image", h.field(c, "image")), ("desktop", vein.Val.Bool(h.field_str(c, "kind") == "headed")), ("ready", vein.Val.Bool(ready)), ("state", h.str(if ready { "ready" } else { "starting" })), ("error", h.str("")), ("made_at", vein.Val.Null)]
+        rows.push(pack(mut h, fields))
+    }
+    h.list(rows)
+}
+
+/// What sbox-b is still making or has stopped. Slower: one call to /api/orchestration/sandboxes.
+priv fn boxes_made(at: str, mut h: vein.Heap) -> vein.Val needs { http.Client, std.sys.Stdio } fails { Stop } {
+    let made = h.field(sbox_json(at, mut h, .Get, "/api/orchestration/sandboxes")?, "sandboxes")
+    let rows: Vec<vein.Val> = []
+    for k in 0..made.len() {
+        let m = h.at(made, k)
+        let fields: Vec<(str, vein.Val)> = [("id", h.str(h.field_str(m, "id"))), ("image", h.field(m, "image")), ("desktop", vein.Val.Bool(h.field_str(m, "kind") == "headed")), ("ready", vein.Val.Bool(false)), ("state", h.field(m, "state")), ("error", h.str(h.field_str(h.field(m, "error"), "message"))), ("made_at", h.field(m, "createdAt"))]
+        rows.push(pack(mut h, fields))
+    }
+    h.list(rows)
+}
+
+/// The origin of the page, by which sbox-b tells this machine from another one in the house. Anything that is no origin counts as this machine.
+priv fn plain_origin(s: str) -> str {
+    let b: [u8] = s
+    if b.all({ c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ':' || c == '/' || c == '.' || c == '-' || c == '[' || c == ']' }) && s.starts_with("http") { s.clone() } else { "http://127.0.0.1" }
+}
+
+pub fn boxes(at: str, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { http.Client, std.sys.Stdio } fails { Stop } {
+    match name {
+        // A page shows that the service is not there. That is no error of the page.
+        "boxes.list" => {
+            let (up, rows) = match (try boxes_combined(at, mut h)) { .Ok(v) => (true, v), .Err(.Refused { code: "sbox_down" }) => (false, h.list([])), .Err(e) => fail e }
+            pack(mut h, [("up", vein.Val.Bool(up)), ("boxes", rows)])
+        },
+        "boxes.make" => {
+            // sbox-b takes the name of an image as it is, and makes a desktop when there is none.
+            let image = if arg_str(h, args, "kind") == "headless" { "\"image\": \"sbox-headless:latest\"" } else { "" }
+            let made = sbox_json(at, mut h, .Post, "/api/orchestration/sandboxes", "{$image}")?
+            // The answer of sbox-b has the token of the container, which no page needs.
+            pack(mut h, [("id", h.field(made, "id"))])
+        },
+        "boxes.drop" => {
+            let id = box_id(h, args)?
+            match (try sbox(at, .Delete, "/api/orchestration/sandboxes/$id", "")) {
+                .Ok(_) => {},
+                .Err(.Refused { code: "box_missing" }) => { let _ = sbox(at, .Delete, "/api/containers/$id", "")? },
+                .Err(e) => fail e,
+            }
+            pack(mut h, [("id", h.str(id))])
+        },
+        "boxes.open" => {
+            let id = box_id(h, args)?
+            let got = sbox_json(at, mut h, .Post, "/api/containers/$id/screen?origin=${plain_origin(arg_str(h, args, "origin"))}")?
+            pack(mut h, [("url", h.field(got, "url"))])
+        },
+        _ => fail Stop.Broken { why: "no such host function" },
+    }
+}
+
+/// The small picture of a desktop. With the tag of the last one, the answer is empty as long as nothing changed.
+pub fn box_picture(at: str, h: vein.Heap, args: Vec<(str, vein.Val)>, tag: str) -> http.Response needs { http.Client, std.sys.Stdio } fails { Stop } {
+    let id = box_id(h, args)?
+    let got = sbox(at, .Get, "/api/containers/$id/screen", "", tag)?
+    let data: Vec<u8> = []
+    for b in got.bytes() { data.push(b) }
+    http.Response.bytes(got.status, move data).with_content_type("image/jpeg").with_header("Cache-Control", "private, no-cache").with_header("ETag", got.header("etag") ?? "").with_header("X-Content-Type-Options", "nosniff")
+}

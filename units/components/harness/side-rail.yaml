@@ -1,0 +1,178 @@
+component: side-rail
+group: Layout
+doc: The left sidebar of the app, ported from the Rust home-rail. Groups of pages, each collapsible, with the active one marked.
+source: harness/app/src/components/page_nav.rs
+width: 240px
+height: 560px
+props:
+  page: {type: enum, options: [home, overview, inbox, board, cycles, jobs, chats, sandboxes, quality, metrics], required: true}
+  teams: {type: list, default: [], doc: "The teams with their activities, from GET /api/teams."}
+  team: {type: str, default: "", doc: The team that is picked at first.}
+  activity: {type: str, default: "", doc: The activity that is picked at first.}
+  width: {type: num, default: 240, doc: The width at first, kept across pages.}
+  user: {type: str, default: "", doc: The signed-in person's display name.}
+  people: {type: list, default: [], doc: The people you can switch to.}
+  admin: {type: bool, default: false, doc: Whether the signed-in person is an admin.}
+  signed_in: {type: bool, default: false, doc: Whether a browser is signed in.}
+state:
+  g_inference: true
+  g_global: true
+  g_automation: true
+  g_factory: true
+  dw: 0
+  ss_open: false
+  ss_filter: ""
+  ident_open: false
+derive:
+  initial: "user ? upper(slice(user, 0, 1)) : 'M'"
+  ww: "max(40, min(420, width + dw))"
+  icon: "ww < 60"
+  ss_rows: "filter(teams ?? [], t => contains(lower(t.name ?? ''), lower(ss_filter)) || some(t.activities ?? [], a => contains(lower(a.name ?? ''), lower(ss_filter))))"
+  groups: "[{key: 'global', label: 'Global', open: g_global, items: [{name: 'home', to: '/ask', icon: 'house', label: 'Home'}, {name: 'overview', to: '/', icon: 'gauge', label: 'Overview'}, {name: 'metrics', to: '/metrics', icon: 'chart-donut', label: 'Metrics'}]}, {key: 'inference', label: 'Inference', open: g_inference, items: [{name: 'chats', to: '/chats', icon: 'chats-circle', label: 'Chats'}, {name: 'sandboxes', to: '/sandboxes', icon: 'cube', label: 'Sandboxes'}]}, {key: 'automation', label: 'Automation', open: g_automation, items: [{name: 'inbox', to: '/inbox', icon: 'tray', label: 'Inbox'}, {name: 'jobs', to: '/jobs', icon: 'stack', label: 'Jobs'}]}, {key: 'factory', label: 'Factory', open: g_factory, items: [{name: 'board', to: '/board', icon: 'kanban', label: 'Board'}, {name: 'cycles', to: '/cycles', icon: 'flow-arrow', label: 'Cycles'}, {name: 'quality', to: '/quality', icon: 'scales', label: 'Quality'}]}]"
+emits:
+  scope: "{team, activity}, the team and activity that were picked."
+  resize: "{w}, the new width of the rail."
+  switch: "{name}, the person to sign in as."
+  logout: "{}"
+on:
+  ident_toggle: set ident_open = !ident_open
+  pick_user(n): |
+    set ident_open = false
+    emit switch {name: n}
+  do_logout: |
+    set ident_open = false
+    emit logout {}
+  resize: |
+    when event.phase == 'start': set dw = 0
+    when event.phase == 'move': set dw = event.dx
+    when event.phase == 'end': emit resize {w: ww}
+    when event.phase == 'end': set dw = 0
+  ss_toggle: set ss_open = !ss_open
+  ss_search: set ss_filter = event.value
+  ss_pick(v): |
+    set ss_open = false
+    emit scope {team: v.team, activity: v.activity}
+  pick_all: |
+    set ss_open = false
+    emit scope {team: '', activity: ''}
+  group(k): |
+    when k == 'inference': set g_inference = !g_inference
+    when k == 'global': set g_global = !g_global
+    when k == 'automation': set g_automation = !g_automation
+    when k == 'factory': set g_factory = !g_factory
+template: |
+  <aside class="rail {icon ? 'icon' : ''}" role="navigation" aria-label="Pages" style="width:{icon ? 46 : ww}px">
+    <div class="rail-scroll">
+      <div class="ss">
+        <button type="button" class="ss-btn" aria-label="Switch team or activity" @click="ss_toggle"><span class="ss-tile"><i class="ph ph-stack"/></span><span class="ss-text"><span class="ss-title">{team || 'no team'}</span><span class="ss-sub">{activity}</span></span><i class="ph ph-caret-up-down ss-caret"/></button>
+        <div :if="ss_open" class="ss-pop">
+          <input class="ss-search" type="search" placeholder="Search teams and activities" value={ss_filter} @input="ss_search"/>
+          <button type="button" class="ss-activity {team == '' ? 'on' : ''}" @click="pick_all"><i class="ph ph-squares-four"/><span>All</span></button>
+          <div :for="t in ss_rows" :key="t.name">
+            <div class="ss-team">{t.name}</div>
+            <button :for="a in t.activities ?? []" :key="a.name" type="button" class="ss-activity {team == t.name && activity == a.name ? 'on' : ''}" @click="ss_pick({team: t.name, activity: a.name})"><i class="ph ph-cube"/><span>{a.name}</span></button>
+          </div>
+          <p :if="!len(ss_rows)" class="ss-empty">No teams or activities match your search.</p>
+        </div>
+      </div>
+      <div :for="g in groups" :key="g.key" class="rail-group">
+        <button type="button" class="rail-head" title={g.label} @click="group(g.key)"><i class="ph ph-{g.open ? 'caret-down' : 'caret-right'}"/><span>{g.label}</span></button>
+        <div :if="g.open" class="rail-items">
+          <a :for="i in g.items" :key="i.name" href={i.to} title={i.label} class="rail-item {i.name == page ? 'on' : ''}"><i class="ph ph-{i.icon}"/><span>{i.label}</span></a>
+        </div>
+      </div>
+    </div>
+    <div class="rail-foot">
+      <button type="button" class="rail-settings" title="Settings"><i class="ph ph-gear"/><span>Settings</span></button>
+      <div class="ident">
+        <button type="button" class="rail-ident" title="Signed in" @click="ident_toggle"><span class="rail-ident-letter">{initial}</span><span class="rail-ident-name">{user}</span><i class="ph ph-caret-up-down rail-ident-caret"/></button>
+        <div :if="ident_open" class="ident-menu">
+          <button type="button" class="ident-item">Profile…</button>
+          <a :if="!signed_in" class="ident-item" href="/login">Sign in…</a>
+          <div :if="admin" class="ident-sep"/>
+          <div :if="admin" class="ident-label">switch to</div>
+          <button :for="u in people" :key="u.name" type="button" class="ident-item {u.name == user ? 'me' : ''}" @click="pick_user(u.name)">{u.display_name ?? u.name}</button>
+          <div class="ident-sep"/>
+          <button :if="signed_in" type="button" class="ident-item" @click="do_logout">Log out</button>
+        </div>
+      </div>
+    </div>
+    <div class="rail-grip" @drag="resize"></div>
+  </aside>
+css: |
+  .rail { flex: 0 0 auto; position: relative; display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--border); min-height: 0; }
+  .rail-grip { position: absolute; top: 0; bottom: 0; right: -4px; width: 7px; cursor: col-resize; z-index: 3; }
+  .rail-grip:hover { background: var(--accent); opacity: .4; }
+  .rail-foot { flex: 0 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; }
+  .rail-settings { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--gray-dim); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+  .rail-settings:hover { background: var(--panel-2); color: var(--text); }
+  .rail-settings .ph { font-size: 16px; flex: 0 0 auto; }
+  .rail-ident { display: flex; align-items: center; gap: 8px; width: fit-content; align-self: flex-start; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text); cursor: pointer; font: 500 12.5px/1.4 var(--sans); text-align: left; }
+  .rail-ident:hover { background: var(--panel-2); }
+  .rail-ident-letter { position: relative; width: 22px; height: 22px; flex: none; border-radius: 99px; background: var(--accent-soft); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; font: 600 10px/1 var(--sans); }
+  .rail-ident-letter::after { content: ''; position: absolute; right: -1px; bottom: -1px; width: 6px; height: 6px; border-radius: 99px; background: var(--ok); border: 1px solid var(--panel); }
+  .rail-ident-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rail.icon .rail-ident-name { display: none; }
+  .rail-ident-caret { flex: 0 0 auto; color: var(--gray-dim); font-size: 11px; }
+  .ident { position: relative; }
+  .ident-menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; min-width: 190px; padding: 5px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 34px rgba(0,0,0,.5); display: flex; flex-direction: column; gap: 1px; }
+  .ident-item { display: block; width: 100%; padding: 6px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: 400 12.5px/1.4 var(--sans); text-align: left; text-decoration: none; cursor: pointer; }
+  .ident-item:hover { background: var(--panel-2); }
+  .ident-item.me { color: var(--accent); }
+  .ident-label { padding: 5px 9px 2px; font: 500 10px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--gray-dim); }
+  .ident-sep { height: 1px; margin: 4px 2px; background: var(--border); }
+  .rail.icon .rail-settings { justify-content: center; padding: 7px 0; }
+  .rail.icon .rail-settings span { display: none; }
+  .rail.icon .rail-ident { justify-content: center; padding: 6px 0; }
+  .rail.icon .rail-scroll { padding: 4px 4px 12px; overflow: visible; }
+  .rail.icon .rail-head { display: none; }
+  .rail.icon .rail-item { justify-content: center; padding: 7px 0; }
+  .rail.icon .rail-item > span { display: none; }
+  .rail.icon .ss { padding: 0 2px 6px; }
+  .rail.icon .ss-btn { justify-content: center; gap: 0; padding: 6px 0; border-color: transparent; background: transparent; }
+  .rail.icon .ss-btn:hover { background: var(--panel-2); }
+  .rail.icon .ss-tile { background: transparent; width: auto; height: auto; }
+  .rail.icon .ss-tile .ph { font-size: 17px; }
+  .rail.icon .ss-text, .rail.icon .ss-caret { display: none; }
+  .rail.icon .ss-pop { left: 46px; right: auto; width: 240px; }
+  .rail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 6px 24px; }
+  .rail-group { margin-bottom: 4px; }
+  .rail-head { display: flex; align-items: center; gap: 5px; width: 100%; border: 0; background: transparent; cursor: pointer; font: inherit; font-size: 10.5px; color: var(--gray-dim); text-transform: uppercase; letter-spacing: .04em; padding: 10px 8px 3px; text-align: left; white-space: nowrap; }
+  .rail-head:hover { color: var(--text); }
+  .rail-head .ph { font-size: 10px; line-height: 1; }
+  .rail-items { display: flex; flex-direction: column; gap: 2px; }
+  .rail-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border-radius: 8px; color: var(--gray-dim); font-size: 13px; text-decoration: none; white-space: nowrap; overflow: hidden; }
+  .rail-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rail-item .ph { font-size: 16px; line-height: 1; flex: 0 0 auto; }
+  .rail-item:hover { background: var(--panel-2); color: var(--text); }
+  .rail-item.on { background: var(--panel-2); color: var(--text); font-weight: 600; }
+  .ss { position: relative; padding: 0 6px 6px; }
+  .ss-btn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+  .ss-btn:hover { background: var(--panel-2); }
+  .ss-tile { flex: 0 0 auto; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--bg); color: var(--text); }
+  .ss-tile .ph { font-size: 17px; }
+  .ss-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .ss-title { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ss-sub { font-size: 11px; color: var(--gray-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ss-caret { flex: 0 0 auto; color: var(--gray-dim); font-size: 13px; }
+  .ss-pop { position: absolute; z-index: 70; top: 100%; left: 6px; right: 6px; margin-top: 4px; padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); box-shadow: 0 16px 40px rgba(0,0,0,.45); display: flex; flex-direction: column; gap: 4px; }
+  .ss-search { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; }
+  .ss-search:focus { outline: none; border-color: var(--accent); }
+  .ss-team { font-size: 10.5px; color: var(--gray-dim); padding: 6px 6px 2px; text-transform: uppercase; letter-spacing: .04em; }
+  .ss-activity { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; min-width: 0; }
+  .ss-activity:hover { background: var(--panel-2); }
+  .ss-activity.on { background: var(--panel-2); color: var(--accent); }
+  .ss-empty { margin: 0; font-size: 11.5px; color: var(--gray-dim); padding: 4px 6px; }
+states:
+  - {name: Board, props: {page: board}}
+  - {name: Overview, props: {page: overview}}
+  - {name: Home, props: {page: home}}
+  - {name: Cycles, props: {page: cycles}}
+  - {name: Inbox, props: {page: inbox}}
+  - {name: Jobs, props: {page: jobs}}
+  - {name: Chats, props: {page: chats}}
+  - {name: Sandboxes, props: {page: sandboxes}}
+  - {name: Quality, props: {page: quality}}
+  - {name: Metrics, props: {page: metrics}}
+  - {name: Scope, props: {page: board, team: platform, activity: maps, teams: [{name: platform, activities: [{name: Maps, slug: maps}, {name: Alerts, slug: alerts}]}, {name: abroad, activities: [{name: traveling, slug: traveling}]}]}}
+  - {name: Signed in, props: {page: board, user: Mike, admin: true, signed_in: true, people: [{name: mike, display_name: Mike}, {name: ann, display_name: Ann}]}}

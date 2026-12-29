@@ -303,12 +303,22 @@ It draws some short labels with an ellipsis that Chromium and Firefox do not. Tr
 
 **All checks of the pages**, against the server on 3041. They save a unit and a comment on the way, and put both back. They pause the queue while they use the board, flush what is in Todo, and leave one task in Done and one stopped run of a benchmark.
 
+The checks of `/sandboxes` run only against `scripts/sbox-fake.mjs`, which stands in for sbox-b, so that no check starts or destroys a real container. `ci.sh` starts it. By hand, give it a port and how many sandboxes it has, then start a server that asks it:
+
+```console
+$ node scripts/sbox-fake.mjs 3048 200
+sbox-fake on 3048 with 200
+$ SBOX_PORT=3048 .build/server-try server start --mock --root .build/try --port 3050
+```
+
+A script has 1000 steps, and each call of `page` is one. `until` therefore waits longer each time.
+
 ```console
 $ blood-browser run scripts/e2e.js --allow-private-networks
 …
 ok   a wrong input has an error by name
 ok   a route can be cited, with the last try
-165 checks passed
+177 checks passed
 ```
 
 It stops at the first check that fails, and prints what it saw instead: `FAIL after 31 checks: numpad . fits the selection  [[0,0],1.3391212549678997,0.999609375]`. When you change what a page does, add a check there.
@@ -338,7 +348,7 @@ ok: check
 …
 ── pages
 …
-165 checks passed
+177 checks passed
    17541 ms
 ```
 

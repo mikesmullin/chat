@@ -11,6 +11,7 @@ routes:
     status: 201
     token: ""
     cookie: set
+    tool: true
     in:
       name: {type: str, required: true, min: 1, max: 80, doc: Your name. Upper and lower case are the same., example: ann}
       fingerprint: {type: str, default: "", max: 200, doc: What tells this browser from your others.}
@@ -35,6 +36,7 @@ routes:
     post: /logout
     doc: Signs this browser out. Its token stops working everywhere.
     cookie: clear
+    tool: true
     sql:
       - UPDATE device SET revoked_at = :now WHERE id = :device AND revoked_at IS NULL
       - SELECT 1 AS done

@@ -32,7 +32,9 @@ emits:
 state:
   pos: -1
   stash: ""
+  img: ""
 derive:
+  pic: "img || image"
   sent: "filter(history, t => trim(t) != '')"
   n: "len(sent)"
   at: "pos < 0 ? n : min(pos, n)"
@@ -44,13 +46,13 @@ derive:
 on:
   type: "emit draft {draft: event.value}"
   send: |
-    when !empty || image: set pos = -1
-    when !empty || image: emit send {text: trim(draft), image: image}
+    when !empty || pic: set pos = -1
+    when !empty || pic: emit send {text: trim(draft), image: pic}
   key: |
     when !new_chat && event.key != 'Escape': emit typed {}
     when tree_open && !new_chat && event.key == 'Enter': emit tree_choose {}
-    when !(tree_open && !new_chat) && event.key == 'Enter' && !event.shift && (!empty || image): emit send {text: trim(draft), image: image}
-    when !(tree_open && !new_chat) && event.key == 'Enter' && !event.shift && (!empty || image): set pos = -1
+    when !(tree_open && !new_chat) && event.key == 'Enter' && !event.shift && (!empty || pic): emit send {text: trim(draft), image: pic}
+    when !(tree_open && !new_chat) && event.key == 'Enter' && !event.shift && (!empty || pic): set pos = -1
     when !new_chat && event.key == 'Escape' && waiting: emit stop {}
     when !new_chat && event.key == 'Escape' && !waiting: emit escape {}
     when !new_chat && tree_open && event.key == 'ArrowUp': emit tree_move {by: -1}
@@ -65,8 +67,11 @@ on:
   forget(i): "emit phrase_removed {index: i}"
   cancel: "emit cancel_reply {}"
   attach: "emit attach {}"
-  look: "emit open_image {src: image}"
-  drop: "emit drop_image {}"
+  pick: set img = event.data
+  look: "emit open_image {src: pic}"
+  drop: |
+    set img = ''
+    emit drop_image {}
   stop: "when !stopping: emit stop {}"
 template: |
   <footer class="composer composer-flat {new_chat ? 'is-new' : ''}">
@@ -84,13 +89,13 @@ template: |
       </div>
       <div class="composer-box {reply && !new_chat ? 'reply-attached' : ''}">
         <textarea class="draft-ta" placeholder={placeholder} value={draft} data-keys={takes} @input="type" @keydown="key" @click="read"></textarea>
-        <div :if="image && !new_chat" class="composer-attach-chip">
-          <img src={image} alt="attached" @click="look"/>
+        <div :if="pic && !new_chat" class="composer-attach-chip">
+          <img src={pic} alt="attached" @click="look"/>
           <button type="button" title="Remove image" @click="drop"><i class="ph ph-x"/></button>
         </div>
         <div class="composer-row">
           <slot/>
-          <button :if="pictures" type="button" class="composer-attach" title="Attach an image" aria-label="Attach an image" @click="attach"><i class="ph ph-image-square"/></button>
+          <label :if="pictures" class="composer-attach" title="Attach an image"><i class="ph ph-image-square"/><input class="composer-image-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" @change="pick"/></label>
           <button :if="waiting && !new_chat" type="button" class="btn-stop" disabled={stopping} title={stopping ? 'Stopping…' : 'Stop'} @click="stop"><i class="ph ph-stop"/></button>
           <button :else type="button" class="btn-primary" disabled={empty || (tree_open && !new_chat)} title="Send" @click="send"><i class="ph ph-arrow-up"/></button>
         </div>
@@ -247,6 +252,7 @@ css: |
     margin-right: auto;
   }
   .composer-attach:hover { background: var(--panel-2); color: var(--text); }
+  .composer-image-input { display: none; }
   .composer-attach-chip {
     display: flex; align-items: center; gap: 8px; padding: 6px 8px;
     margin-bottom: 6px; width: fit-content;

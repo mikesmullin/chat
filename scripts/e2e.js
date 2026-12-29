@@ -8,7 +8,8 @@ const js = (code) => page.evaluate('(async () => { ' + code + ' })()')
 const until = async (what, code, ms = 4000) => {
   const end = Date.now() + ms
   let last
-  while (Date.now() < end) { last = await js('try { ' + code + ' } catch (e) { return String(e) }'); if (last === true) { seen.push('ok   ' + what); return } await page.wait(40) }
+  // A script has 1000 steps and each call is one, so the waits grow. Do not wait inside of the page: it hardly loads meanwhile.
+  for (let pause = 40; Date.now() < end; pause = Math.min(400, pause * 1.4)) { last = await js('try { ' + code + ' } catch (e) { return String(e) }'); if (last === true) { seen.push('ok   ' + what); return } await page.wait(Math.round(pause)) }
   if (undo) await js(undo)
   throw new Error('FAIL after ' + seen.length + ' checks: ' + what + '  ' + JSON.stringify(last))
 }
@@ -209,6 +210,31 @@ if (await js('return (await fetch("/api/sessions/s-tiles")).ok')) {
   await js('document.querySelector("[data-rows]").scrollTop = 0')
   await until('its start is there too', 'const m = document.querySelector("[data-rows]"), r = m.querySelectorAll(":scope > [data-row]"); return r[0].dataset.row === "0" && r.length < 100 && r[0].textContent.includes("Row 0") || r[0].dataset.row')
   await until('and it does not jump while it scrolls', 'const m = document.querySelector("[data-rows]"); m.scrollTop = m.scrollHeight / 2; const f = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); await f(); await f(); for (let i = 0; i < 15; i++) { const top = m.getBoundingClientRect().top, a = [...m.querySelectorAll(":scope > [data-row]")].find(e => e.getBoundingClientRect().bottom > top + 5), y = a.getBoundingClientRect().top; m.scrollTop -= 200; await f(); const b = [...m.querySelectorAll(":scope > [data-row]")].find(e => e.dataset.row === a.dataset.row); if (!b || Math.abs(b.getBoundingClientRect().top - y - 200) > 3) return "row " + a.dataset.row + " moved" } return true', 15000)
+}
+
+// ── /sandboxes, only against scripts/sbox-fake.mjs, because everything here would happen to a real one.
+const boxes = 'const l = await (await fetch("/api/sandboxes")).json(); '
+if (await js(boxes + 'return l.boxes.some(b => b.id === "sandbox2-fake-1")')) {
+  await open('/sandboxes')
+  await until('each sandbox has a small picture of its desktop', 'const p = document.querySelectorAll(".sbt img[data-state=live]"); return p.length === 2 && [...p].every(i => i.naturalWidth === 320) || p.length')
+  await until('the small pictures keep no connection', 'return document.querySelectorAll("canvas").length === 0 && document.querySelector(".head h1").textContent === "2 sandboxes" || document.querySelector(".head h1").textContent')
+  await tap('.make')
+  await until('a new desktop starts, and then has a picture', 'return document.querySelectorAll(".sbt img[data-state=live]").length === 3 || document.querySelectorAll(".sbt").length', 9000)
+  await until('no page gets the token of a sandbox', boxes + 'return !JSON.stringify(l).includes("secret") || l')
+  await tap('.sbt:last-child .sbt-bin')
+  await until('the first click on the bin only arms it', boxes + 'return l.boxes.length === 3 && document.querySelector(".sbt:last-child .sbt-bin").textContent === "Destroy?" || l.boxes.length')
+  await tap('.sbt:last-child .sbt-bin')
+  await until('the second one destroys the sandbox', boxes + 'return l.boxes.length === 2 && document.querySelectorAll(".sbt").length === 2 || l.boxes.length', 9000)
+  await tap('.sbt:first-child .sbt-pic')
+  await until('a click on the picture opens it in full size', 'const c = document.querySelector("canvas"); return location.search === "?box=sandbox2-fake-1" && c.dataset.state === "live" && c.width === 320 || [location.search, c && c.dataset.state]')
+  const colour = 'const c = document.querySelector("canvas"), d = c.getContext("2d").getImageData(9, 9, 1, 1).data; '
+  await until('the picture is that of the desktop', colour + 'return d[2] > d[0] || [...d]')
+  await js('const c = document.querySelector("canvas"), r = c.getBoundingClientRect(), o = { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 4 }; c.setPointerCapture = () => {}; c.dispatchEvent(new PointerEvent("pointerdown", o)); c.dispatchEvent(new PointerEvent("pointerup", o)); for (const k of ["A", "Escape"]) for (const t of ["keydown", "keyup"]) c.dispatchEvent(new KeyboardEvent(t, { bubbles: true, cancelable: true, key: k, code: k })); c.blur()')
+  await until('the desktop answers a click', colour + 'return d[0] > d[2] || [...d]')
+  await until('the sandbox hears the mouse and the keys in order, and nothing stays down', 'const w = (await (await fetch("/api/sandboxes/sandbox2-fake-1/open", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).json()).url; const h = await (await fetch(w.replace("ws", "http").replace(/.s.sandbox.*/, "/heard"))).json(); const t = h.map(m => m.t + (m.key || "")).join(" "); return t === "down up keydownA keyupA keydownEscape keyupEscape release" && h[0].x === 160 && h[0].y === 50 || h')
+  await until('Escape goes to the sandbox and not to the page', 'return location.search === "?box=sandbox2-fake-1"')
+  await tap('.head a')
+  await until('back on the wall nothing stays open', 'return document.querySelectorAll("canvas").length === 0 && document.querySelectorAll(".sbt").length === 2')
 }
 
 // ── /storybook

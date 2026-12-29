@@ -1,0 +1,62 @@
+page: ask
+doc: "The home composer: ask a question and it begins a chat. Ported from the Rust home composer."
+state:
+  teams: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_team: ""
+  ss_activity: ""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
+  projects: {}
+  made: {}
+  sent: {}
+  draft: ""
+  first: ""
+  project: ""
+derive:
+  choices: "[{value: '', label: '(ungrouped)', icon: 'folder', muted: true}] + map(filter(projects.data ?? [], p => !ss_team || (p.team == ss_team && p.activity == ss_activity)), p => {value: p.name, label: p.name, icon: 'folder'})"
+  bad: "find([made, sent], x => x.ok == false)"
+on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssTeam: event.team, ssActivity: event.activity}
+    set ss_team = event.team
+    set ss_activity = event.activity
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
+  load: |
+    title 'Home'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_team = $route.kept.ssTeam ?? ""
+    set ss_activity = $route.kept.ssActivity ?? ""
+    call auth_me -> me
+    call people_list -> people
+    call teams_list {all: true} -> teams
+    call projects_list -> projects
+  draft: set draft = event.draft
+  send: |
+    set first = event.text
+    call sessions_create {title: slice(split(event.text, '\n')[0], 0, 80), project: project || null} -> made
+  made_done: |
+    when made.ok: call sessions_say {id: made.data.id, text: first} -> sent
+    when made.ok: set draft = ''
+    when made.ok: go '/chats?chat=' + made.data.id
+  project: set project = event.value
+template: |
+  <div class="page">
+    <SideRail page="home" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <div class="main">
+      <section class="start"><p :if="bad" class="bad">{bad.data.detail ?? 'The server does not answer.'} {bad.data.fix}</p><Composer new_chat={true} draft={draft} @draft="draft" @send="send"><Dropdown value={project} fallback="(ungrouped)" options={choices} icon="folder" @pick="project"/></Composer></section>
+    </div>
+  </div>
+css: |
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
+  .start { justify-content: center; gap: 14px; width: 100%; max-width: 720px; margin: 0 auto; padding: 0 20px; }
+  .bad { margin: 0; color: var(--pastel-red); font-size: 12.5px; }

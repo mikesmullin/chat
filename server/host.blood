@@ -4,7 +4,7 @@ namespace harness
 /// Each area has its own list and its own file.
 const CORE_FUNS: [str; 9] = ["db.schema", "db.rows", "db.query", "api.list", "units.source", "units.save", "reviews.list", "reviews.add", "reviews.close"]
 
-pub fn is_host_fun(name: str) -> bool { name == "hooks.deliver" || CLOCK_FUNS.any({ f => f == name }) || CORE_FUNS.any({ f => f == name }) || VCS_FUNS.any({ f => f == name }) || JOBS_FUNS.any({ f => f == name }) || FACTORY_FUNS.any({ f => f == name }) || SESSIONS_FUNS.any({ f => f == name }) || LINE_FUNS.any({ f => f == name }) || QUALITY_FUNS.any({ f => f == name }) }
+pub fn is_host_fun(name: str) -> bool { name == "hooks.deliver" || BOXES_FUNS.any({ f => f == name }) || CLOCK_FUNS.any({ f => f == name }) || CORE_FUNS.any({ f => f == name }) || VCS_FUNS.any({ f => f == name }) || JOBS_FUNS.any({ f => f == name }) || FACTORY_FUNS.any({ f => f == name }) || SESSIONS_FUNS.any({ f => f == name }) || LINE_FUNS.any({ f => f == name }) || QUALITY_FUNS.any({ f => f == name }) }
 
 /// The most rows that one answer of the browser has.
 const MOST: u64 = 500

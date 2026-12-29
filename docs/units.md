@@ -64,6 +64,9 @@ What the contract refuses:
 - `data-rows={n}` on an element that scrolls, with `@window`: see *Long lists*
 - `autofocus`: it gets the focus when it appears. Not on a canvas, where many components are open at once.
 - `data-view`: it scrolls into sight when it appears
+- `data-live="/api/…"` on an `img`: the picture of that route, asked for again every 2 seconds while it is in sight. It keeps no connection.
+- `data-screen="/api/…"` on a `canvas`: the desktop of a sandbox in full size. The route gives the address of a WebSocket. While the canvas has the focus, the mouse and the keyboard go there. Give it the size of its picture and no `object-fit`, or a click lands beside its place.
+- both say how it goes in `data-state`: `live`, or `lost` while they try again. On the canvas of `/storybook` they do nothing. `desktop-view` has them both.
 
 ### Long lists
 

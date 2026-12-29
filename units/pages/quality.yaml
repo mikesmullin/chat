@@ -1,6 +1,14 @@
 page: quality
 doc: "How good the work of a factory is: its judges, what it should do better, and its benchmarks. Everything that measures is a chat that waits in the queue like every other one."
 state:
+  teams: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_team: ""
+  ss_activity: ""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
   all: {}
   sel: ""
   tab: judges
@@ -55,8 +63,25 @@ derive:
   why: "!bad ? '' : join([bad.data.detail ?? 'The server does not answer.'] + (bad.data.issues ? map(bad.data.issues, e => e.path + ': ' + e.message + '.') : [bad.data.fix ?? '']), ' ')"
   lost: "form_kept.ok == false ? join([form_kept.data.detail] + map(form_kept.data.issues ?? [], e => e.path + ': ' + e.message + '.'), ' ') : ''"
 on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssTeam: event.team, ssActivity: event.activity}
+    set ss_team = event.team
+    set ss_activity = event.activity
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
   load: |
     title 'Quality'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_team = $route.kept.ssTeam ?? ""
+    set ss_activity = $route.kept.ssActivity ?? ""
+    call auth_me -> me
+    call people_list -> people
+    call teams_list {all: true} -> teams
     set judge_sel = $route.query.judge ?? ''
     set bench_sel = $route.query.benchmark ?? ''
     set tab = $route.query.judge ? 'judges' : $route.query.benchmark ? 'benchmarks' : ($route.query.tab ?? 'judges')
@@ -148,7 +173,8 @@ on:
   stop: "call factory_benchmark_stop {team: team, slug: slug, run: latest.id} -> started"
 template: |
   <div class="page">
-    <AppBar page="quality"/>
+    <SideRail page="quality" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <div class="main">
     <div class="tools">
       <Dropdown value={sel} fallback="Choose a factory" options={names} icon="factory" down={true} @pick="pick"/>
       <nav class="tabs"><a :for="t in tabs" :key="t[0]" class="tab {tab == t[0] ? 'is-on' : ''}" href="/quality?factory={sel}&tab={t[0]}"><i class="ph ph-{t[2]}"/>{t[1]}</a></nav>
@@ -170,9 +196,11 @@ template: |
         <p :else class="none">{suite.ok == false ? '' : 'Loading…'}</p>
       </div>
     </div>
+    </div>
   </div>
 css: |
-  .page { height: 100%; display: flex; flex-direction: column; }
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .tools { flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 9px 14px; border-bottom: 1px solid var(--border); }
   .tabs { display: flex; gap: 2px; }
   .tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; color: var(--muted); font-size: 13px; }

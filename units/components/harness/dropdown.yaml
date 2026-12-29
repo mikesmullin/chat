@@ -17,7 +17,8 @@ emits:
 state:
   shown: "=open"
 derive:
-  rows: "map(options, o => type(o) == 'obj' ? {value: o.value, label: o.label ?? o.value, icon: o.icon} : {value: o, label: o, icon: null})"
+  rows: "map(options, o => type(o) == 'obj' ? {value: o.value, label: o.label ?? o.value, icon: o.icon, muted: o.muted == true} : {value: o, label: o, icon: null, muted: false})"
+  cur_muted: "some(rows, r => r.value == value && r.muted)"
 on:
   toggle: set shown = !shown
   close: set shown = false
@@ -28,13 +29,13 @@ template: |
   <div class="dropdown {shown ? 'open' : ''}" @outside="close">
     <button type="button" class="dropdown-btn" aria-expanded="{shown ? 'true' : 'false'}" @click="toggle">
       <i :if="icon" class="ph ph-{icon} dropdown-icon tone-{tone}"/>
-      <span class="dropdown-value">{value || fallback}</span>
+      <span class="dropdown-value {cur_muted ? 'is-muted' : ''}">{value || fallback}</span>
       <i class="ph ph-caret-down dropdown-caret"/>
     </button>
     <div :if="shown" class="dropdown-menu {down ? 'down' : ''}">
       <button :for="r in rows" :key="r.value" type="button" class="dropdown-item {value == r.value ? 'on' : ''}" @click="pick(r.value)">
         <i :if="r.icon" class="ph ph-{r.icon}"/>
-        <span class="dropdown-item-label">{r.label}</span>
+        <span class="dropdown-item-label {r.muted ? 'is-muted' : ''}">{r.label}</span>
         <i :if="value == r.value" class="ph ph-check dropdown-item-check"/>
       </button>
     </div>
@@ -54,6 +55,7 @@ css: |
   .dropdown:hover .dropdown-icon.tone-green { color: var(--pastel-green); }
   .dropdown:hover .dropdown-icon.tone-accent { color: var(--accent); }
   .dropdown-value { overflow: hidden; text-overflow: ellipsis; }
+  .dropdown-value.is-muted, .dropdown-item-label.is-muted { color: var(--gray-dim); }
   .dropdown-caret { font-size: 11px; line-height: 18px; color: var(--gray-dim); flex: 0 0 auto; transition: transform .13s; }
   .dropdown.open .dropdown-caret { transform: rotate(180deg); }
   .dropdown-menu {

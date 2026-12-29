@@ -10,6 +10,7 @@
 | `/cycles` | The cycles of all blueprints. An open one shows its blueprint, the stage where it is, and every visit with the chat that did the work |
 | `/jobs` | The runs of jobs with their stages, their log and what they ask, and everything that starts by itself, with its next time |
 | `/chats` | The chat sessions, also those of cycles and jobs. Begin one, write to it, and take back what still waits in the queue |
+| `/sandboxes` | The desktops of [sbox-b](../sbox-b) as small pictures, only to look at. A click opens one in full size, with the mouse and the keyboard |
 | `/quality` | How good the work of a factory is: its judges and what they said, what it should do better, and its benchmarks with their scores |
 | `/metrics` | What all sessions used: tokens, times and tools by day, and the sessions behind the numbers |
 | `/storybook` | A wall of collections. An open one has its components in every state on a canvas, with the tree that the engine drew |
@@ -20,9 +21,9 @@
 
     ./scripts/dev.sh     # http://127.0.0.1:3041, builds again when a .blood file changes
     ./scripts/dev.sh --mock   # the same, with a mock that answers in place of a model and sends work by itself
-    ./scripts/ci.sh      # types, lint, bandage, tests, release builds, random clicks, 165 checks in blood-browser
+    ./scripts/ci.sh      # types, lint, bandage, tests, release builds, random clicks, 177 checks in blood-browser
 
-It needs Blood 0.0.24 in `~/.blood`, a `wasm-ld` (rustup has one) and `blood-browser` on the path. The database and the files are in `.factory/`. `--root` and `--port` change the folder and the port, and `.factory/config.yaml` has the port, the model and the limits of the models.
+It needs Blood 0.0.24 in `~/.blood`, a `wasm-ld` (rustup has one) and `blood-browser` on the path. The database and the files are in `.factory/`. `--root` and `--port` change the folder and the port, and `.factory/config.yaml` has the port, the model and the limits of the models. The sandboxes come from `sbox-b` at `127.0.0.1:3000`, or where `SBOX_HOST` and `SBOX_PORT` say. They are real ones, also with `--mock`.
 
 The server listens on this machine only. Who sends no token is the owner of this machine, an admin. Signing in, devices, tokens and rights are there, but two things have to change before the tablet can use it over the LAN: the server has to listen there, and a request without a token must no longer be the owner.
 
