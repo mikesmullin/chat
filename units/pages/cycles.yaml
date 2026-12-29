@@ -28,7 +28,7 @@ derive:
   tab_options: "[{value: '', label: 'All', icon: 'list-checks'}, {value: 'running', label: 'Running', icon: 'play-circle'}, {value: 'queued', label: 'Queued', icon: 'clock'}, {value: 'success', label: 'Done', icon: 'check-circle'}, {value: 'failure', label: 'Failed', icon: 'x-circle'}, {value: 'aborted', label: 'Stopped', icon: 'stop-circle'}]"
   tab_label: "(find(tab_options, o => o.value == tab) ?? {}).label ?? 'All'"
   tab_icon: "(find(tab_options, o => o.value == tab) ?? {}).icon ?? 'list-checks'"
-  rows: "ss_team ? filter(list.data ?? [], x => x.team == ss_team && x.activity == ss_activity) : (list.data ?? [])"
+  rows: "ss_team ? filter(list.data ?? [], x => x.team == ss_team && lower(x.slug) == lower(ss_activity)) : (list.data ?? [])"
   cycle: "one.ok && str(one.data.id) == sel ? one.data : null"
   plan: "cycle && graph.ok && str(graph.data.cycle.id ?? '') == sel ? graph.data : null"
   styles: "plan ? parse('{' + join(map(plan.workers ?? [], w => json(w.name) + ':' + json({icon: w.icon || 'robot', accentColor: w.accent_color || '#a78bfa'})), ',') + '}') : {}"

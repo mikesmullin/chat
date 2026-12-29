@@ -32,6 +32,9 @@ on:
     keep {ssTeam: event.team, ssActivity: event.activity}
     set ss_team = event.team
     set ss_activity = event.activity
+    set moved = {}
+    after 0 reload
+  reload: "call tasks_board {long: long, most: most, backlog: backlog, team: ss_team || null, activity: ss_activity || null} -> board"
   switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
   sw_done: "when sw.ok: go '/'"
   logout: "call auth_logout -> lo"
@@ -46,7 +49,7 @@ on:
     call teams_list {all: true} -> teams
     set backlog = $route.query.backlog == '1' || ($route.kept.backlog ?? false)
     set sel = $route.query.task ?? ''
-    call tasks_board {backlog: $route.query.backlog == '1' || ($route.kept.backlog ?? false)} -> board
+    call tasks_board {backlog: $route.query.backlog == '1' || ($route.kept.backlog ?? false), team: $route.kept.ssTeam || null, activity: $route.kept.ssActivity || null} -> board
     call factory_factories -> factories
     call projects_list -> projects
     when $route.query.task: call tasks_one {id: $route.query.task} -> one
@@ -54,17 +57,17 @@ on:
     when ($route.query.task ?? '') != sel && $route.query.task: call tasks_one {id: $route.query.task} -> one
     set sel = $route.query.task ?? ''
   live: |
-    when event.topic == 'tasks' || event.topic == 'all': call tasks_board {long: long, most: most, backlog: backlog} -> board
+    when event.topic == 'tasks' || event.topic == 'all': call tasks_board {long: long, most: most, backlog: backlog, team: ss_team || null, activity: ss_activity || null} -> board
     when (event.topic == 'tasks' || event.topic == 'all') && sel: call tasks_one {id: sel} -> one
   show: |
     set backlog = event.shown
     keep {backlog: event.shown}
     query {backlog: null}
-    call tasks_board {long: long, most: most, backlog: event.shown} -> board
+    call tasks_board {long: long, most: most, backlog: event.shown, team: ss_team || null, activity: ss_activity || null} -> board
   more(c): |
     set most = c == long ? min(most + 100, 350) : 150
     set long = c
-    call tasks_board {long: long, most: most, backlog: backlog} -> board
+    call tasks_board {long: long, most: most, backlog: backlog, team: ss_team || null, activity: ss_activity || null} -> board
   release: call tasks_release -> released
   open: |
     set moved = {}

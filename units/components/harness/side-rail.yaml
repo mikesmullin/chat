@@ -5,11 +5,12 @@ source: harness/app/src/components/page_nav.rs
 width: 240px
 height: 560px
 props:
-  page: {type: enum, options: [home, overview, inbox, board, cycles, jobs, chats, sandboxes, quality, metrics], required: true}
+  page: {type: enum, options: [home, overview, inbox, board, cycles, jobs, chats, sandboxes, judges, suggestions, benchmarks, metrics], required: true}
   teams: {type: list, default: [], doc: "The teams with their activities, from GET /api/teams."}
   team: {type: str, default: "", doc: The team that is picked at first.}
   activity: {type: str, default: "", doc: The activity that is picked at first.}
   width: {type: num, default: 240, doc: The width at first, kept across pages.}
+  quality_factory: {type: str, default: "", doc: "The factory that the quality page shows, so its links keep it."}
   user: {type: str, default: "", doc: The signed-in person's display name.}
   people: {type: list, default: [], doc: The people you can switch to.}
   admin: {type: bool, default: false, doc: Whether the signed-in person is an admin.}
@@ -28,7 +29,7 @@ derive:
   icon: "ww < 60"
   ss_options: "[{value: {team: '', activity: ''}, label: 'All', icon: 'squares-four'}] + flat(map(teams ?? [], t => map(t.activities ?? [], a => {value: {team: t.name, activity: a.name}, label: t.name, sub: a.name, icon: 'cube'})))"
   ss_value: "{team: team, activity: activity}"
-  groups: "[{key: 'global', label: 'Global', open: g_global, items: [{name: 'home', to: '/ask', icon: 'house', label: 'Home'}, {name: 'overview', to: '/', icon: 'gauge', label: 'Overview'}, {name: 'metrics', to: '/metrics', icon: 'chart-donut', label: 'Metrics'}]}, {key: 'inference', label: 'Inference', open: g_inference, items: [{name: 'chats', to: '/chats', icon: 'chats-circle', label: 'Chats'}, {name: 'sandboxes', to: '/sandboxes', icon: 'cube', label: 'Sandboxes'}]}, {key: 'automation', label: 'Automation', open: g_automation, items: [{name: 'inbox', to: '/inbox', icon: 'tray', label: 'Inbox'}, {name: 'jobs', to: '/jobs', icon: 'stack', label: 'Jobs'}]}, {key: 'factory', label: 'Factory', open: g_factory, items: [{name: 'board', to: '/board', icon: 'kanban', label: 'Board'}, {name: 'cycles', to: '/cycles', icon: 'flow-arrow', label: 'Cycles'}, {name: 'quality', to: '/quality', icon: 'scales', label: 'Quality'}]}]"
+  groups: "[{key: 'global', label: 'Global', open: g_global, items: [{name: 'home', to: '/ask', icon: 'house', label: 'Home'}, {name: 'overview', to: '/', icon: 'gauge', label: 'Overview'}, {name: 'metrics', to: '/metrics', icon: 'chart-donut', label: 'Metrics'}]}, {key: 'inference', label: 'Inference', open: g_inference, items: [{name: 'chats', to: '/chats', icon: 'chats-circle', label: 'Chats'}, {name: 'sandboxes', to: '/sandboxes', icon: 'cube', label: 'Sandboxes'}]}, {key: 'automation', label: 'Automation', open: g_automation, items: [{name: 'inbox', to: '/inbox', icon: 'tray', label: 'Inbox'}, {name: 'jobs', to: '/jobs', icon: 'stack', label: 'Jobs'}]}, {key: 'factory', label: 'Factory', open: g_factory, items: [{name: 'board', to: '/board', icon: 'kanban', label: 'Board'}, {name: 'cycles', to: '/cycles', icon: 'fan', label: 'Cycles'}, {name: 'judges', to: '/quality?tab=judges', icon: 'scales', label: 'Judges'}, {name: 'suggestions', to: '/quality?tab=suggestions', icon: 'lightbulb-filament', label: 'Suggestions'}, {name: 'benchmarks', to: '/quality?tab=benchmarks', icon: 'flag-checkered', label: 'Benchmarks'}]}]"
 emits:
   scope: "{team, activity}, the team and activity that were picked."
   resize: "{w}, the new width of the rail."
@@ -67,7 +68,7 @@ template: |
       <div :for="g in groups" :key="g.key" class="rail-group">
         <button type="button" class="rail-head" title={g.label} @click="group(g.key)"><i class="ph ph-{g.open ? 'caret-down' : 'caret-right'}"/><span>{g.label}</span></button>
         <div :if="g.open" class="rail-items">
-          <a :for="i in g.items" :key="i.name" href={i.to} title={i.label} class="rail-item {i.name == page ? 'on' : ''}"><i class="ph ph-{i.icon}"/><span>{i.label}</span></a>
+          <a :for="i in g.items" :key="i.name" href={i.to + (starts(i.to, '/quality') && quality_factory ? '&factory=' + quality_factory : '')} title={i.label} class="rail-item {i.name == page ? 'on' : ''}"><i class="ph ph-{i.icon}"/><span>{i.label}</span></a>
         </div>
       </div>
     </div>
@@ -152,7 +153,9 @@ states:
   - {name: Jobs, props: {page: jobs}}
   - {name: Chats, props: {page: chats}}
   - {name: Sandboxes, props: {page: sandboxes}}
-  - {name: Quality, props: {page: quality}}
+  - {name: Judges, props: {page: judges}}
+  - {name: Suggestions, props: {page: suggestions}}
+  - {name: Benchmarks, props: {page: benchmarks}}
   - {name: Metrics, props: {page: metrics}}
   - {name: Scope, props: {page: board, team: platform, activity: maps, teams: [{name: platform, activities: [{name: Maps, slug: maps}, {name: Alerts, slug: alerts}]}, {name: abroad, activities: [{name: traveling, slug: traveling}]}]}}
   - {name: Signed in, props: {page: board, user: Mike, admin: true, signed_in: true, people: [{name: mike, display_name: Mike}, {name: ann, display_name: Ann}]}}

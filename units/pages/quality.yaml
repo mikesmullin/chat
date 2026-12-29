@@ -41,7 +41,6 @@ derive:
   scoped: "ss_team && ss_activity ? find(factories, f => f.team_id == ss_team && f.source_path == 'teams/' + ss_team + '/' + lower(ss_activity)) : null"
   team: "split(sel, '/')[0] ?? ''"
   slug: "split(sel, '/')[1] ?? ''"
-  tabs: "[['judges', 'Judges', 'scales'], ['suggestions', 'Suggestions', 'lightbulb-filament'], ['benchmarks', 'Benchmarks', 'flag-checkered']]"
   crew: "map(filter((options.data ?? {}).workers ?? [], w => w.name), w => w.name)"
   rows: "map(judges.data ?? [], j => {slug: j.slug, name: j.name, scopeRef: j.scope_mode == 'task' ? 'every run' : join(j.scope_mode == 'stage' ? j.stages : j.workers, ', '), passingScore: j.passing_score, samplingRate: j.sampling_rate, selfImprovement: j.self_improvement, stats: {judgements: j.stats.judgements, passRate: j.stats.pass_rate ?? 0}})"
   j: "one.ok && one.data.slug == judge_sel ? one.data : null"
@@ -71,10 +70,30 @@ on:
     keep {ssTeam: event.team, ssActivity: event.activity}
     set ss_team = event.team
     set ss_activity = event.activity
+    set sel = ''
+    set judge_sel = ''
+    set bench_sel = ''
+    set options = {}
+    set judges = {}
+    set one = {}
+    set list = {}
+    set suite = {}
+    set ideas = {}
+    set improver = {}
+    set draft = null
+    set past = null
+    set worker = ''
+    set said = ''
+    set form = null
+    set form_kept = {}
+    set exercise = {}
+    set exercise_kept = {}
     after 0 scope_read
   scope_read: |
     when scoped: set sel = scoped.team_id + '/' + scoped.slug
-    when scoped: after 0 read
+    when !scoped && ss_team: set sel = ''
+    when !scoped && !ss_team: set sel = find(names, n => starts(n, 'mock/')) ?? names[0] ?? ''
+    after 0 read
   switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
   sw_done: "when sw.ok: go '/'"
   logout: "call auth_logout -> lo"
@@ -95,7 +114,7 @@ on:
     when $route.query.factory: after 0 read
   all_done: |
     when !sel && scoped: set sel = scoped.team_id + '/' + scoped.slug
-    when !sel && !scoped: set sel = find(names, n => starts(n, 'mock/')) ?? names[0] ?? ''
+    when !sel && !scoped && !ss_team: set sel = find(names, n => starts(n, 'mock/')) ?? names[0] ?? ''
     when !$route.query.factory: after 0 read
   route: |
     when ($route.query.judge ?? '') != judge_sel: set draft = null
@@ -178,15 +197,11 @@ on:
   stop: "call factory_benchmark_stop {team: team, slug: slug, run: latest.id} -> started"
 template: |
   <div class="page">
-    <SideRail page="quality" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <SideRail page={tab} quality_factory={sel} teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
     <div class="main">
-    <div class="tools">
-      <nav class="tabs"><a :for="t in tabs" :key="t[0]" class="tab {tab == t[0] ? 'is-on' : ''}" href="/quality?factory={sel}&tab={t[0]}"><i class="ph ph-{t[2]}"/>{t[1]}</a></nav>
-    </div>
     <p :if="bad" class="bad">{why}</p>
     <div class="body">
       <div :if="judge_sel" class="inner">
-        <a class="back" href="/quality?factory={sel}&tab=judges"><i class="ph ph-arrow-left"/>All judges</a>
         <JudgeDetail :if="judge" :key="sel + judge_sel" judge={judge} draft={draft} agents={map(crew, n => {name: n, icon: 'robot', accent: '#a78bfa'})} judge_model="of the server" cost="—" trend={trend} workers={j.seen_workers} worker={worker} judgements={judgements} note={note} backfill={dialog} today={today} @draft="draft" @save="save" @worker="worker" @session="session" @rejudge="rejudge" @backfill="backfill" @judge_past="judge_past"/>
         <p :else class="none">{one.ok == false ? '' : 'Loading…'}</p>
       </div>
@@ -194,7 +209,6 @@ template: |
       <div :if="tab == 'suggestions'" class="inner"><p :if="looks" class="none">An agent reads what went wrong. Its turn is in the queue.</p><SuggestionsTable :key="sel" suggestions={suggestions} agent={(improver.data ?? {}).agent ?? ''} workers={crew} @agent="agent" @run="look" @cycle="cycle" @status="status"/></div>
       <div :if="tab == 'benchmarks' && !bench_sel" class="inner"><BenchmarksTable :if="options.data" :key="sel" benchmarks={benchmarks} draft={form} workers={crew} exercises={(options.data ?? {}).exercises ?? []} judges={(options.data ?? {}).judges ?? []} exercise={exercise} error={lost} @new="new_form" @open="open_bench" @draft="form" @exercise="exercise" @save_exercise="save_exercise" @save="save_form" @cancel="cancel"/></div>
       <div :if="bench_sel" class="inner">
-        <a class="back" href="/quality?factory={sel}&tab=benchmarks"><i class="ph ph-arrow-left"/>All benchmarks</a>
         <p :if="latest" class="run is-{latest.state}"><b>{latest.state == 'running' ? 'Runs' : latest.state == 'success' ? 'Done' : latest.state == 'cancelled' ? 'Stopped' : 'Failed'}</b><span>{ended} of {plural(latest.tasks_count, 'trial')}</span><span>{latest.summary}</span><button :if="latest.state == 'running'" type="button" class="quiet" @click="stop"><i class="ph ph-stop"/>Stop</button></p>
         <SuiteDetail :if="s" :key="sel + bench_sel" benchmark={s} exercises={filter(s.options.exercises, e => contains(s.exercises, e.slug))} runs={tries} @edit="edit" @run="run" @session="session"/>
         <p :else class="none">{suite.ok == false ? '' : 'Loading…'}</p>
@@ -205,15 +219,8 @@ template: |
 css: |
   .page { height: 100%; display: flex; flex-direction: row; }
   .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-  .tools { flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 9px 14px; border-bottom: 1px solid var(--border); }
-  .tabs { display: flex; gap: 2px; }
-  .tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; color: var(--muted); font-size: 13px; }
-  .tab:hover { background: var(--panel-2); }
-  .tab.is-on { background: var(--panel-2); color: var(--text); font-weight: 600; }
   .body { flex: 1; min-height: 0; overflow: auto; }
   .inner { max-width: 1000px; margin: 0 auto; padding: 18px 20px 60px; }
-  .back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px; color: var(--muted); font-size: 12.5px; }
-  .back:hover { color: var(--text); }
   .none { margin: 0; padding: 12px 0; color: var(--gray-dim); font-size: 12.5px; }
   .bad { margin: 0; padding: 8px 14px; color: var(--pastel-red); font-size: 12.5px; }
   .run { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; font-size: 13px; color: var(--muted); }
