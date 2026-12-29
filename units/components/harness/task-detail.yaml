@@ -68,10 +68,10 @@ derive:
   activity: "sort((task.created_at ? [{key: 'created', kind: 'created', who: task.worker || 'Someone', verb: 'created this task', at: task.created_at, text: '', href: '', href_label: ''}] : []) + (task.last_transition_at && task.last_transition_at != task.created_at ? [{key: 'moved', kind: 'moved', who: task.worker || 'Someone', verb: 'moved it to ' + status, at: task.last_transition_at, text: '', href: '', href_label: ''}] : []) + journal_rows + comment_rows, e => time(e.at) ?? 0)"
   prop_title: "{status: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Due date', labels: 'Labels', project: 'Project', team: 'Team'}[prop] ?? prop"
   prop_value: "prop == 'status' ? task.kanban : prop == 'priority' ? priority : prop == 'assignee' ? (task.worker || '') : prop == 'due' ? (task.due || '') : prop == 'labels' ? '' : prop == 'project' ? (task.project || '') : prop == 'team' ? (task.factory_id || '') : ''"
-  prop_options: "!prop ? [] : prop == 'status' ? [{value: 'backlog', label: 'Backlog', icon: 'tray'}, {value: 'todo', label: 'Todo', icon: 'circle'}, {value: 'doing', label: 'Doing', icon: 'circle-half'}, {value: 'review', label: 'Review', icon: 'eye'}, {value: 'done', label: 'Done', icon: 'check-circle'}] : prop == 'priority' ? [{value: 'urgent', label: 'Urgent', icon: 'flame'}, {value: 'high', label: 'High', icon: 'arrow-up'}, {value: 'medium', label: 'Medium', icon: 'minus'}, {value: 'low', label: 'Low', icon: 'arrow-down'}] : prop == 'assignee' ? [{value: '', label: 'Unassigned', icon: 'user'}] + map(agents, a => {value: a.name, label: a.name, icon: a.icon || 'robot'}) + map(people, p => {value: p.name, label: p.display_name || p.name, icon: 'user'}) : prop == 'due' ? [{value: '', label: 'No due date', icon: 'calendar-blank'}, {value: date(now ?? $now, 'YYYY-MM-DD'), label: 'Today', icon: 'calendar'}, {value: date((now ?? $now) + 86400000, 'YYYY-MM-DD'), label: 'Tomorrow', icon: 'calendar'}, {value: date((now ?? $now) + 604800000, 'YYYY-MM-DD'), label: 'Next week', icon: 'calendar'}] : prop == 'labels' ? map(uniq(tags + ['bug', 'feature', 'product', 'engineering', 'design', 'support', 'marketing']), t => {value: t, label: t, icon: contains(tags, t) ? 'check' : 'tag'}) : prop == 'project' ? map(projects, p => {value: p.name, label: p.name, icon: 'folder'}) : prop == 'team' ? map(factories, f => {value: f.id, label: f.team_id + ' / ' + f.slug, icon: 'blueprint'}) : []"
+  prop_options: "!prop ? [] : prop == 'status' ? [{value: 'backlog', label: 'Backlog', kanban: 'backlog'}, {value: 'todo', label: 'Todo', kanban: 'todo'}, {value: 'doing', label: 'Doing', kanban: 'doing'}, {value: 'review', label: 'Review', kanban: 'review'}, {value: 'done', label: 'Done', kanban: 'done'}] : prop == 'priority' ? [{value: 'urgent', label: 'Urgent', icon: 'flame'}, {value: 'high', label: 'High', icon: 'arrow-up'}, {value: 'medium', label: 'Medium', icon: 'minus'}, {value: 'low', label: 'Low', icon: 'arrow-down'}] : prop == 'assignee' ? [{value: '', label: 'Unassigned', icon: 'user'}] + map(agents, a => {value: a.name, label: a.name, icon: a.icon || 'robot'}) + map(people, p => {value: p.name, label: p.display_name || p.name, icon: 'user'}) : prop == 'due' ? [{value: '', label: 'No due date', icon: 'calendar-blank'}, {value: date(now ?? $now, 'YYYY-MM-DD'), label: 'Today', icon: 'calendar'}, {value: date((now ?? $now) + 86400000, 'YYYY-MM-DD'), label: 'Tomorrow', icon: 'calendar'}, {value: date((now ?? $now) + 604800000, 'YYYY-MM-DD'), label: 'Next week', icon: 'calendar'}] : prop == 'labels' ? map(uniq(tags + ['bug', 'feature', 'product', 'engineering', 'design', 'support', 'marketing']), t => {value: t, label: t, icon: contains(tags, t) ? 'check' : 'tag'}) : prop == 'project' ? map(projects, p => {value: p.name, label: p.name, icon: 'folder'}) : prop == 'team' ? map(factories, f => {value: f.id, label: f.team_id + ' / ' + f.slug, icon: 'blueprint'}) : []"
   sub_options: "[{value: '__new__', label: 'New sub-issue…', icon: 'plus'}] + map(filter(tasks, t => t.id != task.id && !some(children, c => c.id == t.id)), t => {value: t.id, label: t.summary, icon: 'kanban'})"
   jump_options: "map(tasks, t => {value: t.id, label: t.summary, icon: 'kanban'})"
-  menu_next: "map(next, n => {value: 'move:' + n[0], label: n[1], icon: 'arrow-right'})"
+  menu_next: "map(next, n => {value: 'move:' + n[0], label: n[1], kanban: n[0]})"
   menu_cycle: "!latest_cycle.id ? [] : [{value: 'cycle:' + latest_cycle.id, label: 'Open cycle ' + latest_cycle.number, sub: latest_cycle.state, icon: 'flow-arrow'}] + (latest_cycle.session_id ? [{value: 'chat:' + latest_cycle.session_id, label: 'Open chat for cycle ' + latest_cycle.number, icon: 'chats-circle'}] : [])"
   menu_options: "menu_next + menu_cycle + [{value: 'board', label: 'Open the board', icon: 'kanban'}, {value: 'tasks', label: 'Jump to task…', icon: 'list-checks'}, {value: 'copy', label: 'Copy permalink', icon: 'link'}]"
 on:
@@ -159,8 +159,8 @@ template: |
     <div class="td-cols">
       <main class="td-main">
         <h1>{task.summary}</h1>
-        <p class="td-meta"><span>{status} · <Reltime at={task.last_transition_at} now={now}/> in this column</span><span :if="latest_cycle.id" class="td-meta-cycle"><SessionState tone={tones[latest_cycle.state] ?? 'idle'} title={latest_cycle.state}/><a href="/cycles?cycle={latest_cycle.id}">Cycle {latest_cycle.number}, {latest_cycle.state}</a></span></p>
-        <div :if="len(next)" class="td-acts"><button :for="n in next" :key="n[0]" type="button" class="td-btn {n[2] ? 'primary' : ''}" @click="next_move(n[0])">{n[1]}</button></div>
+        <p class="td-meta"><KanbanState state={task.kanban}/><span>{status} · <Reltime at={task.last_transition_at} now={now}/> in this column</span><span :if="latest_cycle.id" class="td-meta-cycle"><SessionState tone={tones[latest_cycle.state] ?? 'idle'} title={latest_cycle.state}/><a href="/cycles?cycle={latest_cycle.id}">Cycle {latest_cycle.number}, {latest_cycle.state}</a></span></p>
+        <div :if="len(next)" class="td-acts"><button :for="n in next" :key="n[0]" type="button" class="td-btn {n[2] ? 'primary' : ''}" @click="next_move(n[0])"><KanbanState state={n[0]} size={14}/>{n[1]}</button></div>
         <p :if="task.error" class="td-bad">{task.error_message || 'The last work on it failed.'}</p>
         <p :if="error" class="td-bad">{error}</p>
         <section class="td-work">
@@ -202,7 +202,7 @@ template: |
           </div>
           <div :if="len(children)" class="td-subs">
             <a :for="c in children" :key="c.id" class="td-sub" href="/task?task={c.id}">
-              <span class="td-sub-mark"></span>
+              <KanbanState state={c.kanban} size={14}/>
               <span class="td-sub-title">{c.summary}</span>
               <span class="td-sub-state">{names[c.kanban] ?? c.kanban}</span>
             </a>
@@ -226,7 +226,7 @@ template: |
       </main>
       <aside class="td-side">
         <h2>Properties</h2>
-        <button type="button" class="td-prop td-prop-status" @click="open_prop('status')"><i class="ph ph-circle-half"/><span>{status}</span></button>
+        <button type="button" class="td-prop td-prop-status" @click="open_prop('status')"><KanbanState state={task.kanban}/><span>{status}</span></button>
         <button type="button" class="td-prop td-prop-priority" @click="open_prop('priority')"><i class="ph ph-chart-bar"/><span>{priority_label}</span></button>
         <button type="button" class="td-prop" @click="open_prop('assignee')"><i class="ph ph-user-circle"/><span>{task.worker || 'Unassigned'}</span></button>
         <button type="button" class="td-prop" @click="open_prop('due')"><i class="ph ph-calendar-blank"/><span>{task.due || 'Set due date'}</span></button>
@@ -273,7 +273,7 @@ css: |
   .td-meta-cycle a { color: var(--text); text-decoration: none; }
   .td-meta-cycle a:hover { text-decoration: underline; }
   .td-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-  .td-acts .td-btn { height: 32px; padding: 0 14px; font-size: 13px; }
+  .td-acts .td-btn { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 14px; font-size: 13px; }
   .td-work, .td-source, .td-cycles, .td-chats { display: flex; flex-direction: column; gap: 6px; }
   .td-work-btn { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 4px 6px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
   .td-work-btn:hover { background: var(--panel-2); }
@@ -306,7 +306,6 @@ css: |
   .td-subs { display: flex; flex-direction: column; gap: 4px; width: 100%; }
   .td-sub { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; color: var(--text); font-size: 12.5px; text-decoration: none; }
   .td-sub:hover { background: var(--panel-2); }
-  .td-sub-mark { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--gray-dim); flex: none; }
   .td-sub-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .td-sub-state { color: var(--gray-dim); font-size: 11px; }
   .td-activity { display: flex; flex-direction: column; gap: 12px; }
@@ -333,7 +332,6 @@ css: |
   .td-prop { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
   .td-prop:hover { background: var(--panel-2); }
   .td-prop .ph { font-size: 15px; color: var(--gray-dim); flex: none; }
-  .td-prop-status .ph { color: var(--warn); }
   .td-tags { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
   .td-tag { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
   .td-tag:hover { border-color: var(--line-2); }

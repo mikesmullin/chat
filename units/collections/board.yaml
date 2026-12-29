@@ -5,6 +5,7 @@ doc: Tasks by column, and one task with what worked on it.
 cover: {component: kanban-card, state: "Doing"}
 components:
   - kanban-card
+  - kanban-state
   - task-detail
   - task-row
   - task-priority

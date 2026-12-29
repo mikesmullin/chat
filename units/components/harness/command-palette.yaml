@@ -8,7 +8,7 @@ props:
   open: {type: bool, default: true, doc: "The parent keeps this, and sets it to false after `close` or `pick`."}
   context: {type: str, doc: What the decision is about, shown as a pill at the top. Empty for none.}
   placeholder: {type: str, default: "Search…", doc: What the search input says when it is empty.}
-  options: {type: list, required: true, doc: "Each one is {value, label, sub, icon}. The icon and the sub are optional. A sub shows after the label, as `label > sub`."}
+  options: {type: list, required: true, doc: "Each one is {value, label, sub, icon, kanban}. The icon, the sub and the kanban are optional. A sub shows after the label, as `label > sub`. A kanban is a board column (backlog, todo, doing, review, done) and draws its state icon instead of a Phosphor icon."}
   value: {type: any, default: "", doc: What is picked now. The row with this value has a checkmark.}
 emits:
   pick: "{value}, the option that was chosen."
@@ -71,7 +71,8 @@ template: |
       </div>
       <div class="cp-list">
         <button :for="o, i in hits" :key="o.value" type="button" class="cp-row {i == aim ? 'is-aim' : ''}" @click="pick(o)" @enter="hover(i)">
-          <i :if="o.icon" class="ph ph-{o.icon} cp-icon"/>
+          <KanbanState :if="o.kanban" state={o.kanban} size={16}/>
+          <i :if="!o.kanban && o.icon" class="ph ph-{o.icon} cp-icon"/>
           <span class="cp-label">{o.label ?? o.value}<span :if="o.sub" class="cp-sub"> &gt; {o.sub}</span></span>
           <i :if="o.value == value" class="ph ph-check cp-check"/>
           <span :if="i < 9" class="cp-key">{i + 1}</span>

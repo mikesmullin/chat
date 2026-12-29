@@ -1,0 +1,30 @@
+component: kanban-state
+group: Queue
+doc: "The one icon of a board column, in its colour: a dashed circle for Backlog, an empty circle for Todo, a half-filled amber pie for Doing, a three-quarter-filled violet pie for Review, and a green check-circle for Done. The pies are custom SVG, in the Phosphor circle family, one colour each: a ring set apart from the pie by at least the ring's thickness. The others are Phosphor. Use it wherever a column is named, so the state reads the same on the board, in a task, in the inbox and in a picker."
+width: 120px
+height: 40px
+props:
+  state: {type: enum, options: [backlog, todo, doing, review, done], required: true, doc: "The column: backlog, todo, doing, review or done."}
+  size: {type: num, default: 16, doc: "The icon in pixels."}
+template: |
+  <span class="ks ks-{state}" aria-hidden="true">
+    <i :if="state == 'backlog'" class="ph ph-circle-dashed" style="font-size:{size}px"/>
+    <i :if="state == 'todo'" class="ph ph-circle" style="font-size:{size}px"/>
+    <svg :if="state == 'doing'" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.1 A5.9 5.9 0 0 1 12 17.9 Z" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+    <svg :if="state == 'review'" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12 L12 6.1 A5.9 5.9 0 1 1 6.1 12 Z" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+    <i :if="state == 'done'" class="ph ph-check-circle" style="font-size:{size}px"/>
+  </span>
+css: |
+  .ks { display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 0; }
+  .ks svg { display: block; }
+  .ks-backlog { color: var(--gray-dim); }
+  .ks-todo { color: var(--muted); }
+  .ks-doing { color: var(--warn); }
+  .ks-review { color: #a78bfa; }
+  .ks-done { color: var(--ok); }
+states:
+  - {name: Backlog, props: {state: backlog}}
+  - {name: Todo, props: {state: todo}}
+  - {name: Doing, props: {state: doing}}
+  - {name: Review, props: {state: review}}
+  - {name: Done, props: {state: done}}

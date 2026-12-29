@@ -1,5 +1,5 @@
 page: board
-doc: "The tasks by column. A person drags them, and only a person moves one from Review to Done. Backlog is hidden until someone asks for it."
+doc: "The tasks by column. Open a card to see what worked on it; agents move tasks between columns. Backlog is hidden until someone asks for it."
 state:
   teams: {}
   rail_w: "$route.kept.railW ?? 240"
@@ -7,19 +7,23 @@ state:
   ss_activity: ""
   me: {}
   people: {}
+  agents: {}
   sw: {}
   lo: {}
   board: {}
-  moved: {}
   released: {}
   backlog: false
+  plans: {}
+  plan: {}
+  plan_key: ""
   long: null
   most: 50
-  held: null
 derive:
   b: "board.data ?? {}"
   columns: "(backlog ? [{key: 'backlog', name: 'Backlog', none: 'Backlog is empty.'}] : []) + [{key: 'todo', name: 'Todo', none: 'Nothing waits in the queue.'}, {key: 'doing', name: 'Doing', none: 'No agent works on a task.'}, {key: 'review', name: 'Review', none: 'Nothing waits for you.'}, {key: 'done', name: 'Done', none: 'Nothing was finished lately.'}]"
-  why: "moved.ok == false ? moved.data.detail ?? 'The server does not answer.' : ''"
+  agent_look: "parse('{' + join(map(agents.data ?? [], a => json(a.name) + ':' + json({icon: a.icon || 'robot', accent: a.accent_color || '#a78bfa'})), ',') + '}')"
+  plan_keys: "uniq(map(filter(flat(map(['backlog', 'todo', 'doing', 'review', 'done'], k => b[k] ?? [])), t => t.team != null && t.team != '' && t.factory != null && t.factory != ''), t => t.team + '/' + t.factory))"
+  missing_plan: "find(plan_keys, k => !contains(keys(plans), k))"
 on:
   rail: |
     keep {railW: event.w}
@@ -28,9 +32,16 @@ on:
     keep {ssTeam: event.team, ssActivity: event.activity}
     set ss_team = event.team
     set ss_activity = event.activity
-    set moved = {}
     after 0 reload
   reload: "call tasks_board {long: long, most: most, backlog: backlog, team: ss_team || null, activity: ss_activity || null} -> board"
+  board_done: "after 0 plan_next"
+  plan_next: |
+    when missing_plan && missing_plan != '' && !(plan.loading ?? false): set plan_key = missing_plan
+    when missing_plan && missing_plan != '' && !(plan.loading ?? false): call factory_blueprint {team: split(missing_plan, '/')[0], slug: split(missing_plan, '/')[1]} -> plan
+  plan_done: |
+    when plan.ok && plan_key: set plans = put(plans, plan_key, len(filter(plan.data.nodes ?? [], n => !n.reserved && !contains(n.path, '/'))))
+    when plan.ok && plan_key: set plan_key = ''
+    when plan.ok: after 0 plan_next
   switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
   sw_done: "when sw.ok: go '/'"
   logout: "call auth_logout -> lo"
@@ -42,6 +53,7 @@ on:
     set ss_activity = $route.kept.ssActivity ?? ""
     call auth_me -> me
     call people_list -> people
+    call agents_list -> agents
     call teams_list {all: true} -> teams
     set backlog = $route.query.backlog == '1' || ($route.kept.backlog ?? false)
     call tasks_board {backlog: $route.query.backlog == '1' || ($route.kept.backlog ?? false), team: $route.kept.ssTeam || null, activity: $route.kept.ssActivity || null} -> board
@@ -58,36 +70,26 @@ on:
     call tasks_board {long: long, most: most, backlog: backlog, team: ss_team || null, activity: ss_activity || null} -> board
   release: call tasks_release -> released
   open: "go '/task?task=' + event.id"
-  move: "call tasks_move {id: event.id, to: event.to} -> moved"
-  hold: "call queue_hold {id: event.id, held: event.held} -> moved"
-  flush: "call queue_flush_one {id: event.id} -> moved"
-  forget: set moved = {}
-  drag(t): |
-    when event.phase == 'end' && held && event.over && event.over != t.kanban: call tasks_move {id: t.id, to: event.over} -> moved
-    when event.phase == 'move' && abs(event.dx) + abs(event.dy) > 4: set held = {id: t.id, name: t.summary, from: t.kanban, over: event.over, x: event.px, y: event.py}
-    when event.phase == 'end': set held = null
 template: |
   <div class="page">
     <SideRail page="board" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
     <div class="main">
     <div class="top">
       <BacklogGate total={b.backlog_count ?? 0} ready={b.ready_count ?? 0} shown={backlog} busy={released.loading ?? false} @show="show" @release="release"/>
-      <p :if="why" class="bad"><span>{why} {moved.data.fix}</span><button type="button" class="quiet" @click="forget">Close</button></p>
       <p :if="board.ok == false" class="bad">{board.data.detail ?? 'The server does not answer.'}</p>
     </div>
     <div class="body">
       <div class="columns">
-        <section :for="c in columns" :key="c.key" class="col {held && held.over == c.key && held.from != c.key ? 'is-over' : ''}" data-drop={c.key}>
-          <header><h2>{c.name}</h2><b>{count(b[c.key + '_count'] ?? 0)}</b></header>
+        <section :for="c in columns" :key="c.key" class="col">
+          <header><KanbanState state={c.key}/><h2>{c.name}</h2><b>{count(b[c.key + '_count'] ?? 0)}</b></header>
           <div class="cards">
-            <KanbanCard :for="t in b[c.key] ?? []" :key="t.id" task={t} dragged={held ? held.id == t.id : false} @open="open" @move="move" @hold="hold" @flush="flush" @drag="drag(t)"/>
+            <KanbanCard :for="t in b[c.key] ?? []" :key="t.id" task={t} agents={agent_look} plan_total={plans[t.team + '/' + t.factory] ?? 0} @open="open"/>
             <p :if="board.data && !len(b[c.key] ?? [])" class="none">{c.none}</p>
             <button :if="(b[c.key + '_count'] ?? 0) > len(b[c.key] ?? []) && !(long == c.key && most >= 350)" type="button" class="quiet more" @click="more(c.key)">Show more of {count(b[c.key + '_count'])}</button>
           </div>
         </section>
       </div>
     </div>
-    <div :if="held" class="ghost" style="left:{held.x + 10}px;top:{held.y + 8}px">{held.name}</div>
     </div>
   </div>
 css: |
@@ -97,8 +99,7 @@ css: |
   .body { flex: 1; min-height: 0; display: flex; }
   .columns { flex: 1; min-width: 0; display: flex; gap: 12px; padding: 12px 14px 14px; overflow-x: auto; }
   .col { flex: 1 0 230px; display: flex; flex-direction: column; min-height: 0; border: 1px solid transparent; border-radius: 12px; background: #0e0e0e; }
-  .col.is-over { border-color: var(--accent); background: var(--accent-tint); }
-  .col header { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px 8px; }
+  .col header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; }
   .col h2 { margin: 0; font-size: 14px; }
   .col header b { color: var(--gray-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
   .cards { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 7px; padding: 0 8px 10px; }
@@ -109,4 +110,3 @@ css: |
   .quiet { border: 1px solid var(--border); background: transparent; border-radius: 7px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
   .more { align-self: center; margin-top: 4px; color: var(--muted); }
   .bad { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; color: var(--pastel-red); font-size: 12.5px; }
-  .ghost { position: absolute; z-index: 9; max-width: 260px; padding: 8px 11px; border: 1px solid var(--accent); border-radius: 9px; background: var(--panel-2); font-size: 13px; pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 8px 24px #000a; }

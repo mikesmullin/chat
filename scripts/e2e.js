@@ -51,8 +51,7 @@ const levers = await js('const q = await (await fetch("/api/queue")).json(); ret
 const patch = (b) => 'await fetch("/api/queue", { method: "PATCH", headers: { "content-type": "application/json" }, body: ' + JSON.stringify(JSON.stringify(b)) + ' }); '
 const line = 'const q = await (await fetch("/api/queue")).json(); '
 const card = (name) => 'const c = [...document.querySelectorAll(".kc")].find(e => e.querySelector(".kc-title").textContent === ' + JSON.stringify(name) + '); '
-const column = (name) => card(name) + 'return c?.closest(".col").dataset.drop'
-const drag = (name, to) => js(card(name) + 'const g = c.querySelector(".kc-grip"), a = g.getBoundingClientRect(), b = document.querySelector("[data-drop=' + to + ']").getBoundingClientRect(); const ev = (t, x, y) => g.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX: x, clientY: y })); ev("pointerdown", a.x + 3, a.y + 3); ev("pointermove", a.x + 20, a.y + 20); ev("pointermove", b.x + 40, b.y + 60); await new Promise(r => setTimeout(r, 60)); const ghost = !!document.querySelector(".ghost"), over = document.querySelector(".is-over")?.dataset.drop; ev("pointerup", b.x + 40, b.y + 60); return [ghost, over]')
+const column = (name) => card(name) + 'return c?.closest(".col").querySelector("h2")?.textContent.toLowerCase()'
 undo = patch(levers)
 await js(patch({ paused: false, mock_per_minute: 0 }))
 await until('the overview shows the levers and three lanes', 'return document.querySelectorAll(".lane").length === 3 && document.querySelector(".qc-pause").textContent === "Pause"')
@@ -64,11 +63,9 @@ await until('the slider sets how many run at once', line + 'return q.throttle ==
 const mine = 'Try the board ' + Date.now()
 const id = await js('const r = await fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ summary: ' + JSON.stringify(mine) + ' }) }); return (await r.json()).id')
 await open('/board')
-await until('Backlog is hidden at first', 'return [...document.querySelectorAll(".col")].map(e => e.dataset.drop).join() === "todo,doing,review,done"')
+await until('Backlog is hidden at first', 'return [...document.querySelectorAll(".col h2")].map(e => e.textContent.toLowerCase()).join() === "todo,doing,review,done"')
 await tap('.bg-quiet')
 await until('and it shows on request', column(mine) + ' === "backlog"')
-await drag(mine, 'todo')
-await until('a task without work to do stays in Backlog, and the board says why', text('.top .bad') + card(mine) + 'return t.includes("no blueprint and no project group") && c.closest(".col").dataset.drop === "backlog" || t')
 await js(card(mine) + 'c.querySelector(".kc-body").click()')
 await tap('.td-prop-project')
 await until('the task offers what could work on it', 'const e = [...document.querySelectorAll(".cp-row")].find(e => e.textContent.includes("Maps")); if (e) e.click(); return !!e || document.querySelector(".cp-list").innerHTML')
@@ -80,14 +77,6 @@ await until('the gate releases it to Todo', column(mine) + ' === "todo"')
 await until('and its turn waits in the queue', 'const r = await (await fetch("/api/queue/turns?state=waiting&limit=500")).json(); return r.some(t => t.task_id === ' + JSON.stringify(id) + ')')
 await tap('.bg-quiet')
 await until('Backlog hides again', 'return document.querySelectorAll(".col").length === 4')
-const dragged = await drag(mine, 'review')
-if (!dragged[0] || dragged[1] !== 'review') throw new Error('FAIL the drag shows no card or no column: ' + JSON.stringify(dragged))
-await until('a drag moves it to Review', column(mine) + ' === "review"')
-await until('and takes it out of the queue', 'const r = await (await fetch("/api/queue/turns?state=waiting&limit=500")).json(); return !r.some(t => t.task_id === ' + JSON.stringify(id) + ')')
-await js(card(mine) + 'c.querySelector(".kc-body").click()')
-await tap('.td-prop-status')
-await until('the status palette offers Todo', 'const e = [...document.querySelectorAll(".cp-row")].find(e => e.textContent.includes("Todo")); if (e) e.click(); return !!e || document.querySelector(".cp-list").innerHTML')
-await until('a task in Review can try again', 'const r = await (await fetch("/api/tasks/' + id + '")).json(); return r.kanban === "todo" || r')
 await open('/')
 await tap('.is-end .qc-small')
 await tap('.is-end .is-danger:not(.qc-nuke)')
@@ -98,7 +87,7 @@ await tap('.qc-armed .qc-small')
 await until('and keeps everything when the answer is no', 'const c = await (await fetch("/api/tasks/counts")).json(); return !document.querySelector(".qc-armed") && c.done > 0 || c')
 await until('the route refuses without a clear yes', 'const r = await fetch("/api/queue/nuke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sure: false }) }); return r.status === 422 || r.status')
 await open('/board')
-await until('and the task is in Done with the reason', card(mine) + 'return c && c.closest(".col").dataset.drop === "done" && c.querySelector(".kc-error").textContent.startsWith("Flushed by") || c?.textContent')
+await until('and the task is in Done with the reason', card(mine) + 'return c && c.closest(".col").querySelector("h2").textContent.toLowerCase() === "done" && c.querySelector(".kc-error").textContent.startsWith("Flushed by") || c?.textContent')
 await js(undo)
 undo = ''
 

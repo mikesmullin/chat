@@ -6,7 +6,7 @@
 |---|---|
 | `/` | What happens now: what came in, what waits for a slot, what runs, and the levers of the queue. Nuke empties the database and keeps the setup |
 | `/inbox` | What came in from other systems, in the look of Slack, a mail program or Jira. Make a task from an item, or delete it |
-| `/board` | The tasks by column. Drag them, release Backlog to Todo, and open one to see what worked on it |
+| `/board` | The tasks by column. Release Backlog to Todo, and open one to see what worked on it |
 | `/cycles` | The cycles of all blueprints. An open one shows its blueprint, the stage where it is, and every visit with the chat that did the work |
 | `/jobs` | The runs of jobs with their stages, their log and what they ask, and everything that starts by itself, with its next time |
 | `/chats` | The chat sessions, also those of cycles and jobs. Begin one, write to it, and take back what still waits in the queue |

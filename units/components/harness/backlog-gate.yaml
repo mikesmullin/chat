@@ -17,7 +17,7 @@ on:
   show: "emit show {shown: !shown}"
 template: |
   <div class="bg">
-    <span class="bg-name"><i class="ph ph-stack"/>Backlog <b>{count(total)}</b></span>
+    <span class="bg-name"><KanbanState state="backlog"/>Backlog <b>{count(total)}</b></span>
     <span class="bg-dots" aria-hidden="true"><i :for="d in dots" :key="d"/><em :if="ready > 24">+{count(ready - 24)}</em></span>
     <span class="bg-say">{total == 0 ? 'nothing waits here' : ready == total ? 'all are ready' : (total - ready) + (total - ready == 1 ? ' has' : ' have') + ' no blueprint or project group'}</span>
     <button type="button" class="bg-quiet" aria-pressed="{shown ? 'true' : 'false'}" @click="show">{shown ? 'Hide' : 'Show'}</button>
@@ -26,7 +26,6 @@ template: |
 css: |
   .bg { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 7px 8px 7px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
   .bg-name { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
-  .bg-name i { color: var(--muted); font-size: 16px; }
   .bg-name b { color: var(--muted); font-variant-numeric: tabular-nums; }
   .bg-dots { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; }
   .bg-dots i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }

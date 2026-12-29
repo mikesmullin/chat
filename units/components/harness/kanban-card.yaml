@@ -1,65 +1,53 @@
 component: kanban-card
 group: Queue
-doc: "One task on the board. The grip drags it to another column, and the menu does the same without a mouse. In Todo it can be flushed or paused by itself."
+doc: "One task on the board. Click it to open its page."
 width: 280px
 height: 170px
 props:
-  task: {type: obj, required: true, doc: "{id, summary, kanban, error, error_message, last_transition_at, team, factory, project, external_key, stage, turn_id, held}, as GET /api/tasks/board has it."}
+  task: {type: obj, required: true, doc: "{id, summary, kanban, error, error_message, last_transition_at, team, factory, project, external_key, stage, agent, stage_done, stage_total, turn_id, held}, as GET /api/tasks/board has it."}
+  agents: {type: obj, default: {}, doc: "The look of agents by handle, each {icon, accent}, for the Presence of the agent that works on the task."}
+  plan_total: {type: num, default: 0, doc: "How many root stages the blueprint of this task has, from the board page. 0 when unknown."}
   selected: {type: bool, doc: Its details are open.}
-  dragged: {type: bool, doc: It is on its way to another column.}
-  now: {type: num, doc: "Another clock than the real one, in milliseconds. The storybook uses it."}
 emits:
   open: "{id}"
-  move: "{id, to}, the column that the user asks for."
-  drag: "{phase, over, px, py, dx, dy}, while the grip is held."
-  hold: "{id, held}, with the id of the turn."
-  flush: "{id}, with the id of the turn."
 derive:
-  names: "{backlog: 'Backlog', todo: 'Todo', doing: 'Doing', review: 'Review', done: 'Done'}"
-  work: "task.factory ? task.team + '/' + task.factory : task.project"
-  menu: "map(filter(['backlog', 'todo', 'doing', 'review', 'done'], k => k != task.kanban), k => {name: k, label: 'Move to ' + names[k]}) + (task.turn_id && task.kanban == 'todo' ? [{name: 'hold', label: task.held ? 'Let it go on' : 'Pause this one'}, {name: 'flush', label: 'Flush this one'}] : [])"
+  key_tail: "task.external_key ? split(task.external_key, ':')[len(split(task.external_key, ':')) - 1] : ''"
+  ticket: "len(split(key_tail, '-')) == 2 && len(split(key_tail, '-')[0]) <= 6 && num(split(key_tail, '-')[1]) != null ? upper(key_tail) : ''"
+  title: "len(split(task.summary, ' ')) > 1 && len(split(split(task.summary, ' ')[0], '-')) == 2 && num(split(split(task.summary, ' ')[0], '-')[1]) != null ? slice(task.summary, len(split(task.summary, ' ')[0]) + 1) : task.summary"
+  total: "plan_total > 0 ? plan_total : (task.stage_total ?? 0)"
+  show_progress: "task.kanban == 'doing' && total > 1"
+  stage_no: "min(total, (task.stage_done ?? 0) + 1)"
+  progress: "total ? round(100 * stage_no / total) : 0"
+  seats: "task.agent ? [{kind: 'agent', handle: task.agent, icon: (agents[task.agent] ?? {}).icon, accentColor: (agents[task.agent] ?? {}).accent}] : []"
 on:
   open: "emit open {id: task.id}"
-  pick: |
-    when event.name == 'hold': emit hold {id: task.turn_id, held: !task.held}
-    when event.name == 'flush': emit flush {id: task.turn_id}
-    when event.name != 'hold' && event.name != 'flush': emit move {id: task.id, to: event.name}
-  drag: "emit drag {phase: event.phase, over: event.over, px: event.px, py: event.py, dx: event.dx, dy: event.dy}"
 template: |
-  <article class="kc {selected ? 'is-on' : ''} {dragged ? 'is-dragged' : ''} {task.error ? 'is-bad' : ''}">
-    <span class="kc-grip" title="Drag it to another column" @drag="drag"><i class="ph ph-dots-six-vertical"/></span>
-    <button type="button" class="kc-body" @click="open">
-      <span class="kc-title">{task.summary}</span>
+  <article class="kc {selected ? 'is-on' : ''} {task.error ? 'is-bad' : ''}" @click="open">
+    <button type="button" class="kc-body">
+      <span class="kc-title">{title}</span>
       <span :if="task.error" class="kc-error">{task.error_message || 'It failed.'}</span>
-      <span class="kc-foot">
-        <span :if="task.kanban == 'doing'" class="kc-stage"><i class="kc-ball"/>{task.stage || 'Starting'}</span>
-        <span :if="task.held" class="kc-held"><i class="ph ph-pause"/>paused</span>
-        <span class="{work ? 'kc-work' : 'kc-none'}">{work || 'nothing to run'}</span>
-      </span>
+      <span :if="show_progress" class="kc-progress"><span class="kc-bar"><span style="width:{progress}%"/></span></span>
+      <span :if="task.held" class="kc-held"><i class="ph ph-pause"/>paused</span>
+      <span :if="ticket || len(seats)" class="kc-foot"><span :if="ticket" class="kc-ticket">{ticket}</span><span :if="len(seats)" class="kc-presence"><Presence participants={seats} agents={agents} cap={4} compact/></span></span>
     </button>
-    <span class="kc-side"><ActionMenu items={menu} icon="dots-three" title="Move it" @pick="pick"/><span class="kc-time"><Reltime at={task.last_transition_at} title="In this column since" now={now}/></span></span>
   </article>
 css: |
-  .kc { display: flex; align-items: stretch; border: 1px solid var(--border); border-radius: 9px; background: var(--panel); }
+  .kc { position: relative; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 9px; background: var(--panel); cursor: pointer; }
   .kc:hover { border-color: var(--line-2); }
   .kc.is-on { border-color: var(--accent); }
-  .kc.is-dragged { opacity: .35; }
-  .kc-grip { display: flex; align-items: center; padding: 0 1px 0 4px; color: var(--mjs-gray); cursor: grab; }
-  .kc-grip:hover { color: var(--text); }
-  .kc-body { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; padding: 9px 4px 9px 3px; border: 0; background: none; text-align: left; cursor: pointer; }
+  .kc-body { display: flex; flex-direction: column; gap: 5px; width: 100%; min-width: 0; padding: 9px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: inherit; }
   .kc-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
   .kc-error { color: var(--pastel-red); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .kc-foot { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; color: var(--gray-dim); white-space: nowrap; }
-  .kc-work { overflow: hidden; text-overflow: ellipsis; }
-  .kc-none { color: var(--pastel-amber); }
-  .kc-stage { display: inline-flex; align-items: center; gap: 5px; color: var(--pastel-green); }
-  .kc-ball { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-  .kc-held { display: inline-flex; align-items: center; gap: 3px; color: var(--warn); }
-  .kc-side { display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; padding: 6px 8px 8px 0; }
-  .kc-time { font-size: 11.5px; color: var(--gray-dim); font-variant-numeric: tabular-nums; }
+  .kc-progress { display: flex; align-items: center; margin-top: 6px; }
+  .kc-bar { flex: 1; min-width: 0; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--gray-dim) 25%, transparent); overflow: hidden; }
+  .kc-bar > span { display: block; height: 100%; background: var(--accent); }
+  .kc-held { display: inline-flex; align-items: center; gap: 3px; margin-top: 6px; font-size: 11.5px; color: var(--warn); }
+  .kc-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-width: 0; }
+  .kc-ticket { font: 600 11px var(--mono); letter-spacing: .04em; color: var(--gray-dim); text-transform: uppercase; }
+  .kc-presence { display: inline-flex; margin-left: auto; }
 states:
-  - {name: Doing, props: {now: 1798300830000, task: {id: a1, summary: "MAP-31 Show the scale of the map", kanban: doing, team: mock, factory: delivery, stage: Build it, last_transition_at: 1798300800000}}}
-  - {name: Todo and paused, props: {now: 1798300830000, task: {id: a2, summary: "ann: The map jumps two levels when I scroll once. Since this morning.", kanban: todo, team: mock, factory: triage, turn_id: 4, held: true, last_transition_at: 1798300230000}}}
-  - {name: Flushed, props: {now: 1798300830000, task: {id: a3, summary: "Mail: how do I print a map?", kanban: done, error: true, error_message: Flushed by ann., team: mock, factory: support, last_transition_at: 1798297230000}}}
-  - {name: Nothing to run, props: {selected: true, now: 1798300830000, task: {id: a4, summary: "Write launch announcement", kanban: backlog, last_transition_at: 1798200830000}}}
-  - {name: Dragged, props: {selected: false, dragged: true, now: 1798300830000, task: {id: a5, summary: "Name the source of every layer", kanban: review, project: Maps, last_transition_at: 1798300530000}}}
+  - {name: Doing, props: {plan_total: 3, agents: {builder: {icon: hammer, accent: '#7dcfc1'}}, task: {id: a1, summary: "MAP-31 Show the scale of the map", kanban: doing, team: mock, factory: delivery, external_key: 'jira:MAP-31', stage: 'Build it', agent: builder, stage_done: 1, stage_total: 1, last_transition_at: 1798300800000}}}
+  - {name: Doing without stages, props: {task: {id: a6, summary: "Wrong street name", kanban: doing, external_key: 'email:conversation-16156', stage: Reply, agent: planner, stage_done: 0, stage_total: 0, last_transition_at: 1798300800000}}}
+  - {name: Todo and paused, props: {task: {id: a2, summary: "ann: The map jumps two levels when I scroll once. Since this morning.", kanban: todo, team: mock, factory: triage, turn_id: 4, held: true, last_transition_at: 1798300230000}}}
+  - {name: Flushed, props: {task: {id: a3, summary: "Mail: how do I print a map?", kanban: done, error: true, error_message: Flushed by ann., team: mock, factory: support, last_transition_at: 1798297230000}}}
+  - {name: Nothing to run, props: {selected: true, task: {id: a4, summary: "Write launch announcement", kanban: backlog, last_transition_at: 1798200830000}}}

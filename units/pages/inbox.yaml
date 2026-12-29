@@ -130,7 +130,7 @@ template: |
           <header class="item-head"><span>{item.source}{item.event ? ' · ' + item.event : ''}</span><button :if="item.kind" type="button" class="quiet" aria-pressed="{raw ? 'true' : 'false'}" @click="see">{raw ? 'Show the card' : 'Show the JSON'}</button><button type="button" class="cross" aria-label="Close" @click="close"><i class="ph ph-x"/></button></header>
           <ItemCard :for="t, k in thread" :key="t.id" item={t} head={k == 0} current={len(thread) > 1 && t.id == sel} raw={raw}/>
           <div class="acts">
-            <a :for="t in item.tasks ?? []" :key="t.id" class="task" href="/task?task={t.id}"><i class="ph ph-kanban"/><span>{t.summary}</span><b>{names[t.kanban]}</b></a>
+            <a :for="t in item.tasks ?? []" :key="t.id" class="task" href="/task?task={t.id}"><KanbanState state={t.kanban}/><span>{t.summary}</span><b>{names[t.kanban]}</b></a>
             <div :if="!len(item.tasks ?? [])" class="make">
               <h3>Make a task from it</h3>
               <Dropdown value={chosen.label ?? ''} options={choices} fallback="Choose a blueprint or a project group" icon="flow-arrow" @pick="work"/>

@@ -76,7 +76,7 @@ template: |
     <div class="body">
       <QueueControls :if="line.data" line={q} todo={n.todo ?? 0} busy={burst.loading ?? false} nuking={nuked.loading ?? false} @nuke="nuke" @pause="pause" @throttle="throttle" @rate="rate" @flush="flush" @burst="burst"/>
       <p :if="failed" class="bad">{failed.data.detail ?? 'The server does not answer.'} {failed.data.fix}</p>
-      <nav class="tasks" aria-label="Tasks by column"><a :for="c in columns" :key={c[0]} href={c[0] == 'backlog' ? '/board?backlog=1' : '/board'}><span>{c[1]}</span><b>{count(n[c[0]] ?? 0)}</b></a></nav>
+      <nav class="tasks" aria-label="Tasks by column"><a :for="c in columns" :key={c[0]} href={c[0] == 'backlog' ? '/board?backlog=1' : '/board'}><KanbanState state={c[0]}/><span>{c[1]}</span><b>{count(n[c[0]] ?? 0)}</b></a></nav>
       <div class="flow">
         <section class="lane"><header><h2>Came in</h2><span>the newest first</span></header>
           <div class="rows"><DeliveryRow :for="e in entries" :key="e.id" entry={e} @open="open"/><p :if="recent.ok && !len(entries)" class="none">Nothing came in yet. Other systems send events to /wh/&lt;team&gt;/&lt;name&gt;.</p></div>
@@ -96,7 +96,7 @@ css: |
   .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px; overflow: auto; }
   .tasks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 12px; background: var(--panel); flex: none; }
-  .tasks a { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 9px 16px; color: var(--muted); font-size: 13px; }
+  .tasks a { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 16px; color: var(--muted); font-size: 13px; }
   .tasks a + a { border-left: 1px solid var(--line); }
   .tasks a:hover { color: var(--text); background: var(--panel-2); }
   .tasks b { color: var(--text); font-size: 16px; font-variant-numeric: tabular-nums; }

@@ -12,7 +12,7 @@ state:
 derive:
   groups: "group(data.tasks ?? [], t => t.column)"
   group_names: "keys(groups)"
-  icons: "{Backlog: 'stack', Todo: 'circle', Doing: 'circle-notch', Review: 'eye', Done: 'check-circle'}"
+  kanban_keys: "{Backlog: 'backlog', Todo: 'todo', Doing: 'doing', Review: 'review', Done: 'done'}"
 emits:
   view: "{view}, the timeline view."
   toggle: "{task_id}, toggle a review row."
@@ -44,7 +44,7 @@ template: |
         <div class="tw-legend"><span>Agent work</span><span>Construction tape</span><span>Person work</span><span>Review wait</span></div>
         <div class="tw-rows">
           <div :for="name in group_names" :key="name" class="tw-group">
-            <div class="tw-group-head"><i class="ph ph-{icons[name] ?? 'circle'}"/><h4>{name}</h4><span>{len(groups[name])}</span></div>
+            <div class="tw-group-head"><KanbanState state={kanban_keys[name] ?? 'todo'} size={14}/><h4>{name}</h4><span>{len(groups[name])}</span></div>
             <div :for="task in groups[name]" :key="task.id">
               <TaskRow task={task} timeline={data.timeline} expanded={open_id == task.id} @toggle="toggle(task)" @approve="approve(task.id)" @request_changes="request_changes(task.id)"/>
             </div>
@@ -89,7 +89,6 @@ css: |
   .tw-group { margin-top: 10px; }
   .tw-group-head { display: flex; justify-content: flex-start; align-items: center; gap: 6px; padding: 5px 0; color: var(--gray-dim); font-size: 11px; }
   .tw-group-head h4 { color: #fff; font-weight: 700; }
-  .tw-group-head i { font-size: 14px; }
   .tw-foot { margin: 10px 0 0; color: var(--gray-dim); font-size: 11px; }
   .tw-side { display: flex; flex-direction: column; gap: 10px; }
   .tw-agent-head { display: flex; align-items: center; gap: 8px; }

@@ -9,8 +9,8 @@ const BUNDLE: str = r#"{"rev":"1","units":[
   "template":"<main><Box title=\"{plural(len(rows), 'row')}\"><Tick :for=\"r in rows\" :key=\"r.id\" label={r.id} on={r.on} @flip=\"flip(r.id)\"/></Box><p :if=\"last\">last {last}</p><p :else>none</p><b @click=\"back\">b</b><i @click=\"drop\">d</i><u @click=\"ask\">{got.loading ? 'wait' : got.data.name ?? '-'}</u></main>"}
 ],"ops":{"things_get":{"method":"GET","path":"/api/things/{id}","in":{"id":"path","q":"query","note":"body"}}}}"#
 
-/// Until a page says another title, it has its own name in the window.
-priv fn assert_title(a: App) { assert a.rt.cmds == ["{\"do\":\"title\",\"text\":\"home\"}"] }
+/// Until a page says another title, it has its own name in the window, with the ` | Chat` suffix.
+priv fn assert_title(a: App) { assert a.rt.cmds == ["{\"do\":\"title\",\"text\":\"home | Chat\"}"] }
 
 priv fn start() -> App fails { BadJson } {
     let a = App.new()
@@ -34,6 +34,11 @@ priv fn dom(a: App, tag: str, skip: u64 = 0) -> u32 {
     let n: u64 = 0
     for x in a.rt.old.nodes { if same(a.rt.old.of(x.tag), tag) { if n == skip { return x.dom }; n += 1 } }
     0
+}
+
+test "a tab title gets the Chat suffix, or is the bare name" {
+    assert tab_title("") == "Chat"
+    assert tab_title("Board") == "Board | Chat"
 }
 
 test "units have no issues" {

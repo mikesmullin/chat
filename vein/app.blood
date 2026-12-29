@@ -175,7 +175,7 @@ priv fn Rt.compact(mut rt: Rt) {
 // ── Drawing ─────────────────────────────────────────────────────────────────────────────────────
 
 pub fn App.open(mut a: App, page: str) {
-    if a.page != page { a.page = page.clone(); a.rt.kept = Map.new(); a.rt.insts.clear(); a.rt.touched.clear(); a.rt.forget_derived(); a.rt.marked = 0; a.rt.command("title", "text", page) }
+    if a.page != page { a.page = page.clone(); a.rt.kept = Map.new(); a.rt.insts.clear(); a.rt.touched.clear(); a.rt.forget_derived(); a.rt.marked = 0; a.rt.command("title", "text", tab_title(page)) }
     a.rt.touch(0)
     a.rt.dirty = true
 }
@@ -699,7 +699,7 @@ priv fn Rt.fire(mut rt: Rt, lib: Lib, inst: u64, handler: u32, args: Val, event:
                 rt.request(op, v, lib.code.syms[s.sym.to_u64()])
             },
             .Copy => { let t = rt.shown(v); rt.command("copy", "text", t) },
-            .Title => { let t = rt.shown(v); rt.command("title", "text", t) },
+            .Title => { let t = rt.shown(v); rt.command("title", "text", tab_title(t)) },
             .Go => { let t = rt.shown(v); rt.command("go", "to", t) },
             .Reveal => { let t = rt.shown(v); rt.command("reveal", "id", t) },
             .Query => { let t = rt.heap.json_str(v); rt.command("query", "set", t) },
@@ -729,6 +729,9 @@ priv fn Rt.shown(rt: Rt, v: Val) -> str {
     rt.heap.show(v, mut out)
     std.bytes.Bytes.into_str_lossy(move out)
 }
+
+/// The title of the tab: `{{title}} | Chat`, or the bare app name when a page gives none.
+priv fn tab_title(t: str) -> str { if t.is_empty() { "Chat" } else { "${t} | Chat" } }
 
 priv fn Rt.command(mut rt: Rt, verb: str, key: str, text: str) {
     let out = std.bytes.Bytes.new()

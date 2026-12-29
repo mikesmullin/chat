@@ -43,6 +43,8 @@ blood-browser 0.1.3
 
 Two versions are running in the VS Code browser: the Rust one at http://127.0.0.1:3020/ and this one at http://127.0.0.1:3041/. The Rust one is the reference; do not change it.
 
+If you're asked to log in, you can log in as the admin user "Mike".
+
 ```console
 $ ./scripts/dev.sh
 ok: built vein.web -> web/public/vein.wasm
