@@ -10,7 +10,7 @@ emits:
   open: "{id}"
 derive:
   tone: "{running: 'working', success: 'done', error: 'error'}[chat.status] ?? 'idle'"
-  icon: "{cycle: 'flow-arrow', stage: 'robot', job: 'stack', measure: 'scales'}[chat.kind] ?? 'chat-circle'"
+  icon: "{cycle: 'flow-arrow', stage: 'robot', job: 'briefcase', measure: 'scales'}[chat.kind] ?? 'chat-circle'"
 on:
   open: "emit open {id: chat.id}"
 template: |

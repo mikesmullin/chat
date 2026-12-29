@@ -9,7 +9,7 @@ props:
 emits:
   run: "{id}, to start it now."
 derive:
-  icon: "{cycle: 'flow-arrow', chat: 'chats-circle', job: 'stack'}[item.starts] ?? 'lightning'"
+  icon: "{cycle: 'flow-arrow', chat: 'chats-circle', job: 'briefcase'}[item.starts] ?? 'lightning'"
   what: "{cycle: 'a cycle of ' + item.target, chat: 'a chat in ' + item.target, job: 'the job ' + item.target}[item.starts] ?? ''"
   secs: "item.next_run_at ? max(0, round((item.next_run_at - (now ?? $now)) / 1000)) : 0"
   next: "!item.enabled ? 'off' : item.next_run_at ? (secs < 100 ? 'in ' + secs + ' s' : secs < 6000 ? 'in ' + round(secs / 60) + ' min' : secs < 172800 ? 'in ' + round(secs / 3600) + ' h' : 'in ' + round(secs / 86400) + ' days') : len(item.webhooks ?? []) ? 'waits' : 'not planned'"

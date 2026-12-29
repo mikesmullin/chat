@@ -259,6 +259,17 @@ switch error template <button @click>: there is no handler `toggel` in `on`
 
 A browser without a window. Use it first; it needs no setup.
 
+**Preferred: the MCP tools, one call at a time.** `blood-browser` is registered in `~/.pi/agent/mcp.json` as `blood-browser` (`blood-browser mcp --allow-private-networks`, `exposure: direct`), so its tools are `mcp__blood_browser__*`: `goto`, `tree`, `elements`, `find`, `click`, `fill`, `select`, `check`, `press`, `hover`, `scroll`, `wait`, `evaluate`, `extract`, `markdown`, `html`, `screenshot`, `links`, `forms`, `structured_data`, `cookies`, `tabs`, `upload`, `search`. If they are not in this session, `/reload`.
+
+Make **one call, look at what it says, then make the next**. Do not batch a whole visit into one `blood-browser run` script: an error only surfaces at the end, and a fresh `run` starts with no login, cookies or `localStorage`. The MCP session keeps them, so log in once and keep going. A typical visit:
+
+1. `goto` the page, then `tree` (or `elements`) for refs. `elements` sometimes says `No matches`; `tree` gives stable refs like `e4`, `e6`.
+2. `fill` / `click` by ref, or by a selector that fits exactly one element. Palette rows: `.cp-list .cp-row:nth-child(n)`.
+3. `wait` for the selector before reading it. A pill is not drawn the moment `goto` returns.
+4. `evaluate` one value to check state (the pill text and `localStorage.getItem('kept')`, say), then decide the next call.
+
+For example, to check that a filter holds after a reload: `goto /login`, `tree`, `fill` the name, `click` Sign in, `evaluate` `location.href`, `goto /cycles`, `wait` for `.kind-pill`, `evaluate` its text, `click` it, `evaluate` the `.cp-row` labels, `click` one row, `evaluate` the pill and `kept`, `goto /cycles` again, `wait`, `evaluate` again. Each step was seen before the next was made.
+
 **A picture of one component in all its states.** Then open the picture and look at it. The canvas is at 1:1, so give a large component a larger window.
 
 ```console
@@ -266,7 +277,7 @@ $ scripts/shot.sh switch /tmp/switch.png
 $ scripts/shot.sh pr-panel /tmp/pr-panel.png 2400x3600
 ```
 
-**One value or some text from a page:**
+**One value or some text from a page**, one shot, no session:
 
 ```console
 $ blood-browser eval 'http://127.0.0.1:3041/storybook?find=switch' --settle-ms 20000 --script 'document.querySelectorAll("figure").length'
@@ -279,27 +290,11 @@ Off
 …
 ```
 
-**Click and type**, with a script. It is the body of an async function with `page`, not Node.
-
-```js
-// /tmp/try.js
-await page.goto('http://127.0.0.1:3041/storybook?find=switch')
-await page.wait({ selector: 'figure' })
-await page.fill({ selector: '.find', value: 'tab-bar' })
-await page.wait(300)
-return await page.evaluate(() => [location.search, document.querySelectorAll('figure').length])
-```
-
-```console
-$ blood-browser run /tmp/try.js --allow-private-networks
-["?find=tab-bar",2]
-```
-
-`page` has: `goto search markdown html screenshot links tree elements forms structured_data find click hover fill select check press scroll wait extract evaluate cookies tabs upload`.
+`blood-browser run` is for `scripts/e2e.js` and other reproducible scripts, not for looking at a page. A script is the body of an async function with `page`, not Node; `page` has the same names as the MCP tools above.
 
 | What it says | What it means |
 |---|---|
-| `goto: Navigation failed: net::ERR_BLOCKED_BY_CLIENT` | `run` refuses this machine without `--allow-private-networks` |
+| `goto: Navigation failed: net::ERR_BLOCKED_BY_CLIENT` | The browser refuses this machine without `--allow-private-networks`. The MCP server is started with it; a `run` needs the flag too |
 | `fill: No match` | The page has not drawn yet. `wait` for a selector first |
 | `click: More than one match` | A selector has to fit one element. `tap` in `scripts/e2e.js` takes the first |
 | `evaluate: Timed out` | Too many elements. Open `/storybook?find=<name>` or `?collection=<name>`. A search with 50 answers or more draws none of them |

@@ -49,11 +49,12 @@ on:
     set rail_w = $route.kept.railW ?? 240
     set ss_team = $route.kept.ssTeam ?? ""
     set ss_activity = $route.kept.ssActivity ?? ""
+    set tab = ($route.kept.jobTab == 'active' || $route.kept.jobTab == 'blocked' || $route.kept.jobTab == 'success' || $route.kept.jobTab == 'failure' || $route.kept.jobTab == 'aborted') ? $route.kept.jobTab : ''
     call auth_me -> me
     call people_list -> people
     call teams_list {all: true} -> teams
     set sel = $route.query.run ?? ''
-    call jobs_runs {kind: 'job', limit: 100} -> list
+    call jobs_runs {kind: 'job', state: tab || null, limit: 100} -> list
     call automations_all -> clock
     call jobs_list -> jobs
     when sel: call jobs_run {id: sel, journal: 500} -> one
@@ -72,6 +73,7 @@ on:
   close_palette: set palette_open = false
   tab_pick: |
     set tab = event.value
+    keep {jobTab: event.value}
     set palette_open = false
     set limit = 100
     call jobs_runs {kind: 'job', state: event.value || null, limit: 100} -> list
@@ -98,7 +100,7 @@ template: |
     <div class="main">
     <div class="body {sel ? 'has-one' : ''}">
       <section class="side">
-        <div class="tools"><div class="line"><h2>Runs</h2><a class="quiet" href="/jobs"><i class="ph ph-clock"/>What starts them</a></div><div><button type="button" class="kind-pill" aria-haspopup="dialog" @click="open_palette"><i class="ph ph-{tab_icon}"/><span>{tab_label}</span><i class="ph ph-caret-down kind-caret"/></button></div></div>
+        <div class="tools"><div class="line"><h2>Runs</h2><a class="quiet" href="/jobs"><i class="ph ph-clock"/>What starts them</a></div><div><button type="button" class="kind-pill" aria-haspopup="dialog" @click="open_palette"><i class="ph ph-{tab_icon}"/><span>{tab_label}</span></button></div></div>
         <div class="rows">
           <JobRunRow :for="r in rows" :key="r.id" run={r} selected={sel == str(r.id)} now={$now} @open="open"/>
           <p :if="list.ok && !len(rows)" class="none">{tab ? 'No run fits.' : 'No job ran yet.'}</p>
@@ -113,7 +115,7 @@ template: |
         <h2>Starts by itself</h2>
         <div class="list"><ClockRow :for="a in clock.data ?? []" :key="a.id" item={a} busy={begun.loading ?? false} now={$now} @run="fire"/><p :if="clock.ok && !len(clock.data)" class="none">No automation yet. Each one is a file in teams/&lt;team&gt;/&lt;activity&gt;/automations.</p></div>
         <h2>Jobs</h2>
-        <div class="list"><div :for="j in known" :key="j.id" class="job"><i class="ph ph-stack"/><span class="job-main"><b>{j.name}</b><small>{j.description}</small></span><span class="job-of">{j.team}/{j.activity}</span><button type="button" class="quiet" disabled={put.loading ?? false} @click="start(j.id)"><i class="ph ph-play"/>Run</button></div></div>
+        <div class="list"><div :for="j in known" :key="j.id" class="job"><i class="ph ph-briefcase"/><span class="job-main"><b>{j.name}</b><small>{j.description}</small></span><span class="job-of">{j.team}/{j.activity}</span><button type="button" class="quiet" disabled={put.loading ?? false} @click="start(j.id)"><i class="ph ph-play"/>Run</button></div></div>
       </section>
     </div>
     </div>
@@ -129,7 +131,6 @@ css: |
   .kind-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 12.5px; cursor: pointer; }
   .kind-pill:hover { background: var(--panel); }
   .kind-pill .ph { font-size: 13px; }
-  .kind-caret { font-size: 11px; color: var(--gray-dim); }
   .rows { flex: 1; min-height: 0; overflow: auto; }
   .quiet { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; }
   .quiet:hover { background: var(--panel-2); }

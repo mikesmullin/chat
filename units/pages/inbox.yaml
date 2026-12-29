@@ -49,12 +49,13 @@ on:
     set rail_w = $route.kept.railW ?? 240
     set ss_team = $route.kept.ssTeam ?? ""
     set ss_activity = $route.kept.ssActivity ?? ""
+    set list = $route.query.list || ($route.kept.inboxList ?? '')
+    set kind = ($route.kept.inboxKind == 'slack' || $route.kept.inboxKind == 'mail' || $route.kept.inboxKind == 'ticket' || $route.kept.inboxKind == 'other') ? $route.kept.inboxKind : ''
     call auth_me -> me
     call people_list -> people
     call teams_list {all: true} -> teams
-    set list = $route.query.list ?? ''
     call inbox_lists -> lists
-    call inbox_all {list: $route.query.list || null, kind: kind || null, limit: 100, team: ss_team || null, activity: ss_activity || null} -> items
+    call inbox_all {list: list || null, kind: kind || null, limit: 100, team: ss_team || null, activity: ss_activity || null} -> items
   live: |
     when event.topic == 'inbox' || event.topic == 'all': call inbox_lists -> lists
     when event.topic == 'inbox' || event.topic == 'all': call inbox_all {list: list || null, kind: kind || null, find: find || null, limit: limit, team: ss_team || null, activity: ss_activity || null} -> items
@@ -64,6 +65,7 @@ on:
   close_palette: set palette_open = false
   list_pick: |
     set list = event.value
+    keep {inboxList: event.value}
     set palette_open = false
     set limit = 100
     query {list: event.value || null}
@@ -72,6 +74,7 @@ on:
   close_kind_palette: set kind_palette_open = false
   kind_pick: |
     set kind = event.value
+    keep {inboxKind: event.value}
     set kind_palette_open = false
     set limit = 100
     call inbox_all {list: list || null, kind: event.value || null, find: find || null, limit: 100, team: ss_team || null, activity: ss_activity || null} -> items

@@ -1,6 +1,6 @@
 collection: jobs
 title: Jobs
-icon: stack
+icon: briefcase
 doc: Scripts in stages, with their runs, their log and what they ask.
 cover: {component: job-card, state: "With a schedule"}
 components:
