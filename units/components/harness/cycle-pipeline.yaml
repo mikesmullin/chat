@@ -69,17 +69,17 @@ template: |
       <div class="cp-title" @click="toggle"><i class="ph {collapsed ? 'ph-caret-right' : 'ph-caret-down'} cp-chev"/><span>Stages <span class="cp-sub">{len(col3)} stages · {len(jobs)} jobs</span></span></div>
       <div :if="hoveredEdge" class="cp-edge-readout"><i class="ph ph-paper-plane-tilt"/><span>{hoveredEdge.backward ? hoveredEdge.toTitle : hoveredEdge.fromTitle}<i class="ph ph-{hoveredEdge.backward ? 'arrow-left' : 'arrow-right'} cp-edge-arrow"/>{hoveredEdge.backward ? hoveredEdge.fromTitle : hoveredEdge.toTitle}<span :if="hoveredEdge.when" class="cp-edge-when">: {hoveredEdge.when}</span></span></div>
       <div :if="!collapsed && !hoveredEdge" class="cp-legend">
-        <span class="lg"><i class="lg-dot lg-done"/></span>done
-        <span class="lg"><i class="lg-dot lg-run"/></span>running
-        <span class="lg"><i class="lg-dot lg-queue"/></span>queued
-        <span class="lg"><i class="lg-dot lg-appr"/></span>needs approval
+        <span class="lg"><StageState tone="done" title="done"/>done</span>
+        <span class="lg"><StageState tone="working" title="running"/>running</span>
+        <span class="lg"><StageState tone="idle" title="queued"/>queued</span>
+        <span class="lg"><StageState tone="blocked" title="needs approval"/>needs approval</span>
       </div>
     </div>
     <div :if="!collapsed" class="cp-cols" style="--cw: {len(col3) > 0 ? 100 / len(col3) : 100}cqw; --edge: {len(col3) > 0 ? 20 / len(col3) : 20}cqw; --pad: {len(col3) > 0 ? 14 / (3 * len(col3)) : 4.6667}cqw">
       <svg class="cp-edges" width="100%" height={str(eH)} viewBox="0 0 {eW} {eH}" preserveAspectRatio="none"><g :for="e in geoms" :key="e.key" class="{hovered == e.key ? 'is-hovered' : ''}" @enter="over(e.key)" @leave="out"><path class="cp-edge tone-{e.tone}" d={e.d} vector-effect="non-scaling-stroke"/><path class="cp-arrow tone-{e.tone}" d={e.arrow}/><path class="cp-edge-hit" d={e.d}/></g></svg>
       <div :for="c in col3" :key="c.path" class="cp-col st-{c.state}" @click="pick(c.path)">
         <div class="cp-head">
-          <span class="cp-dot"/><span class="cp-name">{c.title}</span>
+          <StageState tone={c.state == 'success' ? 'done' : c.state == 'running' ? 'working' : c.state == 'approval' ? 'blocked' : 'idle'} title={c.state}/><span class="cp-name">{c.title}</span>
           <span :if="c.state == 'queued'" class="cp-note">queued</span>
           <span :if="c.appr > 0" class="cp-note cp-appr">{c.appr} approval</span>
           <span :if="c.dur" class="cp-dur">{c.dur}</span>
@@ -88,7 +88,7 @@ template: |
         <div class="cp-bar"><span class="cp-fill" style="width:{c.pct}%"/></div>
         <div class="cp-cards">
           <div :for="k in c.cards" :key="k.path" class="cp-card st-{k.st}">
-            <span class="cp-ico"><i class="ph ph-{contains(['success'], k.st) ? 'check-circle' : k.st == 'blocked' ? 'seal-question' : 'circle'}"/></span>
+            <span class="cp-ico"><StageState tone={k.st == 'success' ? 'done' : k.st == 'failure' || k.st == 'aborted' ? 'error' : contains(['running', 'posting', 'stopping'], k.st) ? 'working' : k.st == 'blocked' ? 'blocked' : 'idle'} title={k.st}/></span>
             <span class="cp-card-main">
               <b>{k.title}</b>
               <small>{k.dur ? k.dur : k.worker}</small>
@@ -111,11 +111,6 @@ css: |
   .cp-sub { color: var(--gray-dim); font: 500 12px var(--mono); margin-left: 6px; }
   .cp-legend { display: flex; gap: 14px; color: var(--gray-dim); font-size: 11.5px; }
   .lg { display: inline-flex; align-items: center; gap: 5px; }
-  .lg-dot { width: 8px; height: 8px; border-radius: 50%; }
-  .lg-done { background: var(--pastel-green, #a8e4b4); }
-  .lg-run { background: var(--accent); }
-  .lg-queue { background: var(--gray-dim); }
-  .lg-appr { background: #f5d8a6; }
   .cp-stats { display: flex; gap: 26px; justify-content: flex-end; }
   .cp-stat { display: flex; flex-direction: column; gap: 2px; }
   .cp-stat-k { color: var(--gray-dim); font-size: 11px; }
@@ -156,10 +151,6 @@ css: |
   .cp-col.st-running { background: color-mix(in srgb, var(--accent) 7%, transparent); }
   .cp-col.st-approval { background: color-mix(in srgb, #f5d8a6 6%, transparent); }
   .cp-head { display: flex; align-items: center; gap: 8px; min-width: 0; align-self: flex-start; width: calc(100% + var(--edge) - var(--pad)); }
-  .cp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gray-dim); }
-  .cp-col.st-running .cp-dot { background: var(--accent); }
-  .cp-col.st-success .cp-dot { background: var(--pastel-green, #a8e4b4); }
-  .cp-col.st-approval .cp-dot { background: #f5d8a6; }
   .cp-name { font: 650 13px var(--mono); color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cp-note { color: var(--gray-dim); font: 500 11px var(--mono); }
   .cp-note.cp-appr { color: #f5d8a6; }

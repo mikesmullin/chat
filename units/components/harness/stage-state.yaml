@@ -1,0 +1,46 @@
+component: stage-state
+group: Factory
+doc: "The domino that says how a stage is doing: green and checked when done, amber with pulsing pips while running, gray and quiet while queued, amber with pause bars while it needs approval, and red with a cross when it failed. The shape is a domino tile, where a chat session has the chat bubble of SessionState and a cycle has the fan blade of CycleState."
+props:
+  tone: {type: enum, options: [done, working, idle, error, blocked], default: idle}
+  title: {type: str, default: "", doc: What the pointer shows.}
+template: |
+  <span class="ui-state-root {tone}" title={title}>
+    <svg class="stage-domino" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path :if="tone == 'done' || tone == 'error' || tone == 'working'" class="domino-fill" d="M5.1 1.1 H10.9 C11.95 1.1 12.8 1.95 12.8 3 V13 C12.8 14.05 11.95 14.9 10.9 14.9 H5.1 C4.05 14.9 3.2 14.05 3.2 13 V3 C3.2 1.95 4.05 1.1 5.1 1.1 Z"/>
+      <path :else class="domino-outline" d="M5.1 1.1 H10.9 C11.95 1.1 12.8 1.95 12.8 3 V13 C12.8 14.05 11.95 14.9 10.9 14.9 H5.1 C4.05 14.9 3.2 14.05 3.2 13 V3 C3.2 1.95 4.05 1.1 5.1 1.1 Z" fill="none" stroke="currentColor" stroke-width="1.35"/>
+      <path class="domino-divider" d="M3.2 8 H12.8" fill="none" stroke="currentColor" stroke-width="1.15"/>
+      <circle class="domino-pip" cx="8" cy="4.55" r=".85"/>
+      <g :if="tone == 'working'">
+        <circle class="domino-pip" cx="6.3" cy="11.35" r=".85"><animate attributeName="opacity" values=".25;1;.25" keyTimes="0;.5;1" dur=".9s" repeatCount="indefinite"/></circle>
+        <circle class="domino-pip" cx="9.7" cy="11.35" r=".85"><animate attributeName="opacity" values=".25;1;.25" keyTimes="0;.5;1" dur=".9s" begin=".22s" repeatCount="indefinite"/></circle>
+      </g>
+      <g :else>
+        <circle :if="tone == 'idle'" class="domino-pip" cx="8" cy="11.35" r=".85"/>
+        <path :if="tone == 'done'" class="state-mark" d="M6.05 11.65 L7.35 12.95 L9.95 10.35" fill="none" stroke="var(--bg, #080808)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+        <path :if="tone == 'error'" class="state-mark" d="M6.45 10.35 L9.55 13.45 M9.55 10.35 L6.45 13.45" fill="none" stroke="var(--bg, #080808)" stroke-width="1.35" stroke-linecap="round"/>
+        <path :if="tone == 'blocked'" class="state-mark" d="M6.95 10.5 V13.1 M9.05 10.5 V13.1" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+      </g>
+    </svg>
+  </span>
+css: |
+  .ui-state-root {
+    position: relative; display: inline-flex; align-items: center; justify-content: center;
+    width: 14px; height: 14px; flex: 0 0 auto;
+  }
+  .ui-state-root.done { color: var(--pastel-green, #22c55e); }
+  .ui-state-root.working { color: var(--pastel-amber); }
+  .ui-state-root.idle { color: var(--gray-dim); }
+  .ui-state-root.error { color: var(--danger, #d9534f); }
+  .ui-state-root.blocked { color: var(--pastel-amber, #f5d8a6); }
+  .stage-domino { display: block; overflow: visible; }
+  .domino-fill { fill: currentColor; }
+  .ui-state-root.done .domino-divider, .ui-state-root.error .domino-divider, .ui-state-root.working .domino-divider { stroke: var(--bg, #080808); opacity: .55; }
+  .ui-state-root.done .domino-pip, .ui-state-root.error .domino-pip, .ui-state-root.working .domino-pip { fill: var(--bg, #080808); }
+  .ui-state-root.idle .domino-pip, .ui-state-root.blocked .domino-pip { fill: currentColor; opacity: .55; }
+states:
+  - {name: Done, props: {tone: done, title: success}}
+  - {name: Working, props: {tone: working, title: running}}
+  - {name: Idle, props: {tone: idle, title: queued}}
+  - {name: Error, props: {tone: error, title: failure}}
+  - {name: Blocked, props: {tone: blocked, title: needs approval}}
