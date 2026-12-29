@@ -20,6 +20,8 @@ state:
   projects: {}
   sel: ""
   kind: chat
+  group: ""
+  sort: active
   find: ""
   limit: 100
   draft: ""
@@ -30,11 +32,20 @@ state:
   group_name: ""
   made_group: {}
   palette_open: false
+  group_palette_open: false
+  sort_palette_open: false
 derive:
   kind_options: "[{value: '', label: 'All', icon: 'list-checks'}, {value: 'chat', label: 'Chats', icon: 'chat-circle'}, {value: 'cycle', label: 'Coordinators', icon: 'flow-arrow'}, {value: 'stage', label: 'Workers', icon: 'robot'}, {value: 'job', label: 'Jobs', icon: 'stack'}, {value: 'measure', label: 'Quality', icon: 'scales'}]"
   kind_label: "(find(kind_options, o => o.value == kind) ?? {}).label ?? 'All'"
   kind_icon: "(find(kind_options, o => o.value == kind) ?? {}).icon ?? 'list-checks'"
-  rows: "ss_team ? filter(list.data ?? [], x => x.team == ss_team && x.activity == ss_activity) : (list.data ?? [])"
+  filtered: "ss_team ? filter(list.data ?? [], x => x.team == ss_team && lower(x.activity) == lower(ss_activity)) : (list.data ?? [])"
+  rows: "sort == 'title' ? sort(filtered, x => lower(x.title ?? '')) : sort(filtered, x => 0 - (time(x.updated_at) ?? 0))"
+  group_options: "[{value: '', label: 'All', icon: 'folders'}] + map(projects.data ?? [], p => {value: p.name, label: join(split(p.name, '/'), ' > '), icon: 'folder'})"
+  group_label: "(find(group_options, o => o.value == group) ?? {}).label ?? 'All'"
+  group_icon: "(find(group_options, o => o.value == group) ?? {}).icon ?? 'folders'"
+  sort_options: "[{value: 'active', label: 'Active', icon: 'clock'}, {value: 'title', label: 'Title', icon: 'text-aa'}]"
+  sort_label: "(find(sort_options, o => o.value == sort) ?? {}).label ?? 'Active'"
+  sort_icon: "(find(sort_options, o => o.value == sort) ?? {}).icon ?? 'clock'"
   chat: "one.ok && one.data.id == sel ? one.data : null"
   part: "chat ? chat.cycles[0] : null"
   job: "chat ? chat.jobs[0] : null"
@@ -67,11 +78,14 @@ on:
     set rail_w = $route.kept.railW ?? 240
     set ss_team = $route.kept.ssTeam ?? ""
     set ss_activity = $route.kept.ssActivity ?? ""
+    set kind = $route.kept.chatKind ?? 'chat'
+    set group = $route.kept.chatGroup ?? ''
+    set sort = $route.kept.chatSort == 'title' ? 'title' : 'active'
     call auth_me -> me
     call people_list -> people
     call teams_list {all: true} -> teams
     set sel = $route.query.chat ?? ''
-    call sessions_list {kind: 'chat', limit: 100} -> list
+    call sessions_list {kind: kind || null, project: group || null, limit: 100} -> list
     call projects_list -> projects
     when sel: call sessions_one {id: sel} -> one
   route: |
@@ -84,7 +98,7 @@ on:
     set back = {}
     set sel = $route.query.chat ?? ''
   live: |
-    when event.topic == 'sessions' || event.topic == 'all': call sessions_list {kind: kind || null, find: find || null, limit: limit} -> list
+    when event.topic == 'sessions' || event.topic == 'all': call sessions_list {kind: kind || null, project: group || null, find: find || null, limit: limit} -> list
     when (event.topic == 'sessions' || event.topic == 'all') && sel: call sessions_one {id: sel} -> one
     when (event.topic == 'sessions' || event.topic == 'all') && chat && last: call sessions_tree {id: sel, after: last} -> tree
   one_done: "when chat && !last: call sessions_tree {id: sel, after: 0} -> tree"
@@ -92,21 +106,36 @@ on:
     when len(fresh): set cards = cards + made_of
     when len(fresh): set last = fresh[len(fresh) - 1].seq
     set tree = {}
-  ask: "call sessions_list {kind: kind || null, find: find || null, limit: limit} -> list"
+  ask: "call sessions_list {kind: kind || null, project: group || null, find: find || null, limit: limit} -> list"
   open_palette: set palette_open = true
   close_palette: set palette_open = false
   kind_pick: |
     set kind = event.value
+    keep {chatKind: event.value}
     set palette_open = false
     set limit = 100
-    call sessions_list {kind: event.value || null, find: find || null, limit: 100} -> list
+    call sessions_list {kind: event.value || null, project: group || null, find: find || null, limit: 100} -> list
+  open_group_palette: set group_palette_open = true
+  close_group_palette: set group_palette_open = false
+  group_pick: |
+    set group = event.value
+    keep {chatGroup: event.value}
+    set group_palette_open = false
+    set limit = 100
+    call sessions_list {kind: kind || null, project: event.value || null, find: find || null, limit: 100} -> list
+  open_sort_palette: set sort_palette_open = true
+  close_sort_palette: set sort_palette_open = false
+  sort_pick: |
+    set sort = event.value
+    keep {chatSort: event.value}
+    set sort_palette_open = false
   type: |
     set find = event.value
     set limit = 100
     after 200 ask
   more: |
     set limit = min(limit + 100, 300)
-    call sessions_list {kind: kind || null, find: find || null, limit: limit} -> list
+    call sessions_list {kind: kind || null, project: group || null, find: find || null, limit: limit} -> list
   open: go '/chats?chat=' + event.id
   key: "when event.key == 'Escape' && sel: go '/chats'"
   card: "when event.name == 'level': set levels = put(levels, event.id, event.value.level)"
@@ -136,7 +165,7 @@ template: |
     <div class="main">
     <div class="body {sel ? 'has-one' : ''}">
       <section class="side">
-        <div class="tools"><div class="line"><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/><button type="button" class="quiet" @click="new_group"><i class="ph ph-folder-plus"/>New Group</button><a class="quiet" href="/ask"><i class="ph ph-plus"/>New chat</a></div><div :if="group_open" class="line"><input class="find" placeholder="New group name" aria-label="New group name" value={group_name} @input="group_name"/><button type="button" class="quiet" @click="group_create">Create</button></div><div><button type="button" class="kind-pill" aria-haspopup="dialog" @click="open_palette"><i class="ph ph-{kind_icon}"/><span>{kind_label}</span><i class="ph ph-caret-down kind-caret"/></button></div></div>
+        <div class="tools"><div class="line"><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/><button type="button" class="quiet" @click="new_group"><i class="ph ph-folder-plus"/>New Group</button><a class="quiet" href="/ask"><i class="ph ph-plus"/>New chat</a></div><div :if="group_open" class="line"><input class="find" placeholder="New group name" aria-label="New group name" value={group_name} @input="group_name"/><button type="button" class="quiet" @click="group_create">Create</button></div><div class="pills"><button type="button" class="kind-pill" aria-haspopup="dialog" @click="open_palette"><i class="ph ph-funnel filter-mark"/><i class="ph ph-{kind_icon}"/><span>{kind_label}</span></button><button type="button" class="kind-pill group-pill" aria-haspopup="dialog" @click="open_group_palette"><i class="ph ph-funnel filter-mark"/><i class="ph ph-{group_icon}"/><span>{group_label}</span></button><button type="button" class="kind-pill sort-pill" aria-haspopup="dialog" @click="open_sort_palette"><i class="ph ph-arrows-down-up sort-mark"/><i class="ph ph-{sort_icon}"/><span>{sort_label}</span></button></div></div>
         <div class="rows">
           <ChatRow :for="c in rows" :key="c.id" chat={c} selected={sel == c.id} now={$now} @open="open"/>
           <p :if="list.ok && !len(rows)" class="none">{find ? 'No chat fits.' : 'Nothing here yet.'}</p>
@@ -157,6 +186,8 @@ template: |
     </div>
   </div>
   <CommandPalette :if="palette_open" open context="Chat Session" placeholder="Filter chats…" options={kind_options} value={kind} @pick="kind_pick" @close="close_palette"/>
+  <CommandPalette :if="group_palette_open" open context="Project Group" placeholder="Filter groups…" options={group_options} value={group} @pick="group_pick" @close="close_group_palette"/>
+  <CommandPalette :if="sort_palette_open" open context="Sort" placeholder="Sort chats…" options={sort_options} value={sort} @pick="sort_pick" @close="close_sort_palette"/>
 css: |
   .page { height: 100%; display: flex; flex-direction: row; }
   .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -167,8 +198,9 @@ css: |
   .kind-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 12.5px; cursor: pointer; }
   .kind-pill:hover { background: var(--panel); }
   .kind-pill .ph { font-size: 13px; }
-  .kind-caret { font-size: 11px; color: var(--gray-dim); }
-  .rows { flex: 1; min-height: 0; overflow: auto; }
+  .sort-mark, .filter-mark { color: var(--gray-dim); }
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .rows { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 1px; padding: 6px; }
   .quiet { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; }
   .quiet:hover { background: var(--panel-2); }
   .more { margin: 12px auto; display: flex; }

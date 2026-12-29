@@ -62,7 +62,7 @@ template: |
   <aside class="rail {icon ? 'icon' : ''}" role="navigation" aria-label="Pages" style="width:{icon ? 46 : ww}px">
     <div class="rail-scroll">
       <div class="ss">
-        <button type="button" class="ss-btn" aria-label="Switch team or activity" @click="ss_toggle"><span class="ss-tile"><i class="ph ph-stack"/></span><span class="ss-text"><span class="ss-title">{team || 'All'}</span><span class="ss-sub">{activity}</span></span><i class="ph ph-caret-up-down ss-caret"/></button>
+        <button type="button" class="ss-btn" aria-label="Switch team or activity" @click="ss_toggle"><span class="ss-tile"><i class="ph ph-stack"/></span><span class="ss-text"><span class="ss-title">{team || 'All'}</span><span class="ss-sub">{activity}</span></span></button>
         <CommandPalette :if="ss_open" open context="Team & Activity" placeholder="Search teams and activities…" options={ss_options} value={ss_value} @pick="ss_pick" @close="ss_close"/>
       </div>
       <div :for="g in groups" :key="g.key" class="rail-group">
@@ -123,7 +123,7 @@ css: |
   .rail.icon .ss-btn:hover { background: var(--panel-2); }
   .rail.icon .ss-tile { background: transparent; width: auto; height: auto; }
   .rail.icon .ss-tile .ph { font-size: 17px; }
-  .rail.icon .ss-text, .rail.icon .ss-caret { display: none; }
+  .rail.icon .ss-text { display: none; }
   .rail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 6px 24px; }
   .rail-group { margin-bottom: 4px; }
   .rail-head { display: flex; align-items: center; gap: 5px; width: 100%; border: 0; background: transparent; cursor: pointer; font: inherit; font-size: 10.5px; color: var(--gray-dim); text-transform: uppercase; letter-spacing: .04em; padding: 10px 8px 3px; text-align: left; white-space: nowrap; }
@@ -143,7 +143,6 @@ css: |
   .ss-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .ss-title { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ss-sub { font-size: 11px; color: var(--gray-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ss-caret { flex: 0 0 auto; color: var(--gray-dim); font-size: 13px; }
 states:
   - {name: Board, props: {page: board}}
   - {name: Overview, props: {page: overview}}

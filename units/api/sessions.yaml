@@ -48,7 +48,8 @@ routes:
     sql: |
       SELECT CASE WHEN EXISTS (SELECT 1 FROM run_tasks k WHERE k.session_id = c.id) THEN 'stage' WHEN EXISTS (SELECT 1 FROM runs r WHERE r.session_id = c.id) THEN 'cycle' WHEN EXISTS (SELECT 1 FROM run_steps s WHERE s.session_id = c.id) THEN 'job' WHEN EXISTS (SELECT 1 FROM measures m WHERE m.session_id = c.id) OR EXISTS (SELECT 1 FROM benchmark_trials b WHERE b.session_id = c.id) THEN 'measure' ELSE 'chat' END AS kind, c.task_id, c.id, c.ordinal, c.title, c.agent, c.model, c.status, c.project, c.team, c.activity, c.turns, c.routing, c.lead, c.sandbox, c.branch_ref, c.webhook_ref, c.created_at, c.updated_at,
              (SELECT count(*) FROM nodes n WHERE n.conversation_id = c.id) AS events,
-             (SELECT owner_id FROM resource r WHERE r.kind = 'session' AND r.name = c.id) AS owner_id
+             (SELECT owner_id FROM resource r WHERE r.kind = 'session' AND r.name = c.id) AS owner_id,
+             (SELECT coalesce('[' || group_concat(json_object('id', q.id, 'kind', q.kind, 'handle', q.handle, 'agentName', coalesce(q.agent_name, q.handle), 'displayName', coalesce(q.display_name, q.handle), 'icon', coalesce(a.icon, ''), 'accentColor', coalesce(a.accent_color, '')), ',') || ']', '[]') FROM (SELECT p.* FROM participants p WHERE p.conversation_id = c.id ORDER BY p.seat, p.id) q LEFT JOIN agents a ON lower(a.name) = coalesce(nullif(q.agent_name, ''), q.handle)) AS participants
       FROM conversation c
       WHERE (:before IS NULL OR c.ordinal < :before) AND (:status IS NULL OR c.status = :status) AND (:kind IS NULL OR :kind = CASE WHEN EXISTS (SELECT 1 FROM run_tasks k WHERE k.session_id = c.id) THEN 'stage' WHEN EXISTS (SELECT 1 FROM runs r WHERE r.session_id = c.id) THEN 'cycle' WHEN EXISTS (SELECT 1 FROM run_steps s WHERE s.session_id = c.id) THEN 'job' WHEN EXISTS (SELECT 1 FROM measures m WHERE m.session_id = c.id) OR EXISTS (SELECT 1 FROM benchmark_trials b WHERE b.session_id = c.id) THEN 'measure' ELSE 'chat' END)
         AND (:team IS NULL OR c.team = :team) AND (:activity IS NULL OR c.activity = :activity)
@@ -59,7 +60,7 @@ routes:
           OR EXISTS (SELECT 1 FROM participants p WHERE p.conversation_id = c.id AND p.kind = 'user' AND p.handle = :me_handle)
           OR (:team IS NOT NULL AND :activity IS NOT NULL AND EXISTS (SELECT 1 FROM webhook_log_entries w WHERE w.session_id = c.id AND w.team = :team AND w.activity = :activity)))
       ORDER BY c.ordinal DESC LIMIT :limit
-    out: [{kind: str, task_id: str, id: str, ordinal: int, title: str, agent: str, model: str, status: str, project: str, team: str, activity: str, turns: int, routing: str, lead: str, sandbox: str, branch_ref: str, webhook_ref: str, created_at: time, updated_at: time, events: int, owner_id: int}]
+    out: [{kind: str, task_id: str, id: str, ordinal: int, title: str, agent: str, model: str, status: str, project: str, team: str, activity: str, turns: int, routing: str, lead: str, sandbox: str, branch_ref: str, webhook_ref: str, created_at: time, updated_at: time, events: int, owner_id: int, participants: json}]
   create:
     post: ""
     doc: Begins a session. In a project it gets the settings and the participants of the project.
