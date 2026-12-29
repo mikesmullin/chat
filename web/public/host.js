@@ -302,9 +302,10 @@ function screens() {
   for (const el of root.querySelectorAll('img[data-live]')) if (el.from !== el.dataset.live) { sight.observe(el); peek(el) }
 }
 async function connect(x) {
-  const retry = () => { if (!wires.has(x)) return; x.el.dataset.state = 'lost'; x.again = setTimeout(connect, 2000, x) }
-  let url
-  try { const r = await fetch(x.to, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ origin: location.origin }) }); if (r.ok) url = (await r.json()).url } catch { /* The server may be starting again. */ }
+  // Who may not do this gets another text, and asks less often: it works by itself once an admin gives the right.
+  let url, refused = false
+  const retry = () => { if (!wires.has(x)) return; x.el.dataset.state = refused ? 'refused' : 'lost'; x.again = setTimeout(connect, refused ? 10000 : 2000, x) }
+  try { const r = await fetch(x.to, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ origin: location.origin }) }); refused = r.status === 401 || r.status === 403; if (r.ok) url = (await r.json()).url } catch { /* The server may be starting again. */ }
   if (!url) return retry()
   if (!wires.has(x)) return
   const s = x.socket = new WebSocket(url), pen = x.el.getContext('2d')

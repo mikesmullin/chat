@@ -66,7 +66,7 @@ What the contract refuses:
 - `data-view`: it scrolls into sight when it appears
 - `data-live="/api/…"` on an `img`: the picture of that route, asked for again every 2 seconds while it is in sight. It keeps no connection.
 - `data-screen="/api/…"` on a `canvas`: the desktop of a sandbox in full size. The route gives the address of a WebSocket. While the canvas has the focus, the mouse and the keyboard go there. Give it the size of its picture and no `object-fit`, or a click lands beside its place.
-- both say how it goes in `data-state`: `live`, or `lost` while they try again. On the canvas of `/storybook` they do nothing. `desktop-view` has them both.
+- both say how it goes in `data-state`: `live`, or `lost` while they try again. The canvas has `refused` when the person may not control the desktop. On the canvas of `/storybook` they do nothing. `desktop-view` has them both.
 
 ### Long lists
 
