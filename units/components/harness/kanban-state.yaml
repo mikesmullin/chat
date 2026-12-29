@@ -1,6 +1,6 @@
 component: kanban-state
 group: Queue
-doc: "The one icon of a board column, in its colour: a dashed circle for Backlog, an empty circle for Todo, a half-filled amber pie for Doing, a three-quarter-filled violet pie for Review, and a green check-circle for Done. The pies are custom SVG, in the Phosphor circle family, one colour each: a ring set apart from the pie by at least the ring's thickness. The others are Phosphor. Use it wherever a column is named, so the state reads the same on the board, in a task, in the inbox and in a picker."
+doc: "The circus ticket that says which column a task is in, in its colour: a dashed ticket for Backlog, an empty ticket for Todo, an amber ticket with a play mark for Doing, a violet ticket with a star for Review, and a green ticket with a check for Done. Use it wherever a column is named, so the state reads the same on the board, in a task, in the inbox and in a picker."
 width: 120px
 height: 40px
 props:
@@ -8,20 +8,27 @@ props:
   size: {type: num, default: 16, doc: "The icon in pixels."}
 template: |
   <span class="ks ks-{state}" aria-hidden="true">
-    <i :if="state == 'backlog'" class="ph ph-circle-dashed" style="font-size:{size}px"/>
-    <i :if="state == 'todo'" class="ph ph-circle" style="font-size:{size}px"/>
-    <svg :if="state == 'doing'" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.1 A5.9 5.9 0 0 1 12 17.9 Z" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
-    <svg :if="state == 'review'" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12 L12 6.1 A5.9 5.9 0 1 1 6.1 12 Z" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
-    <i :if="state == 'done'" class="ph ph-check-circle" style="font-size:{size}px"/>
+    <svg width={size} height={size} viewBox="0 0 24 24">
+      <path :if="state == 'doing' || state == 'review' || state == 'done'" class="ticket-fill" d="M5 5 H19 A2 2 0 0 1 21 7 V10.2 A1.8 1.8 0 0 0 21 13.8 V17 A2 2 0 0 1 19 19 H5 A2 2 0 0 1 3 17 V13.8 A1.8 1.8 0 0 0 3 10.2 V7 A2 2 0 0 1 5 5 Z"/>
+      <path :else class="ticket-outline {state == 'backlog' ? 'is-dashed' : ''}" d="M5 5 H19 A2 2 0 0 1 21 7 V10.2 A1.8 1.8 0 0 0 21 13.8 V17 A2 2 0 0 1 19 19 H5 A2 2 0 0 1 3 17 V13.8 A1.8 1.8 0 0 0 3 10.2 V7 A2 2 0 0 1 5 5 Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+      <path class="ticket-perf" d="M17 5.8 V18.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-dasharray="1.5 1.7"/>
+      <path :if="state == 'doing'" class="state-mark" d="M8.1 9.1 L11.6 12 L8.1 14.9 Z" fill="var(--bg, #080808)"><animate attributeName="opacity" values=".55;1;.55" keyTimes="0;.5;1" dur="1.1s" repeatCount="indefinite"/></path>
+      <path :if="state == 'review'" class="state-mark" d="M9.8 8.7 L10.8 10.9 L13 12 L10.8 13.1 L9.8 15.3 L8.8 13.1 L6.6 12 L8.8 10.9 Z" fill="var(--bg, #080808)"/>
+      <path :if="state == 'done'" class="state-mark" d="M7.2 12.1 L9.2 14.1 L12.9 10.2" fill="none" stroke="var(--bg, #080808)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
   </span>
 css: |
   .ks { display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 0; }
-  .ks svg { display: block; }
+  .ks svg { display: block; overflow: visible; }
   .ks-backlog { color: var(--gray-dim); }
   .ks-todo { color: var(--muted); }
   .ks-doing { color: var(--warn); }
   .ks-review { color: #a78bfa; }
   .ks-done { color: var(--ok); }
+  .ticket-fill { fill: currentColor; }
+  .ticket-outline.is-dashed { stroke-dasharray: 2.6 2.1; }
+  .ks-todo .ticket-perf, .ks-backlog .ticket-perf { opacity: .55; }
+  .ks-doing .ticket-perf, .ks-review .ticket-perf, .ks-done .ticket-perf { stroke: var(--bg, #080808); opacity: .55; }
 states:
   - {name: Backlog, props: {state: backlog}}
   - {name: Todo, props: {state: todo}}
