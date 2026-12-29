@@ -15,6 +15,7 @@ components:
   - combo-box
   - dropdown
   - picker
+  - command-palette
   - icon-picker
   - color-field
   - date-range

@@ -21,13 +21,13 @@ state:
   g_factory: true
   dw: 0
   ss_open: false
-  ss_filter: ""
   ident_open: false
 derive:
   initial: "user ? upper(slice(user, 0, 1)) : 'M'"
   ww: "max(40, min(420, width + dw))"
   icon: "ww < 60"
-  ss_rows: "filter(teams ?? [], t => contains(lower(t.name ?? ''), lower(ss_filter)) || some(t.activities ?? [], a => contains(lower(a.name ?? ''), lower(ss_filter))))"
+  ss_options: "[{value: {team: '', activity: ''}, label: 'All', icon: 'squares-four'}] + flat(map(teams ?? [], t => map(t.activities ?? [], a => {value: {team: t.name, activity: a.name}, label: t.name, sub: a.name, icon: 'cube'})))"
+  ss_value: "{team: team, activity: activity}"
   groups: "[{key: 'global', label: 'Global', open: g_global, items: [{name: 'home', to: '/ask', icon: 'house', label: 'Home'}, {name: 'overview', to: '/', icon: 'gauge', label: 'Overview'}, {name: 'metrics', to: '/metrics', icon: 'chart-donut', label: 'Metrics'}]}, {key: 'inference', label: 'Inference', open: g_inference, items: [{name: 'chats', to: '/chats', icon: 'chats-circle', label: 'Chats'}, {name: 'sandboxes', to: '/sandboxes', icon: 'cube', label: 'Sandboxes'}]}, {key: 'automation', label: 'Automation', open: g_automation, items: [{name: 'inbox', to: '/inbox', icon: 'tray', label: 'Inbox'}, {name: 'jobs', to: '/jobs', icon: 'stack', label: 'Jobs'}]}, {key: 'factory', label: 'Factory', open: g_factory, items: [{name: 'board', to: '/board', icon: 'kanban', label: 'Board'}, {name: 'cycles', to: '/cycles', icon: 'flow-arrow', label: 'Cycles'}, {name: 'quality', to: '/quality', icon: 'scales', label: 'Quality'}]}]"
 emits:
   scope: "{team, activity}, the team and activity that were picked."
@@ -48,13 +48,10 @@ on:
     when event.phase == 'end': emit resize {w: ww}
     when event.phase == 'end': set dw = 0
   ss_toggle: set ss_open = !ss_open
-  ss_search: set ss_filter = event.value
-  ss_pick(v): |
+  ss_pick: |
     set ss_open = false
-    emit scope {team: v.team, activity: v.activity}
-  pick_all: |
-    set ss_open = false
-    emit scope {team: '', activity: ''}
+    emit scope {team: event.value.team, activity: event.value.activity}
+  ss_close: set ss_open = false
   group(k): |
     when k == 'inference': set g_inference = !g_inference
     when k == 'global': set g_global = !g_global
@@ -64,16 +61,8 @@ template: |
   <aside class="rail {icon ? 'icon' : ''}" role="navigation" aria-label="Pages" style="width:{icon ? 46 : ww}px">
     <div class="rail-scroll">
       <div class="ss">
-        <button type="button" class="ss-btn" aria-label="Switch team or activity" @click="ss_toggle"><span class="ss-tile"><i class="ph ph-stack"/></span><span class="ss-text"><span class="ss-title">{team || 'no team'}</span><span class="ss-sub">{activity}</span></span><i class="ph ph-caret-up-down ss-caret"/></button>
-        <div :if="ss_open" class="ss-pop">
-          <input class="ss-search" type="search" placeholder="Search teams and activities" value={ss_filter} @input="ss_search"/>
-          <button type="button" class="ss-activity {team == '' ? 'on' : ''}" @click="pick_all"><i class="ph ph-squares-four"/><span>All</span></button>
-          <div :for="t in ss_rows" :key="t.name">
-            <div class="ss-team">{t.name}</div>
-            <button :for="a in t.activities ?? []" :key="a.name" type="button" class="ss-activity {team == t.name && activity == a.name ? 'on' : ''}" @click="ss_pick({team: t.name, activity: a.name})"><i class="ph ph-cube"/><span>{a.name}</span></button>
-          </div>
-          <p :if="!len(ss_rows)" class="ss-empty">No teams or activities match your search.</p>
-        </div>
+        <button type="button" class="ss-btn" aria-label="Switch team or activity" @click="ss_toggle"><span class="ss-tile"><i class="ph ph-stack"/></span><span class="ss-text"><span class="ss-title">{team || 'All'}</span><span class="ss-sub">{activity}</span></span><i class="ph ph-caret-up-down ss-caret"/></button>
+        <CommandPalette :if="ss_open" open context="Team & Activity" placeholder="Search teams and activities…" options={ss_options} value={ss_value} @pick="ss_pick" @close="ss_close"/>
       </div>
       <div :for="g in groups" :key="g.key" class="rail-group">
         <button type="button" class="rail-head" title={g.label} @click="group(g.key)"><i class="ph ph-{g.open ? 'caret-down' : 'caret-right'}"/><span>{g.label}</span></button>
@@ -134,7 +123,6 @@ css: |
   .rail.icon .ss-tile { background: transparent; width: auto; height: auto; }
   .rail.icon .ss-tile .ph { font-size: 17px; }
   .rail.icon .ss-text, .rail.icon .ss-caret { display: none; }
-  .rail.icon .ss-pop { left: 46px; right: auto; width: 240px; }
   .rail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 6px 24px; }
   .rail-group { margin-bottom: 4px; }
   .rail-head { display: flex; align-items: center; gap: 5px; width: 100%; border: 0; background: transparent; cursor: pointer; font: inherit; font-size: 10.5px; color: var(--gray-dim); text-transform: uppercase; letter-spacing: .04em; padding: 10px 8px 3px; text-align: left; white-space: nowrap; }
@@ -155,14 +143,6 @@ css: |
   .ss-title { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ss-sub { font-size: 11px; color: var(--gray-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ss-caret { flex: 0 0 auto; color: var(--gray-dim); font-size: 13px; }
-  .ss-pop { position: absolute; z-index: 70; top: 100%; left: 6px; right: 6px; margin-top: 4px; padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); box-shadow: 0 16px 40px rgba(0,0,0,.45); display: flex; flex-direction: column; gap: 4px; }
-  .ss-search { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; }
-  .ss-search:focus { outline: none; border-color: var(--accent); }
-  .ss-team { font-size: 10.5px; color: var(--gray-dim); padding: 6px 6px 2px; text-transform: uppercase; letter-spacing: .04em; }
-  .ss-activity { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; min-width: 0; }
-  .ss-activity:hover { background: var(--panel-2); }
-  .ss-activity.on { background: var(--panel-2); color: var(--accent); }
-  .ss-empty { margin: 0; font-size: 11.5px; color: var(--gray-dim); padding: 4px 6px; }
 states:
   - {name: Board, props: {page: board}}
   - {name: Overview, props: {page: overview}}

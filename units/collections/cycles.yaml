@@ -5,6 +5,7 @@ doc: How a cycle goes, stage by stage and worker by worker.
 cover: {component: run-timeline, state: "A run with three workers"}
 components:
   - cycle-row
+  - cycle-pipeline
   - runs-panel
   - run-row
   - run-state-badge

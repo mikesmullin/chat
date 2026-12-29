@@ -5,6 +5,7 @@ doc: How a person gets from one place to another.
 cover: {component: project-tree, state: "Projects"}
 components:
   - app-bar
+  - side-rail
   - nav-rail
   - rail-head
   - page-nav

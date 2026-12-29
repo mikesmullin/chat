@@ -2,6 +2,7 @@
 
 How to build, check and look at this project. Every output below is from a real run; `…` marks where one was cut.
 
+- The Blood language and its toolchain, the things that cost time to learn: [BLOOD.md](../tmp/BLOOD.md). Read it first.
 - What the project is, and where things are: [README.md](README.md)
 - The format of components, pages, tables and APIs: [docs/units.md](docs/units.md). Read it before you write a unit.
 - Why these libraries, and what they cannot do: [docs/stack.md](docs/stack.md)
@@ -323,7 +324,9 @@ ok   a route can be cited, with the last try
 177 checks passed
 ```
 
-It stops at the first check that fails, and prints what it saw instead: `FAIL after 31 checks: numpad . fits the selection  [[0,0],1.3391212549678997,0.999609375]`. When you change what a page does, add a check there.
+It stops at the first check that fails, and prints what it saw instead: `FAIL after 31 checks: numpad . fits the selection  [[0,0],1.3391212549678997,0.999609375]`.
+
+**A check is for proving a feature, not for keeping it.** Add one when you build something new, run it until it passes, then take it out again. The UX is in flux, and a suite that covers everything ossifies it and takes too long to run. What stays is the contract (`scripts/units.sh`), the types, the tests of the server and the random clicks.
 
 ## The API and MCP
 

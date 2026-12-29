@@ -29,8 +29,11 @@ state:
   group_open: false
   group_name: ""
   made_group: {}
+  palette_open: false
 derive:
-  kinds: "[['chat', 'Chats'], ['cycle', 'Coordinators'], ['stage', 'Workers'], ['job', 'Jobs'], ['measure', 'Quality'], ['', 'All']]"
+  kind_options: "[{value: '', label: 'All', icon: 'list-checks'}, {value: 'chat', label: 'Chats', icon: 'chat-circle'}, {value: 'cycle', label: 'Coordinators', icon: 'flow-arrow'}, {value: 'stage', label: 'Workers', icon: 'robot'}, {value: 'job', label: 'Jobs', icon: 'stack'}, {value: 'measure', label: 'Quality', icon: 'scales'}]"
+  kind_label: "(find(kind_options, o => o.value == kind) ?? {}).label ?? 'All'"
+  kind_icon: "(find(kind_options, o => o.value == kind) ?? {}).icon ?? 'list-checks'"
   rows: "ss_team ? filter(list.data ?? [], x => x.team == ss_team && x.activity == ss_activity) : (list.data ?? [])"
   chat: "one.ok && one.data.id == sel ? one.data : null"
   part: "chat ? chat.cycles[0] : null"
@@ -90,10 +93,13 @@ on:
     when len(fresh): set last = fresh[len(fresh) - 1].seq
     set tree = {}
   ask: "call sessions_list {kind: kind || null, find: find || null, limit: limit} -> list"
-  kind(k): |
-    set kind = k
+  open_palette: set palette_open = true
+  close_palette: set palette_open = false
+  kind_pick: |
+    set kind = event.value
+    set palette_open = false
     set limit = 100
-    call sessions_list {kind: k || null, find: find || null, limit: 100} -> list
+    call sessions_list {kind: event.value || null, find: find || null, limit: 100} -> list
   type: |
     set find = event.value
     set limit = 100
@@ -130,7 +136,7 @@ template: |
     <div class="main">
     <div class="body {sel ? 'has-one' : ''}">
       <section class="side">
-        <div class="tools"><div class="line"><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/><button type="button" class="quiet" @click="new_group"><i class="ph ph-folder-plus"/>New Group</button><a class="quiet" href="/ask"><i class="ph ph-plus"/>New chat</a></div><div :if="group_open" class="line"><input class="find" placeholder="New group name" aria-label="New group name" value={group_name} @input="group_name"/><button type="button" class="quiet" @click="group_create">Create</button></div><div class="tabs"><button :for="k in kinds" :key="k[0]" type="button" class="tab {kind == k[0] ? 'is-on' : ''}" @click="kind(k[0])">{k[1]}</button></div></div>
+        <div class="tools"><div class="line"><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/><button type="button" class="quiet" @click="new_group"><i class="ph ph-folder-plus"/>New Group</button><a class="quiet" href="/ask"><i class="ph ph-plus"/>New chat</a></div><div :if="group_open" class="line"><input class="find" placeholder="New group name" aria-label="New group name" value={group_name} @input="group_name"/><button type="button" class="quiet" @click="group_create">Create</button></div><div><button type="button" class="kind-pill" aria-haspopup="dialog" @click="open_palette"><i class="ph ph-{kind_icon}"/><span>{kind_label}</span><i class="ph ph-caret-down kind-caret"/></button></div></div>
         <div class="rows">
           <ChatRow :for="c in rows" :key="c.id" chat={c} selected={sel == c.id} now={$now} @open="open"/>
           <p :if="list.ok && !len(rows)" class="none">{find ? 'No chat fits.' : 'Nothing here yet.'}</p>
@@ -150,6 +156,7 @@ template: |
     </div>
     </div>
   </div>
+  <CommandPalette :if="palette_open" open context="Chat Session" placeholder="Filter chats…" options={kind_options} value={kind} @pick="kind_pick" @close="close_palette"/>
 css: |
   .page { height: 100%; display: flex; flex-direction: row; }
   .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -157,10 +164,10 @@ css: |
   .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
   .tools { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
   .find { min-width: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); font-size: 13px; }
-  .tabs { display: flex; gap: 2px; flex-wrap: wrap; }
-  .tab { padding: 4px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12.5px; cursor: pointer; }
-  .tab:hover { background: var(--panel-2); }
-  .tab.is-on { background: var(--panel-2); color: var(--text); font-weight: 600; }
+  .kind-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 12.5px; cursor: pointer; }
+  .kind-pill:hover { background: var(--panel); }
+  .kind-pill .ph { font-size: 13px; }
+  .kind-caret { font-size: 11px; color: var(--gray-dim); }
   .rows { flex: 1; min-height: 0; overflow: auto; }
   .quiet { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; }
   .quiet:hover { background: var(--panel-2); }

@@ -38,6 +38,13 @@ const open = async (path) => {
   await js('window.__clip = ""; window.__same = true; Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.__clip = t } } })')
 }
 
+// The server sends a browser that is not signed in to the login page.
+await page.goto(at + '/login')
+await page.wait({ selector: '.gate-name' })
+await page.fill({ selector: '.gate-name', value: 'Mike' })
+await page.click({ selector: '.gate-form button' })
+await page.wait({ selector: '.page' })
+
 // ── / and /board. The queue is paused meanwhile, so that nothing moves by itself.
 await open('/')
 const levers = await js('const q = await (await fetch("/api/queue")).json(); return { paused: q.paused, throttle: q.throttle, mock_per_minute: q.mock_per_minute }')
@@ -180,14 +187,16 @@ await js(undo)
 undo = ''
 
 // ── /metrics
+// The page counts once when it opens, and the mock keeps making sessions, so reload it first.
 await open('/metrics')
+await page.wait({ selector: '.gm-kpis' })
 await until('the numbers are those of the database', 'const g = await (await fetch("/api/metrics/global?range=30d")).json(); const t = document.querySelector(".gm-kpis").textContent; return g.sessions > 0 && t.includes("Sessions" + g.sessions.toLocaleString("en-US")) || [g.sessions, t]', 20000)
 await js('[...document.querySelectorAll(".mc-pill")].find(b => b.textContent === "7d").click()')
 await until('another range counts other days', text('.inner') + 'return t.includes("Last 7 days") || t.slice(0, 200)', 20000)
 await fill({ selector: '.gm-input', value: 'no chat has this name' })
 await until('a search narrows the sessions', text('.inner') + 'return t.includes("No sessions match this view.") || t.slice(-200)', 20000)
 
-await open('/chats')
+await open('/ask')
 await until('a new chat can begin', 'return !!document.querySelector(".start textarea")')
 if (await js('return (await fetch("/api/sessions/s-tiles")).ok')) {
   const paused = await js('return (await (await fetch("/api/queue")).json()).paused')

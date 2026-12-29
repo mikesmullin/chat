@@ -1,0 +1,127 @@
+component: command-palette
+group: Controls
+doc: A centered modal that picks one of a list of options. The parent keeps whether it is open and what is picked; the search, the highlight and the hotkeys are its own. A number picks the row with that number while the search is empty.
+overlay: true
+width: 560px
+height: 520px
+props:
+  open: {type: bool, default: true, doc: "The parent keeps this, and sets it to false after `close` or `pick`."}
+  context: {type: str, doc: What the decision is about, shown as a pill at the top. Empty for none.}
+  placeholder: {type: str, default: "Search…", doc: What the search input says when it is empty.}
+  options: {type: list, required: true, doc: "Each one is {value, label, sub, icon}. The icon and the sub are optional. A sub shows after the label, as `label > sub`."}
+  value: {type: any, default: "", doc: What is picked now. The row with this value has a checkmark.}
+emits:
+  pick: "{value}, the option that was chosen."
+  close: "The cross, a click beside the card, Escape, or a pick."
+state:
+  query: ""
+  at: 0
+  moved: false
+derive:
+  needle: "lower(trim(query))"
+  hits: "needle == '' ? options : filter(options, o => contains(lower(o.label ?? o.value), needle) || contains(lower(o.sub ?? ''), needle))"
+  cur: "max(index(hits, o => o.value == value), 0)"
+  aim: "moved ? at : cur"
+on:
+  close: |
+    set query = ''
+    set at = 0
+    set moved = false
+    emit close
+  keep: ""
+  type: |
+    set query = event.value
+    set at = 0
+    set moved = false
+  pick(o): |
+    set query = ''
+    set at = 0
+    set moved = false
+    emit pick {value: o.value}
+    emit close
+  hover(i): |
+    set at = i
+    set moved = true
+  key: |
+    when event.key == 'ArrowDown' && len(hits): set at = (moved ? at : cur) + 1 >= len(hits) ? 0 : (moved ? at : cur) + 1
+    when event.key == 'ArrowDown' && len(hits): set moved = true
+    when event.key == 'ArrowUp' && len(hits): set at = (moved ? at : cur) <= 0 ? len(hits) - 1 : (moved ? at : cur) - 1
+    when event.key == 'ArrowUp' && len(hits): set moved = true
+    when event.key == 'Enter' && len(hits): emit pick {value: hits[moved ? at : cur].value}
+    when event.key == 'Enter' && len(hits): emit close
+    when event.key == 'Enter' && len(hits): set query = ''
+    when event.key == 'Enter' && len(hits): set at = 0
+    when event.key == 'Enter' && len(hits): set moved = false
+    when event.key == 'Escape': set query = ''
+    when event.key == 'Escape': set at = 0
+    when event.key == 'Escape': set moved = false
+    when event.key == 'Escape': emit close
+    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits): emit pick {value: hits[num(event.key) - 1].value}
+    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits): emit close
+    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits): set query = ''
+    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits): set at = 0
+    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits): set moved = false
+template: |
+  <div :if="open" class="cp-overlay" @click="close">
+    <div class="cp-card" role="dialog" aria-modal="true" @click="keep" @keydown="key">
+      <div :if="context" class="cp-context">{context}</div>
+      <div class="cp-search">
+        <i class="ph ph-magnifying-glass"/>
+        <input type="text" spellcheck="false" autocomplete="off" placeholder={placeholder} value={query} autofocus data-keys="ArrowDown ArrowUp Enter Escape" @input="type" @keydown="key"/>
+      </div>
+      <div class="cp-list">
+        <button :for="o, i in hits" :key="o.value" type="button" class="cp-row {i == aim ? 'is-aim' : ''}" @click="pick(o)" @enter="hover(i)">
+          <i :if="o.icon" class="ph ph-{o.icon} cp-icon"/>
+          <span class="cp-label">{o.label ?? o.value}<span :if="o.sub" class="cp-sub"> &gt; {o.sub}</span></span>
+          <i :if="o.value == value" class="ph ph-check cp-check"/>
+          <span :if="i < 9" class="cp-key">{i + 1}</span>
+        </button>
+        <p :if="!len(hits)" class="cp-empty">No matches</p>
+      </div>
+    </div>
+  </div>
+css: |
+  .cp-overlay {
+    position: fixed; inset: 0; z-index: 210; display: flex; align-items: center; justify-content: center;
+    padding: 16px; background: rgba(0, 0, 0, .62);
+  }
+  .cp-card {
+    width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: hidden;
+    display: flex; flex-direction: column; gap: 12px; padding: 16px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--panel);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .55);
+  }
+  .cp-context {
+    align-self: flex-start; padding: 4px 10px; border-radius: 999px;
+    background: var(--panel-2); color: var(--text); font-size: 13px; line-height: 1.4;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+  }
+  .cp-search { display: flex; align-items: center; gap: 8px; padding: 2px 0 12px; border-bottom: 1px solid var(--border); }
+  .cp-search .ph { font-size: 16px; color: var(--gray-dim); flex: 0 0 auto; }
+  .cp-search input {
+    flex: 1 1 auto; min-width: 0; border: 0; background: transparent; color: var(--text);
+    font-family: var(--sans); font-size: 15px; line-height: 1.4; outline: none; padding: 0;
+  }
+  .cp-search input::placeholder { color: var(--gray-dim); opacity: 1; }
+  .cp-list { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; }
+  .cp-row {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px;
+    border: 0; border-radius: 8px; background: transparent; color: var(--muted);
+    font-family: var(--sans); font-size: 14px; line-height: 1.4; text-align: left; cursor: pointer;
+  }
+  .cp-row:hover, .cp-row.is-aim { background: var(--panel-2); color: var(--text); }
+  .cp-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .cp-icon { font-size: 16px; flex: 0 0 auto; }
+  .cp-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cp-sub { color: var(--gray-dim); }
+  .cp-check { font-size: 14px; flex: 0 0 auto; }
+  .cp-key {
+    flex: 0 0 auto; min-width: 22px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--panel-2); color: var(--muted); font-size: 12px; line-height: 1.4; text-align: center;
+  }
+  .cp-empty { margin: 0; padding: 14px 10px; color: var(--gray-dim); font-size: 13px; }
+states:
+  - {name: Status, props: {context: "RUN-15224 Rewrite the migration runner on mobile", placeholder: "Change status…", value: "in-review", options: [{value: backlog, label: Backlog, icon: circle-dashed}, {value: todo, label: Todo, icon: circle}, {value: in-progress, label: "In Progress", icon: circle-half}, {value: in-review, label: "In Review", icon: check-circle}, {value: done, label: Done, icon: check-fat}, {value: canceled, label: Canceled, icon: x-circle}, {value: duplicate, label: Duplicate, icon: copy}]}}
+  - {name: Filter, props: {context: Chats, placeholder: "Filter chats…", value: chat, options: [{value: chat, label: Chats, icon: chat-circle}, {value: cycle, label: Coordinators, icon: flow-arrow}, {value: stage, label: Workers, icon: robot}, {value: job, label: Jobs, icon: stack}, {value: measure, label: Quality, icon: scales}, {value: "", label: All, icon: list-checks}]}}
+  - {name: Empty, props: {context: Chats, placeholder: "Filter chats…", options: []}}
+  - {name: Closed, props: {context: Chats, placeholder: "Filter chats…", open: false, options: [{value: chat, label: Chats, icon: chat-circle}]}}
