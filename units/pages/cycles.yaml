@@ -1,5 +1,5 @@
 page: cycles
-doc: "The cycles of all blueprints. An open one shows its blueprint with the stage where it is, and every visit of a stage with the chat that did the work."
+doc: "The cycles of all blueprints. An open one shows its blueprint with the stage where it is."
 state:
   teams: {}
   rail_w: "$route.kept.railW ?? 240"
@@ -17,29 +17,23 @@ state:
   tab: ""
   find: ""
   limit: 100
-  over: ""
-  stage: ""
-  win: null
   split: 50
   side: 380
-  vis: 280
   s0: 0
-  v0: 0
   i: 0
   yamlView: false
   collapsed: false
+  palette_open: false
 derive:
-  tabs: "[['', 'All'], ['running', 'Running'], ['queued', 'Queued'], ['success', 'Done'], ['failure', 'Failed'], ['aborted', 'Stopped']]"
+  tab_options: "[{value: '', label: 'All', icon: 'list-checks'}, {value: 'running', label: 'Running', icon: 'play-circle'}, {value: 'queued', label: 'Queued', icon: 'clock'}, {value: 'success', label: 'Done', icon: 'check-circle'}, {value: 'failure', label: 'Failed', icon: 'x-circle'}, {value: 'aborted', label: 'Stopped', icon: 'stop-circle'}]"
+  tab_label: "(find(tab_options, o => o.value == tab) ?? {}).label ?? 'All'"
+  tab_icon: "(find(tab_options, o => o.value == tab) ?? {}).icon ?? 'list-checks'"
   rows: "ss_team ? filter(list.data ?? [], x => x.team == ss_team && x.activity == ss_activity) : (list.data ?? [])"
   cycle: "one.ok && str(one.data.id) == sel ? one.data : null"
   plan: "cycle && graph.ok && str(graph.data.cycle.id ?? '') == sel ? graph.data : null"
   styles: "plan ? parse('{' + join(map(plan.workers ?? [], w => json(w.name) + ':' + json({icon: w.icon || 'robot', accentColor: w.accent_color || '#a78bfa'})), ',') + '}') : {}"
   drawing: "plan ? {start: 'start', nodes: plan.nodes, edges: plan.edges, workerStyles: styles, graphState: plan.graph_state ?? {}} : null"
   yamlText: "source.ok ? source.data.content : ''"
-  steps: "cycle ? (stage ? filter(cycle.steps ?? [], s => s.stage_path == stage || starts(s.stage_path, stage + '/')) : cycle.steps ?? []) : []"
-  from: "win ? min(win.from, max(len(steps) - 1, 0)) : max(len(steps) - 60, 0)"
-  to: "!win || win.end ? len(steps) : min(win.to, len(steps))"
-  part: "slice(steps, from, to)"
   log: "flat(map(cycle ? cycle.steps ?? [] : [], s => [{id: s.id * 2, stage_name: s.stage_path, kind: 'stage_start', message: s.stage_title, created_at: s.started_at ?? s.created_at}, {id: s.id * 2 + 1, stage_name: s.stage_path, kind: 'stage_end', message: s.stage_title + ': ' + (s.state ?? ''), created_at: s.ended_at ?? s.created_at}]))"
   tones: "{queued: 'idle', pending: 'idle', running: 'working', blocked: 'blocked', posting: 'working', stopping: 'working', success: 'done', failure: 'error', error: 'error', aborted: 'error'}"
   words: "{queued: 'waits in the queue', running: 'runs', blocked: 'waits for an answer', posting: 'ends', stopping: 'stops', success: 'is done', failure: 'failed', aborted: 'was stopped'}"
@@ -69,8 +63,6 @@ on:
     when sel: call factory_one_cycle {id: sel} -> one
   route: |
     when ($route.query.cycle ?? '') && ($route.query.cycle ?? '') != sel: call factory_one_cycle {id: $route.query.cycle} -> one
-    when ($route.query.cycle ?? '') != sel: set stage = ''
-    when ($route.query.cycle ?? '') != sel: set win = null
     set sel = $route.query.cycle ?? ''
   live: |
     when event.topic == 'queue' || event.topic == 'all': call factory_all_cycles {state: tab || null, find: find || null, limit: limit} -> list
@@ -79,10 +71,13 @@ on:
     when one.ok && str(one.data.id) == sel: call factory_blueprint {team: one.data.team, slug: one.data.slug, cycle: sel} -> graph
     when one.ok && str(one.data.id) == sel: call factory_file {team: one.data.team, slug: one.data.slug, path: 'factory.yaml'} -> source
   ask: "call factory_all_cycles {state: tab || null, find: find || null, limit: limit} -> list"
-  tab(t): |
-    set tab = t
+  open_palette: set palette_open = true
+  close_palette: set palette_open = false
+  tab_pick: |
+    set tab = event.value
+    set palette_open = false
     set limit = 100
-    call factory_all_cycles {state: t || null, find: find || null, limit: 100} -> list
+    call factory_all_cycles {state: event.value || null, find: find || null, limit: 100} -> list
   type: |
     set find = event.value
     set limit = 100
@@ -92,14 +87,7 @@ on:
     call factory_all_cycles {state: tab || null, find: find || null, limit: limit} -> list
   open: go '/cycles?cycle=' + event.id
   key: "when event.key == 'Escape' && sel: go '/cycles'"
-  select: |
-    set stage = event.path == stage ? '' : event.path
-    set win = null
-  whole: |
-    set stage = ''
-    set win = null
   toggle: "set yamlView = !yamlView"
-  over(p): set over = p
   grab: |
     when event.phase == 'move': set split = min(85, max(15, round(event.part * 100)))
     when event.phase == 'move' && split <= 20: set collapsed = true
@@ -110,20 +98,16 @@ on:
   sidegrab: |
     when event.phase == 'start': set s0 = side
     when event.phase == 'move': set side = min(600, max(200, s0 + event.dx))
-  visgrab: |
-    when event.phase == 'start': set v0 = vis
-    when event.phase == 'move': set vis = min(500, max(160, v0 - event.dx))
   rowkey: |
     when event.key == 'ArrowDown' || event.key == 'ArrowUp': set i = min(len(rows) - 1, max(0, index(rows, r => str(r.id) == sel) + (event.key == 'ArrowDown' ? 1 : -1)))
     when event.key == 'ArrowDown' || event.key == 'ArrowUp': go '/cycles?cycle=' + rows[i].id
-  window: "set win = {from: event.from, to: event.to, above: event.above, below: event.below, end: event.end}"
 template: |
   <div class="page">
     <SideRail page="cycles" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
     <div class="main">
     <div class="body {sel ? 'has-one' : ''}" style="grid-template-columns: {side}px 6px minmax(0, 1fr)">
       <section class="side">
-        <div class="tools"><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/><div class="tabs"><button :for="t in tabs" :key="t[0]" type="button" class="tab {tab == t[0] ? 'is-on' : ''}" @click="tab(t[0])">{t[1]}</button></div></div>
+        <div class="tools"><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/><div><button type="button" class="kind-pill" aria-haspopup="dialog" @click="open_palette"><i class="ph ph-{tab_icon}"/><span>{tab_label}</span><i class="ph ph-caret-down kind-caret"/></button></div></div>
         <p :if="bad" class="bad">{bad.data.detail ?? 'The server does not answer.'} {bad.data.fix}</p>
         <div class="rows" data-keys="ArrowUp ArrowDown" @keydown="rowkey">
           <CycleRow :for="c in rows" :key="c.id" cycle={c} selected={sel == str(c.id)} now={$now} @open="open"/>
@@ -136,26 +120,17 @@ template: |
       <section :if="cycle" class="one">
         <header class="head"><SessionState tone={tones[cycle.state] ?? 'idle'} title={cycle.state}/><div class="head-main"><h1>{cycle.title || 'Untitled'}</h1><p>Cycle {cycle.number} of {cycle.team}/{cycle.slug} {words[cycle.state] ?? cycle.state}{cycle.started_at ? ' · ' + since(cycle.started_at, cycle.ended_at ?? $now) : ''}</p></div><a :if="cycle.session_id" class="quiet" href="/chats?chat={cycle.session_id}"><i class="ph ph-chats-circle"/>Coordinator</a><a :if="cycle.task_id" class="quiet" href="/board?task={cycle.task_id}"><i class="ph ph-kanban"/>Task</a><button type="button" class="quiet" @click="toggle"><i class="ph {yamlView ? 'ph-blueprint' : 'ph-code'}"/><span>{yamlView ? 'Blueprint' : 'YAML'}</span></button></header>
         <p :if="cycle.error" class="bad">{cycle.error}</p>
-        <div class="work" data-drop="work" style="grid-template-columns: minmax(0, 1fr) 6px {vis}px; grid-template-rows: {collapsed ? 'auto 6px minmax(0, 1fr)' : 'minmax(0, ' + split + 'fr) 6px minmax(0, ' + (100 - split) + 'fr)'}">
-          <div class="graph"><CyclePipeline :if="cycle && plan" :key="sel" cycle={cycle} blueprint={plan} steps={cycle.steps ?? []} collapsed={collapsed} @select="select" @toggle="gtoggle"/><p :if="!plan && graph.ok == false" class="none">Its blueprint cannot be drawn. {graph.data.detail ?? ''}</p></div>
+        <div class="work" data-drop="work" style="grid-template-rows: {collapsed ? 'auto 6px minmax(0, 1fr)' : 'minmax(0, ' + split + 'fr) 6px minmax(0, ' + (100 - split) + 'fr)'}">
+          <div class="graph"><CyclePipeline :if="cycle && plan" :key="sel" cycle={cycle} blueprint={plan} steps={cycle.steps ?? []} collapsed={collapsed} @toggle="gtoggle"/><p :if="!plan && graph.ok == false" class="none">Its blueprint cannot be drawn. {graph.data.detail ?? ''}</p></div>
           <div class="grabber" @drag="grab"/>
           <div class="console"><JournalTail :if="!yamlView" entries={log} started_at={cycle.started_at} ended_at={cycle.ended_at}/><pre :else class="yaml-text"><rich of={code(yamlText, 'yaml')}/></pre></div>
-          <div class="wgrab" @drag="visgrab"/>
-          <div class="visits">
-            <h2><span>{stage ? plural(len(steps), 'visit') + ' of ' + stage : plural(len(steps), 'visit')}</span><button :if="stage" type="button" class="tab" @click="whole">Show all</button></h2>
-            <div class="steps" data-stick data-rows={len(steps)} :key="sel + stage" @window="window">
-              <div :if="from > 0" class="gap" style="height:{win.above ?? from * 50}px"/>
-              <a :for="s, i in part" :key="s.id" data-row={from + i} class="step" href="/chats?chat={s.session_id}" @enter="over(s.stage_path)" @leave="over('')"><SessionState tone={tones[s.state] ?? 'idle'} title={s.state}/><span class="step-main"><b>{s.stage_title}</b><small>{s.worker}{s.error ? ' · ' + s.error : ''}</small></span><span class="step-time">{s.started_at ? since(s.started_at, s.ended_at ?? $now) : 'waits'}</span></a>
-              <div :if="to < len(steps)" class="gap" style="height:{win.below ?? 0}px"/>
-              <p :if="!len(steps)" class="none">{stage ? 'It was never here.' : cycle.ended_at ? 'It was in no stage.' : 'No stage began yet.'}</p>
-            </div>
-          </div>
         </div>
       </section>
       <section :else class="one"><p class="none">{sel ? (one.ok == false ? one.data.detail : 'Loading…') : 'Open a cycle to see where it is in its blueprint.'}</p></section>
     </div>
     </div>
   </div>
+  <CommandPalette :if="palette_open" open context="Cycles" placeholder="Filter cycles…" options={tab_options} value={tab} @pick="tab_pick" @close="close_palette"/>
 css: |
   .page { height: 100%; display: flex; flex-direction: row; }
   .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -163,10 +138,12 @@ css: |
   .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
   .tools { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
   .find { min-width: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); font-size: 13px; }
-  .tabs { display: flex; gap: 2px; flex-wrap: wrap; }
+  .kind-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 12.5px; cursor: pointer; }
+  .kind-pill:hover { background: var(--panel); }
+  .kind-pill .ph { font-size: 13px; }
+  .kind-caret { font-size: 11px; color: var(--gray-dim); }
   .tab { padding: 4px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12.5px; cursor: pointer; }
   .tab:hover { background: var(--panel-2); }
-  .tab.is-on { background: var(--panel-2); color: var(--text); font-weight: 600; }
   .rows { flex: 1; min-height: 0; overflow: auto; }
   .quiet { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; }
   .quiet:hover { background: var(--panel-2); }
@@ -178,7 +155,7 @@ css: |
   .head h1 { margin: 0; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .head p { margin: 2px 0 0; color: var(--gray-dim); font-size: 12.5px; }
   .one { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-  .work { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; }
+  .work { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
   .yaml-text { margin: 0; padding: 14px; color: var(--text); font: 12px/1.5 var(--mono); white-space: pre; overflow-wrap: normal; tab-size: 2; }
   .yaml-text .js-key { color: #82aaff; }
   .yaml-text .js-s { color: #a5d6a7; }
@@ -189,21 +166,9 @@ css: |
   .grabber { grid-column: 1; grid-row: 2; cursor: row-resize; }
   .console { grid-column: 1; grid-row: 3; min-height: 0; overflow: auto; border-radius: 10px; background: var(--panel); margin: 0 8px 8px; }
   .graph > * { flex: 1; min-width: 0; }
-  .visits { grid-column: 3; grid-row: 1 / 4; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); }
   .sgrab { cursor: col-resize; }
-  .wgrab { grid-column: 2; grid-row: 1 / 4; cursor: col-resize; }
-  .visits h2 { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin: 0; padding: 8px 14px; font-size: 13px; font-weight: 600; }
-  .steps { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; }
-  .step { display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-top: 1px solid var(--line); }
-  .step:hover { background: var(--panel); }
-  .step-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .step-main b { font-weight: 500; font-size: 13px; }
-  .step-main small { color: var(--gray-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .step-time { color: var(--gray-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
   @media (max-width: 1100px) {
     .body.has-one { grid-template-columns: minmax(0, 1fr) !important; }
     .body.has-one .side, .body.has-one .sgrab { display: none; }
-    .work { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 3fr) 6px minmax(0, 2fr) minmax(0, 2fr) !important; }
-    .wgrab { display: none; }
-    .visits { grid-column: 1; grid-row: 4; border-left: 0; border-top: 1px solid var(--border); }
+    .work { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 3fr) 6px minmax(0, 2fr) !important; }
   }

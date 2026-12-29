@@ -23,8 +23,11 @@ state:
   stopped: {}
   begun: {}
   put: {}
+  palette_open: false
 derive:
-  tabs: "[['', 'All'], ['active', 'Active'], ['blocked', 'Asking'], ['success', 'Done'], ['failure', 'Failed'], ['aborted', 'Stopped']]"
+  tab_options: "[{value: '', label: 'All', icon: 'list-checks'}, {value: 'active', label: 'Active', icon: 'play-circle'}, {value: 'blocked', label: 'Asking', icon: 'question'}, {value: 'success', label: 'Done', icon: 'check-circle'}, {value: 'failure', label: 'Failed', icon: 'x-circle'}, {value: 'aborted', label: 'Stopped', icon: 'stop-circle'}]"
+  tab_label: "(find(tab_options, o => o.value == tab) ?? {}).label ?? 'All'"
+  tab_icon: "(find(tab_options, o => o.value == tab) ?? {}).icon ?? 'list-checks'"
   rows: "ss_team ? filter(list.data ?? [], x => x.team == ss_team && x.activity == ss_activity) : (list.data ?? [])"
   run: "one.ok && str(one.data.id) == sel ? merge(one.data, {job_name: one.data.name}) : null"
   known: "jobs.data ?? []"
@@ -65,10 +68,13 @@ on:
     when event.topic == 'jobs' || event.topic == 'all': call jobs_runs {kind: 'job', state: tab || null, limit: limit} -> list
     when (event.topic == 'jobs' || event.topic == 'all') && sel: call jobs_run {id: sel, journal: 500} -> one
     when (event.topic == 'jobs' || event.topic == 'automations' || event.topic == 'all') && !sel: call automations_all -> clock
-  tab(t): |
-    set tab = t
+  open_palette: set palette_open = true
+  close_palette: set palette_open = false
+  tab_pick: |
+    set tab = event.value
+    set palette_open = false
     set limit = 100
-    call jobs_runs {kind: 'job', state: t || null, limit: 100} -> list
+    call jobs_runs {kind: 'job', state: event.value || null, limit: 100} -> list
   more: |
     set limit = min(limit + 100, 300)
     call jobs_runs {kind: 'job', state: tab || null, limit: limit} -> list
@@ -92,7 +98,7 @@ template: |
     <div class="main">
     <div class="body {sel ? 'has-one' : ''}">
       <section class="side">
-        <div class="tools"><div class="line"><h2>Runs</h2><a class="quiet" href="/jobs"><i class="ph ph-clock"/>What starts them</a></div><div class="tabs"><button :for="t in tabs" :key="t[0]" type="button" class="tab {tab == t[0] ? 'is-on' : ''}" @click="tab(t[0])">{t[1]}</button></div></div>
+        <div class="tools"><div class="line"><h2>Runs</h2><a class="quiet" href="/jobs"><i class="ph ph-clock"/>What starts them</a></div><div><button type="button" class="kind-pill" aria-haspopup="dialog" @click="open_palette"><i class="ph ph-{tab_icon}"/><span>{tab_label}</span><i class="ph ph-caret-down kind-caret"/></button></div></div>
         <div class="rows">
           <JobRunRow :for="r in rows" :key="r.id" run={r} selected={sel == str(r.id)} now={$now} @open="open"/>
           <p :if="list.ok && !len(rows)" class="none">{tab ? 'No run fits.' : 'No job ran yet.'}</p>
@@ -112,6 +118,7 @@ template: |
     </div>
     </div>
   </div>
+  <CommandPalette :if="palette_open" open context="Job Runs" placeholder="Filter runs…" options={tab_options} value={tab} @pick="tab_pick" @close="close_palette"/>
 css: |
   .page { height: 100%; display: flex; flex-direction: row; }
   .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -119,10 +126,10 @@ css: |
   .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
   .tools { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
   .find { min-width: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); font-size: 13px; }
-  .tabs { display: flex; gap: 2px; flex-wrap: wrap; }
-  .tab { padding: 4px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12.5px; cursor: pointer; }
-  .tab:hover { background: var(--panel-2); }
-  .tab.is-on { background: var(--panel-2); color: var(--text); font-weight: 600; }
+  .kind-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 12.5px; cursor: pointer; }
+  .kind-pill:hover { background: var(--panel); }
+  .kind-pill .ph { font-size: 13px; }
+  .kind-caret { font-size: 11px; color: var(--gray-dim); }
   .rows { flex: 1; min-height: 0; overflow: auto; }
   .quiet { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; }
   .quiet:hover { background: var(--panel-2); }

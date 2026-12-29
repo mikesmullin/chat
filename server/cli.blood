@@ -20,6 +20,7 @@ pub struct Cli {
 const HELP: str = "chat: the harness
 
   chat init [--bin] [--team <team> --activity <activity>]   makes the data folder
+  chat validate                                             checks the data folder: every factory.yaml parses, slugs are unique in a team, and the database agrees with the disk
   chat server start [-fg] [--mock] [--nolock]               starts the server, in the background without -fg
   chat server stop                                          stops it
   chat server status                                        says whether it runs
@@ -119,6 +120,7 @@ pub fn cli_run(c: Cli) -> Option<u8> needs { std.sys.Host } {
     if c.help || words.is_empty() { say(HELP); return .Some(0) }
     match words {
         "init" => .Some(init(c)),
+        "validate" => .Some(validate(c)),
         "server start" => if c.fg { .None } else { .Some(start_behind(c)) },
         "server stop" => .Some(stop(c)),
         "server status" => .Some(status(c)),
@@ -160,6 +162,68 @@ priv fn init_team(c: Cli) needs { std.sys.Host } fails { Stop, DbError } {
             let _ = w.factory(name, mut h, args) catch { Stop.Refused { code: got } if got == code => vein.Val.Null, e => fail e }
         }
     }
+}
+
+/// Checks the data folder: every factory.yaml parses and has a name, slugs are unique in a team,
+/// and the database agrees with the disk: one factory per team and activity, no stale rows.
+priv fn validate(c: Cli) -> u8 needs { std.sys.Host } {
+    let problems: Vec<str> = validate_in(c) catch { Stop.Broken { why } => [why.clone()], Stop.Refused { code } => [code.clone()], Stop.Bad { .. } => ["the input is wrong"], DbError.Other { why } => [why.clone()], DbError.Unique | DbError.Foreign | DbError.Must { .. } => ["the database refused a row"] }
+    if problems.is_empty() { say("chat: ${c.root} is valid"); return 0 }
+    for p in problems { std.sys.Stdio.eprintln("chat validate: $p") }
+    1
+}
+
+priv fn validate_in(c: Cli) -> Vec<str> needs { std.sys.Host } fails { Stop, DbError } {
+    let h = vein.Heap.new()
+    let problems: Vec<str> = []
+    let seen: Vec<(str, str)> = []
+    for t0 in std.sys.Fs.list("${c.root}/teams") ?? [] {
+        if t0.kind != .Dir || t0.name.starts_with(".") { continue }
+        for a in std.sys.Fs.list("${c.root}/teams/${t0.name}") ?? [] {
+            if a.kind != .Dir || a.name.starts_with(".") { continue }
+            let rel = "teams/${t0.name}/${a.name}"
+            let text = std.sys.Fs.read_text("${c.root}/$rel/factory.yaml") ?? { problems.push("$rel: no factory.yaml"); continue }
+            let (docs, bad) = docs_of(mut h, text)
+            if docs.len() != 1 { problems.push("$rel: it has to be one document of YAML"); continue }
+            let name = scalar_at(h, docs[0], "name").trim()
+            if name.is_empty() { problems.push("$rel: factory.yaml needs a name"); continue }
+            let slug = factory_slug(name)
+            if seen.any({ s => s.0 == low(t0.name) && s.1 == slug }) { problems.push("$rel: the slug $slug is used by another factory of ${t0.name}") }
+            seen.push((low(t0.name), slug))
+        }
+    }
+    if std.sys.Fs.exists("${c.root}/teams.yaml") ?? false {
+        let _ = read_yaml(mut h, "${c.root}/teams.yaml") catch { e => { problems.push("teams.yaml: ${stop_why(e)}"); vein.Val.Null } }
+    }
+    let db = if c.mock { "${c.root}/mock.db" } else { "${c.root}/app.db" }
+    if std.sys.Fs.exists(db) ?? false {
+        let found = validate_db(c, move seen)?
+        for p in move found { problems.push(p) }
+    }
+    problems
+}
+
+priv fn validate_db(c: Cli, move seen: Vec<(str, str)>) -> Vec<str> needs { std.sys.Host } fails { Stop, DbError } {
+    let db = if c.mock { "${c.root}/mock.db" } else { "${c.root}/app.db" }
+    provide { SqliteData(db) } { validate_db_in(c, move seen)? }
+}
+
+priv fn validate_db_in(c: Cli, move seen: Vec<(str, str)>) -> Vec<str> needs { Data, std.sys.Fs } fails { Stop } {
+    let problems: Vec<str> = []
+    let rows = ask("SELECT team_id, slug, coalesce(source_path, '') FROM factories", [])?
+    for i in 0..rows.len() {
+        let (team, slug, path) = (cell_str(rows[i][0]), cell_str(rows[i][1]), cell_str(rows[i][2]))
+        if path.is_empty() { continue }
+        for j in i + 1..rows.len() {
+            if cell_str(rows[j][0]) == team && cell_str(rows[j][2]) == path { problems.push("factories: $team/$slug and $team/${cell_str(rows[j][1])} share $path: one factory per team and activity") }
+        }
+        if !(std.sys.Fs.exists("${c.root}/$path/factory.yaml") ?? false) { problems.push("factories: $team/$slug points at $path, which is not on disk") }
+    }
+    for i in 0..seen.len() {
+        let (team, slug) = seen[i]
+        if !rows.any({ r => cell_str(r[0]) == team && cell_str(r[1]) == slug }) { problems.push("factories: $team/$slug is on disk but has no row") }
+    }
+    problems
 }
 
 priv fn status(c: Cli) -> u8 needs { std.sys.Host } {

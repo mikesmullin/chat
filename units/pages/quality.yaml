@@ -38,6 +38,7 @@ state:
 derive:
   factories: "filter(all.data ?? [], f => f.enabled)"
   names: "map(factories, f => f.team_id + '/' + f.slug)"
+  scoped: "ss_team && ss_activity ? find(factories, f => f.team_id == ss_team && f.source_path == 'teams/' + ss_team + '/' + lower(ss_activity)) : null"
   team: "split(sel, '/')[0] ?? ''"
   slug: "split(sel, '/')[1] ?? ''"
   tabs: "[['judges', 'Judges', 'scales'], ['suggestions', 'Suggestions', 'lightbulb-filament'], ['benchmarks', 'Benchmarks', 'flag-checkered']]"
@@ -70,6 +71,10 @@ on:
     keep {ssTeam: event.team, ssActivity: event.activity}
     set ss_team = event.team
     set ss_activity = event.activity
+    after 0 scope_read
+  scope_read: |
+    when scoped: set sel = scoped.team_id + '/' + scoped.slug
+    when scoped: after 0 read
   switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
   sw_done: "when sw.ok: go '/'"
   logout: "call auth_logout -> lo"
@@ -89,7 +94,8 @@ on:
     call factory_factories -> all
     when $route.query.factory: after 0 read
   all_done: |
-    when !sel: set sel = find(names, n => starts(n, 'mock/')) ?? names[0] ?? ''
+    when !sel && scoped: set sel = scoped.team_id + '/' + scoped.slug
+    when !sel && !scoped: set sel = find(names, n => starts(n, 'mock/')) ?? names[0] ?? ''
     when !$route.query.factory: after 0 read
   route: |
     when ($route.query.judge ?? '') != judge_sel: set draft = null
@@ -120,7 +126,6 @@ on:
   key: |
     when event.key == 'Escape' && judge_sel && !past: go '/quality?factory=' + sel + '&tab=judges'
     when event.key == 'Escape' && bench_sel: go '/quality?factory=' + sel + '&tab=benchmarks'
-  pick: go '/quality?factory=' + event.value + '&tab=' + tab
   open_judge: go '/quality?factory=' + sel + '&judge=' + event.slug
   open_bench: go '/quality?factory=' + sel + '&benchmark=' + event.slug
   session: go '/chats?chat=' + event.id
@@ -176,7 +181,6 @@ template: |
     <SideRail page="quality" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
     <div class="main">
     <div class="tools">
-      <Dropdown value={sel} fallback="Choose a factory" options={names} icon="factory" down={true} @pick="pick"/>
       <nav class="tabs"><a :for="t in tabs" :key="t[0]" class="tab {tab == t[0] ? 'is-on' : ''}" href="/quality?factory={sel}&tab={t[0]}"><i class="ph ph-{t[2]}"/>{t[1]}</a></nav>
     </div>
     <p :if="bad" class="bad">{why}</p>

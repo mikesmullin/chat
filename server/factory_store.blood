@@ -224,6 +224,9 @@ priv fn World.register(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -
     let slug = factory_slug(name)
     let taken = ask("SELECT coalesce(source_path, '') FROM factories WHERE team_id = ? AND slug = ?", [t(team), t(slug)])?
     if !taken.is_empty() && cell_str(taken[0][0]) != rel && w.alive(cell_str(taken[0][0])) { fail Stop.Refused { code: "factory_taken" } }
+    // One factory per team and activity: the folder is the activity, so no other row may point at it.
+    let same_folder = ask("SELECT slug FROM factories WHERE team_id = ? AND source_path = ? AND slug <> ?", [t(team), t(rel), t(slug)])?
+    if !same_folder.is_empty() { fail Stop.Refused { code: "factory_taken" } }
     if given.is_empty() { write_text("$dir/factory.yaml", text)? }
     let doc = w.checked(mut h, team, dir, slug) catch { e => { if given.is_empty() { drop_file("$dir/factory.yaml")? }; fail e } }
     w.ensure_history(dir, who)?
