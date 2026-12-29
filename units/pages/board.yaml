@@ -10,12 +10,8 @@ state:
   sw: {}
   lo: {}
   board: {}
-  one: {}
   moved: {}
   released: {}
-  factories: {}
-  projects: {}
-  sel: ""
   backlog: false
   long: null
   most: 50
@@ -48,17 +44,9 @@ on:
     call people_list -> people
     call teams_list {all: true} -> teams
     set backlog = $route.query.backlog == '1' || ($route.kept.backlog ?? false)
-    set sel = $route.query.task ?? ''
     call tasks_board {backlog: $route.query.backlog == '1' || ($route.kept.backlog ?? false), team: $route.kept.ssTeam || null, activity: $route.kept.ssActivity || null} -> board
-    call factory_factories -> factories
-    call projects_list -> projects
-    when $route.query.task: call tasks_one {id: $route.query.task} -> one
-  route: |
-    when ($route.query.task ?? '') != sel && $route.query.task: call tasks_one {id: $route.query.task} -> one
-    set sel = $route.query.task ?? ''
   live: |
     when event.topic == 'tasks' || event.topic == 'all': call tasks_board {long: long, most: most, backlog: backlog, team: ss_team || null, activity: ss_activity || null} -> board
-    when (event.topic == 'tasks' || event.topic == 'all') && sel: call tasks_one {id: sel} -> one
   show: |
     set backlog = event.shown
     keep {backlog: event.shown}
@@ -69,21 +57,8 @@ on:
     set long = c
     call tasks_board {long: long, most: most, backlog: backlog, team: ss_team || null, activity: ss_activity || null} -> board
   release: call tasks_release -> released
-  open: |
-    set moved = {}
-    set sel = event.id
-    query {task: event.id}
-    call tasks_one {id: event.id} -> one
-  close: |
-    set moved = {}
-    set sel = ''
-    query {task: null}
-  key: |
-    when event.key == 'Escape' && sel: query {task: null}
-    when event.key == 'Escape': set sel = ''
+  open: "go '/task?task=' + event.id"
   move: "call tasks_move {id: event.id, to: event.to} -> moved"
-  assign: "call tasks_update {id: event.id, factory_id: event.factory_id, project: event.project} -> moved"
-  moved_done: "when sel: call tasks_one {id: sel} -> one"
   hold: "call queue_hold {id: event.id, held: event.held} -> moved"
   flush: "call queue_flush_one {id: event.id} -> moved"
   forget: set moved = {}
@@ -97,7 +72,7 @@ template: |
     <div class="main">
     <div class="top">
       <BacklogGate total={b.backlog_count ?? 0} ready={b.ready_count ?? 0} shown={backlog} busy={released.loading ?? false} @show="show" @release="release"/>
-      <p :if="why && !sel" class="bad"><span>{why} {moved.data.fix}</span><button type="button" class="quiet" @click="forget">Close</button></p>
+      <p :if="why" class="bad"><span>{why} {moved.data.fix}</span><button type="button" class="quiet" @click="forget">Close</button></p>
       <p :if="board.ok == false" class="bad">{board.data.detail ?? 'The server does not answer.'}</p>
     </div>
     <div class="body">
@@ -105,16 +80,12 @@ template: |
         <section :for="c in columns" :key="c.key" class="col {held && held.over == c.key && held.from != c.key ? 'is-over' : ''}" data-drop={c.key}>
           <header><h2>{c.name}</h2><b>{count(b[c.key + '_count'] ?? 0)}</b></header>
           <div class="cards">
-            <KanbanCard :for="t in b[c.key] ?? []" :key="t.id" task={t} selected={sel == t.id} dragged={held ? held.id == t.id : false} @open="open" @move="move" @hold="hold" @flush="flush" @drag="drag(t)"/>
+            <KanbanCard :for="t in b[c.key] ?? []" :key="t.id" task={t} dragged={held ? held.id == t.id : false} @open="open" @move="move" @hold="hold" @flush="flush" @drag="drag(t)"/>
             <p :if="board.data && !len(b[c.key] ?? [])" class="none">{c.none}</p>
             <button :if="(b[c.key + '_count'] ?? 0) > len(b[c.key] ?? []) && !(long == c.key && most >= 350)" type="button" class="quiet more" @click="more(c.key)">Show more of {count(b[c.key + '_count'])}</button>
           </div>
         </section>
       </div>
-      <aside :if="sel" class="right">
-        <TaskDetail :if="one.data.id == sel" task={one.data} factories={factories.data ?? []} projects={projects.data ?? []} error={why} @close="close" @move="move" @assign="assign"/>
-        <p :else class="none">{one.ok == false ? one.data.detail : 'Loading…'}</p>
-      </aside>
     </div>
     <div :if="held" class="ghost" style="left:{held.x + 10}px;top:{held.y + 8}px">{held.name}</div>
     </div>
@@ -135,9 +106,7 @@ css: |
   /* A long column costs only what is on the screen. */
   .cards > .kc { content-visibility: auto; contain-intrinsic-size: auto 72px; }
   .none { margin: 0; padding: 8px 5px; color: var(--gray-dim); font-size: 12.5px; }
-  .right { flex: 0 0 380px; min-height: 0; overflow: auto; padding: 14px; border-left: 1px solid var(--border); background: var(--panel); }
   .quiet { border: 1px solid var(--border); background: transparent; border-radius: 7px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
   .more { align-self: center; margin-top: 4px; color: var(--muted); }
   .bad { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; color: var(--pastel-red); font-size: 12.5px; }
   .ghost { position: absolute; z-index: 9; max-width: 260px; padding: 8px 11px; border: 1px solid var(--accent); border-radius: 9px; background: var(--panel-2); font-size: 13px; pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 8px 24px #000a; }
-  @media (max-width: 900px) { .right { position: absolute; inset: 44px 0 0 auto; width: min(380px, 100%); } }

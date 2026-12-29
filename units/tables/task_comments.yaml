@@ -1,0 +1,12 @@
+table: task_comments
+group: Tasks
+doc: A comment on a task, with who wrote it and when.
+columns:
+  id: {type: int, pk: true, auto: true, doc: The number of the row.}
+  task_id: {type: text, not_null: true, ref: workunit.id, on_delete: cascade, doc: The task it is about.}
+  author: {type: text, not_null: true, doc: Who wrote it.}
+  body: {type: text, not_null: true, default: "", doc: What they said.}
+  created_at: {type: time, not_null: true, doc: When it was made.}
+indexes:
+  task_comments_task: [task_id, id]
+seed: []

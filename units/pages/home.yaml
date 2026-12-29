@@ -67,7 +67,7 @@ on:
   burst: "call queue_burst {chats: event.chats, cycles: event.cycles, jobs: event.jobs} -> burst"
   hold: "call queue_hold {id: event.id, held: event.held} -> sent"
   flush_one: "call queue_flush_one {id: event.id} -> sent"
-  open: "go '/board?task=' + event.task_id"
+  open: "go '/task?task=' + event.task_id"
   chat: "go '/chats?chat=' + event.session_id"
 template: |
   <div class="page">

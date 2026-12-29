@@ -102,6 +102,7 @@ routes:
       - DELETE FROM improvement_suggestions
       - DELETE FROM benchmark_trials
       - DELETE FROM benchmark_runs
+      - DELETE FROM task_comments
       - DELETE FROM task_messages
       - DELETE FROM automation_runs
       - DELETE FROM journal_entries
