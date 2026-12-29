@@ -22,6 +22,15 @@ pub layer EngineLive(dir: str): Engine needs { std.sys.Fs } {
 
 priv fn bundle_text(dir: str) -> str needs { std.sys.Fs } { bundle(World.load(dir)) }
 
+/// A browser that is not signed in goes to the login page. Only a document request: the API answers by itself, and the files of the page have to load.
+pub layer Gate: hyper.App needs { hyper.App, Data } {
+    fn handle(mut c: hyper.Ctx) -> http.Response {
+        if c.method() is .Get && c.route() == http.NO_ROUTE && c.path() != "/login" && (c.header("Accept") ?? "").contains("text/html") && !signed_in(c) { return hyper.redirect("/login") }
+        hyper.App.handle(mut c)
+    }
+    ..
+}
+
 /// The routes of the units, as a plugin. They are in OpenAPI and are MCP tools like every other operation.
 pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.SseHub, http.Client } {
     let first: u32 = hyper.route_id("harness.units", 0)
@@ -187,8 +196,8 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
             .Err(e) => std.sys.Stdio.eprintln("the jobs: ${stop_why(e)}"),
         }
         provide {
-            // Units is outside of the files, so it can refuse a wrong path of the API before the files answer with the page.
-            EngineLive(UNITS), Engine.App, hyper.static_files.Plugin(hyper.static_files.Config { root: "web/public", fallback: "index.html" }), Units(w), hyper.openapi.Serve(hyper.openapi.Options { docs_path: "" }), hyper.mcp.Mcp(hyper.mcp.Options {}),
+            // Units is outside of the files, so it can refuse a wrong path of the API before the files answer with the page. Gate is between them: a browser that is not signed in goes to the login page.
+            EngineLive(UNITS), Engine.App, hyper.static_files.Plugin(hyper.static_files.Config { root: "web/public", fallback: "index.html" }), Gate, Units(w), hyper.openapi.Serve(hyper.openapi.Options { docs_path: "" }), hyper.mcp.Mcp(hyper.mcp.Options {}),
         } {
             std.sys.Stdio.eprintln("http://127.0.0.1:$port/  /inbox  /board  /cycles  /jobs  /chats  /sandboxes  /storybook  /db  /api  /openapi.json  /mcp")
             scope {

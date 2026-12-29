@@ -53,6 +53,16 @@ pub fn actor_of(c: hyper.Ctx) -> Actor needs { Data } fails { Stop } {
     Actor { id: cell_int(r[0]), name: cell_text(vein.Heap.new(), r[1]), admin: cell_int(r[2]) != 0, device: cell_int(r[3]) }
 }
 
+/// Whether the browser is signed in: it carries a device cookie that still works. A token of a script does not count.
+pub fn signed_in(c: hyper.Ctx) -> bool needs { Data } {
+    let (token, script) = token_of(c)
+    if token.is_empty() || script { return false }
+    match (try Data.read("SELECT 1 FROM device d JOIN principal p ON p.id = d.user_id WHERE d.token_hash = ? AND d.revoked_at IS NULL AND p.disabled = 0", [bsqlite.OwnedVal.text(hash_of(token))])) {
+        .Ok(r) => !r.items.is_empty(),
+        .Err(_) => false,
+    }
+}
+
 /// Fails when the person may not do what the route needs.
 pub fn Actor.may(a: Actor, needs: Vec<str>) needs { Data } fails { Stop } {
     for n in needs {
