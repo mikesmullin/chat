@@ -1,6 +1,6 @@
 component: command-palette
 group: Controls
-doc: A centered modal that picks one of a list of options. The parent keeps whether it is open and what is picked; the search, the highlight and the hotkeys are its own. A number picks the row with that number while the search is empty.
+doc: A centered modal that picks one of a list of options. The parent keeps whether it is open and what is picked; the search, the highlight and the hotkeys are its own. A number picks the row with that number while the search is empty. With `multi`, a pick toggles the option on or off and the palette stays open, like a checkbox list.
 overlay: true
 width: 560px
 height: 520px
@@ -10,6 +10,8 @@ props:
   placeholder: {type: str, default: "Search…", doc: What the search input says when it is empty.}
   options: {type: list, required: true, doc: "Each one is {value, label, sub, icon, kanban}. The icon, the sub and the kanban are optional. A sub shows after the label, as `label > sub`. A kanban is a board column (backlog, todo, doing, review, done) and draws its state icon instead of a Phosphor icon."}
   value: {type: any, default: "", doc: What is picked now. The row with this value has a checkmark.}
+  multi: {type: bool, default: false, doc: "Each pick toggles the option on or off, and the palette stays open. The checkmark shows membership in `on`, not a single pick."}
+  on: {type: list, default: [], doc: The values that are on, when `multi`.}
 emits:
   pick: "{value}, the option that was chosen."
   close: "The cross, a click beside the card, Escape, or a pick."
@@ -34,11 +36,11 @@ on:
     set at = 0
     set moved = false
   pick(o): |
-    set query = ''
-    set at = 0
-    set moved = false
+    when !multi: set query = ''
+    when !multi: set at = 0
+    when !multi: set moved = false
     emit pick {value: o.value}
-    emit close
+    when !multi: emit close
   hover(i): |
     set at = i
     set moved = true
@@ -48,19 +50,19 @@ on:
     when event.key == 'ArrowUp' && len(hits): set at = (moved ? at : cur) <= 0 ? len(hits) - 1 : (moved ? at : cur) - 1
     when event.key == 'ArrowUp' && len(hits): set moved = true
     when event.key == 'Enter' && len(hits): emit pick {value: hits[moved ? at : cur].value}
-    when event.key == 'Enter' && len(hits): emit close
-    when event.key == 'Enter' && len(hits): set query = ''
-    when event.key == 'Enter' && len(hits): set at = 0
-    when event.key == 'Enter' && len(hits): set moved = false
+    when event.key == 'Enter' && len(hits) && !multi: emit close
+    when event.key == 'Enter' && len(hits) && !multi: set query = ''
+    when event.key == 'Enter' && len(hits) && !multi: set at = 0
+    when event.key == 'Enter' && len(hits) && !multi: set moved = false
     when event.key == 'Escape': set query = ''
     when event.key == 'Escape': set at = 0
     when event.key == 'Escape': set moved = false
     when event.key == 'Escape': emit close
     when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits): emit pick {value: hits[num(event.key) - 1].value}
-    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits): emit close
-    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits): set query = ''
-    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits): set at = 0
-    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits): set moved = false
+    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits) && !multi: emit close
+    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits) && !multi: set query = ''
+    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits) && !multi: set at = 0
+    when query == '' && num(event.key) != null && num(event.key) >= 1 && num(event.key) <= len(hits) && !multi: set moved = false
 template: |
   <div :if="open" class="cp-overlay" @click="close">
     <div class="cp-card" role="dialog" aria-modal="true" @click="keep" @keydown="key">
@@ -74,7 +76,7 @@ template: |
           <KanbanState :if="o.kanban" state={o.kanban} size={16}/>
           <i :if="!o.kanban && o.icon" class="ph ph-{o.icon} cp-icon"/>
           <span class="cp-label">{o.label ?? o.value}<span :if="o.sub" class="cp-sub"> &gt; {o.sub}</span></span>
-          <i :if="o.value == value" class="ph ph-check cp-check"/>
+          <i :if="multi ? contains(on, o.value) : o.value == value" class="ph ph-check cp-check"/>
           <span :if="i < 9" class="cp-key">{i + 1}</span>
         </button>
         <p :if="!len(hits)" class="cp-empty">No matches</p>
@@ -126,3 +128,4 @@ states:
   - {name: Filter, props: {context: Chats, placeholder: "Filter chats…", value: chat, options: [{value: chat, label: Chats, icon: chat-circle}, {value: cycle, label: Coordinators, icon: flow-arrow}, {value: stage, label: Workers, icon: robot}, {value: job, label: Jobs, icon: briefcase}, {value: measure, label: Quality, icon: scales}, {value: "", label: All, icon: list-checks}]}}
   - {name: Empty, props: {context: Chats, placeholder: "Filter chats…", options: []}}
   - {name: Closed, props: {context: Chats, placeholder: "Filter chats…", open: false, options: [{value: chat, label: Chats, icon: chat-circle}]}}
+  - {name: Multi, props: {context: Columns, placeholder: "Show columns…", multi: true, on: [todo, doing, review, done], options: [{value: backlog, label: Backlog, kanban: 'backlog'}, {value: todo, label: Todo, kanban: 'todo'}, {value: doing, label: Doing, kanban: 'doing'}, {value: review, label: Review, kanban: 'review'}, {value: done, label: Done, kanban: 'done'}]}}

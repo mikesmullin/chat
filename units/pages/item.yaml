@@ -77,7 +77,10 @@ on:
     when (event.topic == 'inbox' || event.topic == 'tasks' || event.topic == 'all') && sel: call inbox_item {id: sel} -> one
     when event.topic == 'inbox' || event.topic == 'all': call inbox_all {limit: 500, list: list || null, kind: kind || null, team: ss_team || null, activity: ss_activity || null} -> items
   close: go '/inbox'
-  key: "when event.key == 'Escape': go '/inbox'"
+  key: |
+    when event.key == 'Escape': go '/inbox'
+    when event.code == 'KeyJ' && prev_id: go '/item?item=' + prev_id + (list ? '&list=' + list : '') + (kind ? '&kind=' + kind : '')
+    when event.code == 'KeyK' && next_id: go '/item?item=' + next_id + (list ? '&list=' + list : '') + (kind ? '&kind=' + kind : '')
   prev: "when prev_id: go '/item?item=' + prev_id + (list ? '&list=' + list : '') + (kind ? '&kind=' + kind : '')"
   next: "when next_id: go '/item?item=' + next_id + (list ? '&list=' + list : '') + (kind ? '&kind=' + kind : '')"
   open_jump: set jump_open = true
@@ -119,8 +122,8 @@ template: |
           <button type="button" class="back" title="Back to the inbox" aria-label="Back to the inbox" @click="close"><i class="ph ph-arrow-left"/></button>
           <div class="head-tools">
             <button type="button" class="pager" title="Jump to another item" @click="open_jump"><span>{position > 0 ? position : '—'}/{total > 0 ? total : '—'}</span></button>
-            <button type="button" class="tool" title="Previous item" aria-label="Previous item" disabled={prev_id == ''} @click="prev"><i class="ph ph-caret-up"/></button>
-            <button type="button" class="tool" title="Next item" aria-label="Next item" disabled={next_id == ''} @click="next"><i class="ph ph-caret-down"/></button>
+            <button type="button" class="tool" title="Previous item (J)" aria-label="Previous item" disabled={prev_id == ''} @click="prev"><i class="ph ph-caret-up"/></button>
+            <button type="button" class="tool" title="Next item (K)" aria-label="Next item" disabled={next_id == ''} @click="next"><i class="ph ph-caret-down"/></button>
             <button type="button" class="tool link {link_done ? 'is-copied' : ''}" title="Copy permalink to this item" aria-label="Copy permalink to this item" @click="copy_link"><i :if="!link_done" class="ph ph-link"/><i :if="link_done" class="ph ph-check"/></button>
             <button type="button" class="tool" title="Item actions" aria-label="Item actions" @click="open_menu"><i class="ph ph-dots-three"/></button>
           </div>

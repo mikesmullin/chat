@@ -13,6 +13,9 @@ state:
   turns: {}
   recent: {}
   tasks: {}
+  agents: {}
+  got: {}
+  live: {}
   sent: {}
   burst: {}
   nuked: {}
@@ -23,7 +26,16 @@ derive:
   waiting: "turns.data.waiting ?? []"
   entries: "ss_team ? filter(recent.data ?? [], x => x.team == ss_team && x.activity == ss_activity) : (recent.data ?? [])"
   columns: "[['backlog', 'Backlog'], ['todo', 'Todo'], ['doing', 'Doing'], ['review', 'Review'], ['done', 'Done']]"
-  failed: "find([line, turns, recent, tasks, sent, burst, nuked], x => x.ok == false)"
+  total_tokens: "(got.data.input_tokens ?? 0) + (got.data.output_tokens ?? 0)"
+  tokens_text: "total_tokens >= 1000000 ? fixed(floor(total_tokens / 1000000), 0) + 'M' : total_tokens >= 10000 ? fixed(floor(total_tokens / 1000), 0) + 'k' : total_tokens >= 1000 ? fixed(floor(total_tokens / 100) / 10, 1) + 'k' : str(floor(total_tokens))"
+  sessions_text: "(got.data.sessions ?? 0) >= 1000000 ? fixed(floor((got.data.sessions ?? 0) / 1000000), 0) + 'M' : (got.data.sessions ?? 0) >= 10000 ? fixed(floor((got.data.sessions ?? 0) / 1000), 0) + 'k' : (got.data.sessions ?? 0) >= 1000 ? fixed(floor((got.data.sessions ?? 0) / 100) / 10, 1) + 'k' : str(floor(got.data.sessions ?? 0))"
+  minute_keys: "map(range(20), i => date($now - (19 - i) * 60000, 'YYYY-MM-DDTHH:mm', 0))"
+  minute_labels: "map(minute_keys, k => date(k, 'HH:mm', $route.zone ?? 0))"
+  token_by_minute: "parse('{' + join(map(live.data.token_minutes ?? [], b => json(b.minute) + ':' + json(b.tokens)), ',') + '}')"
+  task_by_minute: "parse('{' + join(map(live.data.task_minutes ?? [], b => json(b.minute) + ':' + json({finished: b.finished, succeeded: b.succeeded})), ',') + '}')"
+  token_values: "map(minute_keys, k => get(token_by_minute, k) ?? 0)"
+  completion_values: "map(minute_keys, k => get(task_by_minute, k) && get(task_by_minute, k).finished ? round(get(task_by_minute, k).succeeded / get(task_by_minute, k).finished * 100, 1) : null)"
+  failed: "find([line, turns, recent, tasks, agents, got, live, sent, burst, nuked], x => x.ok == false)"
 on:
   rail: |
     keep {railW: event.w}
@@ -48,9 +60,13 @@ on:
     call queue_now {limit: 40} -> turns
     call inbox_recent {limit: 40} -> recent
     call tasks_counts -> tasks
+    call agents_list -> agents
+    call metrics_global {range: 'all', sort: 'updated', limit: 1} -> got
+    call metrics_live {minutes: 20} -> live
   live: |
     when event.topic == 'queue' || event.topic == 'all': call queue_state -> line
     when event.topic == 'queue' || event.topic == 'all': call queue_now {limit: 40} -> turns
+    when event.topic == 'queue' || event.topic == 'all': call metrics_live {minutes: 20} -> live
     when event.topic == 'inbox' || event.topic == 'all': call inbox_recent {limit: 40} -> recent
     when event.topic == 'tasks' || event.topic == 'all': call tasks_counts -> tasks
   pause: |
@@ -74,6 +90,11 @@ template: |
     <SideRail page="overview" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
     <div class="main">
     <div class="body">
+      <div class="strip">
+        <section class="panel"><h2>Main metrics</h2><div class="stats"><div><span>Agents</span><b>{count(len(agents.data ?? []))}</b></div><div><span>Tokens</span><b>{tokens_text}</b></div><div><span>Sessions</span><b>{sessions_text}</b></div></div></section>
+        <section class="panel"><h2>Live throughput</h2><div class="stats"><div><span>Tokens/s</span><b>{fixed(live.data.tokens_per_second ?? 0, 1)}</b></div><div><span>Turns/min</span><b>{count(q.last_minute ?? 0)}</b></div></div></section>
+        <section class="panel chart"><TimeChart title="Task completion rate" sub="Done tasks with a successful chat session, of Done tasks with a finished session · last 20 minutes" unit="pct" compact labels={minute_labels} series={[{key: 'rate', name: 'Completion', slot: '0', values: completion_values}]} empty="No Done task with a finished chat session in the last 20 minutes."/></section>
+      </div>
       <QueueControls :if="line.data" line={q} todo={n.todo ?? 0} busy={burst.loading ?? false} nuking={nuked.loading ?? false} @nuke="nuke" @pause="pause" @throttle="throttle" @rate="rate" @flush="flush" @burst="burst"/>
       <p :if="failed" class="bad">{failed.data.detail ?? 'The server does not answer.'} {failed.data.fix}</p>
       <nav class="tasks" aria-label="Tasks by column"><a :for="c in columns" :key={c[0]} href={c[0] == 'backlog' ? '/board?backlog=1' : '/board'}><KanbanState state={c[0]}/><span>{c[1]}</span><b>{count(n[c[0]] ?? 0)}</b></a></nav>
@@ -109,4 +130,13 @@ css: |
   .rows { flex: 1; min-height: 0; overflow: auto; }
   .none { margin: 0; padding: 14px 12px; border-top: 1px solid var(--line); color: var(--gray-dim); font-size: 12.5px; }
   .bad { margin: 0; color: var(--pastel-red); font-size: 12.5px; }
+  .strip { display: grid; grid-template-columns: 1.1fr 1.1fr 1.3fr; gap: 12px; flex: none; }
+  .panel { min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 12px; }
+  .panel h2 { margin: 0 0 10px; font-size: 13px; font-weight: 650; }
+  .panel.chart { padding: 0; overflow: hidden; }
+  .stats { display: flex; gap: 12px; flex-wrap: nowrap; }
+  .stats div { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .stats span { color: var(--gray-dim); font-size: 11px; text-transform: uppercase; letter-spacing: .02em; overflow-wrap: break-word; }
+  .stats b { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  @media (max-width: 700px) { .strip { grid-template-columns: 1fr; } }
   @media (max-width: 900px) { .flow { grid-template-columns: minmax(0, 1fr); flex: none; } .lane { max-height: 420px; } .tasks a { flex-direction: column; gap: 0; padding: 8px 12px; } }

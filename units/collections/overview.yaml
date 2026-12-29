@@ -5,7 +5,6 @@ doc: What waits for a slot, what runs, and the levers for it.
 cover: {component: queue-controls, state: "Running with the mock"}
 components:
   - queue-controls
-  - backlog-gate
   - turn-row
   - delivery-row
   - cycle-row

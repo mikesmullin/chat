@@ -10,5 +10,4 @@ components:
   - task-row
   - task-priority
   - task-wait-dashboard
-  - backlog-gate
   - session-state

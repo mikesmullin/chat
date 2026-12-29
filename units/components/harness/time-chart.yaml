@@ -21,9 +21,11 @@ props:
   footer: {type: str}
   empty: {type: str, default: No data in this range.}
   part: {type: enum, options: [card, plot], default: card, doc: "The whole card, or only the chart, for a parent with a frame of its own."}
+  compact: {type: bool, default: false, doc: "A short plot and no sub, for a strip beside other panels."}
 emits:
   toggle: "{hidden}, the series that are hidden after a click on a name."
 derive:
+  root_class: "part == 'card' ? 'vp' + (compact ? ' is-compact' : '') : 'tc-bare'"
   n: len(labels)
   shown: filter(series, s => !hidden[s.key])
   stacked: kind == 'stack'
@@ -70,8 +72,8 @@ derive:
 on:
   toggle(key): "emit toggle {hidden: put(hidden, key, !hidden[key])}"
 template: |
-  <div class="{part == 'card' ? 'vp' : 'tc-bare'}">
-    <ChartPanel :if="part == 'card'" part="head" title={title} sub={sub} help={help}>
+  <div class={root_class}>
+    <ChartPanel :if="part == 'card'" part="head" title={title} sub={compact ? '' : sub} help={help}>
       <div class="tc-legend">
         <button :for="s in len(series) > 1 ? series : []" :key="s.key" type="button" class="tc-key viz-c{s.slot} {hidden[s.key] ? '' : 'on'}" aria-pressed="{hidden[s.key] ? 'false' : 'true'}" @click="toggle(s.key)">
           <span class="tc-check"><i class="ph ph-check"/></span>
@@ -144,6 +146,10 @@ css: |
   .tc-x { grid-column: 2; height: 16px; margin-top: 6px; }
   .tc-x span { position: absolute; top: 0; white-space: nowrap; }
   .tc-plot { position: relative; height: 160px; }
+  .vp.is-compact { padding: 8px 10px; gap: 6px; }
+  .vp.is-compact .tc-body { padding-top: 2px; }
+  .vp.is-compact .tc-plot { height: 44px; }
+  .vp.is-compact .tc-x { height: 12px; margin-top: 2px; }
   .tc-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .tc-grid { position: absolute; left: 0; right: 0; height: 1px; background: var(--border); }
   .tc-area { fill: var(--c); opacity: .22; stroke: none; }
@@ -194,6 +200,7 @@ states:
       stages: [{label: Kickoff → PR open, slot: "5", value: 43m, spark: [30, 42, 38, 51, 43]}, {label: PR open → first human review, slot: "4", value: 13m, spark: [22, null, 10, 9, 13]}, {label: First review → merge, slot: "0", value: 14m, spark: [12, 18, 11, 15, 14]}]
       plot_title: End-to-end cycle
       plot_sub: Median · kickoff → merge
+  - {name: Compact, props: {title: 'Task completion rate', unit: 'pct', compact: true, labels: ['01:55', '01:59', '02:03', '02:07', '02:11'], series: [{key: 'rate', name: 'Completion', slot: '0', values: [null, 100, null, 100, 100]}]}}
   - name: Area
     props:
       title: PRs over time

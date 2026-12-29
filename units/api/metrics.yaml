@@ -113,6 +113,28 @@ routes:
           AND (:day IS NULL OR c.id IN (SELECT conversation_id FROM nodes WHERE substr(ts, 1, 10) = :day)))) x
         ORDER BY CASE :sort WHEN 'tokens' THEN -tokens WHEN 'context' THEN -context_used ELSE 0 END, CASE WHEN :sort = 'name' THEN lower(title) ELSE '' END, updated_at DESC LIMIT :limit
     out: {sessions: int, input_tokens: int, output_tokens: int, cached_tokens: int, steps: int, turns: int, tool_calls: int, model_ms: num, tool_ms: num, ttft_ms: num, groups: any, days: any, models: any, tools: any, commands: any, skills: any, slowest: any, list: any}
+  live:
+    get: /live
+    doc: "What is happening in the last minutes: tokens per second, and one row per minute for the chart. A task counts when it is in Done and its chat session has ended in success or error; it counts as succeeded when that session ended in success."
+    tool: true
+    in:
+      minutes: {type: int, min: 5, max: 60, default: 20, doc: How many minutes back the rows go.}
+    sql: |
+      SELECT coalesce(sum(coalesce(gen_prompt_tokens, 0) + coalesce(gen_completion_tokens, 0)), 0) / 60.0 AS tokens_per_second,
+        coalesce(sum(coalesce(gen_prompt_tokens, 0) + coalesce(gen_completion_tokens, 0)), 0) AS tokens_last_minute
+      FROM nodes WHERE ts >= strftime('%Y-%m-%dT%H:%M:%fZ', (:now - 60000) / 1000.0, 'unixepoch')
+    one: true
+    parts:
+      token_minutes: |
+        SELECT substr(ts, 1, 16) AS minute, coalesce(sum(coalesce(gen_prompt_tokens, 0) + coalesce(gen_completion_tokens, 0)), 0) AS tokens
+        FROM nodes WHERE ts >= strftime('%Y-%m-%dT%H:%M:%fZ', (:now - :minutes * 60000) / 1000.0, 'unixepoch') AND (gen_prompt_tokens IS NOT NULL OR gen_completion_tokens IS NOT NULL)
+        GROUP BY 1 ORDER BY 1
+      task_minutes: |
+        SELECT substr(w.last_transition_at, 1, 16) AS minute, count(*) AS finished, coalesce(sum(c.status = 'success'), 0) AS succeeded
+        FROM workunit w JOIN conversation c ON c.id = w.session_id
+        WHERE w.kanban = 'done' AND c.status IN ('success', 'error') AND w.last_transition_at >= strftime('%Y-%m-%dT%H:%M:%fZ', (:now - :minutes * 60000) / 1000.0, 'unixepoch')
+        GROUP BY 1 ORDER BY 1
+    out: {tokens_per_second: num, tokens_last_minute: int, token_minutes: any, task_minutes: any}
   session:
     get: /sessions/{id}
     doc: "What one session used, step by step. The tokens of its context are an estimate of four letters for each."

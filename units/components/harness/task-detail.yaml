@@ -59,7 +59,7 @@ derive:
   chats: "task.sessions ?? []"
   latest_cycle: "(task.cycles ?? [])[0] ?? {}"
   tones: "{success: 'done', running: 'working', queued: 'idle', idle: 'idle', blocked: 'blocked', aborted: 'error', failure: 'error', error: 'error'}"
-  next: "{backlog: [['todo', 'Move to Todo', true]], todo: [['backlog', 'Back to Backlog', false]], doing: [['review', 'Move to Review', false]], review: [['done', 'Done', true], ['todo', 'Try again', false]], done: [['backlog', 'Back to Backlog', false], ['todo', 'Try again', false]]}[task.kanban] ?? []"
+  next: "{backlog: [{to: 'todo', label: 'Move to Todo', primary: true}], doing: [{to: 'review', label: 'Move to Review', primary: false}], review: [{to: 'done', label: 'Done', primary: true}]}[task.kanban] ?? []"
   work: "map(filter(factories, f => f.id == task.factory_id), f => f.team_id + '/' + f.slug)[0] ?? task.project ?? ''"
   work_value: "task.factory_id ? 'f:' + task.factory_id : task.project ? 'p:' + task.project : ''"
   work_options: "map(factories, f => {value: 'f:' + f.id, label: f.team_id + '/' + f.slug, icon: 'flow-arrow'}) + map(projects, p => {value: 'p:' + p.name, label: p.name, icon: 'folder'})"
@@ -71,12 +71,12 @@ derive:
   prop_options: "!prop ? [] : prop == 'status' ? [{value: 'backlog', label: 'Backlog', kanban: 'backlog'}, {value: 'todo', label: 'Todo', kanban: 'todo'}, {value: 'doing', label: 'Doing', kanban: 'doing'}, {value: 'review', label: 'Review', kanban: 'review'}, {value: 'done', label: 'Done', kanban: 'done'}] : prop == 'priority' ? [{value: 'urgent', label: 'Urgent', icon: 'flame'}, {value: 'high', label: 'High', icon: 'arrow-up'}, {value: 'medium', label: 'Medium', icon: 'minus'}, {value: 'low', label: 'Low', icon: 'arrow-down'}] : prop == 'assignee' ? [{value: '', label: 'Unassigned', icon: 'user'}] + map(agents, a => {value: a.name, label: a.name, icon: a.icon || 'robot'}) + map(people, p => {value: p.name, label: p.display_name || p.name, icon: 'user'}) : prop == 'due' ? [{value: '', label: 'No due date', icon: 'calendar-blank'}, {value: date(now ?? $now, 'YYYY-MM-DD'), label: 'Today', icon: 'calendar'}, {value: date((now ?? $now) + 86400000, 'YYYY-MM-DD'), label: 'Tomorrow', icon: 'calendar'}, {value: date((now ?? $now) + 604800000, 'YYYY-MM-DD'), label: 'Next week', icon: 'calendar'}] : prop == 'labels' ? map(uniq(tags + ['bug', 'feature', 'product', 'engineering', 'design', 'support', 'marketing']), t => {value: t, label: t, icon: contains(tags, t) ? 'check' : 'tag'}) : prop == 'project' ? map(projects, p => {value: p.name, label: p.name, icon: 'folder'}) : prop == 'team' ? map(factories, f => {value: f.id, label: f.team_id + ' / ' + f.slug, icon: 'blueprint'}) : []"
   sub_options: "[{value: '__new__', label: 'New sub-issue…', icon: 'plus'}] + map(filter(tasks, t => t.id != task.id && !some(children, c => c.id == t.id)), t => {value: t.id, label: t.summary, icon: 'kanban'})"
   jump_options: "map(tasks, t => {value: t.id, label: t.summary, icon: 'kanban'})"
-  menu_next: "map(next, n => {value: 'move:' + n[0], label: n[1], kanban: n[0]})"
+  menu_next: "map(next, n => {value: 'move:' + n.to, label: n.label, kanban: n.to})"
   menu_cycle: "!latest_cycle.id ? [] : [{value: 'cycle:' + latest_cycle.id, label: 'Open cycle ' + latest_cycle.number, sub: latest_cycle.state, icon: 'flow-arrow'}] + (latest_cycle.session_id ? [{value: 'chat:' + latest_cycle.session_id, label: 'Open chat for cycle ' + latest_cycle.number, icon: 'chats-circle'}] : [])"
   menu_options: "menu_next + menu_cycle + [{value: 'board', label: 'Open the board', icon: 'kanban'}, {value: 'tasks', label: 'Jump to task…', icon: 'list-checks'}, {value: 'copy', label: 'Copy permalink', icon: 'link'}]"
 on:
   close: emit close
-  next_move(to): "emit move {id: task.id, to: to}"
+  next_move(n): "emit move {id: task.id, to: n.to}"
   open_work: "set work_open = true"
   close_work: "set work_open = false"
   work_pick: |
@@ -150,8 +150,8 @@ template: |
       <button type="button" class="td-close" title="Back to the board" aria-label="Back to the board" @click="close"><i class="ph ph-arrow-left"/></button>
       <div class="td-tools">
         <button type="button" class="td-pager" title="Jump to another task" @click="open_jump"><span>{position > 0 ? position : '—'}/{total > 0 ? total : '—'}</span></button>
-        <button type="button" class="td-prev" title="Previous task" aria-label="Previous task" disabled={prev_id == ''} @click="prev"><i class="ph ph-caret-up"/></button>
-        <button type="button" class="td-next" title="Next task" aria-label="Next task" disabled={next_id == ''} @click="next"><i class="ph ph-caret-down"/></button>
+        <button type="button" class="td-prev" title="Previous task (J)" aria-label="Previous task" disabled={prev_id == ''} @click="prev"><i class="ph ph-caret-up"/></button>
+        <button type="button" class="td-next" title="Next task (K)" aria-label="Next task" disabled={next_id == ''} @click="next"><i class="ph ph-caret-down"/></button>
         <button type="button" class="td-link {link_done ? 'is-copied' : ''}" title="Copy permalink to this task" aria-label="Copy permalink to this task" @click="copy_link"><i :if="!link_done" class="ph ph-link"/><i :if="link_done" class="ph ph-check"/></button>
         <button type="button" class="td-more" title="Task actions" aria-label="Task actions" @click="open_menu"><i class="ph ph-dots-three"/></button>
       </div>
@@ -160,7 +160,7 @@ template: |
       <main class="td-main">
         <h1>{task.summary}</h1>
         <p class="td-meta"><KanbanState state={task.kanban}/><span>{status} · <Reltime at={task.last_transition_at} now={now}/> in this column</span><span :if="latest_cycle.id" class="td-meta-cycle"><CycleState tone={tones[latest_cycle.state] ?? 'idle'} title={latest_cycle.state}/><a href="/cycles?cycle={latest_cycle.id}">Cycle {latest_cycle.number}, {latest_cycle.state}</a></span></p>
-        <div :if="len(next)" class="td-acts"><button :for="n in next" :key="n[0]" type="button" class="td-btn {n[2] ? 'primary' : ''}" @click="next_move(n[0])"><KanbanState state={n[0]} size={14}/>{n[1]}</button></div>
+        <div :if="len(next)" class="td-acts"><button :for="n in next" :key="n.to" type="button" class="td-btn {n.primary ? 'primary' : ''}" @click="next_move(n)"><KanbanState state={n.to} size={14}/>{n.label}</button></div>
         <p :if="task.error" class="td-bad">{task.error_message || 'The last work on it failed.'}</p>
         <p :if="error" class="td-bad">{error}</p>
         <section class="td-work">
