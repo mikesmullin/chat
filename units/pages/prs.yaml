@@ -1,0 +1,169 @@
+page: prs
+doc: "Pull requests: the list grouped by repository, one request with its files, diff, reviews, merge and cleanup."
+state:
+  spaces: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_space: "$route.kept.ssSpace ?? \"\""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
+  list: {}
+  view: {}
+  repos: {}
+  branches: {}
+  agents: {}
+  sel: ""
+  states: ["open", "review", "approved"]
+  filters_open: false
+  groups: {}
+  form_open: false
+  form: {}
+  form_error: ""
+  branch_repo: ""
+  decision: comment
+  comment: ""
+  diff_open: false
+  diff_mode: code
+  sent: {}
+  made: {}
+  note: ""
+  side_w: 380
+  side0: 380
+derive:
+  segs: "$route.segments ?? []"
+  route_pr: "join(slice(segs, 1, 2), '')"
+  route_sel: "route_pr == 'new' ? '' : route_pr"
+  view_data: "view.ok ? (view.data ?? {}) : {}"
+  pr: "view_data.pr ?? null"
+  status: "view_data.status ?? {}"
+  checks: "view_data.checks ?? []"
+  diff: "view_data.diff ?? ''"
+  me_name: "me.data.name ?? ''"
+  prs_rows: "map(list.data ?? [], p => merge(p, {repo_id: p.repo_path, repo: split(p.repo_path, '/')[len(split(p.repo_path, '/')) - 1]}))"
+  menu_repos: "map(repos.data.repos ?? [], r => {id: r.id, name: r.name})"
+  sp0: "((spaces.data ?? [])[0] ?? {}).metadata ?? {}"
+  first_space: "sp0.name ? (((sp0.team ?? '') ? sp0.team + '/' : '') + sp0.name) : ''"
+  agent_map: "parse('{' + join(map(agents.data ?? [], a => json(a.metadata.name) + ':' + json({icon: a.spec.icon || 'robot', accent: a.spec.accent_color || '#a78bfa'})), ',') + '}')"
+  form_repos: "map(repos.data.repos ?? [], r => {id: r.id, name: r.name})"
+  branch_list: "branches.data.branches ?? []"
+  bad: "find([list, view, repos], x => x.ok == false)"
+on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssSpace: event.space}
+    set ss_space = event.space
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/overview'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
+  go_login: "go '/login'"
+  load_one: "call pull_requests_view {id: sel} -> view"
+  load: |
+    title 'Pull Requests'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_space = $route.kept.ssSpace ?? ""
+    set side_w = num($route.kept.prsSideW ?? 380) ?? 380
+    when side_w < 240 || side_w > 640: set side_w = 380
+    call auth_me -> me
+    call users_list -> people
+    call spaces_list -> spaces
+    call agents_list -> agents
+    set sel = route_sel
+    set form_open = route_pr == 'new'
+    call pull_requests_list {limit: 200} -> list
+    call pull_requests_repos -> repos
+    when sel: after 0 load_one
+  route: |
+    set sel = route_sel
+    set form_open = route_pr == 'new'
+    when form_open: set view = {}
+    when form_open: set form = {}
+    when form_open: set form_error = ''
+    when form_open: set branch_repo = ''
+    when form_open: set note = ''
+    when !form_open: set view = {}
+    when !form_open: set note = ''
+    when sel: after 0 load_one
+  live: |
+    when event.topic == 'pull_requests' || event.topic == 'artifacts' || event.topic == 'all': call pull_requests_list {limit: 200} -> list
+    when (event.topic == 'pull_requests' || event.topic == 'artifacts' || event.topic == 'all') && sel: after 0 load_one
+  open: "when event.id: go '/prs/' + event.id"
+  open_run: "when event.run_id: go '/workflows/' + event.run_id"
+  states: "set states = event.states"
+  filters: "set filters_open = event.filters_open"
+  groups: "set groups = event.groups"
+  new_pr: "go '/prs/new'"
+  form: |
+    set form = event.form
+    when (event.form.repo_id ?? '') != branch_repo && (event.form.repo_id ?? '') != '': call pull_requests_branches {repo_path: event.form.repo_id} -> branches
+    when (event.form.repo_id ?? '') != branch_repo && (event.form.repo_id ?? '') != '': set branch_repo = event.form.repo_id
+  create: "call pull_requests_create {space: ss_space || first_space, repo_path: form.repo_id ?? '', source_branch: form.source_branch ?? '', target_branch: form.target_branch || 'main', title: form.title ?? '', description: form.description ?? ''} -> made"
+  made_done: |
+    when made.ok: call pull_requests_list {limit: 200} -> list
+    when made.ok: set form_open = false
+    when made.ok: set form = {}
+    when made.ok: set branch_repo = ""
+    when made.ok: set form_error = ""
+    when made.ok: set sel = str(((made.data[0] ?? made.data) ?? {}).id ?? '')
+    when made.ok: go '/prs/' + sel
+    when made.ok == false: set form_error = made.data.detail ?? made.data.fix ?? 'The server refused it.'
+  decide: "set decision = event.decision"
+  write: "set comment = event.comment"
+  review: "call pull_requests_review {id: sel, decision: decision, comment: comment} -> sent"
+  merge: "call pull_requests_merge {id: sel} -> sent"
+  cleanup: "call pull_requests_cleanup {id: sel} -> sent"
+  detach: "call pull_requests_detach {id: sel, artifact_id: event.id} -> sent"
+  attach: "set note = 'Attaching files from this page is not available yet; artifacts from a run appear here automatically.'"
+  fold: "set diff_open = event.diff_open"
+  mode: "set diff_mode = event.diff_mode"
+  sent_done: |
+    when sent.ok: set note = ''
+    when sent.ok: set comment = ''
+    when sent.ok: call pull_requests_list {limit: 200} -> list
+    when sent.ok && sel: after 0 load_one
+    when sent.ok == false: set note = sent.data.detail ?? sent.data.fix ?? 'The server refused it.'
+  side_resize: |
+    when event.phase == 'start': set side0 = side_w
+    when event.phase == 'move': set side_w = min(640, max(240, side0 + event.dx))
+    when event.phase == 'end': keep {prsSideW: side_w}
+template: |
+  <div class="page">
+    <SideRail page="prs" spaces={spaces.data ?? []} width={rail_w} @resize="rail" space={ss_space} @scope="scope" user={me.data.name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @signin="go_login" @logout="logout"/>
+    <div class="main">
+      <div class="body {sel || form_open ? 'has-one' : ''}" style="--side-w: {side_w}px">
+        <section class="side">
+          <div class="side-grip" title="drag to resize" @drag="side_resize"/>
+          <PrsMenu repos={menu_repos} prs={prs_rows} states={states} filters_open={filters_open} groups={groups} selected={num(sel)} can_create={true} @states="states" @filters_open="filters" @groups="groups" @toggle="open" @create="new_pr"/>
+        </section>
+        <section class="one">
+          <div class="pane">
+            <p :if="note" class="note">{note}</p>
+            <p :if="bad" class="bad">{bad.data.detail ?? 'The server does not answer.'} {bad.data.fix}</p>
+            <div class="detail">
+              <PrPanel :if="form_open || pr" form_open={form_open} pr={form_open ? null : pr} form={form} form_error={form_error} repos={form_repos} branches={branch_list} status={status} checks={checks} diff={diff} diff_open={diff_open} diff_mode={diff_mode} diff_loading={false} decision={decision} comment={comment} agents={agent_map} @form="form" @create="create" @attach="attach" @detach="detach" @merge="merge" @cleanup="cleanup" @open_run="open_run" @diff_open="fold" @diff_mode="mode" @decision="decide" @comment="write" @review="review"/>
+              <p :if="!form_open && sel && !pr && view.ok != false" class="none">Loading…</p>
+              <p :if="!form_open && !sel && !bad" class="none">Pick a pull request on the left, or open a new one.</p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+css: |
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+  .body.has-one { grid-template-columns: var(--side-w, 380px) minmax(0, 1fr); }
+  .side { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; overflow-x: hidden; }
+  .side-grip { position: absolute; top: 0; bottom: 0; right: 0; width: 7px; cursor: col-resize; touch-action: none; user-select: none; z-index: 40; background: transparent; }
+  .side-grip:hover { background: var(--accent); opacity: .4; }
+  .one { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .pane { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px 60px; }
+  .detail { max-width: 860px; margin: 0 auto; width: 100%; }
+  .note { margin: 0 auto 12px; max-width: 860px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--muted); font-size: 12.5px; }
+  .none { margin: 0; padding: 14px; color: var(--gray-dim); font-size: 12.5px; text-align: center; }
+  .bad { margin: 0 auto 12px; max-width: 860px; color: var(--pastel-red); font-size: 12.5px; }
+  @media (max-width: 1100px) { .body.has-one { grid-template-columns: minmax(0, 1fr); } .body.has-one .side { display: none; } }

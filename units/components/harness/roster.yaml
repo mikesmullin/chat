@@ -10,48 +10,42 @@ props:
   username: {type: str, default: ""}
   tokens: {type: num, default: 0, doc: How many tokens the context holds.}
   window: {type: num, default: 0, doc: How many it can hold. 0 is not known and counts as 128000.}
-  run: {type: bool, default: false, doc: "The session belongs to a run, so it has a timeline and details."}
-  artifacts: {type: bool, default: false, doc: "The session has files to show, so it has details."}
-  timeline: {type: bool, default: false, doc: The timeline is shown.}
-  details: {type: bool, default: false, doc: The details are shown.}
-  notify: {type: bool, default: true}
-  menu: {type: bool, default: false, doc: Whether the menu is open at first.}
+  side_open: {type: bool, default: true, doc: The left sidebar is shown.}
+  position: {type: num, default: 0, doc: The place of this session in the list, from 1. 0 is not in the list.}
+  total: {type: num, default: 0, doc: How many sessions are in the list.}
+  can_prev: {type: bool, default: false, doc: There is a session before this one.}
+  can_next: {type: bool, default: false, doc: There is a session after this one.}
 emits:
   prev: The session before this one.
   next: The session after this one.
-  timeline: "{timeline}, what it has to become."
-  details: "{details}, what it has to become."
-  notify: "{notify}, what it has to become."
+  side: "{side_open}, what it has to become."
   agent: "{name}, the agent that was clicked."
-  action: "{name}: new, edit, copy, metrics or judge."
-state:
-  items: [{name: new, label: New Chat}, {name: edit, label: Edit Session}, {name: copy, label: Copy to Clipboard}, {name: metrics, label: Session Metrics}, {name: judge, label: Judge Session}]
+  menu: "{}"
+  close: "{}"
+  jump: "{}"
 derive:
   cap: window || 128000
   used: "tokens >= 1000000 ? replace(fixed(tokens / 1000000, 1), '.0', '') + 'M' : tokens >= 1000 ? replace(fixed(tokens / 1000, 1), '.0', '') + 'K' : str(tokens)"
   most: "cap >= 1000000 ? replace(fixed(cap / 1000000, 1), '.0', '') + 'M' : cap >= 1000 ? replace(fixed(cap / 1000, 1), '.0', '') + 'K' : str(cap)"
 on:
-  prev: emit prev
-  next: emit next
-  timeline: "emit timeline {timeline: !timeline}"
-  details: "emit details {details: !details}"
-  notify: "emit notify {notify: event.enabled}"
+  prev: "when can_prev: emit prev"
+  next: "when can_next: emit next"
+  side: "emit side {side_open: !side_open}"
   agent: "emit agent {name: event.name}"
-  pick: "emit action {name: event.name}"
+  menu: emit menu
+  close: emit close
+  jump: emit jump
 template: |
   <div class="roster">
-    <span class="roster-first"><FormTool title="Previous session" icon="caret-left" @press="prev"/></span>
-    <button :if="run" type="button" class="roster-btn {timeline ? 'is-on' : ''}" title="Toggle timeline" aria-label="Toggle timeline" aria-pressed="{timeline ? 'true' : 'false'}" @click="timeline"><i class="ph ph-chart-bar-horizontal"/></button>
-    <button :if="run || artifacts" type="button" class="roster-btn {details ? 'is-on' : ''}" title="Toggle pinned details" aria-label="Toggle pinned details" aria-pressed="{details ? 'true' : 'false'}" @click="details"><i class="ph ph-paperclip"/></button>
-    <NotificationToggle enabled={notify} @toggle="notify"/>
+    <span class="roster-first"><span class="side-toggle {side_open ? '' : 'is-closed'}"><button type="button" class="roster-btn" title="Toggle left sidebar" aria-label="Toggle left sidebar" aria-expanded="{side_open ? 'true' : 'false'}" @click="side"><i class="ph ph-sidebar-simple"/></button></span><button type="button" class="roster-btn" title="Back to chats" aria-label="Back to chats" @click="close"><i class="ph ph-arrow-left"/></button></span>
     <div class="presence"><Presence participants={participants} agents={agents} username={username} cap={6} clickable @open="agent"/></div>
     <PieRingGraph color="var(--accent)" fraction={min(1, tokens / max(1, cap))} title="Context {used} of {most}"/>
-    <ActionMenu items={items} align="right" open={menu} @pick="pick"><button type="button" class="roster-btn" title="Session actions" aria-label="Session actions"><i class="ph ph-dots-three-vertical"/></button></ActionMenu>
-    <FormTool title="Next session" icon="caret-right" @press="next"/>
+    <span class="roster-pager-group"><button type="button" class="roster-pager" title="Jump to another chat" @click="jump"><span>{position > 0 ? position : '—'}/{total > 0 ? total : '—'}</span></button><button type="button" class="roster-prev" title="Previous session" aria-label="Previous session" disabled={!can_prev} @click="prev"><i class="ph ph-caret-up"/></button><button type="button" class="roster-next" title="Next session" aria-label="Next session" disabled={!can_next} @click="next"><i class="ph ph-caret-down"/></button></span>
+    <button type="button" class="roster-btn" title="Session actions" aria-label="Session actions" @click="menu"><i class="ph ph-dots-three-vertical"/></button>
   </div>
 css: |
-  .roster { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; padding: 6px 10px; font-size: 11px; }
-  .roster-first { display: inline-flex; margin-right: auto; }
+  .roster { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; padding: 6px 0; font-size: 11px; }
+  .roster-first { display: inline-flex; gap: 6px; margin-right: auto; }
   .roster-btn {
     width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px;
     display: inline-flex; align-items: center; justify-content: center;
@@ -59,9 +53,17 @@ css: |
   }
   .roster-btn:hover { color: var(--text); background: var(--panel-2); }
   .roster-btn.is-on { color: var(--accent); background: var(--panel-2); }
+  .side-toggle { display: inline-flex; }
+  .side-toggle.is-closed .ph { transform: scaleX(-1); }
   .presence { display: flex; align-items: center; gap: 8px; }
+  .roster-pager-group { display: inline-flex; align-items: center; gap: 2px; }
+  .roster-pager { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px; border: 0; background: transparent; color: var(--muted); font: 12.5px var(--mono); cursor: pointer; }
+  .roster-pager:hover { color: var(--text); }
+  .roster-prev, .roster-next { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font-size: 14px; }
+  .roster-prev:hover, .roster-next:hover { background: var(--panel-2); color: var(--text); }
+  .roster-prev[disabled], .roster-next[disabled] { opacity: .35; cursor: default; }
+  .roster-prev[disabled]:hover, .roster-next[disabled]:hover { background: transparent; color: var(--muted); }
 states:
   - {name: Chat, props: {tokens: 1975, window: 200000, participants: [{id: 0, kind: user, handle: user, current: true}, {id: 1, kind: agent, handle: planner, icon: compass, accentColor: "#38bdf8"}, {id: 2, kind: agent, handle: builder, icon: hammer, accentColor: "#be5cff"}]}}
-  - {name: Run, props: {run: true, timeline: true, notify: false, tokens: 96400, participants: [{id: 0, kind: user, handle: user, current: true}, {id: 1, kind: agent, handle: planner, icon: compass, accentColor: "#38bdf8"}, {id: 2, kind: agent, handle: builder, icon: hammer, accentColor: "#be5cff"}, {id: 3, kind: agent, handle: reviewer, icon: seal-check, accentColor: "#de4a91"}, {id: 4, kind: agent, handle: tester, icon: flask}, {id: 5, kind: agent, handle: writer}, {id: 6, kind: agent, handle: scout}]}}
-  - {name: With files, props: {artifacts: true, details: true, tokens: 1250000, window: 1000000}}
-  - {name: Menu, props: {menu: true, participants: [{id: 0, kind: user, handle: user, current: true}]}}
+  - {name: Sidebar hidden, props: {side_open: false}}
+  - {name: Pager, props: {position: 2, total: 3, can_prev: true, can_next: true}}

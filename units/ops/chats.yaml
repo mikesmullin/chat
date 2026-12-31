@@ -1,0 +1,288 @@
+api: chats
+base: /api/chats
+doc: 'Chats: group conversations between users and agents.'
+needs: user
+errors:
+  chat_missing:
+    status: 404
+    message: There is no chat with this id.
+    fix: Read the ids from GET /api/chats.
+  phrases_bad:
+    status: 422
+    message: Phrases must be a list of strings.
+    fix: Send phrases as an array of strings.
+routes:
+  list:
+    get: ''
+    doc: Every chat, newest first.
+    tool: true
+    in:
+      limit:
+        type: int
+        default: 200
+    sql:
+    - SELECT * FROM chats ORDER BY id DESC LIMIT :limit
+    out:
+    - ..: chats
+  get:
+    get: /{id}
+    doc: One chat by id.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    none: chat_missing
+    sql:
+    - SELECT * FROM chats WHERE id = :id
+    out:
+      ..: chats
+  create:
+    post: ''
+    doc: Begins a chat in a space (optionally on a task), with the caller as first participant.
+    tool: true
+    touches: [chats]
+    status: 201
+    run: ops.create_chat
+    in:
+      space:
+        type: str
+        required: true
+      title:
+        type: str
+        default: ''
+      task_id:
+        type: int
+        default: 0
+      agent:
+        type: str
+        default: ''
+    out:
+      ..: chats
+  update:
+    patch: /{id}
+    doc: Changes a chat's title.
+    tool: true
+    touches: [chats]
+    in:
+      id:
+        type: int
+        required: true
+      title:
+        type: str
+        default: ''
+    one: true
+    none: chat_missing
+    sql:
+    - UPDATE chats SET title = coalesce(nullif(:title, ''), title), updated_at = :now WHERE id = :id
+    - SELECT * FROM chats WHERE id = :id
+    out:
+      ..: chats
+  view:
+    get: /{id}/view
+    doc: One chat shaped for the page, with participants, paired/grouped cards, metrics and run links.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    run: ops.chat_view
+    out:
+      chat: any
+      participants: any
+      rows: any
+      metrics: any
+      run: any
+      artifacts: any
+      pr: any
+      judgements: any
+  tree:
+    get: /{id}/tree
+    doc: The conversation's event tree, laid out for the branch graph.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    run: ops.chat_tree
+    out:
+      nodes: any
+      edges: any
+      cursor: any
+      width: any
+      height: any
+  events:
+    get: /{id}/events
+    doc: Every event of a chat, in order.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    sql:
+    - SELECT * FROM chat_events WHERE chat_id = :id ORDER BY id
+    out:
+    - ..: chat_events
+  send:
+    post: /{id}/messages
+    doc: 'Sends a message: records the user event and marks the chat running. Brain dispatch is the v4 engine; until it answers, no reply is produced.'
+    tool: true
+    touches: [chats]
+    status: 201
+    run: ops.send_chat
+    in:
+      id:
+        type: int
+        required: true
+      text:
+        type: str
+        required: true
+      image:
+        type: str
+        default: ''
+      reply_to:
+        type: str
+        default: ''
+      reply_event:
+        type: str
+        default: ''
+    one: true
+    out:
+      ..: chat_events
+  phrases:
+    patch: /{id}/phrases
+    doc: Replaces the reusable phrases shown above this chat's composer.
+    tool: true
+    touches: [chats]
+    run: ops.chat_phrases
+    in:
+      id:
+        type: int
+        required: true
+      phrases:
+        type: any
+        required: true
+    out:
+      ..: chats
+  archive:
+    patch: /{id}/archive
+    doc: Marks a chat archived (manual, human only; archived_at is independent of the FSM state).
+    tool: true
+    touches: [chats]
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    none: chat_missing
+    sql:
+    - UPDATE chats SET archived_at = :now, updated_at = :now WHERE id = :id
+    - SELECT * FROM chats WHERE id = :id
+    out:
+      ..: chats
+  participants:
+    get: /{id}/participants
+    doc: The participants of a chat, in seat order.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    sql:
+    - SELECT * FROM chat_participants WHERE chat_id = :id ORDER BY seat, id
+    out:
+    - ..: chat_participants
+  invite:
+    post: /{id}/invite
+    doc: Invites a user or agent into the chat (exactly one of username/agent).
+    tool: true
+    touches: [chats]
+    status: 201
+    in:
+      id:
+        type: int
+        required: true
+      username:
+        type: str
+        default: ''
+      agent:
+        type: str
+        default: ''
+      seat:
+        type: int
+        default: 1
+    one: true
+    sql:
+    - INSERT INTO chat_participants (chat_id, username, agent, seat) VALUES (:id, nullif(:username, ''), nullif(:agent, ''), :seat)
+    - SELECT * FROM chat_participants WHERE id = last_insert_rowid()
+    out:
+      ..: chat_participants
+  kick:
+    delete: /{id}/participants/{participant}
+    doc: Removes a participant from the chat.
+    tool: true
+    touches: [chats]
+    in:
+      id:
+        type: int
+        required: true
+      participant:
+        type: int
+        required: true
+    one: true
+    sql:
+    - DELETE FROM chat_participants WHERE id = :participant AND chat_id = :id
+    - SELECT changes() AS deleted
+    out:
+      deleted: bool
+  stop:
+    post: /{id}/stop
+    doc: Stops a running chat (the composer Stop button and Escape).
+    tool: true
+    touches: [chats]
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    none: chat_missing
+    sql:
+    - UPDATE chats SET state = CASE WHEN state = 'running' THEN 'idle' ELSE state END, updated_at = :now WHERE id = :id
+    - SELECT * FROM chats WHERE id = :id
+    out:
+      ..: chats
+  branch:
+    post: /{id}/branch
+    doc: Forks or switches the chat to follow the branch whose tip is `event_id` (a chat_events id). The transcript then walks parent_id from there; the old chain stays.
+    tool: true
+    touches: [chats]
+    in:
+      id:
+        type: int
+        required: true
+      event_id:
+        type: int
+        required: true
+    one: true
+    none: chat_missing
+    sql:
+    - UPDATE chats SET current_event_id = :event_id, updated_at = :now WHERE id = :id
+    - SELECT * FROM chats WHERE id = :id
+    out:
+      ..: chats
+  dequeue:
+    delete: /{id}/events/{event}
+    doc: Removes a not-yet-answered user message (retracts it) and idles the chat if nothing else is running. Answered messages cannot be removed.
+    tool: true
+    touches: [chats]
+    run: ops.dequeue_chat
+    in:
+      id:
+        type: int
+        required: true
+      event:
+        type: int
+        required: true
+    out:
+      removed: bool

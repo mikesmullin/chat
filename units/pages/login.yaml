@@ -1,5 +1,5 @@
 page: login
-doc: "Sign in with a name, the same process as the Rust login form. A new name becomes a new person."
+doc: "Sign in with a username. The name must be a derived user — a member of some space (locally honor-system; an IdP authenticates in production)."
 state:
   name: ""
   err: ""
@@ -14,13 +14,13 @@ on:
     when event.key == 'Enter': set err = trim(name) == '' ? 'A name is needed.' : err
     when event.key == 'Enter' && trim(name) != '': call auth_login {name: name, fingerprint: 'blood-web'} -> made
   made_done: |
-    when made.ok: go '/'
+    when made.ok: go '/overview'
     when made.ok == false: set err = made.data.detail ?? 'Sign-in failed.'
 template: |
   <div class="gate">
     <div class="gate-form">
       <h1>harness</h1>
-      <p>Sign in with your name. Access is limited to the member lists in teams.yaml.</p>
+      <p>Sign in with your name. Your name must be in a space's member list.</p>
       <input class="gate-name" placeholder="your name" autocomplete="off" spellcheck="false" autofocus value={name} @input="name" @keydown="enter"/>
       <p class="gate-err">{err}</p>
       <button type="button" @click="submit">Sign in</button>

@@ -12,6 +12,7 @@ props:
   when: {type: str, doc: "How long ago, such as `5min ago`."}
   at: {type: any, doc: The exact time.}
   automation: {type: str, doc: The automation that sent it.}
+  image: {type: str, default: "", doc: A picture that went along with the message, as a URL or data URL.}
   level: {type: enum, options: [collapsed, partial, expanded]}
   advanced: {type: bool}
   nested: {type: bool}
@@ -31,6 +32,7 @@ template: |
     <div class="user-place"><Card look="bare" has_partial={false} default={direct ? 'expanded' : 'collapsed'} level={level} advanced={advanced} nested={nested} @level="level">
       <div class="bubble-user {other ? 'from-other' : ''} {direct ? 'direct-reply-bubble' : ''}">
         <div class="user-text"><Markdown text={text}/></div>
+        <img :if="image" class="bubble-image" src={image} alt="attached image"/>
         <div :if="more > 0" class="user-more">{more == 1 ? '1 more line...' : more + ' more lines...'}</div>
       </div>
     </Card></div>
@@ -52,6 +54,7 @@ css: |
     border-color: color-mix(in srgb, #2dd4bf 35%, transparent);
     border-radius: 14px 14px 14px 4px;
   }
+  .bubble-image { display: block; max-width: min(320px, 100%); max-height: 240px; margin-top: 6px; border-radius: 8px; object-fit: contain; }
   .card-bare .bubble-user { cursor: pointer; }
   .card-bare.is-collapsed .user-text { overflow: hidden; max-height: calc(1.45em * 1); }
   .user-more { display: none; margin-top: 3px; font-size: 11px; line-height: 1.3; color: var(--gray-dim, var(--mjs-gray)); }
@@ -73,4 +76,5 @@ states:
   - {name: Another person, props: {other: true, name: ben, when: just now, text: "Can it be a week?\nNobody looks at old maps."}}
   - {name: Direct reply, props: {direct: true, when: just now, text: "Only for you.\nDo it now."}}
   - {name: Automation, props: {name: nightly, note: (by schedule), automation: nightly-sweep, when: 6h ago, text: Look for tiles that nobody uses.}}
+  - {name: With an image, props: {when: just now, text: "How does this look?\nI think the tiles are off.", image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lYQ1WQAAAABJRU5ErkJggg=="}}
   - {name: Other levels, note: Partial looks like expanded., props: {level: partial, nested: true, advanced: true, text: "Keep the tiles for a day.\nThe key needs the style."}}

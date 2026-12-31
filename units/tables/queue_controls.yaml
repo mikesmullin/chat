@@ -1,0 +1,35 @@
+table: queue_controls
+group: Queue
+doc: The queue_controls table.
+columns:
+  id:
+    type: int
+    pk: true
+    check: id = 1
+    doc: singleton row; id is fixed at 1 (no AUTOINCREMENT)
+  paused:
+    type: bool
+    not_null: true
+    default: false
+  max_concurrent:
+    type: int
+    not_null: true
+    default: 4
+    check: max_concurrent BETWEEN 0 AND 1000
+  mock_per_minute:
+    type: int
+    not_null: true
+    default: 12
+    check: mock_per_minute BETWEEN 0 AND 600
+  time_scale:
+    type: real
+    not_null: true
+    default: 1.0
+    check: time_scale > 0
+    doc: 'replay time factor: simulated sleep = real delta * time_scale (1.0 = real time, 0.5 = 2x speed)'
+  updated_at:
+    type: int
+    not_null: true
+seed:
+- id: 1
+  updated_at: 0

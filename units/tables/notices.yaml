@@ -1,0 +1,76 @@
+table: notices
+group: Tasks
+doc: replaces asks + task_messages; the "Needs you" inbox
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  space:
+    type: text
+    not_null: true
+    doc: ACL scope; spaces are files, referenced by slug
+  username:
+    type: text
+    doc: recipient username; NULL = visible to the space's members/admins
+  chat_id:
+    type: int
+    ref: chats.id
+    on_delete: 'null'
+  task_id:
+    type: int
+    ref: tasks.id
+    on_delete: 'null'
+  workflow_run_id:
+    type: int
+    ref: workflow_runs.id
+    on_delete: 'null'
+  kind:
+    type: text
+    not_null: true
+    options:
+    - question
+    - input_blocked
+    - review_request
+    - judge_failed
+    - report
+    - system
+  title:
+    type: text
+    not_null: true
+    default: ''
+  body:
+    type: text
+    not_null: true
+    default: ''
+  payload:
+    type: json
+    not_null: true
+    default: '{}'
+    doc: structured questions/options/context for this notice
+  response:
+    type: json
+    doc: the person's answer, as JSON
+  status:
+    type: text
+    not_null: true
+    default: pending
+    options:
+    - pending
+    - answered
+    - dismissed
+    - expired
+  answered_by:
+    type: text
+    doc: username of the person who answered
+  dedupe_key:
+    type: text
+    doc: source identity, so the same blocker does not spam repeatedly
+  created_at:
+    type: int
+    not_null: true
+  answered_at:
+    type: int
+  updated_at:
+    type: int
+    not_null: true

@@ -1,10 +1,9 @@
 page: task
-doc: "One task on its own page, with its description, relationships, activity and comments, and the properties that a person changes with the command palette."
+doc: "One task on its own page (v4): properties, description, source receipt, dependencies, activity from revisions, and comments."
 state:
-  teams: {}
+  spaces: {}
   rail_w: "$route.kept.railW ?? 240"
-  ss_team: ""
-  ss_activity: ""
+  ss_space: "$route.kept.ssSpace ?? \"\""
   me: {}
   people: {}
   sw: {}
@@ -12,110 +11,170 @@ state:
   one: {}
   moved: {}
   commented: {}
-  created: {}
-  factories: {}
-  projects: {}
+  depd: {}
+  lists: {}
+  blueprints: {}
   agents: {}
   tasks: {}
-  counts: {}
+  revisions: {}
+  deps: {}
+  dependents: {}
+  receipt: {}
+  auto_doc: {}
+  run_doc: {}
+  assets: {}
+  media_items: []
+  media_index: 0
+  art_media_mode: tile
+  art_up: {}
+  art_deleted: {}
   cols: {backlog: false, todo: true, doing: true, review: true, done: true}
   pending_out: false
   fallback: ""
   sel: ""
 derive:
+  segs: "$route.segments ?? []"
+  route_task: "join(slice(segs, 1, 2), '')"
   why: "moved.ok == false ? moved.data.detail ?? 'The server does not answer.' : ''"
   visible_tasks: "filter(tasks.data ?? [], t => cols[t.kanban] ?? false)"
-  position: "index(visible_tasks, t => t.id == sel) + 1"
+  position: "index(visible_tasks, t => t.id == num(sel)) + 1"
   total: "len(visible_tasks)"
   prev_id: "position > 1 ? (visible_tasks[position - 2] ?? {}).id ?? '' : ''"
   next_id: "position > 0 && position < len(visible_tasks) ? (visible_tasks[position] ?? {}).id ?? '' : ''"
+  dep_tasks: "map(deps.data ?? [], d => find(tasks.data ?? [], t => t.id == d.depends_on) ?? {id: d.depends_on, summary: 'Task ' + d.depends_on, kanban: ''})"
+  dependent_tasks: "map(dependents.data ?? [], d => find(tasks.data ?? [], t => t.id == d.task_id) ?? {id: d.task_id, summary: 'Task ' + d.task_id, kanban: ''})"
+  source_kind: "auto_doc.data.spec.when.hook.source_kind ?? 'json'"
+  artifacts: "assets.data.artifacts ?? []"
+  pr: "assets.data.pr ?? null"
 on:
   rail: |
     keep {railW: event.w}
     set rail_w = event.w
   scope: |
-    keep {ssTeam: event.team, ssActivity: event.activity}
-    set ss_team = event.team
-    set ss_activity = event.activity
+    keep {ssSpace: event.space}
+    set ss_space = event.space
   switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
-  sw_done: "when sw.ok: go '/'"
+  sw_done: "when sw.ok: go '/overview'"
   logout: "call auth_logout -> lo"
   lo_done: "go '/login'"
+  go_login: "go '/login'"
+  load_one: |
+    call tasks_get {id: sel} -> one
+    call tasks_revisions {id: sel} -> revisions
+    call tasks_dependencies {id: sel} -> deps
+    call tasks_dependents {id: sel} -> dependents
+    call tasks_artifacts {id: sel} -> assets
+  one_done: |
+    when one.ok && one.data.hooks_received_id: call automations_hooks_received_get {id: one.data.hooks_received_id} -> receipt
+    when one.ok && one.data.hooks_received_id && one.data.external_source: call automations_get {name: one.data.external_source} -> auto_doc
+    when one.ok && one.data.workflow_run_id: call workflows_get {id: one.data.workflow_run_id} -> run_doc
+    when one.ok && !one.data.workflow_run_id: set run_doc = {}
   load: |
     title 'Task'
     set rail_w = $route.kept.railW ?? 240
-    set ss_team = $route.kept.ssTeam ?? ""
-    set ss_activity = $route.kept.ssActivity ?? ""
+    set ss_space = $route.kept.ssSpace ?? ""
+    set art_media_mode = $route.kept.taskArtMedia == 'thumb' ? 'thumb' : 'tile'
     call auth_me -> me
-    call people_list -> people
-    call teams_list {all: true} -> teams
-    set sel = $route.query.task ?? $route.query.id ?? ''
+    call users_list -> people
+    call spaces_list -> spaces
+    set sel = route_task
     set cols = $route.kept.cols ?? {backlog: false, todo: true, doing: true, review: true, done: true}
-    call factory_factories -> factories
-    call projects_list -> projects
+    call lists_list -> lists
+    call blueprints_list -> blueprints
     call agents_list -> agents
     call tasks_list {limit: 500} -> tasks
-    call tasks_counts -> counts
-    when sel: call tasks_one {id: sel} -> one
+    when sel: call tasks_get {id: sel} -> one
+    when sel: call tasks_revisions {id: sel} -> revisions
+    when sel: call tasks_dependencies {id: sel} -> deps
+    when sel: call tasks_dependents {id: sel} -> dependents
+    when sel: call tasks_artifacts {id: sel} -> assets
   route: |
-    when ($route.query.task ?? $route.query.id ?? '') != sel && ($route.query.task ?? $route.query.id ?? ''): call tasks_one {id: $route.query.task ?? $route.query.id} -> one
-    set sel = $route.query.task ?? $route.query.id ?? ''
+    when route_task != sel && route_task != '': set run_doc = {}
+    when route_task != sel && route_task != '': call tasks_get {id: route_task} -> one
+    when route_task != sel && route_task != '': call tasks_revisions {id: route_task} -> revisions
+    when route_task != sel && route_task != '': call tasks_dependencies {id: route_task} -> deps
+    when route_task != sel && route_task != '': call tasks_dependents {id: route_task} -> dependents
+    when route_task != sel && route_task != '': set assets = {}
+    when route_task != sel && route_task != '': call tasks_artifacts {id: route_task} -> assets
+    set sel = route_task
   live: |
-    when (event.topic == 'tasks' || event.topic == 'all') && sel: call tasks_one {id: sel} -> one
+    when (event.topic == 'tasks' || event.topic == 'all') && sel: after 0 load_one
+    when (event.topic == 'artifacts' || event.topic == 'pull_requests') && sel: call tasks_artifacts {id: sel} -> assets
     when event.topic == 'tasks' || event.topic == 'all': call tasks_list {limit: 500} -> tasks
-    when event.topic == 'tasks' || event.topic == 'all': call tasks_counts -> counts
   close: go '/board'
   key: |
     when event.key == 'Escape': go '/board'
-    when event.code == 'KeyJ' && prev_id: go '/task?task=' + prev_id
-    when event.code == 'KeyK' && next_id: go '/task?task=' + next_id
+    when event.code == 'KeyJ' && prev_id: go '/task/' + prev_id
+    when event.code == 'KeyK' && next_id: go '/task/' + next_id
   move: |
     set pending_out = !(cols[event.to] ?? false)
     set fallback = pending_out ? (next_id || prev_id) : ''
-    call tasks_move {id: sel, to: event.to} -> moved
+    call tasks_update {id: sel, kanban: event.to} -> moved
   priority: |
     when event.value == 'urgent': call tasks_update {id: sel, important: true, urgent: true} -> moved
     when event.value == 'high': call tasks_update {id: sel, important: true, urgent: false} -> moved
     when event.value == 'medium': call tasks_update {id: sel, important: false, urgent: true} -> moved
     when event.value == 'low': call tasks_update {id: sel, important: false, urgent: false} -> moved
-  assignee: "call tasks_update {id: sel, worker: event.value} -> moved"
-  due: "call tasks_update {id: sel, due: event.value} -> moved"
+  assignee: |
+    when event.value == '__none__': call tasks_update {id: sel, delegate_agent: '__none__', delegate_username: '__none__'} -> moved
+    when starts(event.value, 'a:'): call tasks_update {id: sel, delegate_agent: slice(event.value, 2), delegate_username: '__none__'} -> moved
+    when starts(event.value, 'u:'): call tasks_update {id: sel, delegate_username: slice(event.value, 2), delegate_agent: '__none__'} -> moved
+  due: |
+    when event.value == '': call tasks_update {id: sel, due_at: -1} -> moved
+    when event.value != '': call tasks_update {id: sel, due_at: time(event.value)} -> moved
   label: "call tasks_update {id: sel, tags: contains(one.data.tags ?? [], event.value) ? filter(one.data.tags ?? [], t => t != event.value) : (one.data.tags ?? []) + [event.value]} -> moved"
-  project: "call tasks_update {id: sel, project: event.value} -> moved"
-  team: "call tasks_update {id: sel, factory_id: event.value} -> moved"
+  list: "call tasks_update {id: sel, list: event.value} -> moved"
+  workflow: "call tasks_update {id: sel, workflow: event.value} -> moved"
   save_desc: "call tasks_update {id: sel, description: event.text} -> moved"
-  comment: "call tasks_comment {id: sel, body: event.text} -> commented"
-  commented_done: "when commented.ok && sel: call tasks_one {id: sel} -> one"
-  link_sub: "call tasks_update {id: event.id, parent_id: sel} -> moved"
-  new_sub: "call tasks_create {summary: event.summary, parent_id: sel} -> created"
-  created_done: "when created.ok && sel: call tasks_one {id: sel} -> one"
+  comment: "call tasks_update {id: sel, comment: event.text} -> commented"
+  commented_done: "when commented.ok && sel: after 0 load_one"
+  depend: "call tasks_depend {id: sel, depends_on: event.id} -> depd"
+  undepend: "call tasks_undepend {id: sel, depends_on: event.id} -> depd"
+  depd_done: "when depd.ok && sel: after 0 load_one"
   moved_done: |
-    when moved.ok && pending_out && fallback: go '/task?task=' + fallback
+    when moved.ok && pending_out && fallback: go '/task/' + fallback
     when moved.ok && pending_out && !fallback: go '/board'
-    when sel: call tasks_one {id: sel} -> one
+    when sel: call tasks_get {id: sel} -> one
+    when sel: call tasks_revisions {id: sel} -> revisions
+    when sel: call tasks_dependencies {id: sel} -> deps
+    when sel: call tasks_dependents {id: sel} -> dependents
     when sel: call tasks_list {limit: 500} -> tasks
-    call tasks_counts -> counts
+    when sel: call tasks_artifacts {id: sel} -> assets
     set pending_out = false
     set fallback = ''
-  jump: "go '/task?task=' + event.id"
+  jump: "go '/task/' + event.id"
   copy: copy event.text
+  open_session: "when event.session: go '/chats/' + event.session"
   action: |
     when event.name == 'board': go '/board'
-    when event.name == 'cycle': go '/cycles?cycle=' + event.id
-    when event.name == 'chat': go '/chats?chat=' + event.id
+    when event.name == 'run': go '/workflows/' + event.id
+    when event.name == 'chat': go '/chats/' + event.id
+  task_media: |
+    set media_items = event.items
+    set media_index = event.index
+  close_media: set media_items = []
+  go_media: set media_index = event.index
+  art_media: |
+    set art_media_mode = event.mode
+    keep {taskArtMedia: event.mode}
+  art_upload: "when one.ok: call artifacts_upload {space: one.data.space, name: event.name, data: event.data, task_id: one.data.id, chat_id: one.data.chat_id ?? 0, workflow_run_id: one.data.workflow_run_id ?? 0} -> art_up"
+  art_up_done: "when art_up.ok && sel: after 0 load_one"
+  art_delete: "call artifacts_delete {id: event.id} -> art_deleted"
+  art_deleted_done: "when art_deleted.ok && sel: after 0 load_one"
 template: |
   <div class="page">
-    <SideRail page="board" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <SideRail page="task" spaces={spaces.data ?? []} width={rail_w} @resize="rail" space={ss_space} @scope="scope" user={me.data.name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @signin="go_login" @logout="logout"/>
     <div class="main">
     <div class="body">
       <div :if="!sel" class="inner"><p class="none">No task chosen. <a href="/board">Back to the board</a>.</p></div>
       <div :else :if="one.ok == false" class="inner"><p class="bad">{one.data.detail ?? 'The server does not answer.'} {one.data.fix}</p><a class="quiet" href="/board"><i class="ph ph-arrow-left"/>Board</a></div>
-      <div :else :if="one.ok && one.data.id == sel" class="inner">
-        <TaskDetail :key="sel + ':' + (one.data.updated_at ?? '')" task={one.data} factories={factories.data ?? []} projects={projects.data ?? []} agents={agents.data ?? []} people={people.data ?? []} tasks={visible_tasks} position={position} total={total} error={why} now={$now} @close="close" @move="move" @priority="priority" @assignee="assignee" @due="due" @label="label" @project="project" @team="team" @save_desc="save_desc" @comment="comment" @link_sub="link_sub" @new_sub="new_sub" @jump="jump" @copy="copy" @action="action"/>
+      <div :else :if="one.ok && one.data.id == num(sel)" class="inner">
+        <TaskDetail :key="sel + ':' + (one.data.updated_at ?? '')" task={one.data} agents={agents.data ?? []} people={people.data ?? []} lists={lists.data ?? []} blueprints={blueprints.data ?? []} revisions={revisions.data ?? []} deps={dep_tasks} dependents={dependent_tasks} tasks={visible_tasks} receipt={receipt.data ?? {}} run={run_doc.data ?? {}} artifacts={artifacts} pr={pr} media_mode={art_media_mode} source_kind={source_kind} position={position} total={total} error={why} now={$now} @close="close" @move="move" @priority="priority" @assignee="assignee" @due="due" @label="label" @list="list" @workflow="workflow" @save_desc="save_desc" @comment="comment" @depend="depend" @undepend="undepend" @jump="jump" @copy="copy" @action="action" @open_session="open_session" @open_media="task_media" @media="art_media" @upload="art_upload" @delete="art_delete"/>
       </div>
       <p :else class="none">Loading…</p>
     </div>
     </div>
+    <Lightbox :if="len(media_items) > 0" items={media_items} index={media_index} @close="close_media" @go="go_media"/>
   </div>
 css: |
   .page { height: 100%; display: flex; flex-direction: row; }

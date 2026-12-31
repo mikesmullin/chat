@@ -1,0 +1,255 @@
+api: tasks
+base: /api/tasks
+doc: 'Tasks: work units, each in exactly one list within one space.'
+needs: user
+errors:
+  task_missing:
+    status: 404
+    message: There is no task with this id.
+    fix: Read the ids from GET /api/tasks.
+routes:
+  list:
+    get: ''
+    doc: Every task, newest first.
+    tool: true
+    in:
+      limit:
+        type: int
+        default: 200
+    sql:
+    - SELECT * FROM tasks ORDER BY id DESC LIMIT :limit
+    out:
+    - ..: tasks
+  get:
+    get: /{id}
+    doc: One task by id.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    none: task_missing
+    sql:
+    - SELECT * FROM tasks WHERE id = :id
+    out:
+      ..: tasks
+  artifacts:
+    get: /{id}/artifacts
+    doc: Artifacts and pull request linked to a task and its workflow run.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    run: ops.task_artifacts
+    out:
+      artifacts: any
+      pr: any
+  create:
+    post: ''
+    doc: Creates a task in a list (space is copied from the list; supplied here explicitly because operators name the space).
+    tool: true
+    touches: [tasks]
+    status: 201
+    in:
+      space:
+        type: str
+        required: true
+      list:
+        type: str
+        required: true
+      summary:
+        type: str
+        required: true
+      description:
+        type: str
+        default: ''
+      kanban:
+        type: enum
+        options:
+        - backlog
+        - todo
+        - doing
+        - review
+        - done
+        default: backlog
+      workflow:
+        type: str
+        default: ''
+      delegate_username:
+        type: str
+        default: ''
+      delegate_agent:
+        type: str
+        default: ''
+      external_source:
+        type: str
+        default: ''
+      external_key:
+        type: str
+        default: ''
+      comment:
+        type: str
+        default: ''
+    run: ops.task_create
+    one: true
+    out:
+      ..: tasks
+  update:
+    patch: /{id}
+    doc: Changes a task. Empty strings leave fields unchanged; updated_at always moves.
+    tool: true
+    touches: [tasks]
+    in:
+      id:
+        type: int
+        required: true
+      summary:
+        type: str
+        default: ''
+      description:
+        type: str
+        default: ''
+      kanban:
+        type: enum
+        options:
+        - backlog
+        - todo
+        - doing
+        - review
+        - done
+        default: ''
+      workflow:
+        type: str
+        default: ''
+      delegate_username:
+        type: str
+        default: ''
+      delegate_agent:
+        type: str
+        default: ''
+      list:
+        type: str
+        default: ''
+      important:
+        type: bool
+      urgent:
+        type: bool
+      tags:
+        type: any
+      due_at:
+        type: int
+        doc: Epoch ms; -1 clears the due date; omitted leaves it unchanged.
+      comment:
+        type: str
+        default: ''
+    sql:
+    - INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) SELECT id, nullif(:me_name, ''), :comment, json_object('summary', json_object('from', summary, 'to', coalesce(nullif(:summary, ''), summary)), 'description', json_object('from', description, 'to', coalesce(nullif(:description, ''), description)), 'kanban', json_object('from', kanban, 'to', coalesce(nullif(:kanban, ''), kanban)), 'list', json_object('from', list, 'to', coalesce(nullif(:list, ''), list)), 'workflow', json_object('from', workflow, 'to', CASE WHEN :workflow = '__none__' THEN NULL ELSE coalesce(nullif(:workflow, ''), workflow) END), 'delegate_username', json_object('from', delegate_username, 'to', CASE WHEN :delegate_username = '__none__' THEN NULL ELSE coalesce(nullif(:delegate_username, ''), delegate_username) END), 'delegate_agent', json_object('from', delegate_agent, 'to', CASE WHEN :delegate_agent = '__none__' THEN NULL ELSE coalesce(nullif(:delegate_agent, ''), delegate_agent) END), 'important', json_object('from', important, 'to', coalesce(:important, important)), 'urgent', json_object('from', urgent, 'to', coalesce(:urgent, urgent)), 'tags', json_object('from', tags, 'to', coalesce(:tags, tags)), 'due_at', json_object('from', due_at, 'to', CASE WHEN :due_at = -1 THEN NULL ELSE coalesce(:due_at, due_at) END)), :now FROM tasks WHERE id = :id AND (summary IS NOT coalesce(nullif(:summary, ''), summary) OR description IS NOT coalesce(nullif(:description, ''), description) OR kanban IS NOT coalesce(nullif(:kanban, ''), kanban) OR list IS NOT coalesce(nullif(:list, ''), list) OR workflow IS NOT (CASE WHEN :workflow = '__none__' THEN NULL ELSE coalesce(nullif(:workflow, ''), workflow) END) OR delegate_username IS NOT (CASE WHEN :delegate_username = '__none__' THEN NULL ELSE coalesce(nullif(:delegate_username, ''), delegate_username) END) OR delegate_agent IS NOT (CASE WHEN :delegate_agent = '__none__' THEN NULL ELSE coalesce(nullif(:delegate_agent, ''), delegate_agent) END) OR important IS NOT coalesce(:important, important) OR urgent IS NOT coalesce(:urgent, urgent) OR tags IS NOT coalesce(:tags, tags) OR due_at IS NOT (CASE WHEN :due_at = -1 THEN NULL ELSE coalesce(:due_at, due_at) END) OR nullif(:comment, '') IS NOT NULL)
+    - UPDATE tasks SET summary = coalesce(nullif(:summary, ''), summary), description = coalesce(nullif(:description, ''), description), kanban = coalesce(nullif(:kanban, ''), kanban), list = coalesce(nullif(:list, ''), list), workflow = CASE WHEN :workflow = '__none__' THEN NULL ELSE coalesce(nullif(:workflow, ''), workflow) END, delegate_username = CASE WHEN :delegate_username = '__none__' THEN NULL ELSE coalesce(nullif(:delegate_username, ''), delegate_username) END, delegate_agent = CASE WHEN :delegate_agent = '__none__' THEN NULL ELSE coalesce(nullif(:delegate_agent, ''), delegate_agent) END, important = coalesce(:important, important), urgent = coalesce(:urgent, urgent), tags = coalesce(:tags, tags), due_at = CASE WHEN :due_at = -1 THEN NULL ELSE coalesce(:due_at, due_at) END, updated_at = :now WHERE id = :id
+    - SELECT * FROM tasks WHERE id = :id
+    one: true
+    none: task_missing
+    out:
+      ..: tasks
+  delete:
+    delete: /{id}
+    doc: Deletes a task.
+    tool: true
+    touches: [tasks]
+    needs: admin
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    sql:
+    - DELETE FROM tasks WHERE id = :id
+    - SELECT changes() AS deleted
+    out:
+      deleted: bool
+  revisions:
+    get: /{id}/revisions
+    doc: The revision history of a task, oldest first.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    sql:
+    - SELECT * FROM task_revisions WHERE task_id = :id ORDER BY id
+    out:
+    - ..: task_revisions
+  dependencies:
+    get: /{id}/dependencies
+    doc: What this task depends on.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    sql:
+    - SELECT * FROM task_dependencies WHERE task_id = :id ORDER BY position, depends_on
+    out:
+    - ..: task_dependencies
+  depend:
+    post: /{id}/dependencies
+    doc: Adds a dependency (this task waits for depends_on).
+    tool: true
+    touches: [tasks]
+    status: 201
+    in:
+      id:
+        type: int
+        required: true
+      depends_on:
+        type: int
+        required: true
+    one: true
+    sql:
+    - INSERT INTO task_dependencies (task_id, depends_on, position, created_at) VALUES (:id, :depends_on, 0, :now)
+    - SELECT * FROM task_dependencies WHERE task_id = :id AND depends_on = :depends_on
+    out:
+      ..: task_dependencies
+  dependents:
+    get: /{id}/dependents
+    doc: What depends on this task (the reverse of dependencies).
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    sql:
+    - SELECT * FROM task_dependencies WHERE depends_on = :id ORDER BY task_id
+    out:
+    - ..: task_dependencies
+  undepend:
+    delete: /{id}/dependencies/{depends_on}
+    doc: Removes a dependency.
+    tool: true
+    touches: [tasks]
+    needs: user
+    in:
+      id:
+        type: int
+        required: true
+      depends_on:
+        type: int
+        required: true
+    one: true
+    sql:
+    - DELETE FROM task_dependencies WHERE task_id = :id AND depends_on = :depends_on
+    - SELECT changes() AS deleted
+    out:
+      deleted: bool
+  progress:
+    get: /progress
+    doc: Per-task live stage progress for the board's progress bars {task_id, stage_path, started_at, last_elapsed_ms}; progress = (now - started_at) / last_elapsed_ms.
+    tool: true
+    sql:
+    - SELECT t.id AS task_id, s.stage_path, s.started_at, s.last_elapsed_ms FROM tasks t JOIN workflow_runs r ON r.id = t.workflow_run_id JOIN workflow_stages s ON s.workflow_run_id = r.id AND s.stage_path = r.current_stage_path WHERE s.state = 'running'
+    out:
+    - task_id: int
+      stage_path: str
+      started_at: int
+      last_elapsed_ms: int

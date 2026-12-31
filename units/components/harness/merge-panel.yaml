@@ -17,7 +17,7 @@ derive:
   checks_pending: "some(checks, c => c.state != 'success' && c.state != 'aborted' && c.state != 'failure')"
   ready: "!over && status.approved == true && status.mergeable == 'clean' && checks_ok"
   count: "(status.approvals ?? 0) + ' of ' + (status.min_approvals ?? 1) + ' approvals'"
-  reason: "over ? status.state : !status.approved ? count : checks_pending ? 'checks still running' : !checks_ok ? 'checks failed' : status.mergeable == 'conflict' ? 'conflicts with the target branch' : !status.mergeable ? 'mergeability unknown' : ''"
+  reason: "over ? '' : !status.approved ? 'reviews open' : checks_pending ? 'checks still running' : !checks_ok ? 'checks failed' : status.mergeable == 'conflict' ? 'conflicts with the target branch' : !status.mergeable ? 'mergeability unknown' : ''"
   band: "status.state == 'merged' ? {tone: 'done', icon: 'git-merge', title: 'Merged'} : status.state == 'rejected' ? {tone: 'bad', icon: 'prohibit', title: 'Rejected'} : ready ? {tone: 'ready', icon: 'seal-check', title: 'Ready to merge'} : {tone: 'wait', icon: 'hourglass', title: 'Waiting before merge'}"
   can_clean: "status.state == 'merged' && !cleaned"
 on:
@@ -28,7 +28,7 @@ template: |
   <div class="merge-panel">
     <div class="mp-band mp-{band.tone}">
       <span class="mp-ico"><i class="ph ph-{band.icon}"/></span>
-      <div class="mp-band-main"><span class="mp-band-title">{band.title}</span><span class="mp-band-sub">{count}{status.approved ? '' : ' · ' + (reason || 'reviews open')}</span></div>
+      <div class="mp-band-main"><span class="mp-band-title">{band.title}</span><span class="mp-band-sub">{count}{reason ? ' · ' + reason : ''}</span></div>
     </div>
     <div class="mp-rows">
       <div :for="c in checks" :key="c.run_id" class="mp-row"><span class="mp-row-ico"><i class="ph ph-path"/></span><span>{c.label}</span><JobRunChip state={c.state}/><button type="button" class="mp-ghost" title="open the run" @click="run(c.run_id)">open</button></div>

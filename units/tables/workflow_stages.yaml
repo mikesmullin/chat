@@ -1,0 +1,87 @@
+table: workflow_stages
+group: Workflows
+doc: stage row snapshot for one workflow execution
+unique:
+- - workflow_run_id
+  - stage_path
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  workflow_run_id:
+    type: int
+    not_null: true
+    ref: workflow_runs.id
+    on_delete: cascade
+  parent_stage_id:
+    type: int
+    ref: workflow_stages.id
+    on_delete: cascade
+    doc: nested stage, if any
+  name:
+    type: text
+    not_null: true
+  display_name:
+    type: text
+    not_null: true
+    default: ''
+  stage_path:
+    type: text
+    not_null: true
+    doc: e.g. 'plan', 'make/build', 'make/test'
+  position:
+    type: int
+    not_null: true
+    default: 0
+  state:
+    type: text
+    not_null: true
+    default: pending
+    options:
+    - pending
+    - provisioning
+    - running
+    - blocked
+    - success
+    - failure
+    - aborted
+    - skipped
+  eval:
+    type: text
+    not_null: true
+    default: agentic
+    options:
+    - bash
+    - agentic
+    doc: how the stage is evaluated; bash-only stages never touch the chat queue
+  isolate:
+    type: text
+    not_null: true
+    default: sandbox
+    options:
+    - host
+    - sandbox
+    doc: where the stage's tools run; the sandbox itself is the agent's
+  chat_id:
+    type: int
+    ref: chats.id
+    on_delete: 'null'
+    doc: chat of this stage's agent, if any
+  error:
+    type: text
+  started_at:
+    type: int
+  ended_at:
+    type: int
+  last_elapsed_ms:
+    type: int
+    not_null: true
+    default: 0
+    doc: how long the last completed run of this stage took, in ms; the progress bar is current_elapsed / last_elapsed (Jenkins-style)
+  created_at:
+    type: int
+    not_null: true
+  updated_at:
+    type: int
+    not_null: true

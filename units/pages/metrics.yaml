@@ -1,10 +1,9 @@
 page: metrics
 doc: "What all sessions used in some days, from the rows of the database. It reads again when somebody asks, because it walks through every event of those days."
 state:
-  teams: {}
+  spaces: {}
   rail_w: "$route.kept.railW ?? 240"
-  ss_team: ""
-  ss_activity: ""
+  ss_space: "$route.kept.ssSpace ?? \"\""
   me: {}
   people: {}
   sw: {}
@@ -44,21 +43,20 @@ on:
     keep {railW: event.w}
     set rail_w = event.w
   scope: |
-    keep {ssTeam: event.team, ssActivity: event.activity}
-    set ss_team = event.team
-    set ss_activity = event.activity
+    keep {ssSpace: event.space}
+    set ss_space = event.space
   switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
-  sw_done: "when sw.ok: go '/'"
+  sw_done: "when sw.ok: go '/overview'"
   logout: "call auth_logout -> lo"
   lo_done: "go '/login'"
+  go_login: "go '/login'"
   load: |
     title 'Metrics'
     set rail_w = $route.kept.railW ?? 240
-    set ss_team = $route.kept.ssTeam ?? ""
-    set ss_activity = $route.kept.ssActivity ?? ""
+    set ss_space = $route.kept.ssSpace ?? ""
     call auth_me -> me
-    call people_list -> people
-    call teams_list {all: true} -> teams
+    call users_list -> people
+    call spaces_list -> spaces
     call metrics_global {range: '30d', sort: 'updated', limit: 60} -> got
   read: "call metrics_global {range: range, q: query || null, group: group || null, day: day || null, sort: sort == 'recent' ? 'updated' : sort, limit: 60} -> got"
   range: |
@@ -77,10 +75,10 @@ on:
   day: |
     set day = event.day
     after 0 read
-  open: go '/chats?chat=' + event.id
+  open: go '/chats/' + event.id
 template: |
   <div class="page">
-    <SideRail page="metrics" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <SideRail page="metrics" spaces={spaces.data ?? []} width={rail_w} @resize="rail" space={ss_space} @scope="scope" user={me.data.name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @signin="go_login" @logout="logout"/>
     <div class="main">
     <p :if="got.ok == false" class="bad">{got.data.detail ?? 'The server does not answer.'} {got.data.fix}</p>
     <div class="body"><p :if="!got.data" class="none">Counting…</p><div :if="got.data" class="inner"><GlobalMetricsPage view={view} range={range} query={query} group={group} sort={sort} day={day} @range="range" @refresh="read" @query="query" @group="group" @sort="sort" @day="day" @open="open"/></div></div>

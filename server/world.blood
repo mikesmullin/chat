@@ -8,6 +8,12 @@ pub struct World {
     pub files: str = ".factory"
     /// Whether the mock answers in place of a model.
     pub mock: bool = false
+    /// Whether recorded replays answer in place of a model.
+    pub replay: bool = false
+    /// Base URL of the model gateway for real answers.
+    pub aigw: str = ""
+    /// A snapshot of the process environment, taken at startup (workers cannot reach Env themselves).
+    pub envs: Vec<(str, str)> = []
     /// Where sbox-b listens.
     pub sbox: str = ""
     /// The model of a session that names none.
@@ -38,7 +44,7 @@ pub fn stamp(paths: Vec<str>) -> u64 needs { std.sys.Fs } {
     h
 }
 
-pub fn is_server_unit(path: str) -> bool { path.contains("/tables/") || path.contains("/api/") }
+pub fn is_server_unit(path: str) -> bool { path.contains("/tables/") || path.contains("/api/") || path.contains("/ops/") }
 
 pub fn World.load(dir: str) -> World needs { std.sys.Fs } {
     let w = World { dir: dir.clone(), heap: vein.Heap.new(), tables: [], routes: [], broken: [] }
@@ -47,7 +53,12 @@ pub fn World.load(dir: str) -> World needs { std.sys.Fs } {
         let text = std.sys.Fs.read_text(path) ?? ""
         let unit = w.heap.yaml(text) catch { e => { w.broken.push((path.clone(), e.why)); continue } }
         if w.heap.has(unit, "table") { w.tables.push(read_table(w.heap, unit, path)) }
-        else if w.heap.has(unit, "api") { for r in read_api(w.heap, unit, path) { w.routes.push(r.clone()) } }
+        else if w.heap.has(unit, "api") {
+            for r in read_api(w.heap, unit, path) {
+                // Operations (units/ops) supersede legacy api routes with the same id or path.
+                if path.contains("/ops/") { match (try w.routes.insert(0, r.clone())) { .Ok(_) => {}, .Err(_) => w.routes.push(r.clone()) } } else { w.routes.push(r.clone()) }
+            }
+        }
         else { w.broken.push((path.clone(), "is no table and no api")) }
     }
     check_refs(w.heap, mut w.tables)

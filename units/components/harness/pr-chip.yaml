@@ -17,4 +17,4 @@ css: |
   .pr-chip:hover { filter: brightness(1.15); }
   .pr-chip .ph { font-size: 12px; }
 states:
-  - {name: Open, props: {number: 14, href: /prs/atlas/14}}
+  - {name: Open, props: {number: 14, href: /prs/2}}

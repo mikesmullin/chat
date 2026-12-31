@@ -7,7 +7,6 @@ components:
   - agents-grid
   - agents-menu
   - agent-editor
-  - session-editor
   - group-editor
   - routing-fields
   - routing-modes

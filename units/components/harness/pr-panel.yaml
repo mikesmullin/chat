@@ -75,7 +75,7 @@ template: |
       </div>
       <div :if="len(pr.attachments) || editable" class="prp-attach">
         <span :for="at in pr.attachments ?? []" :key="at.id" class="prp-file">
-          <a target="_blank" rel="noopener" href={at.url || '/api/vcs/pr-attachment?id=' + at.id} title={at.auto ? 'artifact from this run' : ''}><i class="ph ph-{ {image: 'image', video: 'film-strip', audio: 'waveform'}[at.kind] || 'paperclip' }"/><span>{at.name}</span></a>
+          <a target="_blank" rel="noopener" href={at.url || '/api/artifacts/' + at.id + '/file'} title={at.auto ? 'artifact from this run' : ''}><i class="ph ph-{ {image: 'image', video: 'film-strip', audio: 'waveform'}[at.kind] || 'paperclip' }"/><span>{at.name}</span></a>
           <button :if="!at.auto && editable" type="button" class="prp-unattach" title="remove {at.name}" @click="detach(at.id)"><i class="ph ph-x"/></button>
         </span>
         <button :if="editable" type="button" class="prp-btn" title="attach a file from this machine" @click="attach"><i class="ph ph-plus"/></button>

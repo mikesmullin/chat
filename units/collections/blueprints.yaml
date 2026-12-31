@@ -1,10 +1,9 @@
 collection: blueprints
 title: Blueprints
-icon: flow-arrow
+icon: workflow
 doc: The flowchart of a cycle, and the forms that change it.
 cover: {component: blueprint-node, state: "Success"}
 components:
-  - blueprint-page
   - blueprint-graph
   - blueprint-node
   - blueprint-stage-icon

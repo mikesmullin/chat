@@ -1,0 +1,825 @@
+/// Real answers from a model gateway, answers from replay files, and the export and seeding that connect them.
+/// A replay file is a JSON dump of one chat or one workflow run (see `chat export`): tool calls are no-ops that return
+/// the logged result, and time passes by sleep of the logged delta times queue_controls.time_scale.
+namespace harness
+
+// ── The real brain: one synchronous call to the gateway per reply ─────────────────────────────────
+
+priv fn aigw_do(at: str, method: http.Method, path: str, body: str) -> str needs { http.Client } {
+    let r = http.ClientRequest.new(method, "$at$path").with_max_response_bytes(8_000_000)
+        .with_timeout(http.ClientTimeout { connect_ms: 3_000, headers_ms: 120_000, total_ms: 300_000, idle_ms: 120_000 })
+    let r = if body.is_empty() { r } else { r.with_json_body(body) }
+    match (try http.Client.execute(r)) { .Ok(got) => got.text() ?? "", .Err(_) => "" }
+}
+
+priv fn first_model(at: str, mut h: vein.Heap) -> str needs { http.Client } {
+    let text = aigw_do(at, .Get, "/models", "")
+    if text.is_empty() { return "" }
+    let doc = h.parse(text) ?? vein.Val.Null
+    h.field_str(h.at(h.field(doc, "data"), 0), "id")
+}
+
+priv fn field_or(h: vein.Heap, v: vein.Val, key: str, fallback: str) -> str { let s = h.field_str(v, key); if s.is_empty() { fallback } else { s } }
+// ── The replay brain: logged replies, keyed by the exact prompt ───────────────────────────────────
+
+/// Every recorded reply in the replay files, flattened: each is one turn's prompt, delay and answer.
+priv fn with_session(mut h: vein.Heap, rec: vein.Val, sid: vein.Val) -> vein.Val {
+    if h.field_str(rec, "session").is_empty() { h.with(rec, h.str("session"), sid) } else { rec }
+}
+
+priv fn push_replies(mut h: vein.Heap, move out: Vec<vein.Val>, rs: vein.Val, sid: str) -> Vec<vein.Val> {
+    let sid_v = h.str(sid)
+    for i in 0..rs.len() { out.push(with_session(mut h, h.at(rs, i), sid_v)) }
+    out
+}
+
+priv fn records_of(mut h: vein.Heap, doc: vein.Val) -> Vec<vein.Val> {
+    let out: Vec<vein.Val> = []
+    match h.field_str(doc, "kind") {
+        "chat" => { out = push_replies(mut h, move out, h.field(doc, "replies"), h.text_of(h.field(doc, "id"))) },
+        "workflow" => { let chats = h.field(doc, "chats"); for c in 0..chats.len() { let entry = h.at(chats, c); out = push_replies(mut h, move out, h.field(entry, "replies"), h.field_str(entry, "session_id")) } },
+        "task" => {
+            let chat = h.field(doc, "chat")
+            if !(chat is .Null) { out = push_replies(mut h, move out, h.field(chat, "replies"), h.text_of(h.field(h.field(chat, "session"), "id"))) }
+            let wf = h.field(doc, "workflow")
+            if !(wf is .Null) { let chats = h.field(wf, "chats"); for c in 0..chats.len() { let entry = h.at(chats, c); out = push_replies(mut h, move out, h.field(entry, "replies"), h.field_str(entry, "session_id")) } }
+        },
+        _ => {}
+    }
+    out
+}
+
+priv fn replay_records(dir: str, mut h: vein.Heap) -> Vec<vein.Val> needs { std.sys.Fs } {
+    let out: Vec<vein.Val> = []
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if e.kind != .File || !e.name.ends_with(".json") { continue }
+        let text = (try std.sys.Fs.read_text("$dir/${e.name}")).ok() ?? ""
+        if text.is_empty() { continue }
+        let doc = h.parse(text) ?? vein.Val.Null
+        for rec in records_of(mut h, doc) { out.push(rec) }
+    }
+    out
+}
+
+priv fn replay_scale(given: f64) -> f64 needs { Data } {
+    match (try ask_now("SELECT time_scale FROM queue_controls WHERE id = 1", [])) {
+        .Ok(rows) if !rows.is_empty() => { let v = cell_num(rows[0][0]); if v > 0.0 { v } else { given } },
+        _ => given,
+    }
+}
+
+/// The recorded reply for this occurrence of this prompt, and when to settle it (logged delay times the time scale).
+priv fn replay_hit(turn: Turn, dir: str, scale: f64) -> Option<(i64, Heard)> needs { Data, std.sys.Fs, std.sys.Stdio } {
+    let h = vein.Heap.new()
+    let records = replay_records(dir, mut h)
+    if records.is_empty() { return .None }
+    let done = match (try ask_now("SELECT count(*) FROM chat_events WHERE chat_id = ? AND kind = 'assistant'", [t(turn.session.clone())])) { .Ok(r) if !r.is_empty() => cell_num(r[0][0]).to_i64(), _ => 0 }
+    let chosen: vein.Val = vein.Val.Null
+    let at: u64 = 0
+    for rec in records {
+        if h.field_str(rec, "prompt") != turn.prompt { continue }
+        if at != done.to_u64() { at += 1; continue }
+        chosen = rec
+        break
+    }
+    if chosen is .Null {
+        // The engine's continuation prompts are generated text and drift between versions; fall back
+        // to this chat's next recorded reply by occurrence.
+        let seen_n: u64 = 0
+        for rec in records {
+            if h.field_str(rec, "session") != turn.session { continue }
+            if seen_n == done.to_u64() { chosen = rec; break }
+            seen_n += 1
+        }
+    }
+    if chosen is .Null { return .None }
+    {
+        let rec = chosen
+        let reply = h.field(rec, "reply")
+        let used = h.field(rec, "used")
+        let ui = h.field(used, "input").num().to_i64()
+        let uo = h.field(used, "output").num().to_i64()
+        let uc = h.field(used, "context").num().to_i64()
+        let u = Used { input: ui, cached: h.field(used, "cached").num().to_i64(), output: uo, first_ms: h.field(used, "first_ms").num().to_i64(), context: if uc > 0 { uc } else { ui + uo } }
+        let r = match h.field_str(reply, "kind") {
+            "transit" => Reply.Transit { stage: h.field_str(reply, "stage"), prompt: h.field_str(reply, "prompt") },
+            "judged" => Reply.Judged { label: h.field_str(reply, "label"), why: h.field_str(reply, "why") },
+            "suggests" => {
+                let list: Vec<(str, str)> = []
+                let items = h.field(reply, "list")
+                for i in 0..items.len() {
+                    let it = h.at(items, i)
+                    if it is .List { .. } { list.push((h.text_of(h.at(it, 0)), h.text_of(h.at(it, 1)))) }
+                    else { list.push((field_or(h, it, "problem", ""), field_or(h, it, "solution", ""))) }
+                }
+                Reply.Suggests { list }
+            },
+            _ => Reply.Said { text: h.field_str(reply, "text") },
+        }
+        let delay = (h.field(rec, "delay_ms").num() * replay_scale(scale)).to_i64()
+        return .Some((std.num.max(delay, 0), Heard { reply: r, used: u }))
+    }
+    .None
+}
+
+priv fn real_used(h: vein.Heap, resp: vein.Val) -> Used {
+    let usage = h.field(resp, "usage")
+    let input = h.field(usage, "prompt_tokens").num().to_i64()
+    let output = h.field(usage, "completion_tokens").num().to_i64()
+    Used { input, cached: h.field(h.field(usage, "prompt_tokens_details"), "cached_tokens").num().to_i64(), output, first_ms: 0, context: input + output }
+}
+
+priv fn transit_reply(turn: Turn, mut h: vein.Heap, msg: vein.Val, content: str, used: Used) -> Heard {
+    let calls = h.field(msg, "tool_calls")
+    if calls.len() > 0 {
+        let args = h.parse(h.field_str(h.field(h.at(calls, 0), "function"), "arguments")) ?? vein.Val.Null
+        let stage = h.field_str(args, "stage")
+        if turn.ways.contains(stage) { return Heard { reply: .Transit { stage: stage.clone(), prompt: h.field_str(args, "prompt") }, used } }
+    }
+    for wname in turn.ways { if content.contains(wname) { return Heard { reply: .Transit { stage: wname.clone(), prompt: content.clone() }, used } } }
+    Heard { reply: .Said { text: content.clone() }, used }
+}
+
+pub fn brain_replay_reply(turn: Turn, now: i64, dir: str, scale: f64) -> Heard needs { Data, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    match replay_hit(turn, dir, scale) {
+        .Some(hit) => { if hit.0 > 0 { match (try std.tasks.sleep(std.time.millis(hit.0))) { .Ok(_) => {}, .Err(_) => {} } }; hit.1 },
+        .None => Heard { reply: .Said { text: "[replay: no recorded reply for this prompt]" }, used: Used {} },
+    }
+}
+
+// ── Export: one chat or workflow run to <root>/replays/<id>.json ──────────────────────────────────
+
+pub fn export_cmd(c: Cli, id: str) -> u8 needs { std.sys.Host } fails { DbError } {
+    provide { SqliteData(db_of(c)) } {
+        let done = (try export_in(c, id.clone()))
+        match done {
+            .Ok(path) => { say("exported to $path"); 0 },
+            .Err(Stop.Refused { code }) => { std.sys.Stdio.eprintln("chat export: $code"); 1 },
+            .Err(e) => { std.sys.Stdio.eprintln("chat export: ${stop_why(e)}"); 1 },
+        }
+    }
+}
+
+priv fn export_in(c: Cli, id: str) -> str needs { Data, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let h = vein.Heap.new()
+    let doc = export_doc(mut h, id)?
+    let safe = id.replace("/", "_").replace(":", "_")
+    let dir = "${c.root}/replays"
+    std.sys.Fs.make_dir_all(dir) catch { e => fail Stop.Broken { why: "${e}" } }
+    let path = "$dir/$safe.json"
+    write_text(path.clone(), h.json_str(doc))?
+    path.clone()
+}
+
+priv fn task_doc(mut h: vein.Heap, task_id: i64) -> vein.Val needs { Data } fails { Stop } {
+    let rows = rows_as(mut h, "SELECT * FROM tasks WHERE id = ?", [int(task_id)], [("tags", "json"), ("stakeholders", "json")])?
+    if rows.len() == 0 { fail refuse("export_missing") }
+    let task = h.at(rows, 0)
+    let revisions = rows_as(mut h, "SELECT * FROM task_revisions WHERE task_id = ? ORDER BY id", [int(task_id)], [("changes", "json")])?
+    let deps = rows_as(mut h, "SELECT * FROM task_dependencies WHERE task_id = ? ORDER BY position, depends_on", [int(task_id)], [])?
+    let dep_tasks: Vec<vein.Val> = []
+    for i in 0..deps.len() {
+        let did = h.field(h.at(deps, i), "depends_on").num().to_i64()
+        let drows = rows_as(mut h, "SELECT * FROM tasks WHERE id = ?", [int(did)], [("tags", "json"), ("stakeholders", "json")])?
+        if drows.len() > 0 { dep_tasks.push(h.at(drows, 0)) }
+    }
+    let receipt_id = h.field(task, "hooks_received_id").num().to_i64()
+    let receipt: vein.Val = if receipt_id > 0 {
+        let rrows = rows_as(mut h, "SELECT * FROM hooks_received WHERE id = ?", [int(receipt_id)], [("payload", "json")])?
+        if rrows.len() > 0 { h.at(rrows, 0) } else { vein.Val.Null }
+    } else { vein.Val.Null }
+    let artifacts = rows_as(mut h, "SELECT * FROM artifacts WHERE task_id = ? ORDER BY id", [int(task_id)], [])?
+    let chat_id = h.field(task, "chat_id").num().to_i64()
+    let chat: vein.Val = if chat_id > 0 {
+        let conv = rows_as(mut h, "SELECT * FROM chats WHERE id = ?", [int(chat_id)], [])?
+        if conv.len() > 0 { chat_doc(mut h, "$chat_id", conv)? } else { vein.Val.Null }
+    } else { vein.Val.Null }
+    let run_id = { let r0 = h.field(task, "workflow_run_id").num().to_i64(); if r0 > 0 { r0 } else { match (try ask_now("SELECT id FROM workflow_runs WHERE task_id = ? ORDER BY id DESC LIMIT 1", [int(task_id)])) { .Ok(r) if !r.is_empty() => cell_num(r[0][0]).to_i64(), _ => 0 } } }
+    let workflow: vein.Val = if run_id > 0 { workflow_doc(mut h, run_id)? } else { vein.Val.Null }
+    pack(mut h, [("kind", h.str("task")), ("id", vein.Val.Num(task_id.to_f64())), ("task", task), ("revisions", revisions), ("dependencies", deps), ("dep_tasks", h.list(dep_tasks)), ("receipt", receipt), ("artifacts", artifacts), ("chat", chat), ("workflow", workflow)])
+}
+
+priv fn export_doc(mut h: vein.Heap, id: str) -> vein.Val needs { Data } fails { Stop } {
+    // Chat ids and run ids share one small number space, so `run:<id>` / `chat:<id>` disambiguate.
+    if id.starts_with("run:") {
+        let run_id: i64 = std.num.parse_i64(id[4..id.len()].clone()) ?? 0
+        if run_id <= 0 { fail refuse("export_missing") }
+        return workflow_doc(mut h, run_id)?
+    }
+    if id.starts_with("task:") {
+        let tid: i64 = std.num.parse_i64(id[5..id.len()].clone()) ?? 0
+        if tid <= 0 { fail refuse("export_missing") }
+        return task_doc(mut h, tid)?
+    }
+    let conv = rows_as(mut h, "SELECT * FROM chats WHERE id = ?", [t(if id.starts_with("chat:") { id[5..id.len()].clone() } else { id.clone() })], [])?
+    if conv.len() > 0 { return chat_doc(mut h, if id.starts_with("chat:") { id[5..id.len()].clone() } else { id.clone() }, conv)? }
+    let run_id: i64 = std.num.parse_i64(id) ?? 0
+    let run = if run_id > 0 { run_id } else { match (try ask_now("SELECT coalesce((SELECT id FROM workflow_runs WHERE coordinator_chat_id = ?), (SELECT workflow_run_id FROM workflow_tasks WHERE chat_id = ? ORDER BY id DESC LIMIT 1), 0)", [t(id.clone()), t(id.clone())])) { .Ok(r) if !r.is_empty() => cell_num(r[0][0]).to_i64(), _ => 0 } }
+    if run <= 0 { fail refuse("export_missing") }
+    workflow_doc(mut h, run)?
+}
+
+priv fn chat_parts(mut h: vein.Heap, chat: str) -> (vein.Val, vein.Val) needs { Data } fails { Stop } {
+    let events = rows_as(mut h, "SELECT * FROM chat_events WHERE chat_id = ? ORDER BY id", [t(chat.clone())], [("payload", "json")])?
+    let parts = rows_as(mut h, "SELECT * FROM chat_participants WHERE chat_id = ? ORDER BY seat, id", [t(chat.clone())], [])?
+    (events, parts)
+}
+
+/// The recorded replies of one chat, derived segment by segment from its events (user event starts each segment).
+/// The end (exclusive) of the segment starting at `lo`: just before the next user event after the first.
+priv fn segment_end(h: vein.Heap, events: vein.Val, lo: u64) -> u64 {
+    let hi = lo
+    let started = false
+    while hi < events.len() {
+        if h.field_str(h.at(events, hi), "kind") == "user" {
+            if started { break }
+            started = true
+        }
+        hi += 1
+    }
+    hi
+}
+
+/// The transit a coordinator chose in this segment, if it called the transit tool.
+priv fn segment_transit(mut h: vein.Heap, events: vein.Val, lo: u64, hi: u64) -> Option<vein.Val> {
+    for k in lo..hi {
+        let node = h.at(events, k)
+        if h.field_str(node, "kind") == "tool_call" && h.field_str(node, "tool_name") == "factory__transit_blueprint" {
+            let raw = h.field(node, "payload")
+            let payload = if raw is .Obj { .. } { raw } else { h.parse(h.field_str(node, "payload")) ?? vein.Val.Null }
+            let args = payload
+            if h.field_str(args, "stage").is_empty() {
+                let choices = h.field(payload, "choices")
+                if choices.len() > 0 { let calls = h.field(h.field(h.at(choices, 0), "message"), "tool_calls"); if calls.len() > 0 { args = h.parse(h.field_str(h.field(h.at(calls, 0), "function"), "arguments")) ?? vein.Val.Null } }
+            }
+            return .Some(pack(mut h, [("kind", h.str("transit")), ("stage", h.str(h.field_str(args, "stage"))), ("prompt", h.str(h.field_str(args, "prompt")))]))
+        }
+    }
+    .None
+}
+
+/// The text of one event: a legacy `content` field if present, else the payload (a plain content, or a completion object).
+/// The payload may be an object or the JSON text of one (rows straight from sqlite carry it as TEXT).
+priv fn event_text(mut h: vein.Heap, node: vein.Val) -> str {
+    let direct = h.field_str(node, "content")
+    if !direct.is_empty() { return direct }
+    let raw = h.field(node, "payload")
+    let p = if raw is .Str { .. } { h.parse(h.text_of(raw)) ?? vein.Val.Null } else { raw }
+    let c = h.field_str(p, "content")
+    if !c.is_empty() { return c }
+    let choices = h.field(p, "choices")
+    if choices.len() > 0 { return h.field_str(h.field(h.at(choices, 0), "message"), "content") }
+    ""
+}
+
+priv fn segment_said(mut h: vein.Heap, events: vein.Val, lo: u64, hi: u64) -> str {
+    let text = ""
+    for k in lo..hi { let node = h.at(events, k); if h.field_str(node, "kind") == "assistant" { text = event_text(mut h, node) } }
+    text
+}
+
+
+priv fn derive_replies(mut h: vein.Heap, events: vein.Val) -> vein.Val {
+    let out: Vec<vein.Val> = []
+    let at: u64 = 0
+    while at < events.len() {
+        let lo = at
+        let hi = segment_end(h, events, lo)
+        at = hi
+        let reply = segment_transit(mut h, events, lo, hi)
+        if reply is .None {
+            let text = segment_said(mut h, events, lo, hi)
+            if text.is_empty() { continue }
+            reply = .Some(pack(mut h, [("kind", h.str("said")), ("text", h.str(text))]))
+        }
+        let prompt = ""
+        let began: i64 = 0
+        let ended: i64 = 0
+        let used = pack(mut h, [("input", vein.Val.Num(0.0)), ("cached", vein.Val.Num(0.0)), ("output", vein.Val.Num(0.0)), ("first_ms", vein.Val.Num(0.0))])
+        for k in lo..hi {
+            let node = h.at(events, k)
+            let kind = h.field_str(node, "kind")
+            if kind == "user" && prompt.is_empty() { prompt = event_text(mut h, node); began = h.field(node, "occurred_at").num().to_i64() }
+            if kind == "assistant" || kind == "tool_call" { ended = h.field(node, "occurred_at").num().to_i64() }
+            if kind == "assistant" {
+                used = pack(mut h, [("input", vein.Val.Num(h.field(node, "input_tokens").num())), ("cached", vein.Val.Num(h.field(node, "cached_tokens").num())), ("output", vein.Val.Num(h.field(node, "output_tokens").num())), ("first_ms", vein.Val.Num(h.field(node, "duration_ms").num()))])
+            }
+        }
+        if prompt.is_empty() { continue }
+        let delay: i64 = if ended > began { ended - began } else { 0 }
+        out.push(pack(mut h, [("prompt", h.str(prompt)), ("delay_ms", vein.Val.Num(delay.to_f64())), ("reply", reply ?? vein.Val.Null), ("used", used)]))
+    }
+    h.list(out)
+}
+
+priv fn chat_doc(mut h: vein.Heap, chat: str, conv: vein.Val) -> vein.Val needs { Data } fails { Stop } {
+    let (events, parts) = chat_parts(mut h, chat.clone())?
+    let replies = derive_replies(mut h, events)
+    pack(mut h, [("kind", h.str("chat")), ("id", h.str(chat.clone())), ("session", h.at(conv, 0)), ("participants", parts), ("events", events), ("replies", replies)])
+}
+
+priv fn workflow_doc(mut h: vein.Heap, run_id: i64) -> vein.Val needs { Data } fails { Stop } {
+    let run = rows_as(mut h, "SELECT * FROM workflow_runs WHERE id = ?", [int(run_id)], [("params", "json"), ("env", "json")])?
+    if run.len() == 0 { fail refuse("export_missing") }
+    let stages = rows_as(mut h, "SELECT * FROM workflow_stages WHERE workflow_run_id = ? ORDER BY position, id", [int(run_id)], [])?
+    let steps = rows_as(mut h, "SELECT * FROM workflow_steps WHERE workflow_run_id = ? ORDER BY stage_id, position, id", [int(run_id)], [])?
+    let tasks = rows_as(mut h, "SELECT * FROM workflow_tasks WHERE workflow_run_id = ? ORDER BY id", [int(run_id)], [])?
+    let journal = rows_as(mut h, "SELECT * FROM workflow_journal_entries WHERE workflow_run_id = ? ORDER BY id", [int(run_id)], [("payload", "json")])?
+    let sessions: Vec<str> = []
+    let lead = h.field(h.at(run, 0), "coordinator_chat_id").num().to_i64()
+    if lead > 0 { sessions.push("$lead") }
+    for src in [tasks, steps] { for i in 0..src.len() { let sid = h.field(h.at(src, i), "chat_id").num().to_i64(); if sid > 0 && !sessions.contains("$sid") { sessions.push("$sid") } } }
+    let chats: Vec<vein.Val> = []
+    for sid in sessions {
+        let conv = rows_as(mut h, "SELECT * FROM chats WHERE id = ?", [t(sid.clone())], [])?
+        if conv.len() == 0 { continue }
+        let (events, parts) = chat_parts(mut h, sid.clone())?
+        let replies = derive_replies(mut h, events)
+        chats.push(pack(mut h, [("session_id", h.str(sid.clone())), ("session", h.at(conv, 0)), ("participants", parts), ("replies", replies)]))
+    }
+    pack(mut h, [("kind", h.str("workflow")), ("id", vein.Val.Num(run_id.to_f64())), ("run", h.at(run, 0)), ("stages", stages), ("steps", steps), ("tasks", tasks), ("journal", journal), ("chats", h.list(chats))])
+}
+
+// ── Seeding a replay database from the export files ───────────────────────────────────────────────
+
+/// Inserts one exported chat and its participants (user events are inserted by the caller; replies are not — the engine recreates them).
+priv fn seed_chat_row(mut h: vein.Heap, sess: vein.Val, parts: vein.Val, sid: str, root: str, running: bool) -> Vec<Step> {
+    let steps: Vec<Step> = [step("INSERT INTO chats (id, space, title, task_id, state, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [t(sid.clone()), t(h.field_str(sess, "space")), t(h.field_str(sess, "title")), if h.field(sess, "task_id").num() > 0.0 { int(h.field(sess, "task_id").num().to_i64()) } else { bsqlite.OwnedVal.Null }, t(if running { "running" } else { "idle" }), t(h.field_str(sess, "created_by")), int(if h.field(sess, "created_at").num() > 0.0 { h.field(sess, "created_at").num().to_i64() } else { 0 }), int(if h.field(sess, "updated_at").num() > 0.0 { h.field(sess, "updated_at").num().to_i64() } else { 0 })])]
+    for i in 0..parts.len() {
+        let p = h.at(parts, i)
+        steps.push(step("INSERT INTO chat_participants (chat_id, username, agent, seat) VALUES (?, ?, ?, ?)",
+            [t(sid), if h.field_str(p, "username").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(p, "username")) }, if h.field_str(p, "agent").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(p, "agent")) }, int(h.field(p, "seat").num().to_i64())]))
+    }
+    let _ = root
+    steps
+}
+
+priv fn chat_exists(sid: str) -> bool needs { Data } { match (try ask_now("SELECT 1 FROM chats WHERE id = ?", [t(sid)])) { .Ok(r) => !r.is_empty(), .Err(_) => false } }
+
+/// Seeds one exported chat: its row and participants, its user events, state running if it has recorded replies.
+priv fn map_old_new(old: Vec<str>, new: Vec<i64>, from: i64) -> i64 {
+    for i in 0..old.len() { if (std.num.parse_i64(old[i].clone()) ?? 0) == from { return new[i] } }
+    0
+}
+
+/// Seeds every chat of a workflow export. Preserve keeps the recorded ids (startup seeding);
+/// copies get fresh ids and are marked created_by = 'replay'. Returns (old ids, new ids) in entry order.
+priv fn participant_steps(mut h: vein.Heap, parts: vein.Val, chat_id: bsqlite.OwnedVal) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    for i in 0..parts.len() {
+        let p = h.at(parts, i)
+        steps.push(step("INSERT INTO chat_participants (chat_id, username, agent, seat) VALUES (?, ?, ?, ?)",
+            [chat_id.clone(), if h.field_str(p, "username").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(p, "username")) }, if h.field_str(p, "agent").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(p, "agent")) }, int(h.field(p, "seat").num().to_i64())]))
+    }
+    steps
+}
+
+priv fn seed_chat_user_events(mut h: vein.Heap, entry: vein.Val, sess: vein.Val, preserve: bool, now: i64, chat_ref: bsqlite.OwnedVal) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    let evs = h.field(entry, "events")
+    if !(evs is .Null) && evs.len() > 0 {
+        for i in 0..evs.len() {
+            let ev = h.at(evs, i)
+            if h.field_str(ev, "kind") != "user" { continue }
+            let at = if preserve { h.field(ev, "occurred_at").num().to_i64() } else { now }
+            steps.push(step("INSERT INTO chat_events (chat_id, kind, payload, occurred_at) VALUES (?, 'user', ?, ?)",
+                [chat_ref.clone(), t(h.json_str(pack(mut h, [("content", h.str(event_text(mut h, ev)))]))), int(at)]))
+            if !preserve { break }
+        }
+        return steps
+    }
+    let replies = h.field(entry, "replies")
+    if replies.len() > 0 {
+        let at = if preserve { h.field(sess, "created_at").num().to_i64() } else { now }
+        steps.push(step("INSERT INTO chat_events (chat_id, kind, payload, occurred_at) VALUES (?, 'user', ?, ?)",
+            [chat_ref.clone(), t(h.json_str(pack(mut h, [("content", h.str(h.field_str(h.at(replies, 0), "prompt")))]))), int(at)]))
+    }
+    steps
+}
+
+priv fn seed_fresh_chat(mut h: vein.Heap, sess: vein.Val, entry: vein.Val, now: i64, copy_task_id: bsqlite.OwnedVal) -> Option<(i64, Vec<Step>)> needs { Data } fails { Stop } {
+    let rows = put([step("INSERT INTO chats (space, title, task_id, state, created_by, created_at, updated_at) VALUES (?, ?, ?, 'running', 'replay', ?, ?) RETURNING id",
+        [t(h.field_str(sess, "space")), t(h.field_str(sess, "title")), copy_task_id.clone(), int(now), int(now)])])?
+    if rows.items.is_empty() { return .None }
+    let new_id = cell_num(rows.items[0][0]).to_i64()
+    let steps = participant_steps(mut h, h.field(entry, "participants"), int(new_id))
+    .Some((new_id, steps))
+}
+
+priv fn seed_one_workflow_chat(w: World, mut h: vein.Heap, entry: vein.Val, root: str, preserve: bool, now: i64, copy_task_id: bsqlite.OwnedVal) -> Option<i64> needs { Data, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let sid = h.field_str(entry, "session_id")
+    if sid.is_empty() { return .None }
+    let sess = h.field(entry, "session")
+    let replies = h.field(entry, "replies")
+    let steps: Vec<Step> = []
+    let new_id: i64 = 0
+    let chat_ref: bsqlite.OwnedVal = bsqlite.OwnedVal.Null
+    if preserve {
+        if chat_exists(sid.clone()) { return .None }
+        steps = seed_chat_row(mut h, sess, h.field(entry, "participants"), sid.clone(), root, replies.len() > 0)
+        new_id = std.num.parse_i64(sid.clone()) ?? 0
+        chat_ref = t(sid.clone())
+    } else {
+        match seed_fresh_chat(mut h, sess, entry, now, copy_task_id)? {
+            .Some((nid, psteps)) => { new_id = nid; chat_ref = int(nid); for i in 0..psteps.len() { steps.push(psteps[i].clone()) } },
+            .None => return .None,
+        }
+    }
+    let ev_steps = seed_chat_user_events(mut h, entry, sess, preserve, now, chat_ref)
+    for i in 0..ev_steps.len() { steps.push(ev_steps[i].clone()) }
+    match (try put(steps)) { .Ok(_) => .Some(new_id), .Err(e) => { std.sys.Stdio.eprintln("replay: seeding chat $sid failed: ${stop_why(e)}"); .None } }
+}
+
+priv fn text_or_null(h: vein.Heap, v: vein.Val) -> bsqlite.OwnedVal {
+    let x = h.text_of(v)
+    if x.is_empty() { bsqlite.OwnedVal.Null } else { t(x) }
+}
+
+priv fn int_or_null(h: vein.Heap, v: vein.Val) -> bsqlite.OwnedVal {
+    if v is .Null { bsqlite.OwnedVal.Null } else { int(v.num().to_i64()) }
+}
+
+priv fn json_text(h: vein.Heap, v: vein.Val) -> str {
+    if v is .Str { .. } { h.text_of(v) } else { h.json_str(v) }
+}
+
+priv fn task_exists(task_id: i64) -> bool needs { Data } { match (try ask_now("SELECT 1 FROM tasks WHERE id = ?", [int(task_id)])) { .Ok(r) => !r.is_empty(), .Err(_) => false } }
+
+priv fn seed_task_stub(w: World, mut h: vein.Heap, row: vein.Val, preserve: bool, now: i64) -> i64 needs { Data, std.sys.Stdio } fails { Stop } {
+    let old_id = h.field(row, "id").num().to_i64()
+    if preserve && task_exists(old_id) { return old_id }
+    let rows = if preserve {
+        put([step("INSERT INTO tasks (id, space, list, summary, description, kanban, created_by, created_at, updated_at, last_transition_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            [int(old_id), t(h.field_str(row, "space")), t(h.field_str(row, "list")), t(h.field_str(row, "summary")), t(h.field_str(row, "description")), t(h.field_str(row, "kanban")), t(h.field_str(row, "created_by")), int(h.field(row, "created_at").num().to_i64()), int(h.field(row, "updated_at").num().to_i64()), int(h.field(row, "last_transition_at").num().to_i64())])])?
+    } else {
+        put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'replay', ?, ?, ?) RETURNING id",
+            [t(h.field_str(row, "space")), t(h.field_str(row, "list")), t(h.field_str(row, "summary")), t(h.field_str(row, "description")), t(h.field_str(row, "kanban")), int(now), int(now), int(now)])])?
+    }
+    if rows.items.is_empty() { 0 } else { cell_num(rows.items[0][0]).to_i64() }
+}
+
+priv fn seed_task_receipt(mut h: vein.Heap, receipt: vein.Val, preserve: bool, now: i64) -> i64 needs { Data } fails { Stop } {
+    if receipt is .Null { return 0 }
+    let rows = if preserve {
+        put([step("INSERT INTO hooks_received (id, space, automation, delivery_id, status_code, outcome, payload, payload_bytes, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            [int(h.field(receipt, "id").num().to_i64()), t(h.field_str(receipt, "space")), t(h.field_str(receipt, "automation")), t(h.field_str(receipt, "delivery_id")), int(h.field(receipt, "status_code").num().to_i64()), t(h.field_str(receipt, "outcome")), t(json_text(h, h.field(receipt, "payload"))), int(h.field(receipt, "payload_bytes").num().to_i64()), int(h.field(receipt, "received_at").num().to_i64())])])?
+    } else {
+        put([step("INSERT INTO hooks_received (space, automation, delivery_id, status_code, outcome, payload, payload_bytes, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            [t(h.field_str(receipt, "space")), t(h.field_str(receipt, "automation")), t("${h.field_str(receipt, "delivery_id")}-r$now"), int(h.field(receipt, "status_code").num().to_i64()), t(h.field_str(receipt, "outcome")), t(json_text(h, h.field(receipt, "payload"))), int(h.field(receipt, "payload_bytes").num().to_i64()), int(h.field(receipt, "received_at").num().to_i64())])])?
+    }
+    if rows.items.is_empty() { 0 } else { cell_num(rows.items[0][0]).to_i64() }
+}
+
+priv fn task_params(mut h: vein.Heap, task: vein.Val, preserve: bool, now: i64, new_receipt: i64) -> Vec<bsqlite.OwnedVal> {
+    let ps: Vec<bsqlite.OwnedVal> = []
+    if preserve { ps.push(int(h.field(task, "id").num().to_i64())) }
+    ps.push(t(h.field_str(task, "space")))
+    ps.push(t(h.field_str(task, "list")))
+    ps.push(int(h.field(task, "rank").num().to_i64()))
+    ps.push(t(h.field_str(task, "summary")))
+    ps.push(t(h.field_str(task, "description")))
+    ps.push(t(h.field_str(task, "kanban")))
+    ps.push(int(h.field(task, "important").num().to_i64()))
+    ps.push(int(h.field(task, "urgent").num().to_i64()))
+    ps.push(t(json_text(h, h.field(task, "tags"))))
+    ps.push(t(json_text(h, h.field(task, "stakeholders"))))
+    ps.push(text_or_null(h, h.field(task, "delegate_username")))
+    ps.push(text_or_null(h, h.field(task, "delegate_agent")))
+    ps.push(text_or_null(h, h.field(task, "workflow")))
+    ps.push(bsqlite.OwnedVal.Null)
+    ps.push(bsqlite.OwnedVal.Null)
+    ps.push(text_or_null(h, h.field(task, "external_source")))
+    // Copies drop the external identity: two copies of the same delivery must not collide on
+    // the per-space (external_source, external_key) unique index.
+    ps.push(if preserve { text_or_null(h, h.field(task, "external_key")) } else { bsqlite.OwnedVal.Null })
+    ps.push(if new_receipt > 0 { int(new_receipt) } else { bsqlite.OwnedVal.Null })
+    ps.push(int_or_null(h, h.field(task, "due_at")))
+    ps.push(int_or_null(h, h.field(task, "estimate_optimistic_at")))
+    ps.push(int_or_null(h, h.field(task, "estimate_likely_at")))
+    ps.push(int_or_null(h, h.field(task, "estimate_pessimistic_at")))
+    if preserve {
+        ps.push(text_or_null(h, h.field(task, "created_by")))
+        ps.push(int(h.field(task, "created_at").num().to_i64()))
+        ps.push(int(h.field(task, "updated_at").num().to_i64()))
+        ps.push(int(h.field(task, "last_transition_at").num().to_i64()))
+    } else {
+        ps.push(t("replay"))
+        ps.push(int(now))
+        ps.push(int(now))
+        ps.push(int(now))
+    }
+    ps
+}
+
+priv fn insert_task_row(mut h: vein.Heap, task: vein.Val, preserve: bool, now: i64, new_receipt: i64) -> i64 needs { Data } fails { Stop } {
+    let sql = if preserve {
+        "INSERT INTO tasks (id, space, list, rank, summary, description, kanban, important, urgent, tags, stakeholders, delegate_username, delegate_agent, workflow, workflow_run_id, chat_id, external_source, external_key, hooks_received_id, due_at, estimate_optimistic_at, estimate_likely_at, estimate_pessimistic_at, created_by, created_at, updated_at, last_transition_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
+    } else {
+        "INSERT INTO tasks (space, list, rank, summary, description, kanban, important, urgent, tags, stakeholders, delegate_username, delegate_agent, workflow, workflow_run_id, chat_id, external_source, external_key, hooks_received_id, due_at, estimate_optimistic_at, estimate_likely_at, estimate_pessimistic_at, created_by, created_at, updated_at, last_transition_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
+    }
+    let rows = put([step(sql, task_params(mut h, task, preserve, now, new_receipt))])?
+    if rows.items.is_empty() { 0 } else { cell_num(rows.items[0][0]).to_i64() }
+}
+
+priv fn seed_task_run(w: World, mut h: vein.Heap, wf: vein.Val, preserve: bool, now: i64, new_task: i64, chat_old: Vec<str>, chat_new: Vec<i64>) -> i64 needs { Data, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let run = h.field(wf, "run")
+    let old_run = h.field(run, "id").num().to_i64()
+    if old_run <= 0 { return 0 }
+    if preserve {
+        let ty = h.field_str(run, "trigger_source")
+        let steps: Vec<Step> = [step("INSERT INTO workflow_runs (id, space, workflow, source_sha, task_id, list, parent_workflow_run_id, coordinator_chat_id, title, state, current_stage_path, pull_request_id, dedupe_key, available_at, error, started_at, ended_at, created_at, updated_at, params, trigger_source, automation_run_id, hooks_received_id, repo_path, worktree_path, created_by, created_by_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [int(old_run), t(h.field_str(run, "space")), t(h.field_str(run, "workflow")), t(h.field_str(run, "source_sha")), int(new_task),
+             if h.field_str(run, "list").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(run, "list")) },
+             bsqlite.OwnedVal.Null,
+             if h.field(run, "coordinator_chat_id") is .Null { bsqlite.OwnedVal.Null } else { int(h.field(run, "coordinator_chat_id").num().to_i64()) },
+             t(h.field_str(run, "title")), bsqlite.OwnedVal.Null,
+             if h.field_str(run, "dedupe_key").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(run, "dedupe_key")) },
+             bsqlite.OwnedVal.Null, bsqlite.OwnedVal.Null, bsqlite.OwnedVal.Null, bsqlite.OwnedVal.Null,
+             int(h.field(run, "created_at").num().to_i64()), int(h.field(run, "updated_at").num().to_i64()),
+             t(json_text(h, h.field(run, "params"))), t(if ty.is_empty() { "manual" } else { ty }), bsqlite.OwnedVal.Null, bsqlite.OwnedVal.Null,
+             if h.field_str(run, "repo_path").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(run, "repo_path")) },
+             if h.field_str(run, "worktree_path").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(run, "worktree_path")) },
+             if h.field_str(run, "created_by").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(run, "created_by")) },
+             if h.field_str(run, "created_by_agent").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(run, "created_by_agent")) }])]
+        let file_steps = seed_file_rows(mut h, wf, old_run)
+        for i in 0..file_steps.len() { steps.push(file_steps[i].clone()) }
+        return match (try put(steps)) { .Ok(_) => old_run, .Err(e) => { std.sys.Stdio.eprintln("replay: seeding run $old_run failed: ${stop_why(e)}"); 0 } }
+    }
+    let nrows = put([step("INSERT INTO workflow_runs (space, workflow, source_sha, task_id, title, state, current_stage_path, created_by, created_at, updated_at, params, trigger_source) VALUES (?, ?, ?, ?, ?, 'queued', '', 'replay', ?, ?, ?, 'manual') RETURNING id",
+        [t(h.field_str(run, "space")), t(h.field_str(run, "workflow")), t(h.field_str(run, "source_sha")), int(new_task), t(h.field_str(run, "title")), int(now), int(now), t(json_text(h, h.field(run, "params")))])])?
+    if nrows.items.is_empty() { return 0 }
+    let new_run = cell_num(nrows.items[0][0]).to_i64()
+    let coord = map_old_new(chat_old.clone(), chat_new.clone(), h.field(run, "coordinator_chat_id").num().to_i64())
+    if coord > 0 { let _ = put([step("UPDATE workflow_runs SET coordinator_chat_id = ? WHERE id = ?", [int(coord), int(new_run)])])? }
+    let (stage_old2, stage_new2) = seed_copy_stages(mut h, wf, new_run, now)?
+    let _ = seed_copy_steps(mut h, wf, new_run, stage_old2, stage_new2, chat_old, chat_new, now)?
+    new_run
+}
+
+priv fn seed_task_revisions(mut h: vein.Heap, doc: vein.Val, new_task: i64, preserve: bool, now: i64) needs { Data, std.sys.Stdio } fails { Stop } {
+    for ri in 0..h.field(doc, "revisions").len() {
+        let r = h.at(h.field(doc, "revisions"), ri)
+        let made = if preserve {
+            try put([step("INSERT INTO task_revisions (id, task_id, author_username, comment, changes, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                [int(h.field(r, "id").num().to_i64()), int(new_task), text_or_null(h, h.field(r, "author_username")), t(h.field_str(r, "comment")), t(json_text(h, h.field(r, "changes"))), int(h.field(r, "created_at").num().to_i64())])])
+        } else {
+            try put([step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, ?, ?, ?, ?)",
+                [int(new_task), text_or_null(h, h.field(r, "author_username")), t(h.field_str(r, "comment")), t(json_text(h, h.field(r, "changes"))), int(now)])])
+        }
+        match made { .Ok(_) => {}, .Err(e) => { std.sys.Stdio.eprintln("replay: seeding revision failed: ${stop_why(e)}") } }
+    }
+}
+
+priv fn seed_task_dependencies(mut h: vein.Heap, doc: vein.Val, new_task: i64, task_old: Vec<i64>, task_new: Vec<i64>, preserve: bool, now: i64) needs { Data, std.sys.Stdio } fails { Stop } {
+    for di in 0..h.field(doc, "dependencies").len() {
+        let d = h.at(h.field(doc, "dependencies"), di)
+        let dep_new: i64 = 0
+        for i in 0..task_old.len() { if task_old[i] == h.field(d, "depends_on").num().to_i64() { dep_new = task_new[i] } }
+        if dep_new <= 0 { continue }
+        let made = try put([step("INSERT INTO task_dependencies (task_id, depends_on, position, created_at) VALUES (?, ?, ?, ?",
+            [int(new_task), int(dep_new), int(h.field(d, "position").num().to_i64()), int(if preserve { h.field(d, "created_at").num().to_i64() } else { now })])])
+        match made { .Ok(_) => {}, .Err(e) => { std.sys.Stdio.eprintln("replay: seeding dependency failed: ${stop_why(e)}") } }
+    }
+}
+
+priv fn seed_one_artifact(mut h: vein.Heap, a: vein.Val, new_task: i64, preserve: bool, now: i64, chat_old: Vec<str>, chat_new: Vec<i64>, old_run: i64, new_run: i64) needs { Data, std.sys.Stdio } {
+    let a_chat = map_old_new(chat_old, chat_new, h.field(a, "chat_id").num().to_i64())
+    let a_run = if new_run > 0 && h.field(a, "workflow_run_id").num().to_i64() == old_run { new_run } else { 0 }
+    let a_pr = if preserve && h.field(a, "pull_request_id").num().to_i64() > 0 { match (try ask_now("SELECT 1 FROM pull_requests WHERE id = ?", [int(h.field(a, "pull_request_id").num().to_i64())])) { .Ok(r) if !r.is_empty() => h.field(a, "pull_request_id").num().to_i64(), _ => 0 } } else { 0 }
+    let a_stage = if preserve { h.field(a, "workflow_stage_id").num().to_i64() } else { 0 }
+    let made = try put([step("INSERT INTO artifacts (space, task_id, chat_id, workflow_run_id, workflow_stage_id, pull_request_id, kind, name, mime_type, size_bytes, storage_path, sha256, source, external_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [t(h.field_str(a, "space")), int(new_task),
+         if a_chat > 0 { int(a_chat) } else { bsqlite.OwnedVal.Null },
+         if a_run > 0 { int(a_run) } else { bsqlite.OwnedVal.Null },
+         if a_stage > 0 { int(a_stage) } else { bsqlite.OwnedVal.Null },
+         if a_pr > 0 { int(a_pr) } else { bsqlite.OwnedVal.Null },
+         t(h.field_str(a, "kind")), t(h.field_str(a, "name")), t(h.field_str(a, "mime_type")), int(h.field(a, "size_bytes").num().to_i64()),
+         text_or_null(h, h.field(a, "storage_path")), text_or_null(h, h.field(a, "sha256")), t(h.field_str(a, "source")), text_or_null(h, h.field(a, "external_url")),
+         int(if preserve { h.field(a, "created_at").num().to_i64() } else { now }), int(if preserve { h.field(a, "updated_at").num().to_i64() } else { now })])])
+    match made { .Ok(_) => {}, .Err(e) => { std.sys.Stdio.eprintln("replay: seeding artifact failed: ${stop_why(e)}") } }
+}
+
+priv fn seed_task_artifacts(mut h: vein.Heap, doc: vein.Val, new_task: i64, preserve: bool, now: i64, chat_old: Vec<str>, chat_new: Vec<i64>, old_run: i64, new_run: i64) needs { Data, std.sys.Stdio } {
+    for ai in 0..h.field(doc, "artifacts").len() {
+        seed_one_artifact(mut h, h.at(h.field(doc, "artifacts"), ai), new_task, preserve, now, chat_old, chat_new, old_run, new_run)
+    }
+}
+
+priv fn seed_task_doc(w: World, mut h: vein.Heap, doc: vein.Val, root: str, preserve: bool, now: i64) -> bool needs { Data, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let task = h.field(doc, "task")
+    let old_task_id = h.field(task, "id").num().to_i64()
+    if old_task_id <= 0 { return false }
+    if preserve && task_exists(old_task_id) { return false }
+    let new_receipt = seed_task_receipt(mut h, h.field(doc, "receipt"), preserve, now)?
+    let task_old: Vec<i64> = [old_task_id]
+    let task_new: Vec<i64> = []
+    for si in 0..h.field(doc, "dep_tasks").len() {
+        let nid = seed_task_stub(w, mut h, h.at(h.field(doc, "dep_tasks"), si), preserve, now)?
+        if nid > 0 { task_old.push(h.field(h.at(h.field(doc, "dep_tasks"), si), "id").num().to_i64()); task_new.push(nid) }
+    }
+    let new_task = insert_task_row(mut h, task, preserve, now, new_receipt)?
+    if new_task <= 0 { std.sys.Stdio.eprintln("replay: seeding task $old_task_id failed: no row"); return false }
+    task_new.push(new_task)
+    if new_receipt > 0 { let _ = put([step("UPDATE hooks_received SET task_id = ? WHERE id = ?", [int(new_task), int(new_receipt)])])? }
+    let entries: Vec<vein.Val> = []
+    let chat_doc = h.field(doc, "chat")
+    let own_chat_old: i64 = 0
+    if !(chat_doc is .Null) {
+        own_chat_old = h.field(h.field(chat_doc, "session"), "id").num().to_i64()
+        entries.push(pack(mut h, [("session_id", h.str("$own_chat_old")), ("session", h.field(chat_doc, "session")), ("participants", h.field(chat_doc, "participants")), ("events", h.field(chat_doc, "events")), ("replies", h.field(chat_doc, "replies"))]))
+    }
+    let wf = h.field(doc, "workflow")
+    if !(wf is .Null) { let wchats = h.field(wf, "chats"); for c in 0..wchats.len() { entries.push(h.at(wchats, c)) } }
+    let entries_val = h.list(entries)
+    let (chat_old, chat_new) = seed_workflow_chats(w, mut h, entries_val, root, preserve, now, if preserve { bsqlite.OwnedVal.Null } else { int(new_task) })?
+    let new_run = if wf is .Null { 0 } else { seed_task_run(w, mut h, wf, preserve, now, new_task, chat_old.clone(), chat_new.clone())? }
+    let mapped_own = map_old_new(chat_old.clone(), chat_new.clone(), own_chat_old)
+    if mapped_own > 0 { let _ = put([step("UPDATE tasks SET chat_id = ? WHERE id = ?", [int(mapped_own), int(new_task)])])? }
+    if new_run > 0 { let _ = put([step("UPDATE tasks SET workflow_run_id = ? WHERE id = ?", [int(new_run), int(new_task)])])? }
+    seed_task_revisions(mut h, doc, new_task, preserve, now)?
+    seed_task_dependencies(mut h, doc, new_task, task_old.clone(), task_new.clone(), preserve, now)?
+    let old_run_id = if wf is .Null { 0 } else { h.field(h.field(wf, "run"), "id").num().to_i64() }
+    seed_task_artifacts(mut h, doc, new_task, preserve, now, chat_old, chat_new, old_run_id, new_run)
+    std.sys.Stdio.eprintln("replay: seeded task $old_task_id -> $new_task (${h.field_str(task, "summary")})")
+    true
+}
+
+
+priv fn seed_task_copy(w: World, mut h: vein.Heap, doc: vein.Val, root: str, now: i64) -> bool needs { Data, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    seed_task_doc(w, mut h, doc, root, false, now)?
+}
+
+priv fn seed_workflow_chats(w: World, mut h: vein.Heap, entries: vein.Val, root: str, preserve: bool, now: i64, copy_task_id: bsqlite.OwnedVal) -> (Vec<str>, Vec<i64>) needs { Data, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let old_ids: Vec<str> = []
+    let new_ids: Vec<i64> = []
+    for c in 0..entries.len() {
+        let entry = h.at(entries, c)
+        match seed_one_workflow_chat(w, mut h, entry, root, preserve, now, copy_task_id)? {
+            .Some(new_id) => { old_ids.push(h.field_str(entry, "session_id")); new_ids.push(new_id) },
+            .None => {}
+        }
+    }
+    (old_ids, new_ids)
+}
+
+priv fn seed_file_rows(mut h: vein.Heap, doc: vein.Val, run_id: i64) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    for si in 0..h.field(doc, "stages").len() {
+        let st = h.at(h.field(doc, "stages"), si)
+        steps.push(step("INSERT INTO workflow_stages (id, workflow_run_id, parent_stage_id, name, display_name, stage_path, position, state, eval, isolate, chat_id, error, started_at, ended_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)",
+            [int(h.field(st, "id").num().to_i64()), int(run_id),
+             if h.field(st, "parent_stage_id") is .Null { bsqlite.OwnedVal.Null } else { int(h.field(st, "parent_stage_id").num().to_i64()) },
+             t(h.field_str(st, "name")), t(h.field_str(st, "display_name")), t(h.field_str(st, "stage_path")), int(h.field(st, "position").num().to_i64()),
+             t(h.field_str(st, "eval")), t(h.field_str(st, "isolate")),
+             if h.field(st, "chat_id") is .Null { bsqlite.OwnedVal.Null } else { int(h.field(st, "chat_id").num().to_i64()) },
+             bsqlite.OwnedVal.Null, bsqlite.OwnedVal.Null, bsqlite.OwnedVal.Null,
+             int(h.field(st, "created_at").num().to_i64()), int(h.field(st, "updated_at").num().to_i64())]))
+    }
+    for si in 0..h.field(doc, "steps").len() {
+        let sp = h.at(h.field(doc, "steps"), si)
+        steps.push(step("INSERT INTO workflow_steps (id, workflow_run_id, stage_id, position, kind, text, agent, model, budget_ms, state, due_at, chat_id, output, error, started_at, ended_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, '', ?, ?, ?, ?, ?)",
+            [int(h.field(sp, "id").num().to_i64()), int(run_id), int(h.field(sp, "stage_id").num().to_i64()), int(h.field(sp, "position").num().to_i64()),
+             t(h.field_str(sp, "kind")), t(h.field_str(sp, "text")),
+             if h.field_str(sp, "agent").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(sp, "agent")) },
+             t(h.field_str(sp, "model")), int(h.field(sp, "budget_ms").num().to_i64()), bsqlite.OwnedVal.Null,
+             if h.field(sp, "chat_id") is .Null { bsqlite.OwnedVal.Null } else { int(h.field(sp, "chat_id").num().to_i64()) },
+             bsqlite.OwnedVal.Null, bsqlite.OwnedVal.Null, bsqlite.OwnedVal.Null,
+             int(h.field(sp, "created_at").num().to_i64()), int(h.field(sp, "updated_at").num().to_i64())]))
+    }
+    for ji in 0..h.field(doc, "journal").len() {
+        let jn = h.at(h.field(doc, "journal"), ji)
+        steps.push(step("INSERT INTO workflow_journal_entries (id, workflow_run_id, stage_id, step_id, task_id, chat_id, kind, level, message, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [int(h.field(jn, "id").num().to_i64()), int(run_id),
+             if h.field(jn, "stage_id") is .Null { bsqlite.OwnedVal.Null } else { int(h.field(jn, "stage_id").num().to_i64()) },
+             if h.field(jn, "step_id") is .Null { bsqlite.OwnedVal.Null } else { int(h.field(jn, "step_id").num().to_i64()) },
+             bsqlite.OwnedVal.Null,
+             if h.field(jn, "chat_id") is .Null { bsqlite.OwnedVal.Null } else { int(h.field(jn, "chat_id").num().to_i64()) },
+             t(h.field_str(jn, "kind")), t(h.field_str(jn, "level")), t(h.field_str(jn, "message")), t(h.json_str(h.field(jn, "payload"))), int(h.field(jn, "created_at").num().to_i64())]))
+    }
+    steps
+}
+
+priv fn seed_copy_stages(mut h: vein.Heap, doc: vein.Val, new_run: i64, now: i64) -> (Vec<i64>, Vec<i64>) needs { Data } fails { Stop } {
+    let stage_old: Vec<i64> = []
+    let stage_new: Vec<i64> = []
+    for si in 0..h.field(doc, "stages").len() {
+        let st = h.at(h.field(doc, "stages"), si)
+        let parent_old = h.field(st, "parent_stage_id").num().to_i64()
+        let parent_new: i64 = 0
+        for i in 0..stage_old.len() { if stage_old[i] == parent_old { parent_new = stage_new[i] } }
+        let srows = put([step("INSERT INTO workflow_stages (workflow_run_id, parent_stage_id, name, display_name, stage_path, position, state, eval, isolate, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) RETURNING id",
+            [int(new_run), if parent_new > 0 { int(parent_new) } else { bsqlite.OwnedVal.Null }, t(h.field_str(st, "name")), t(h.field_str(st, "display_name")), t(h.field_str(st, "stage_path")), int(h.field(st, "position").num().to_i64()), t(h.field_str(st, "eval")), t(h.field_str(st, "isolate")), int(now), int(now)])])?
+        if !srows.items.is_empty() { stage_old.push(h.field(st, "id").num().to_i64()); stage_new.push(cell_num(srows.items[0][0]).to_i64()) }
+    }
+    (stage_old, stage_new)
+}
+
+priv fn seed_copy_steps(mut h: vein.Heap, doc: vein.Val, new_run: i64, stage_old: Vec<i64>, stage_new: Vec<i64>, chat_old: Vec<str>, chat_new: Vec<i64>, now: i64) -> bool needs { Data, std.sys.Stdio } fails { Stop } {
+    for si in 0..h.field(doc, "steps").len() {
+        let sp = h.at(h.field(doc, "steps"), si)
+        let stage_old_id = h.field(sp, "stage_id").num().to_i64()
+        let stage_new_id: i64 = 0
+        for i in 0..stage_old.len() { if stage_old[i] == stage_old_id { stage_new_id = stage_new[i] } }
+        let chat_new_id = map_old_new(chat_old, chat_new, h.field(sp, "chat_id").num().to_i64())
+        let _ = put([step("INSERT INTO workflow_steps (workflow_run_id, stage_id, position, kind, text, agent, model, budget_ms, state, chat_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)",
+            [int(new_run), int(stage_new_id), int(h.field(sp, "position").num().to_i64()), t(h.field_str(sp, "kind")), t(h.field_str(sp, "text")),
+             if h.field_str(sp, "agent").is_empty() { bsqlite.OwnedVal.Null } else { t(h.field_str(sp, "agent")) },
+             t(h.field_str(sp, "model")), int(h.field(sp, "budget_ms").num().to_i64()),
+             if chat_new_id > 0 { int(chat_new_id) } else { bsqlite.OwnedVal.Null }, int(now), int(now)])])?
+    }
+    true
+}
+
+priv fn seed_chat_copy(mut h: vein.Heap, doc: vein.Val, now: i64) -> bool needs { Data, std.sys.Stdio } fails { Stop } {
+    let sess = h.field(doc, "session")
+    let rows = put([step("INSERT INTO chats (space, title, task_id, state, created_by, created_at, updated_at) VALUES (?, ?, ?, 'running', 'replay', ?, ?) RETURNING id",
+        [t(h.field_str(sess, "space")), t(h.field_str(sess, "title")), if h.field(sess, "task_id").num() > 0.0 { int(h.field(sess, "task_id").num().to_i64()) } else { bsqlite.OwnedVal.Null }, int(now), int(now)])])?
+    if rows.items.is_empty() { return false }
+    let new_id = cell_num(rows.items[0][0]).to_i64()
+    let steps: Vec<Step> = participant_steps(mut h, h.field(doc, "participants"), int(new_id))
+    let events = h.field(doc, "events")
+    for i in 0..events.len() {
+        let ev = h.at(events, i)
+        if h.field_str(ev, "kind") == "user" {
+            steps.push(step("INSERT INTO chat_events (chat_id, kind, payload, occurred_at) VALUES (?, 'user', ?, ?)",
+                [int(new_id), t(h.json_str(pack(mut h, [("content", h.str(event_text(mut h, ev)))]))), int(now)]))
+            break
+        }
+    }
+    match (try put(steps)) { .Ok(_) => { std.sys.Stdio.eprintln("replay: feeder seeded chat $new_id"); true }, .Err(e) => { std.sys.Stdio.eprintln("replay: feeder chat failed: ${stop_why(e)}"); false } }
+}
+
+priv fn seed_workflow_copy(w: World, mut h: vein.Heap, doc: vein.Val, root: str, now: i64) -> bool needs { Data, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let run = h.field(doc, "run")
+    let (old_ids, new_ids) = seed_workflow_chats(w, mut h, h.field(doc, "chats"), root, false, now, bsqlite.OwnedVal.Null)?
+    let new_rows = put([step("INSERT INTO workflow_runs (space, workflow, source_sha, title, state, current_stage_path, created_by, created_at, updated_at, params, trigger_source) VALUES (?, ?, ?, ?, 'queued', '', 'replay', ?, ?, ?, 'manual') RETURNING id",
+        [t(h.field_str(run, "space")), t(h.field_str(run, "workflow")), t(h.field_str(run, "source_sha")), t(h.field_str(run, "title")), int(now), int(now), t(h.json_str(h.field(run, "params")))])])?
+    if new_rows.items.is_empty() { return false }
+    let new_run = cell_num(new_rows.items[0][0]).to_i64()
+    let coord = map_old_new(old_ids.clone(), new_ids.clone(), h.field(run, "coordinator_chat_id").num().to_i64())
+    if coord > 0 { let _ = put([step("UPDATE workflow_runs SET coordinator_chat_id = ? WHERE id = ?", [int(coord), int(new_run)])])? }
+    let (stage_old, stage_new) = seed_copy_stages(mut h, doc, new_run, now)?
+    let _ = seed_copy_steps(mut h, doc, new_run, stage_old, stage_new, old_ids, new_ids, now)?
+    std.sys.Stdio.eprintln("replay: feeder seeded workflow run $new_run (${h.field_str(run, "workflow")})")
+    true
+}
+
+/// In replay mode, begin one recorded submission when the queue's rate (mock_per_minute) says one is due:
+/// a fresh copy of a random replays/*.json, so the flow keeps entering while the server runs.
+pub fn World.replay_feed(w: World, now: i64) -> bool needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Random } fails { Stop } {
+    let conf = ask_now("SELECT paused, mock_per_minute FROM queue_controls WHERE id = 1", [])?
+    if conf.is_empty() || cell_num(conf[0][0]) != 0.0 { return false }
+    let rate = cell_num(conf[0][1]).to_i64()
+    if rate <= 0 { return false }
+    let interval = 60_000 / rate
+    let last_chat = ask_now("SELECT coalesce(max(created_at), 0) FROM chats WHERE created_by = 'replay'", [])?
+    let last_run = ask_now("SELECT coalesce(max(created_at), 0) FROM workflow_runs WHERE created_by = 'replay'", [])?
+    let updated = ask_now("SELECT coalesce(updated_at, 0) FROM queue_controls WHERE id = 1", [])?
+    let last = std.num.max(std.num.max(if last_chat.is_empty() { 0 } else { cell_num(last_chat[0][0]).to_i64() }, if last_run.is_empty() { 0 } else { cell_num(last_run[0][0]).to_i64() }), if updated.is_empty() { 0 } else { cell_num(updated[0][0]).to_i64() })
+    if last > 0 && now - last < interval { return false }
+    let dir = "${w.files}/replays"
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(dir.clone()) ?? [] {
+        if e.kind is .File && e.name.ends_with(".json") {
+            let text = (try std.sys.Fs.read_text("$dir/${e.name}")).ok() ?? ""
+            if text.is_empty() { continue }
+            let h0 = vein.Heap.new()
+            let doc0 = h0.parse(text) ?? vein.Val.Null
+            let usable = match h0.field_str(doc0, "kind") { "workflow" => true, "task" => true, "chat" => h0.field(doc0, "replies").len() > 0, _ => false }
+            if usable { names.push(e.name.clone()) }
+        }
+    }
+    if names.is_empty() { return false }
+    let pick = names[below_n(names.len())]
+    let text = (try std.sys.Fs.read_text("$dir/$pick")).ok() ?? ""
+    if text.is_empty() { return false }
+    let h = vein.Heap.new()
+    let doc = h.parse(text) ?? vein.Val.Null
+    match h.field_str(doc, "kind") {
+        "chat" => seed_chat_copy(mut h, doc, now)?,
+        "workflow" => seed_workflow_copy(w, mut h, doc, w.files.clone(), now)?,
+        "task" => seed_task_copy(w, mut h, doc, w.files.clone(), now)?,
+        _ => false,
+    }
+}
+
+pub fn World.seed_replays(w: World, root: str) -> bool needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let dir = "$root/replays"
+    let h = vein.Heap.new()
+    let now = now_ms()
+    let any = false
+    for e in std.sys.Fs.list(dir.clone()) ?? [] {
+        if e.kind != .File || !e.name.ends_with(".json") { continue }
+        let text = (try std.sys.Fs.read_text("$dir/${e.name}")).ok() ?? ""
+        if text.is_empty() { continue }
+        let doc = h.parse(text) ?? vein.Val.Null
+        match h.field_str(doc, "kind") {
+            "chat" => if seed_chat_copy(mut h, doc, now)? { any = true },
+            "workflow" => if seed_workflow_copy(w, mut h, doc, root, now)? { any = true },
+            "task" => if seed_task_copy(w, mut h, doc, root, now)? { any = true },
+            _ => {}
+        }
+    }
+    any
+}

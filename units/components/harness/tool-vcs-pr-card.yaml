@@ -21,7 +21,7 @@ on:
   level: "emit level {level: event.level}"
 derive:
   number: "status == 'running' ? null : parse(result).number"
-  chip: "number == null || !args.repo ? null : {is: 'pr-chip', number: number, href: base + '/' + args.repo + '/' + number}"
+  chip: "number == null || !args.repo ? null : {is: 'pr-chip', number: number, href: base + '/' + (parse(result).id ?? '')}"
 template: |
   <ToolCallCard name={name} args={args} status={status} result={result} took={took} started={started} now={now} level={level} advanced={advanced} nested={nested} icon="git-branch" doing="opening PR" done="opened PR" subject={args.title ?? ''} trail={chip} bare={true} @level="level">
     <div class="tool-kv">
@@ -35,8 +35,8 @@ css: |
   .tool-kv .tool-k { opacity: .7; text-transform: uppercase; letter-spacing: .02em; font-size: 11px; }
   .tool-kv .tool-v { word-break: break-word; }
 states:
-  - {name: Collapsed, props: {level: collapsed, args: {repo: atlas, sourceBranch: tiles-cache, title: Keep the tiles for a day}, took: 900, result: "{\"number\":14,\"state\":\"open\"}"}}
-  - {name: Partial, props: {level: partial, args: {repo: atlas, sourceBranch: tiles-cache, title: Keep the tiles for a day}, took: 900, result: "{\"number\":14,\"state\":\"open\"}"}}
+  - {name: Collapsed, props: {level: collapsed, args: {repo: atlas, sourceBranch: tiles-cache, title: Keep the tiles for a day}, took: 900, result: "{\"id\":2,\"number\":14,\"state\":\"open\"}"}}
+  - {name: Partial, props: {level: partial, args: {repo: atlas, sourceBranch: tiles-cache, title: Keep the tiles for a day}, took: 900, result: "{\"id\":2,\"number\":14,\"state\":\"open\"}"}}
   - {name: Expanded, props: {level: expanded, args: {repo: atlas, sourceBranch: tiles-cache, title: "Keep the tiles for a day, because they are the same for everyone and the key has the style in it"}, took: 900, result: "{\"number\":14,\"state\":\"open\"}"}}
   - {name: Running, props: {status: running, advanced: true, args: {repo: lantern, sourceBranch: weekly-mail, title: Send the weekly mail}, started: 1798120907600, now: 1798120920000}}
   - {name: Failed, props: {status: failed, nested: true, args: {repo: lantern, sourceBranch: weekly-mail, title: Send the weekly mail}, took: 90, result: There is already a pull request for this branch.}}

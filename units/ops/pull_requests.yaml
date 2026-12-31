@@ -1,0 +1,191 @@
+api: pull_requests
+base: /api/pull_requests
+doc: 'Pull requests: one JSON document per PR, with cached list columns. The row comes first (number allocated per repo); an already-open PR for the same source->target is reused. Reviews and merges are recorded in the document, not polled from a forge.'
+needs: user
+errors:
+  pr_missing:
+    status: 404
+    message: There is no pull request with this id.
+    fix: Read the ids from GET /api/pull_requests.
+  branch_needed:
+    status: 422
+    message: Source and target branches are needed.
+    fix: Send `source_branch` and `target_branch`.
+  branch_bad:
+    status: 422
+    message: A branch name is not a valid git ref.
+    fix: Send plain branch names (no spaces, no '..', no leading '-').
+  same_branch:
+    status: 422
+    message: Source and target branches must differ.
+    fix: Pick a different target branch.
+  pr_closed:
+    status: 409
+    message: This pull request is already merged or rejected.
+    fix: Create a new pull request instead.
+  not_approved:
+    status: 409
+    message: Only an approved pull request can be merged.
+    fix: Record an approving review first.
+  pr_not_cleanable:
+    status: 409
+    message: Only a merged or rejected pull request can be cleaned up.
+    fix: Merge or reject the pull request first.
+routes:
+  list:
+    get: ''
+    doc: Every pull request, newest first.
+    tool: true
+    in:
+      limit:
+        type: int
+        default: 200
+    sql:
+    - SELECT * FROM pull_requests ORDER BY id DESC LIMIT :limit
+    out:
+    - ..: pull_requests
+  get:
+    get: /{id}
+    doc: One pull request by id (its document holds events and reviews).
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    none: pr_missing
+    sql:
+    - SELECT * FROM pull_requests WHERE id = :id
+    out:
+      ..: pull_requests
+  create:
+    post: ''
+    doc: Creates the pull request row (allocating its per-repo number), or returns the already-open PR for the same source->target.
+    tool: true
+    touches: [pull_requests]
+    status: 201
+    run: ops.pr_create
+    in:
+      space:
+        type: str
+        required: true
+      repo_path:
+        type: str
+        required: true
+      source_branch:
+        type: str
+        required: true
+      target_branch:
+        type: str
+        default: main
+      title:
+        type: str
+        default: ''
+      description:
+        type: str
+        default: ''
+    out:
+      ..: pull_requests
+  review:
+    post: /{id}/review
+    doc: Records a review in the document (approve -> approved, request_changes -> review, reject -> rejected) as the calling user, or as `agent` when named.
+    tool: true
+    touches: [pull_requests]
+    run: ops.pr_review
+    in:
+      id:
+        type: int
+        required: true
+      decision:
+        type: enum
+        options:
+        - comment
+        - approve
+        - request_changes
+        - reject
+        required: true
+      comment:
+        type: str
+        default: ''
+      agent:
+        type: str
+        default: ''
+    out:
+      ..: pull_requests
+  merge:
+    post: /{id}/merge
+    doc: Merges an approved pull request, recording who and when (and the merge commit, when given) in the document.
+    tool: true
+    touches: [pull_requests]
+    run: ops.pr_merge
+    in:
+      id:
+        type: int
+        required: true
+      merge_commit:
+        type: str
+        default: ''
+      merged_by:
+        type: str
+        default: ''
+    out:
+      ..: pull_requests
+  repos:
+    get: /repos
+    doc: The repositories that have pull requests or workflow runs, plus those configured by workflow blueprints.
+    tool: true
+    run: ops.pr_repos
+    out:
+      repos: any
+  branches:
+    get: /branches
+    doc: The local branches of one repository.
+    tool: true
+    run: ops.pr_branches
+    in:
+      repo_path:
+        type: str
+        required: true
+    out:
+      branches: any
+  view:
+    get: /{id}/view
+    doc: One pull request shaped for the pull-request page, with document, attachments, status and diff.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    run: ops.pr_view
+    out:
+      pr: any
+      status: any
+      checks: any
+      diff: str
+  cleanup:
+    post: /{id}/cleanup
+    doc: Removes the source worktree and branch of a merged or rejected pull request and records what was cleaned.
+    tool: true
+    touches: [pull_requests]
+    run: ops.pr_cleanup
+    in:
+      id:
+        type: int
+        required: true
+    out:
+      ..: pull_requests
+  detach:
+    post: /{id}/detach
+    doc: Removes an artifact attachment from a pull request.
+    tool: true
+    touches: [pull_requests, artifacts]
+    run: ops.pr_detach
+    in:
+      id:
+        type: int
+        required: true
+      artifact_id:
+        type: int
+        required: true
+    out:
+      removed: any

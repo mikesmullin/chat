@@ -1,10 +1,9 @@
 page: sandboxes
 doc: "The sandboxes that sbox-b runs, each with a small picture of its desktop. An open one is in full size and takes the mouse and the keyboard."
 state:
-  teams: {}
+  spaces: {}
   rail_w: "$route.kept.railW ?? 240"
-  ss_team: ""
-  ss_activity: ""
+  ss_space: "$route.kept.ssSpace ?? \"\""
   me: {}
   people: {}
   sw: {}
@@ -15,6 +14,8 @@ state:
   going: []
   sel: ""
 derive:
+  segs: "$route.segments ?? []"
+  route_box: "join(slice(segs, 1, 2), '')"
   rows: "list.data.boxes ?? []"
   up: "!list.ok || list.data.up"
   box: "find(rows, b => b.id == sel)"
@@ -24,28 +25,27 @@ on:
     keep {railW: event.w}
     set rail_w = event.w
   scope: |
-    keep {ssTeam: event.team, ssActivity: event.activity}
-    set ss_team = event.team
-    set ss_activity = event.activity
+    keep {ssSpace: event.space}
+    set ss_space = event.space
   switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
-  sw_done: "when sw.ok: go '/'"
+  sw_done: "when sw.ok: go '/overview'"
   logout: "call auth_logout -> lo"
   lo_done: "go '/login'"
+  go_login: "go '/login'"
   load: |
     title 'Sandboxes'
     set rail_w = $route.kept.railW ?? 240
-    set ss_team = $route.kept.ssTeam ?? ""
-    set ss_activity = $route.kept.ssActivity ?? ""
+    set ss_space = $route.kept.ssSpace ?? ""
     call auth_me -> me
-    call people_list -> people
-    call teams_list {all: true} -> teams
-    set sel = $route.query.box ?? ''
+    call users_list -> people
+    call spaces_list -> spaces
+    set sel = route_box
     call sandboxes_list {} -> list
     after 4000 again
   again: |
     call sandboxes_list {} -> list
     after 4000 again
-  route: set sel = $route.query.box ?? ''
+  route: set sel = route_box
   live: "when event.topic == 'sandboxes' || event.topic == 'all': call sandboxes_list {} -> list"
   make(kind): |
     set made = {}
@@ -58,7 +58,7 @@ on:
   key: "when event.key == 'Escape' && sel: go '/sandboxes'"
 template: |
   <div class="page">
-    <SideRail page="sandboxes" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <SideRail page="sandboxes" spaces={spaces.data ?? []} width={rail_w} @resize="rail" space={ss_space} @scope="scope" user={me.data.name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @signin="go_login" @logout="logout"/>
     <div class="main">
     <section :if="sel" class="one">
       <header class="head"><a class="quiet" href="/sandboxes"><i class="ph ph-arrow-left"/>All sandboxes</a><p>Click the picture, and your mouse and keyboard work in the sandbox. Ctrl+V types what you copied here. Click beside the picture to get them back.</p></header>

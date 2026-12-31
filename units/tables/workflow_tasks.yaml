@@ -1,0 +1,63 @@
+table: workflow_tasks
+group: Workflows
+doc: one visit of a stage by a worker; repeated graph loops create new rows
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  workflow_run_id:
+    type: int
+    not_null: true
+    ref: workflow_runs.id
+    on_delete: cascade
+  stage_id:
+    type: int
+    ref: workflow_stages.id
+    on_delete: 'null'
+  stage_path:
+    type: text
+    not_null: true
+    doc: snapshot, e.g. 'make/build'
+  from_stage_path:
+    type: text
+    not_null: true
+    default: ''
+    doc: stage this visit came from; '' = start
+  stage_title:
+    type: text
+    not_null: true
+    default: ''
+  agent:
+    type: text
+    doc: agent (worker) name (agents are files, never a FK)
+  prompt:
+    type: text
+    not_null: true
+    default: ''
+  chat_id:
+    type: int
+    ref: chats.id
+    on_delete: 'null'
+  state:
+    type: text
+    not_null: true
+    default: idle
+    options:
+    - idle
+    - running
+    - success
+    - failure
+    - cancelled
+  error:
+    type: text
+  started_at:
+    type: int
+  ended_at:
+    type: int
+  created_at:
+    type: int
+    not_null: true
+  updated_at:
+    type: int
+    not_null: true

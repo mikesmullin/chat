@@ -1,0 +1,48 @@
+table: devices
+group: People
+doc: The devices table.
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  token_hash:
+    type: text
+    not_null: true
+    unique: true
+    doc: The hash of its token.
+  token_hint:
+    type: text
+    not_null: true
+    default: ''
+    doc: The end of the token, to recognise it.
+  fingerprint:
+    type: text
+    not_null: true
+    default: ''
+    doc: What tells the browser from others.
+  user_agent:
+    type: text
+    not_null: true
+    default: ''
+    doc: What the browser says it is.
+  ip:
+    type: text
+    not_null: true
+    default: ''
+    doc: The address it came from.
+  first_seen_at:
+    type: int
+    not_null: true
+    doc: When it signed in
+  owned_by:
+    type: text
+    not_null: true
+    doc: which user first sucessfully logged-in with this device
+  last_seen_at:
+    type: int
+    not_null: true
+    doc: When it was last here
+  revoked_at:
+    type: int
+    doc: When it was disabled/blocked

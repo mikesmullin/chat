@@ -1,65 +1,67 @@
 page: quality
-doc: "How good the work of a factory is: its judges, what it should do better, and its benchmarks. Everything that measures is a chat that waits in the queue like every other one."
+doc: "How good the work in a space is: its judges, what should improve, and its benchmarks. Judges and benchmarks are files; judgements, suggestions and benchmark runs are rows."
 state:
-  teams: {}
+  spaces: {}
   rail_w: "$route.kept.railW ?? 240"
-  ss_team: ""
-  ss_activity: ""
+  ss_space: "$route.kept.ssSpace ?? \"\""
   me: {}
   people: {}
   sw: {}
   lo: {}
-  all: {}
-  sel: ""
+  judges: {}
+  one: {}
+  judgements: {}
+  suggestions: {}
+  suites: {}
+  exercises: {}
+  bench_runs: {}
+  bench_detail: {}
+  chats: {}
+  agents: {}
   tab: judges
   judge_sel: ""
   bench_sel: ""
-  judges: {}
-  one: {}
-  list: {}
-  suite: {}
-  ideas: {}
-  improver: {}
-  options: {}
-  worker: ""
   draft: null
-  past: null
-  counted: {}
-  asked: {}
-  saved: {}
-  marked: {}
-  cycled: {}
+  worker: ""
+  said: ""
   form: null
   form_kept: {}
   exercise: {}
   exercise_kept: {}
   started: {}
-  said: ""
+  marked: {}
+  cycled: {}
+  saved: {}
 derive:
-  factories: "filter(all.data ?? [], f => f.enabled)"
-  names: "map(factories, f => f.team_id + '/' + f.slug)"
-  scoped: "ss_team && ss_activity ? find(factories, f => f.team_id == ss_team && f.source_path == 'teams/' + ss_team + '/' + lower(ss_activity)) : null"
-  team: "split(sel, '/')[0] ?? ''"
-  slug: "split(sel, '/')[1] ?? ''"
-  crew: "map(filter((options.data ?? {}).workers ?? [], w => w.name), w => w.name)"
-  rows: "map(judges.data ?? [], j => {slug: j.slug, name: j.name, scopeRef: j.scope_mode == 'task' ? 'every run' : join(j.scope_mode == 'stage' ? j.stages : j.workers, ', '), passingScore: j.passing_score, samplingRate: j.sampling_rate, selfImprovement: j.self_improvement, stats: {judgements: j.stats.judgements, passRate: j.stats.pass_rate ?? 0}})"
-  j: "one.ok && one.data.slug == judge_sel ? one.data : null"
-  judge: "j ? {slug: j.slug, name: j.name, description: j.description, scopeMode: j.scope_mode, workers: j.workers, stages: j.stages, rubric: j.rubric, model: j.model, passingScore: j.passing_score, samplingRate: j.sampling_rate, selfImprovement: j.self_improvement, labels: j.labels} : null"
+  segs: "$route.segments ?? []"
+  route_section: "join(slice(segs, 1, 2), '')"
+  route_slug: "join(slice(segs, 2, 3), '')"
+  route_tab: "contains(['judges', 'suggestions', 'benchmarks'], route_section) ? route_section : 'judges'"
+  route_judge: "route_tab == 'judges' ? route_slug : ''"
+  route_bench: "route_tab == 'benchmarks' ? route_slug : ''"
+  crew_agents: "map(filter(agents.data ?? [], a => !ss_space || a.metadata.space == ss_space), a => {name: a.metadata.name, icon: a.spec.icon || 'robot', accent: a.spec.accent_color || '#a78bfa'})"
+  crew: "map(crew_agents, a => a.name)"
+  jsucc: "filter(judgements.data ?? [], r => r.kind == 'judge' && r.state == 'success')"
+  stats_by_judge: "parse('{' + join(map(judges.data ?? [], d => json(d.metadata.name) + ':' + json({judgements: len(filter(jsucc, r => r.judge == d.metadata.name)), passRate: len(filter(jsucc, r => r.judge == d.metadata.name)) ? len(filter(jsucc, r => r.judge == d.metadata.name && r.passed)) / len(filter(jsucc, r => r.judge == d.metadata.name)) : 0})), ',') + '}')"
+  rows: "map(filter(judges.data ?? [], d => !ss_space || d.metadata.space == ss_space), d => {slug: d.metadata.name, name: d.metadata.displayName || d.metadata.name, scopeRef: d.spec.scopeMode == 'task' ? 'every run' : join(d.spec.scopeMode == 'stage' ? (d.spec.stages ?? []) : (d.spec.workers ?? d.spec.agents ?? []), ', '), passingScore: d.spec.passingScore, samplingRate: (d.spec.samplingRate ?? 100) / 100, selfImprovement: d.spec.selfImprovement, stats: get(stats_by_judge, d.metadata.name) ?? {judgements: 0, passRate: 0}})"
+  jdoc: "one.ok && one.data.metadata.name == judge_sel ? one.data : null"
+  judge: "jdoc ? {slug: jdoc.metadata.name, name: jdoc.metadata.displayName || jdoc.metadata.name, description: jdoc.metadata.description ?? '', scopeMode: jdoc.spec.scopeMode ?? '', workers: jdoc.spec.workers ?? jdoc.spec.agents ?? [], stages: jdoc.spec.stages ?? [], rubric: jdoc.spec.rubric ?? '', model: jdoc.spec.model ?? '', passingScore: jdoc.spec.passingScore, samplingRate: (jdoc.spec.samplingRate ?? 100) / 100, selfImprovement: jdoc.spec.selfImprovement, labels: jdoc.spec.labels ?? []} : null"
   today: "date($now, 'YYYY-MM-DD')"
   spans: "map(range(30), i => $now - (29 - i) * 86400000)"
-  by_day: "group(j ? j.days : [], d => d.day)"
-  trend: "{labels: map(spans, s => date(s, 'MMM DD')), passRate: map(spans, s => map([get(by_day, date(s, 'YYYY-MM-DD'))], d => d ? round(d[0].pass_rate * 100) : null)[0]), cost: map(spans, s => null), range: date(spans[0], 'YYYY-MM-DD') + ' – ' + today, through: 'The days are UTC. Nothing has a price yet.'}"
-  judgements: "map(j ? j.judgements : [], r => {id: r.id, when: date(r.created_at, 'MMM DD HH:mm', $route.zone ?? 0), worker: r.worker, sourceTitle: r.source_title, sourceSession: r.source_session, judgingSession: r.judging_session, passed: r.passed, result: r.result, scoreText: fixed(r.score, 2), classification: r.classification, runTime: ms(r.duration_ms), costText: '—'})"
-  note: "said || (j && j.waiting ? plural(j.waiting, 'run') + (j.waiting == 1 ? ' waits' : ' wait') + ' for this judge in the queue.' : '')"
-  dialog: "past ? merge(past, {preview: counted.ok ? counted.data : null, busy: asked.loading ?? false, error: asked.ok == false ? asked.data.detail : counted.ok == false ? counted.data.detail : ''}) : null"
-  suggestions: "ideas.data ?? []"
-  looks: "(improver.data ?? {}).running ?? false"
-  benchmarks: "map(list.data ?? [], b => {slug: b.slug, name: b.name, exerciseCount: len(b.exercises), judges: b.judges, lastRun: b.last_run ? {state: b.last_run.state, summary: b.last_run.summary} : null, runs: b.runs})"
-  s: "suite.ok && suite.data.slug == bench_sel ? suite.data : null"
-  tries: "map(s ? s.runs : [], r => {id: r.id, configs: r.configs, state: r.state, trials: map(r.trials, t => {id: t.id, configName: t.config_name, exercise: t.exercise, worker: t.worker, model: t.model, state: t.state, scores: t.scores, overall: t.overall, cost: t.cost_usd || null, durationMs: t.duration_ms, inputTokens: t.input_tokens, cachedTokens: t.cached_tokens, outputTokens: t.output_tokens, toolCalls: t.tool_calls, sessionId: t.session_id}), warnings: map(r.warnings ?? [], w => {config: w.config_name, failed: w.failed, unscored: map(w.unscored ?? [], u => {judge: u.judge, count: u.trials})})})"
-  latest: "s ? s.runs[0] : null"
-  ended: "latest ? len(filter(latest.trials, t => t.state != 'queued' && t.state != 'running')) : 0"
-  bad: "find([all, judges, one, list, suite, ideas, improver, saved, marked, cycled, exercise_kept, started], x => x.ok == false)"
+  by_day: "group(filter(jsucc, r => r.judge == judge_sel), d => date(d.created_at, 'YYYY-MM-DD'))"
+  trend: "{labels: map(spans, s => date(s, 'MMM DD')), passRate: map(spans, s => map([get(by_day, date(s, 'YYYY-MM-DD'))], d => d ? round(len(filter(d[0], r => r.passed)) / len(d[0]) * 100) : null)[0]), cost: map(spans, s => null), range: date(spans[0], 'YYYY-MM-DD') + ' – ' + today, through: 'The days are UTC.'}"
+  judgements_rows: "map(filter(jsucc, r => r.judge == judge_sel), r => {id: r.id, when: date(r.created_at, 'MMM DD HH:mm', $route.zone ?? 0), worker: '', sourceTitle: (find(chats.data ?? [], c => c.id == r.source_chat_id) ?? {}).title ?? '', sourceSession: r.source_chat_id, judgingSession: r.judging_chat_id, passed: r.passed, result: r.result, scoreText: fixed(r.score, 2), classification: r.classification, runTime: ms(r.duration_ms), costText: '—'})"
+  suggestions_here: "filter(suggestions.data ?? [], x => !ss_space || x.space == ss_space)"
+  suite_doc: "find(suites.data ?? [], d => d.metadata.name == bench_sel) ?? null"
+  suite_runs: "filter(bench_runs.data ?? [], r => r.suite == bench_sel)"
+  latest: "suite_runs[0] ?? null"
+  latest_run_id: "latest ? latest.id : ''"
+  ended: "bench_detail.ok ? len(filter(bench_detail.data.trials ?? [], t => t.state != 'queued' && t.state != 'running')) : 0"
+  benchmarks: "map(filter(suites.data ?? [], d => !ss_space || d.metadata.space == ss_space), d => {slug: d.metadata.name, name: d.metadata.displayName || d.metadata.name, exerciseCount: len(d.spec.exercises ?? []), judges: d.spec.judges ?? [], lastRun: (filter(bench_runs.data ?? [], r => r.suite == d.metadata.name)[0] ?? null) ? {state: filter(bench_runs.data ?? [], r => r.suite == d.metadata.name)[0].state, summary: filter(bench_runs.data ?? [], r => r.suite == d.metadata.name)[0].summary} : null, runs: len(filter(bench_runs.data ?? [], r => r.suite == d.metadata.name))})"
+  s: "suite_doc ? {slug: suite_doc.metadata.name, name: suite_doc.metadata.displayName || suite_doc.metadata.name, description: suite_doc.metadata.description ?? '', judges: suite_doc.spec.judges ?? [], configs: map(suite_doc.spec.benchmarks ?? [], c => {name: c.name}), trials: suite_doc.spec.trials ?? 1, scope_mode: suite_doc.spec.blueprint.scope_mode ?? '', scope_ref: suite_doc.spec.blueprint.worker ?? suite_doc.spec.blueprint.stage ?? '', exercises: suite_doc.spec.exercises ?? [], options: {exercises: map(filter(exercises.data ?? [], e => contains(suite_doc.spec.exercises ?? [], e.metadata.name)), e => {slug: e.metadata.name, name: e.metadata.displayName || e.metadata.name, prompt: e.spec.prompt ?? ''})}} : null"
+  tries: "bench_detail.ok ? [{id: bench_detail.data.id, configs: map(bench_detail.data.configs ?? [], c => c.name), state: bench_detail.data.state, trials: map(bench_detail.data.trials ?? [], t => {id: t.id, configName: t.config_name, exercise: t.exercise, worker: t.agent, model: t.model, state: t.state, scores: t.scores ?? {}, overall: (values(t.scores ?? {})[0] ?? 0), cost: t.cost_usd || null, durationMs: t.duration_ms, inputTokens: t.input_tokens, cachedTokens: t.cached_tokens, outputTokens: t.output_tokens, toolCalls: t.tool_calls, sessionId: t.chat_id}), warnings: []}] : []"
+  note: "said"
+  bad: "find([judges, one, judgements, suggestions, suites, bench_runs, saved, marked, form_kept, exercise_kept, started], x => x.ok == false)"
   why: "!bad ? '' : join([bad.data.detail ?? 'The server does not answer.'] + (bad.data.issues ? map(bad.data.issues, e => e.path + ': ' + e.message + '.') : [bad.data.fix ?? '']), ' ')"
   lost: "form_kept.ok == false ? join([form_kept.data.detail] + map(form_kept.data.issues ?? [], e => e.path + ': ' + e.message + '.'), ' ') : ''"
 on:
@@ -67,151 +69,117 @@ on:
     keep {railW: event.w}
     set rail_w = event.w
   scope: |
-    keep {ssTeam: event.team, ssActivity: event.activity}
-    set ss_team = event.team
-    set ss_activity = event.activity
-    set sel = ''
-    set judge_sel = ''
-    set bench_sel = ''
-    set options = {}
-    set judges = {}
-    set one = {}
-    set list = {}
-    set suite = {}
-    set ideas = {}
-    set improver = {}
-    set draft = null
-    set past = null
-    set worker = ''
-    set said = ''
-    set form = null
-    set form_kept = {}
-    set exercise = {}
-    set exercise_kept = {}
-    after 0 scope_read
-  scope_read: |
-    when scoped: set sel = scoped.team_id + '/' + scoped.slug
-    when !scoped && ss_team: set sel = ''
-    when !scoped && !ss_team: set sel = find(names, n => starts(n, 'mock/')) ?? names[0] ?? ''
-    after 0 read
+    keep {ssSpace: event.space}
+    set ss_space = event.space
   switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
-  sw_done: "when sw.ok: go '/'"
+  sw_done: "when sw.ok: go '/overview'"
   logout: "call auth_logout -> lo"
   lo_done: "go '/login'"
+  go_login: "go '/login'"
+  load_bench: "when latest_run_id: call benchmarks_get {id: latest_run_id} -> bench_detail"
   load: |
     title 'Quality'
     set rail_w = $route.kept.railW ?? 240
-    set ss_team = $route.kept.ssTeam ?? ""
-    set ss_activity = $route.kept.ssActivity ?? ""
+    set ss_space = $route.kept.ssSpace ?? ""
     call auth_me -> me
-    call people_list -> people
-    call teams_list {all: true} -> teams
-    set judge_sel = $route.query.judge ?? ''
-    set bench_sel = $route.query.benchmark ?? ''
-    set tab = $route.query.judge ? 'judges' : $route.query.benchmark ? 'benchmarks' : ($route.query.tab ?? 'judges')
-    set sel = $route.query.factory ?? ''
-    call factory_factories -> all
-    when $route.query.factory: after 0 read
-  all_done: |
-    when !sel && scoped: set sel = scoped.team_id + '/' + scoped.slug
-    when !sel && !scoped && !ss_team: set sel = find(names, n => starts(n, 'mock/')) ?? names[0] ?? ''
-    when !$route.query.factory: after 0 read
+    call users_list -> people
+    call spaces_list -> spaces
+    set tab = route_tab
+    set judge_sel = route_judge
+    set bench_sel = route_bench
+    call judges_list -> judges
+    call judgements_list {limit: 500} -> judgements
+    call suggestions_list {limit: 200} -> suggestions
+    call suites_list -> suites
+    call exercises_list -> exercises
+    call benchmarks_list {limit: 100} -> bench_runs
+    call chats_list {limit: 200} -> chats
+    call agents_list -> agents
+    when judge_sel: call judges_get {name: judge_sel} -> one
+    when bench_sel: after 0 load_bench
   route: |
-    when ($route.query.judge ?? '') != judge_sel: set draft = null
-    when ($route.query.judge ?? '') != judge_sel: set worker = ''
-    when ($route.query.judge ?? '') != judge_sel: set past = null
+    when route_judge != judge_sel: set draft = null
+    when route_judge != judge_sel: set worker = ''
     set said = ''
     set saved = {}
     set started = {}
     set cycled = {}
-    set judge_sel = $route.query.judge ?? ''
-    set bench_sel = $route.query.benchmark ?? ''
-    set tab = $route.query.judge ? 'judges' : $route.query.benchmark ? 'benchmarks' : ($route.query.tab ?? 'judges')
-    set sel = $route.query.factory ?? sel
-    after 0 read
-  read: |
-    when slug: call factory_quality {team: team, slug: slug} -> options
-    when slug: after 0 again
-  again: |
-    when slug && tab == 'judges' && !judge_sel: call factory_judges {team: team, slug: slug} -> judges
-    when slug && judge_sel: call factory_judge {team: team, slug: slug, judge: judge_sel, worker: worker || null, limit: 200} -> one
-    when slug && tab == 'suggestions': call factory_suggestions {team: team, slug: slug} -> ideas
-    when slug && tab == 'suggestions': call factory_improvement {team: team, slug: slug} -> improver
-    when slug && tab == 'benchmarks' && !bench_sel: call factory_benchmarks {team: team, slug: slug} -> list
-    when slug && bench_sel: call factory_benchmark {team: team, slug: slug, benchmark: bench_sel, limit: 5} -> suite
+    set tab = route_tab
+    set judge_sel = route_judge
+    set bench_sel = route_bench
+    when judge_sel: call judges_get {name: judge_sel} -> one
+    when bench_sel: after 0 load_bench
   live: |
-    when event.topic == 'quality' || event.topic == 'all': after 0 again
-    when event.topic == 'factory': after 0 read
+    when event.topic == 'judgements' || event.topic == 'suggestions' || event.topic == 'benchmarks' || event.topic == 'all': call judgements_list {limit: 500} -> judgements
+    when event.topic == 'suggestions' || event.topic == 'all': call suggestions_list {limit: 200} -> suggestions
+    when event.topic == 'benchmarks' || event.topic == 'all': call benchmarks_list {limit: 100} -> bench_runs
+    when (event.topic == 'benchmarks' || event.topic == 'all') && bench_sel: after 0 load_bench
   key: |
-    when event.key == 'Escape' && judge_sel && !past: go '/quality?factory=' + sel + '&tab=judges'
-    when event.key == 'Escape' && bench_sel: go '/quality?factory=' + sel + '&tab=benchmarks'
-  open_judge: go '/quality?factory=' + sel + '&judge=' + event.slug
-  open_bench: go '/quality?factory=' + sel + '&benchmark=' + event.slug
-  session: go '/chats?chat=' + event.id
+    when event.key == 'Escape' && judge_sel: go '/quality/judges'
+    when event.key == 'Escape' && bench_sel: go '/quality/benchmarks'
+  open_judge: go '/quality/judges/' + event.slug
+  open_bench: go '/quality/benchmarks/' + event.slug
+  session: go '/chats/' + event.id
   worker: |
     set worker = event.worker
-    after 0 again
   draft: set draft = event.draft
-  save: "call factory_judge_save {team: team, slug: slug, judge: judge_sel, scope_mode: event.draft.scopeMode, workers: event.draft.workers, labels: map(event.draft.labels, l => put(l, 'score', num(l.score) ?? 0)), passing_score: event.draft.passingScore, sampling_pct: event.draft.samplingPct, model: event.draft.model, self_improvement: event.draft.selfImprovement, rubric: event.draft.rubric} -> saved"
+  save: "call judges_update {name: judge_sel, space: jdoc.metadata.space, displayName: jdoc.metadata.displayName ?? '', description: jdoc.metadata.description ?? '', doc: {scopeMode: event.draft.scopeMode, workers: event.draft.workers, stages: event.draft.stages ?? [], rubric: event.draft.rubric, labels: map(event.draft.labels, l => put(l, 'score', num(l.score) ?? 0)), passingScore: event.draft.passingScore, samplingRate: event.draft.samplingPct, model: event.draft.model, selfImprovement: event.draft.selfImprovement}} -> saved"
   saved_done: |
     when saved.ok: set draft = null
-    when saved.ok: set said = 'Saved to ' + (saved.data.path ?? 'the file of the judge') + '.'
-    after 0 again
-  rejudge: "call factory_judge_run {team: team, slug: slug, judge: event.judge, session: event.session} -> started"
-  started_done: after 0 again
-  backfill: |
-    set past = event.backfill
-    set asked = {}
-    set counted = {}
-    when event.backfill: call factory_judge_past {team: team, slug: slug, judge: judge_sel, from: event.backfill.from, to: event.backfill.to, rejudge: event.backfill.rejudge, preview: true} -> counted
-  judge_past: "call factory_judge_past {team: team, slug: slug, judge: judge_sel, from: event.from, to: event.to, rejudge: event.rejudge} -> asked"
-  asked_done: |
-    when asked.ok: set past = null
-    after 0 again
-  agent: "call factory_improvement_set {team: team, slug: slug, agent: event.agent} -> marked"
-  look: "call factory_improvement_run {team: team, slug: slug} -> started"
-  status: "call factory_suggestion_set {team: team, slug: slug, id: event.id, status: event.status} -> marked"
-  marked_done: after 0 again
-  cycle: "call factory_suggestion_cycle {team: team, slug: slug, id: event.id} -> cycled"
-  cycled_done: "when cycled.ok: go '/cycles?cycle=' + cycled.data.id"
+    when saved.ok: set said = 'Saved.'
+    when saved.ok: call judges_list -> judges
+    when saved.ok && judge_sel: call judges_get {name: judge_sel} -> one
+  rejudge: "set said = 'Rejudging a past chat is not available yet.'"
+  backfill: "set said = 'Backfilling past chats is not available yet.'"
+  judge_past: "set said = 'Backfilling past chats is not available yet.'"
+  agent: "set said = 'The improvement pass has no agent setting in v4 yet.'"
+  look: "set said = 'Starting an improvement pass is not available yet — improve jobs come from judgements.'"
+  status: "call suggestions_review {id: event.id, status: event.status} -> marked"
+  marked_done: "when marked.ok: call suggestions_list {limit: 200} -> suggestions"
+  cycle: "call suggestions_apply {id: event.id} -> cycled"
+  cycled_done: "when cycled.ok: go '/workflows/' + cycled.data.workflow_run_id"
   new_form: |
     set form = event.draft
     set form_kept = {}
   form: set form = event.draft
   cancel: set form = null
   exercise: set exercise = event.exercise
-  save_exercise: "call factory_exercise_save {team: team, slug: slug, name: event.exercise.name, prompt: event.exercise.prompt} -> exercise_kept"
+  save_exercise: "call exercises_create {name: event.exercise.name, space: ss_space, doc: {prompt: event.exercise.prompt}} -> exercise_kept"
   exercise_kept_done: |
-    when exercise_kept.ok && form: set form = put(form, 'exercises', (form.exercises ?? []) + [exercise_kept.data.slug])
+    when exercise_kept.ok && form: set form = put(form, 'exercises', (form.exercises ?? []) + [exercise_kept.data.name])
     when exercise_kept.ok: set exercise = {}
-    when exercise_kept.ok: after 0 read
-  save_form: "call factory_benchmark_save {team: team, slug: slug, original: event.draft.original, benchmark: event.draft.slug, name: event.draft.name, description: event.draft.description, scope_mode: event.draft.scopeMode, target: event.draft.scopeMode == 'scope_mode' ? 'task' : event.draft.worker, trials: event.draft.trials, configs: event.draft.configs, exercises: event.draft.exercises, judges: event.draft.judges} -> form_kept"
+    when exercise_kept.ok: call exercises_list -> exercises
+  save_form: |
+    when event.draft.original: call suites_update {name: event.draft.original, space: ss_space, displayName: event.draft.name, description: event.draft.description, doc: {blueprint: event.draft.scopeMode == 'scope_mode' ? {scope_mode: 'task'} : {worker: event.draft.worker}, benchmarks: map(event.draft.configs, c => {name: c.name, workers: [{worker: c.worker, model: c.model}]}), exercises: event.draft.exercises, judges: event.draft.judges, trials: event.draft.trials}} -> form_kept
+    when !event.draft.original: call suites_create {name: event.draft.slug, space: ss_space, displayName: event.draft.name, description: event.draft.description, doc: {blueprint: event.draft.scopeMode == 'scope_mode' ? {scope_mode: 'task'} : {worker: event.draft.worker}, benchmarks: map(event.draft.configs, c => {name: c.name, workers: [{worker: c.worker, model: c.model}]}), exercises: event.draft.exercises, judges: event.draft.judges, trials: event.draft.trials}} -> form_kept
   form_kept_done: |
     when form_kept.ok: set form = null
-    after 0 again
+    when form_kept.ok: call suites_list -> suites
   edit: |
-    set form = {original: s.slug, slug: s.slug, name: s.name, description: s.description, scopeMode: s.scope_mode, worker: s.scope_ref, trials: s.trials, configs: map(s.configs, c => {name: c.name, worker: (c.workers[0] ?? {}).worker ?? '', model: (c.workers[0] ?? {}).model ?? ''}), exercises: s.exercises, judges: s.judges}
+    set form = {original: s.slug, slug: s.slug, name: s.name, description: s.description, scopeMode: s.scope_mode, worker: s.scope_ref, trials: s.trials, configs: map(suite_doc.spec.benchmarks ?? [], c => {name: c.name, worker: (c.workers[0] ?? {}).worker ?? '', model: (c.workers[0] ?? {}).model ?? ''}), exercises: s.exercises, judges: s.judges}
     set form_kept = {}
-    go '/quality?factory=' + sel + '&tab=benchmarks'
-  run: "call factory_benchmark_run {team: team, slug: slug, benchmark: bench_sel} -> started"
-  stop: "call factory_benchmark_stop {team: team, slug: slug, run: latest.id} -> started"
+  run: "call benchmarks_start {space: ss_space, name: bench_sel} -> started"
+  started_done: |
+    when started.ok: call benchmarks_list {limit: 100} -> bench_runs
+    when started.ok: after 0 load_bench
+  stop: "set said = 'Stopping a benchmark run is not available yet.'"
 template: |
   <div class="page">
-    <SideRail page={tab} quality_factory={sel} teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <SideRail page="quality" spaces={spaces.data ?? []} width={rail_w} @resize="rail" space={ss_space} @scope="scope" user={me.data.name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @signin="go_login" @logout="logout"/>
     <div class="main">
     <p :if="bad" class="bad">{why}</p>
     <div class="body">
       <div :if="judge_sel" class="inner">
-        <JudgeDetail :if="judge" :key="sel + judge_sel" judge={judge} draft={draft} agents={map(crew, n => {name: n, icon: 'robot', accent: '#a78bfa'})} judge_model="of the server" cost="—" trend={trend} workers={j.seen_workers} worker={worker} judgements={judgements} note={note} backfill={dialog} today={today} @draft="draft" @save="save" @worker="worker" @session="session" @rejudge="rejudge" @backfill="backfill" @judge_past="judge_past"/>
+        <JudgeDetail :if="judge" :key="judge_sel" judge={judge} draft={draft} agents={crew_agents} judge_model="of the server" cost="—" trend={trend} workers={[]} worker={worker} judgements={judgements_rows} note={note} backfill={null} today={today} @draft="draft" @save="save" @worker="worker" @session="session" @rejudge="rejudge" @backfill="backfill" @judge_past="judge_past"/>
         <p :else class="none">{one.ok == false ? '' : 'Loading…'}</p>
       </div>
-      <div :if="!judge_sel && tab == 'judges'" class="inner"><JudgesTable judges={rows} @open="open_judge"/><p :if="judges.ok && !len(rows)" class="none">This factory has no judge. Each one is a file in its folder judges.</p></div>
-      <div :if="tab == 'suggestions'" class="inner"><p :if="looks" class="none">An agent reads what went wrong. Its turn is in the queue.</p><SuggestionsTable :key="sel" suggestions={suggestions} agent={(improver.data ?? {}).agent ?? ''} workers={crew} @agent="agent" @run="look" @cycle="cycle" @status="status"/></div>
-      <div :if="tab == 'benchmarks' && !bench_sel" class="inner"><BenchmarksTable :if="options.data" :key="sel" benchmarks={benchmarks} draft={form} workers={crew} exercises={(options.data ?? {}).exercises ?? []} judges={(options.data ?? {}).judges ?? []} exercise={exercise} error={lost} @new="new_form" @open="open_bench" @draft="form" @exercise="exercise" @save_exercise="save_exercise" @save="save_form" @cancel="cancel"/></div>
+      <div :if="!judge_sel && tab == 'judges'" class="inner"><JudgesTable judges={rows} @open="open_judge"/><p :if="judges.ok && !len(rows)" class="none">This space has no judge. Each one is a file (kind: Judge).</p></div>
+      <div :if="tab == 'suggestions'" class="inner"><p :if="said" class="none">{said}</p><SuggestionsTable :key="ss_space" suggestions={suggestions_here} agent={""} workers={crew} @agent="agent" @run="look" @cycle="cycle" @status="status"/></div>
+      <div :if="tab == 'benchmarks' && !bench_sel" class="inner"><BenchmarksTable :if="suites.data" :key="ss_space" benchmarks={benchmarks} draft={form} workers={crew} exercises={map(exercises.data ?? [], e => {slug: e.metadata.name, name: e.metadata.displayName || e.metadata.name})} judges={map(judges.data ?? [], j => {slug: j.metadata.name, name: j.metadata.displayName || j.metadata.name})} exercise={exercise} error={lost} @new="new_form" @open="open_bench" @draft="form" @exercise="exercise" @save_exercise="save_exercise" @save="save_form" @cancel="cancel"/></div>
       <div :if="bench_sel" class="inner">
-        <p :if="latest" class="run is-{latest.state}"><b>{latest.state == 'running' ? 'Runs' : latest.state == 'success' ? 'Done' : latest.state == 'cancelled' ? 'Stopped' : 'Failed'}</b><span>{ended} of {plural(latest.tasks_count, 'trial')}</span><span>{latest.summary}</span><button :if="latest.state == 'running'" type="button" class="quiet" @click="stop"><i class="ph ph-stop"/>Stop</button></p>
-        <SuiteDetail :if="s" :key="sel + bench_sel" benchmark={s} exercises={filter(s.options.exercises, e => contains(s.exercises, e.slug))} runs={tries} @edit="edit" @run="run" @session="session"/>
-        <p :else class="none">{suite.ok == false ? '' : 'Loading…'}</p>
+        <p :if="latest" class="run is-{latest.state}"><b>{latest.state == 'running' ? 'Runs' : latest.state == 'success' ? 'Done' : latest.state == 'cancelled' ? 'Stopped' : 'Failed'}</b><span>{ended} of {plural(bench_detail.data.tasks_count ?? len(bench_detail.data.trials ?? []), 'trial')}</span><span>{latest.summary}</span><button :if="latest.state == 'running'" type="button" class="quiet" @click="stop"><i class="ph ph-stop"/>Stop</button></p>
+        <SuiteDetail :if="s" :key="bench_sel" benchmark={s} exercises={s.options.exercises} runs={tries} @edit="edit" @run="run" @session="session"/>
+        <p :else class="none">{suites.ok == false ? '' : 'Loading…'}</p>
       </div>
     </div>
     </div>

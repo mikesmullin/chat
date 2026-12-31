@@ -1,0 +1,165 @@
+api: auth
+base: /api/auth
+doc: 'Signing in and out, devices and PATs. Users are derived from space membership; locally a username is trusted on the honor system (an IdP authenticates in production). The browser keeps its device token in a cookie that no script can read; the database has only its hash.'
+needs: anyone
+errors:
+  name_needed:
+    status: 422
+    message: A name is needed.
+    fix: Send `name`.
+  user_missing:
+    status: 403
+    message: That name is not a member of any space.
+    fix: Add the user to a space's `members:` first, or sign in with a member name.
+  device_missing:
+    status: 404
+    message: There is no such browser that is signed in.
+    fix: Read the ids from GET /api/auth/devices.
+  token_missing:
+    status: 404
+    message: You have no such token.
+    fix: Read the ids from GET /api/auth/tokens.
+routes:
+  login:
+    post: /login
+    doc: Signs in with a username (honor system locally). The name must be a derived user (a member of some space). Sets the device cookie; over the CLI the token is returned instead.
+    status: 201
+    token: ''
+    cookie: set
+    tool: true
+    touches: [auth]
+    run: ops.login
+    in:
+      name:
+        type: str
+        required: true
+      fingerprint:
+        type: str
+        default: ''
+      user_agent:
+        type: str
+        default: ''
+      ip:
+        type: str
+        default: ''
+    out:
+      id: int
+      name: str
+      token: str
+  logout:
+    post: /logout
+    doc: Signs this browser out. Its device token stops working.
+    cookie: clear
+    tool: true
+    touches: [auth]
+    one: true
+    sql:
+    - UPDATE devices SET revoked_at = :now WHERE id = :device AND revoked_at IS NULL
+    - SELECT 1 AS done
+    out:
+      done: bool
+  me:
+    get: /me
+    doc: Who is signed in, and whether they are a space admin. Without a sign-in that is the owner of this computer.
+    tool: true
+    one: true
+    sql:
+    - SELECT :me AS id, :me_name AS name, :admin AS admin, :device <> 0 AS signed_in
+    out:
+      id: int
+      name: str
+      admin: bool
+      signed_in: bool
+  devices:
+    get: /devices
+    doc: Where someone is signed in. Only an admin sees the devices of another person (pass `user`).
+    tool: true
+    needs: user
+    in:
+      user:
+        type: str
+        default: ''
+    sql:
+    - SELECT id, owned_by, token_hint, fingerprint, user_agent, ip, first_seen_at, last_seen_at, revoked_at IS NOT NULL AS revoked FROM devices WHERE (:admin AND (nullif(:user, '') IS NULL OR owned_by = :user)) OR (NOT :admin AND owned_by = :me_name) ORDER BY last_seen_at DESC, id DESC
+    out:
+    - id: int
+      owned_by: str
+      token_hint: str
+      fingerprint: str
+      user_agent: str
+      ip: str
+      first_seen_at: int
+      last_seen_at: int
+      revoked: bool
+  device_revoke:
+    delete: /devices/{id}
+    doc: Signs a browser out. Only an admin can do it for another person.
+    tool: true
+    touches: [auth]
+    needs: user
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    none: device_missing
+    sql:
+    - UPDATE devices SET revoked_at = :now WHERE id = :id AND revoked_at IS NULL AND (:admin OR owned_by = :me_name) RETURNING id
+    out:
+      id: int
+  tokens:
+    get: /tokens
+    doc: Your tokens for scripts, without the tokens themselves. A token past its expiry counts as revoked.
+    tool: true
+    needs: user
+    in:
+      user:
+        type: str
+        default: ''
+    sql:
+    - SELECT id, owned_by, created_at, expires_at, expires_at <= :now AS revoked FROM pats WHERE (:admin AND (nullif(:user, '') IS NULL OR owned_by = :user)) OR (NOT :admin AND owned_by = :me_name) ORDER BY id DESC
+    out:
+    - id: int
+      owned_by: str
+      created_at: int
+      expires_at: int
+      revoked: bool
+  token_create:
+    post: /tokens
+    doc: Makes a token for scripts, for yourself (or for `user`, when admin). The answer is the only place that ever shows it.
+    tool: true
+    touches: [auth]
+    needs: user
+    status: 201
+    run: ops.pat_create
+    in:
+      user:
+        type: str
+        default: ''
+      weeks:
+        type: int
+        min: 0
+        max: 520
+        default: 0
+    out:
+      id: int
+      owned_by: str
+      created_at: int
+      expires_at: int
+      token: str
+  token_revoke:
+    delete: /tokens/{id}
+    doc: Takes one of your tokens back (by expiring it now).
+    tool: true
+    touches: [auth]
+    needs: user
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    none: token_missing
+    sql:
+    - UPDATE pats SET expires_at = 0 WHERE id = :id AND (:admin OR owned_by = :me_name) RETURNING id
+    out:
+      id: int

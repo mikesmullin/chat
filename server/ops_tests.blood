@@ -1,0 +1,149 @@
+namespace harness
+
+priv fn ops_dir(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = ".build/test-ops-$name"
+    let _ = (try std.sys.Fs.remove_tree(dir)).ok()
+    std.sys.Fs.make_dir_all(dir)?
+    dir
+}
+
+priv fn ops_world() -> World needs { Data, std.sys.Fs } fails { Stop, DbError } {
+    let w = World.load("units")
+    let _ = migrate(w.heap, w.tables)?
+    w
+}
+
+test "an operation creates and reads a task" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = ops_dir("tasks")?
+        provide { SqliteData("$root/app.db") } { let _w = ops_world()? }
+        let c = Cli {}
+        c.root = root.clone()
+        let made = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Hello ops")])?
+        assert made.contains("\"summary\":\"Hello ops\"") && made.contains("\"id\":1")
+        let got = ops_invoke(c, "tasks_get", [("id", "1")])?
+        assert got.contains("Hello ops")
+        c.format = "yaml"
+        let listed = ops_invoke(c, "tasks_list", [])?
+        assert listed.contains("summary:")
+        c.format = "table"
+        let table = ops_invoke(c, "tasks_list", [])?
+        assert table.contains("| summary |") && table.contains("Hello ops")
+    }
+}
+
+test "users are derived from the spaces' members" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = ops_dir("users")?
+        provide { SqliteData("$root/app.db") } { let _w = ops_world()? }
+        std.sys.Fs.make_dir_all("$root/spaces")?
+        write_text("$root/spaces/delivery.yaml", "apiVersion: chat/v1\nkind: Space\nmetadata:\n  name: delivery\n  team: mock\nspec:\n  members:\n    - {user: Mike, role: admin}\n    - {user: ann}\n")?
+        let c = Cli {}
+        c.root = root.clone()
+        let users = ops_invoke(c, "users_list", [])?
+        assert users.contains("\"username\":\"Mike\"") && users.contains("\"username\":\"ann\"") && users.contains("mock/delivery")
+        let spaces = ops_invoke(c, "spaces_list", [])?
+        assert spaces.contains("\"kind\":\"Space\"")
+    }
+}
+
+test "a derived user signs in and gets a PAT; a stranger is refused" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = ops_dir("auth")?
+        provide { SqliteData("$root/app.db") } { let _w = ops_world()? }
+        std.sys.Fs.make_dir_all("$root/spaces")?
+        write_text("$root/spaces/delivery.yaml", "apiVersion: chat/v1\nkind: Space\nmetadata:\n  name: delivery\n  team: mock\nspec:\n  members:\n    - {user: Mike, role: admin}\n    - {user: ann}\n")?
+        let c = Cli {}
+        c.root = root.clone()
+        let signed = ops_invoke(c, "auth_login", [("name", "ann")])?
+        assert signed.contains("\"name\":\"ann\"") && !signed.contains("\"token\":\"\"")
+        let refused = ops_invoke(c, "auth_login", [("name", "zzz")]) catch {
+            Stop.Refused { code } => code.clone(),
+            Stop.Broken { why } => why.clone(),
+            Stop.Bad { .. } => "bad input",
+            DbError.Other { why } => why.clone(),
+            DbError.Unique | DbError.Foreign | DbError.Must { .. } => "db refused",
+        }
+        assert refused == "user_missing"
+        let pat = ops_invoke(c, "auth_token_create", [("user", "ann"), ("weeks", "1")])?
+        assert pat.contains("pat_") && pat.contains("\"owned_by\":\"ann\"")
+        let revoked = ops_invoke(c, "auth_token_revoke", [("id", "1")])?
+        assert revoked.contains("\"id\":1")
+        let listed = ops_invoke(c, "auth_tokens", [])?
+        assert listed.contains("\"revoked\":true")
+    }
+}
+
+test "a pull request is created, approved and merged" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = ops_dir("prs")?
+        provide { SqliteData("$root/app.db") } { let _w = ops_world()? }
+        let c = Cli {}
+        c.root = root.clone()
+        let made = ops_invoke(c, "pull_requests_create", [("space", "mock/delivery"), ("repo_path", "/srv/repos/atlas"), ("source_branch", "feat/x"), ("title", "Add x")])?
+        assert made.contains("\"number\":1") && made.contains("\"state\":\"open\"")
+        let again = ops_invoke(c, "pull_requests_create", [("space", "mock/delivery"), ("repo_path", "/srv/repos/atlas"), ("source_branch", "feat/x")])?
+        assert again.contains("\"id\":1")
+        let same = ops_invoke(c, "pull_requests_create", [("space", "mock/delivery"), ("repo_path", "/srv/repos/atlas"), ("source_branch", "main"), ("target_branch", "main")]) catch { Stop.Refused { code } => code.clone(), Stop.Broken { why } => why.clone(), Stop.Bad { .. } => "bad input", DbError.Other { why } => why.clone(), DbError.Unique | DbError.Foreign | DbError.Must { .. } => "db refused" }
+        assert same == "same_branch"
+        let early = ops_invoke(c, "pull_requests_merge", [("id", "1")]) catch { Stop.Refused { code } => code.clone(), Stop.Broken { why } => why.clone(), Stop.Bad { .. } => "bad input", DbError.Other { why } => why.clone(), DbError.Unique | DbError.Foreign | DbError.Must { .. } => "db refused" }
+        assert early == "not_approved"
+        let reviewed = ops_invoke(c, "pull_requests_review", [("id", "1"), ("decision", "approve"), ("comment", "ship it")])?
+        assert reviewed.contains("\"state\":\"approved\"") && reviewed.contains("ship it")
+        let merged = ops_invoke(c, "pull_requests_merge", [("id", "1"), ("merge_commit", "abc123")])?
+        assert merged.contains("\"state\":\"merged\"") && merged.contains("abc123")
+        let closed = ops_invoke(c, "pull_requests_review", [("id", "1"), ("decision", "comment")]) catch { Stop.Refused { code } => code.clone(), Stop.Broken { why } => why.clone(), Stop.Bad { .. } => "bad input", DbError.Other { why } => why.clone(), DbError.Unique | DbError.Foreign | DbError.Must { .. } => "db refused" }
+        assert closed == "pr_closed"
+    }
+}
+
+test "nuke empties the tables a replay made and keeps the queue controls" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = ops_dir("nuke")?
+        provide { SqliteData("$root/app.db") } { let _w = ops_world()? }
+        let c = Cli {}
+        c.root = root.clone()
+        let made = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Nuke me")])?
+        assert made.contains("\"summary\":\"Nuke me\"")
+        let out = ops_invoke(c, "queue_nuke", [])?
+        assert out.contains("\"deleted\":true")
+        let left = ops_invoke(c, "tasks_list", [])?
+        assert left == "[]"
+        let audit = ops_invoke(c, "db_query", [("sql", "SELECT count(*) AS n FROM audit_logs WHERE action = 'queue_nuke'")])?
+        assert audit.contains("[[1]]") || audit.contains("\"n\":1")
+    }
+}
+
+test "a user message can be dequeued before it is answered" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = ops_dir("dequeue")?
+        provide { SqliteData("$root/app.db") } { let _w = ops_world()? }
+        let c = Cli {}
+        c.root = root.clone()
+        let chat = ops_invoke(c, "chats_create", [("space", "mock/delivery"), ("title", "Dequeue test")])?
+        assert chat.contains("\"id\":1")
+        let sent = ops_invoke(c, "chats_send", [("id", "1"), ("text", "retract me")])?
+        assert sent.contains("retract me")
+        let gone = ops_invoke(c, "chats_dequeue", [("id", "1"), ("event", "1")])?
+        assert gone.contains("\"removed\":true")
+        let evs = ops_invoke(c, "chats_events", [("id", "1")])?
+        assert evs == "[]"
+        let one = ops_invoke(c, "chats_get", [("id", "1")])?
+        assert one.contains("\"state\":\"idle\"")
+    }
+}
+
+test "a task inherits its list's workflow when none is chosen" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = ops_dir("taskinherit")?
+        provide { SqliteData("$root/app.db") } { let _w = ops_world()? }
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/lists")?
+        write_text("$root/spaces/mock/delivery/lists/inbox.yaml", "apiVersion: chat/v1\nkind: List\nmetadata:\n  name: inbox\n  space: mock/delivery\nspec:\n  agents: [planner]\n  workflow: hello\n")?
+        let c = Cli {}
+        c.root = root.clone()
+        let made = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Inherited")])?
+        assert made.contains("\"workflow\":\"hello\"")
+        let chosen = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Chosen"), ("workflow", "other")])?
+        assert chosen.contains("\"workflow\":\"other\"")
+    }
+}

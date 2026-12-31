@@ -1,0 +1,1135 @@
+/// The operation registry, invoked the same way from the CLI, HTTP, and MCP.
+/// Operations are defined once in units/ops/*.yaml (in the shape of an api unit, so the existing
+/// route loader, OpenAPI, and MCP tooling apply unchanged); this file is the dispatch and rendering.
+namespace harness
+
+pub fn World.ops(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock, http.Client } fails { Stop } {
+    match name {
+        "ops.files" => ops_files(w, mut h, args),
+        "ops.users" => ops_users(w, mut h, args),
+        "ops.login" => ops_login(w, mut h, args)?,
+        "ops.pat_create" => ops_pat_create(w, mut h, args)?,
+        "ops.pr_create" => ops_pr_create(w, mut h, args)?,
+        "ops.pr_review" => ops_pr_review(w, mut h, args)?,
+        "ops.pr_merge" => ops_pr_merge(w, mut h, args)?,
+        "ops.pr_view" => pr_view(w, mut h, args)?,
+        "ops.pr_repos" => pr_repos(w, mut h, args)?,
+        "ops.pr_branches" => pr_branches(w, mut h, args)?,
+        "ops.pr_cleanup" => pr_cleanup(w, mut h, args)?,
+        "ops.pr_detach" => pr_detach(w, mut h, args)?,
+        "ops.agent_view" => agent_view(w, mut h, args)?,
+        "ops.agent_save" => agent_save(w, mut h, args)?,
+        "ops.metrics_global" => ops_metrics_global(w, mut h, args)?,
+        "ops.metrics_live" => ops_metrics_live(w, mut h, args)?,
+        "ops.burst" => ops_burst(w, mut h, args)?,
+        "ops.blueprint_graph" => ops_blueprint_graph(w, mut h, args)?,
+        "ops.blueprint_source" => ops_blueprint_source(w, mut h, args)?,
+        "ops.nuke" => ops_nuke(w, mut h, args)?,
+        "ops.write_file" => ops_write_file(w, mut h, args)?,
+        "ops.delete_file" => ops_delete_file(w, mut h, args)?,
+        "ops.create_chat" => ops_create_chat(w, mut h, args)?,
+        "ops.task_create" => ops_task_create(w, mut h, args)?,
+        "ops.task_artifacts" => ops_task_artifacts(w, mut h, args)?,
+        "ops.chat_phrases" => ops_chat_phrases(w, mut h, args)?,
+        "ops.chat_view" => chat_view(w, mut h, args)?,
+        "ops.chat_tree" => chat_tree(w, mut h, args)?,
+        "ops.artifact_file" => artifact_file(w, mut h, args)?,
+        "ops.artifact_upload" => ops_artifact_upload(w, mut h, args)?,
+        "ops.artifact_delete" => ops_artifact_delete(w, mut h, args)?,
+        "ops.send_chat" => ops_send_chat(w, mut h, args)?,
+        "ops.dequeue_chat" => ops_dequeue_chat(w, mut h, args)?,
+        "ops.start_workflow" => ops_start_workflow(w, mut h, args)?,
+        "ops.stop_workflow" => ops_stop_workflow(w, mut h, args)?,
+        "ops.fire" => ops_fire(w, mut h, args)?,
+        "ops.apply_suggestion" => ops_apply_suggestion(w, mut h, args)?,
+        "ops.start_benchmark" => ops_start_benchmark(w, mut h, args)?,
+        _ => fail Stop.Broken { why: "no such host function" },
+    }
+}
+
+/// Every YAML document of one kind under the data folder, whatever file it sits in.
+pub fn yaml_docs_of(w: World, mut h: vein.Heap, kind: str) -> Vec<vein.Val> needs { std.sys.Fs } {
+    let out: Vec<vein.Val> = []
+    for e in std.fs_ops.walk_dir(w.files.clone()) ?? [] {
+        if !e.path.ends_with(".yaml") && !e.path.ends_with(".yml") { continue }
+        let text = (try std.sys.Fs.read_text(e.path.clone())).ok() ?? ""
+        if text.is_empty() { continue }
+        let (docs, _) = docs_of(mut h, text)
+        for i in 0..docs.len() { let d = docs[i]; if h.field_str(d, "kind") == kind { out.push(d) } }
+    }
+    out
+}
+
+/// The List document for (space, name), or Null when there is none.
+pub fn list_doc_of(w: World, mut h: vein.Heap, space: str, name: str) -> vein.Val needs { std.sys.Fs } {
+    for d in yaml_docs_of(w, mut h, "List") {
+        let meta = h.field(d, "metadata")
+        if h.field_str(meta, "name") == name && h.field_str(meta, "space") == space { return d }
+    }
+    vein.Val.Null
+}
+
+/// The spec of the List a task belongs to ({} when the list has no file).
+pub fn task_list_spec(w: World, mut h: vein.Heap, space: str, task_id: i64) -> vein.Val needs { Data, std.sys.Fs } {
+    if task_id <= 0 { return pack(mut h, []) }
+    let tr = match (try ask_now("SELECT list FROM tasks WHERE id = ?", [int(task_id)])) { .Ok(r) if !r.is_empty() => r, _ => return pack(mut h, []) }
+    let d = list_doc_of(w, mut h, space, cell_str(tr[0][0]))
+    if d is .Null { pack(mut h, []) } else { h.field(d, "spec") }
+}
+
+/// The repo path a List points at: worktree.repo_path, else workspace_root.
+pub fn list_repo_of(h: vein.Heap, spec: vein.Val) -> str {
+    let wt = h.field(spec, "worktree")
+    if wt is .Obj { .. } {
+        let rp = h.field_str(wt, "repo_path").trim().clone()
+        if !rp.is_empty() { return rp }
+    }
+    h.field_str(spec, "workspace_root").trim().clone()
+}
+
+/// A List's worktree branchPattern and pathPattern (empty when unset).
+pub fn list_worktree_patterns(h: vein.Heap, spec: vein.Val) -> (str, str) {
+    let wt = h.field(spec, "worktree")
+    if wt is .Obj { .. } { (h.field_str(wt, "branchPattern"), h.field_str(wt, "pathPattern")) } else { ("", "") }
+}
+
+priv fn ops_files(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs } {
+    let kind = arg_str(h, args, "kind")
+    let want = arg_str(h, args, "name")
+    let docs = yaml_docs_of(w, mut h, kind.clone())
+    let out: Vec<vein.Val> = []
+    for d in docs {
+        if !want.is_empty() {
+            let meta = h.field(d, "metadata")
+            if h.field_str(meta, "name") != want { continue }
+        }
+        out.push(d)
+    }
+    if want.is_empty() { return h.list(out) }
+    if out.is_empty() { vein.Val.Null } else { out[0] }
+}
+
+/// The users: the unique `members[].user` names across every Space document, with the spaces each belongs to.
+priv fn space_members(h: vein.Heap, d: vein.Val) -> vein.Val {
+    let members = h.field(h.field(d, "spec"), "members")
+    if members.len() == 0 { h.field(d, "members") } else { members }
+}
+
+priv fn collect_user(mut h: vein.Heap, move user: str, move label: str, mut names: Vec<str>, mut places: Vec<vein.Val>) {
+    let at: i64 = -1
+    for j in 0..names.len() { if names[j].eq_ignore_ascii_case(user) { at = j.to_i64() } }
+    if at >= 0 {
+        let row = places[at.to_u64()]
+        let mine = h.field(row, "spaces")
+        let labels: Vec<str> = []
+        for j in 0..mine.len() { labels.push(h.text_of(h.at(mine, j))) }
+        labels.push(label)
+        places[at.to_u64()] = pack(mut h, [("username", h.str(user)), ("spaces", h.list([h.str(x) for x in labels]))])
+    } else {
+        places.push(pack(mut h, [("username", h.str(user.clone())), ("spaces", h.list([h.str(label)]))]))
+        names.push(user)
+    }
+}
+
+priv fn ops_users(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs } {
+    let want = arg_str(h, args, "name")
+    let names: Vec<str> = []
+    let places: Vec<vein.Val> = []
+    for d in yaml_docs_of(w, mut h, "Space") {
+        let meta = h.field(d, "metadata")
+        let sname = h.field_str(meta, "name")
+        let steam = h.field_str(meta, "team")
+        let label = if steam.is_empty() { sname.clone() } else { "$steam/$sname" }
+        let flat = space_members(h, d)
+        for i in 0..flat.len() {
+            let user = h.field_str(h.at(flat, i), "user")
+            if !user.is_empty() { collect_user(mut h, move user, label.clone(), mut names, mut places) }
+        }
+    }
+    let out: Vec<vein.Val> = []
+    for i in 0..names.len() { if want.is_empty() || names[i].eq_ignore_ascii_case(want) { out.push(places[i]) } }
+    if want.is_empty() { return h.list(out) }
+    if out.is_empty() { vein.Val.Null } else { out[0] }
+}
+
+// ── Rendering: JSON, YAML, or a Markdown table ────────────────────────────────────────────────────
+
+priv fn yaml_scalar(mut h: vein.Heap, v: vein.Val) -> str {
+    match v {
+        .Null => "null",
+        .Bool(b) => if b { "true" } else { "false" },
+        _ => h.json_str(v),
+    }
+}
+
+priv fn val_to_yaml(mut h: vein.Heap, v: vein.Val, indent: str) -> str {
+    match v {
+        .Obj { .. } => {
+            let out = ""
+            for i in 0..v.len() {
+                let k = h.text_of(h.key_at(v, i))
+                let x = h.val_at(v, i)
+                match x {
+                    .Obj { .. } => { out.push("$indent$k:\n"); out.push(val_to_yaml(mut h, x, "${indent}  ")) },
+                    .List { .. } => {
+                        out.push("$indent$k:\n")
+                        for j in 0..x.len() { let it = h.at(x, j); match it { .Obj { .. } => { out.push("$indent-\n"); out.push(val_to_yaml(mut h, it, "${indent}  ")) }, .List { .. } => { out.push("$indent-\n"); out.push(val_to_yaml(mut h, it, "${indent}  ")) }, _ => { out.push("$indent- ${yaml_scalar(mut h, it)}\n") } } }
+                    },
+                    _ => { out.push("$indent$k: ${yaml_scalar(mut h, x)}\n") },
+                }
+            }
+            out
+        },
+        .List { .. } => {
+            let out = ""
+            for i in 0..v.len() {
+                let it = h.at(v, i)
+                match it {
+                    .Obj { .. } => { out.push("$indent-\n"); out.push(val_to_yaml(mut h, it, "${indent}  ")) },
+                    .List { .. } => { out.push("$indent-\n"); out.push(val_to_yaml(mut h, it, "${indent}  ")) },
+                    _ => { out.push("$indent- ${yaml_scalar(mut h, it)}\n") },
+                }
+            }
+            out
+        },
+        _ => "$indent${yaml_scalar(mut h, v)}\n",
+    }
+}
+
+
+priv fn md_table(mut h: vein.Heap, v: vein.Val) -> str {
+    if !(v is .List { .. }) || v.len() == 0 { return h.json_str(v) }
+    let first = h.at(v, 0)
+    if !(first is .Obj { .. }) { return h.json_str(v) }
+    let keys: Vec<str> = []
+    for i in 0..first.len() { keys.push(h.text_of(h.key_at(first, i))) }
+    let bar = " | "
+    let dashes: Vec<str> = []
+    for _ in 0..keys.len() { dashes.push("---") }
+    let out = "| ${std.text.join(keys.clone(), bar)} |\n| ${std.text.join(dashes, bar)} |\n"
+    for i in 0..v.len() {
+        let row = h.at(v, i)
+        let cells: Vec<str> = []
+        for k in keys { let x = h.field(row, k.clone()); cells.push(match x { .Str { .. } => h.text_of(x), _ => h.json_str(x) }) }
+        out.push("| ${std.text.join(cells, bar)} |\n")
+    }
+    out
+}
+
+
+pub fn ops_render(mut h: vein.Heap, v: vein.Val, format: str) -> str {
+    match format {
+        "yaml" => val_to_yaml(mut h, v, ""),
+        "table" => md_table(mut h, v),
+        _ => h.json_str(v),
+    }
+}
+
+// ── CLI dispatch ──────────────────────────────────────────────────────────────────────────────────
+
+/// Runs one operation by route id, with the caller's arguments, and renders the answer in the chosen format.
+/// The CLI is local and trusted: it calls as an admin, with no sign-in (the honor system, like local dev).
+pub fn ops_invoke(c: Cli, route_id: str, pairs: Vec<(str, str)>) -> str needs { std.sys.Host, http.Client } fails { Stop, DbError } {
+    provide { SqliteData(db_of(c)) } {
+        let w = World.load(UNITS)
+        w.files = c.root.clone()
+        let .Some(r) = w.routes.find({ x => x.id() == route_id }) else { fail refuse("op_missing") }
+        let h = r.heap.clone()
+        let args: Vec<(str, vein.Val)> = []
+        args.push(("now", vein.Val.Num((std.sys.Clock.wall().ns / 1_000_000).to_f64())))
+        args.push(("new_id", h.str(new_id())))
+        args.push(("me", vein.Val.Num(1.0)))
+        args.push(("me_name", h.str("cli")))
+        args.push(("me_handle", h.str("cli")))
+        args.push(("admin", vein.Val.Bool(true)))
+        args.push(("device", vein.Val.Num(0.0)))
+        args.push(("mock", vein.Val.Bool(false)))
+        for (k, v) in pairs { args.push((k.clone(), ops_value(mut h, r, k.clone(), v.clone()))) }
+        for inp in r.inputs {
+            if !args.any({ a => a.0 == inp.name }) {
+                let d = h.field(inp.spec, "default")
+                if !(d is .Null) { args.push((inp.name.clone(), d)) }
+            }
+        }
+        let out = if r.run.is_empty() { r.statements(mut h, args)? } else { w.call(r.run.clone(), mut h, args)? }
+        let _ = (try put([step("INSERT INTO audit_logs (acted_at, acted_by, acted_as, action, detail) VALUES (?, ?, '', ?, ?)", [int(arg(h, args.clone(), "now").num().to_i64()), t(arg_str(h, args.clone(), "me_name")), t(route_id.clone()), t(r.path.clone())])])).ok()
+        ops_render(mut h, out, c.format.clone())
+    }
+}
+
+priv fn ops_value(mut h: vein.Heap, r: Route, key: str, v: str) -> vein.Val {
+    let input = r.inputs.find({ i => i.name == key })
+    match input {
+        .Some(i) if i.ty == "int" => vein.Val.Num((std.num.parse_i64(v) ?? 0).to_f64()),
+        .Some(i) if i.ty == "real" || i.ty == "num" => vein.Val.Num(std.num.parse_f64(v) ?? 0.0),
+        .Some(i) if i.ty == "bool" => vein.Val.Bool(v == "true" || v == "1"),
+        .Some(i) if i.ty == "any" => { let p = h.parse(v) ?? vein.Val.Null; match p { .Null => h.str(v), _ => p } },
+        _ => h.str(v),
+    }
+}
+
+priv fn ops_find(w: World, route_id: str) -> Option<Route> { match w.routes.find({ x => x.id() == route_id }) { .Some(r) => .Some(r.clone()), .None => .None } }
+
+pub fn ops_list_cmd(c: Cli) -> u8 needs { std.sys.Host } {
+    let w = World.load(UNITS)
+    for r in w.routes {
+        if !r.file.contains("/ops/") { continue }
+        std.sys.Stdio.write_out("${r.id()} ${r.verb} ${r.path} [${std.text.join(r.needs.clone(), ",")}]\n") ?? ()
+    }
+    0
+}
+
+pub fn ops_op_cmd(c: Cli, route_id: str, pairs: Vec<(str, str)>) -> u8 needs { std.sys.Host, http.Client } {
+    let route_id = route_id.replace(".", "_")
+    let text = ops_invoke(c, route_id.clone(), pairs) catch {
+        Stop.Refused { code } if code == "op_missing" => { std.sys.Stdio.eprintln("chat: there is no operation \"$route_id\" (see chat ops)"); return 1 },
+        Stop.Broken { why } => { std.sys.Stdio.eprintln("chat: $why"); return 1 },
+        Stop.Refused { code } => { std.sys.Stdio.eprintln("chat: $code"); return 1 },
+        Stop.Bad { .. } => { std.sys.Stdio.eprintln("chat: the input is wrong"); return 1 },
+        DbError.Other { why } => { std.sys.Stdio.eprintln("chat: $why"); return 1 },
+        DbError.Unique | DbError.Foreign | DbError.Must { .. } => { std.sys.Stdio.eprintln("chat: the database refused"); return 1 },
+    }
+    std.sys.Stdio.write_out(text) ?? ()
+    if !text.ends_with("\n") { std.sys.Stdio.write_out("\n") ?? () }
+    0
+}
+
+
+pub fn ops_get_cmd(c: Cli, resource: str, id: str) -> u8 needs { std.sys.Host, http.Client } {
+    let pairs: Vec<(str, str)> = []
+    let route_id = if id.is_empty() { "${resource}_list" } else { pairs.push(("id", id.clone())); "${resource}_get" }
+    ops_op_cmd(c, route_id, pairs)
+}
+
+pub fn ops_describe_cmd(c: Cli, resource: str, id: str) -> u8 needs { std.sys.Host } {
+    let w = World.load(UNITS)
+    let route_id = if id.is_empty() { "${resource}_list" } else { "${resource}_get" }
+    let .Some(r) = ops_find(w, route_id.clone()) else { std.sys.Stdio.eprintln("chat: there is no resource \"$resource\" (see chat ops)"); return 1 }
+    let h = r.heap
+    std.sys.Stdio.write_out("${r.id()} ${r.verb} ${r.path}\naccess: ${std.text.join(r.needs.clone(), ", ")}\n${h.field_str(r.unit, "doc")}\n") ?? ()
+    for inp in r.inputs { let req = if inp.required { " (required)" } else { "" }; std.sys.Stdio.write_out("  ${inp.name}: ${inp.ty}${req}\n") ?? () }
+    std.sys.Stdio.write_out("out: ${h.text_of(h.field(r.unit, "out"))}\n") ?? ()
+    0
+}
+
+// ── Authorization and formats ─────────────────────────────────────────────────────────────────────
+
+/// The `format` query parameter of an HTTP call (json is the default everywhere else).
+pub fn format_of(c: hyper.Ctx) -> str {
+    let raw = std.text.from_utf8_lossy(c.req.query())
+    for pair in raw.split("&") { if pair.starts_with("format=") { return pair[7..pair.len()].clone() } }
+    ""
+}
+
+priv fn ops_space_of(w: World, mut h: vein.Heap, r: Route, args: Vec<(str, vein.Val)>) -> str needs { Data } {
+    let direct = arg_str(h, args, "space")
+    if !direct.is_empty() { return direct }
+    let idv = arg(h, args, "id")
+    if idv is .Null { return "" }
+    let table = match r.api {
+        "tasks" => "tasks", "chats" => "chats", "workflows" => "workflow_runs", "judgements" => "judgements",
+        "suggestions" => "suggestions", "benchmarks" => "benchmark_runs", "pull_requests" => "pull_requests",
+        "artifacts" => "artifacts", "notices" => "notices", _ => "",
+    }
+    if table.is_empty() { return "" }
+    match (try ask_now("SELECT coalesce(space, '') FROM $table WHERE id = ?", [to_sql(h, idv)])) { .Ok(rows) if !rows.is_empty() => cell_str(rows[0][0]), _ => "" }
+}
+
+/// 0 = not a member, 1 = viewer, 2 = member, 3 = admin (in this space).
+priv fn member_role(w: World, mut h: vein.Heap, space: str, me_name: str) -> i64 needs { std.sys.Fs } {
+    if me_name.is_empty() { return 0 }
+    for d in yaml_docs_of(w, mut h, "Space") {
+        let meta = h.field(d, "metadata")
+        let composite = { let t = h.field_str(meta, "team"); let n = h.field_str(meta, "name"); if t.is_empty() { n } else { "$t/$n" } }
+        if composite != space && h.field_str(meta, "name") != space { continue }
+        let members = h.field(h.field(d, "spec"), "members")
+        let flat = if members.len() == 0 { h.field(d, "members") } else { members }
+        for i in 0..flat.len() {
+            let m = h.at(flat, i)
+            if h.field_str(m, "user").eq_ignore_ascii_case(me_name) {
+                return match h.field_str(m, "role") { "admin" => 3, "viewer" => 1, _ => 2 }
+            }
+        }
+        return 0
+    }
+    0
+}
+
+/// (is a derived user, is an admin of some space, canonical username): membership in any
+/// Space document's `members:` list, matched case-insensitively (see `ops_users`).
+pub fn membership_of(w: World, mut h: vein.Heap, name: str) -> (bool, bool, str) needs { std.sys.Fs } {
+    let exists = false
+    let is_admin = false
+    let canonical = ""
+    for d in yaml_docs_of(w, mut h, "Space") {
+        for i in 0..space_members(h, d).len() {
+            let m = h.at(space_members(h, d), i)
+            let u = h.field_str(m, "user")
+            if u.eq_ignore_ascii_case(name) {
+                exists = true
+                canonical = u
+                if h.field_str(m, "role") == "admin" { is_admin = true }
+            }
+        }
+    }
+    (exists, is_admin, canonical)
+}
+
+/// Signs a derived user in on this device (honor-system username locally; an IdP in production):
+/// records a device token. Over HTTP the route's token machinery supplies the hash and the
+/// answer sets the cookie; over the CLI the token is generated here and returned.
+priv fn ops_login(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    let name = arg_str(h, args, "name").trim().clone()
+    if name.is_empty() { fail refuse("name_needed") }
+    let (exists, _is_admin, canonical) = membership_of(w, mut h, name)
+    if !exists { fail refuse("user_missing") }
+    let token = ""
+    let token_hash = arg_str(h, args, "token_hash")
+    let token_hint = arg_str(h, args, "token_hint")
+    if token_hash.is_empty() {
+        for (n, v) in token_new(mut h, "")? {
+            if n == "token" { token = h.text_of(v) }
+            if n == "token_hash" { token_hash = h.text_of(v) }
+            if n == "token_hint" { token_hint = h.text_of(v) }
+        }
+    }
+    let now = arg(h, args, "now").num().to_i64()
+    let rows = put([step("INSERT INTO devices (token_hash, token_hint, fingerprint, user_agent, ip, first_seen_at, owned_by, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        [t(token_hash), t(token_hint), t(arg_str(h, args, "fingerprint")), t(arg_str(h, args, "user_agent")), t(arg_str(h, args, "ip")), int(now), t(canonical.clone()), int(now)])])?
+    pack(mut h, [("id", vein.Val.Num(cell_num(rows.items[0][0]).to_i64().to_f64())), ("name", h.str(canonical)), ("token", h.str(token))])
+}
+
+/// Makes a PAT for a derived user (yourself, or anyone when admin). The token is shown once, here.
+priv fn ops_pat_create(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Random } fails { Stop } {
+    let is_admin = match arg(h, args, "admin") { .Bool(b) => b, _ => false }
+    let want = arg_str(h, args, "user")
+    let owner = if is_admin && !want.is_empty() { want } else { arg_str(h, args, "me_name") }
+    let (exists, _is_admin, canonical) = membership_of(w, mut h, owner)
+    if !exists { fail refuse("user_missing") }
+    let token = ""
+    let token_hash = arg_str(h, args, "token_hash")
+    if token_hash.is_empty() {
+        for (n, v) in token_new(mut h, "pat_")? {
+            if n == "token" { token = h.text_of(v) }
+            if n == "token_hash" { token_hash = h.text_of(v) }
+        }
+    }
+    let now = arg(h, args, "now").num().to_i64()
+    let weeks = arg(h, args, "weeks").num().to_i64()
+    let expires = if weeks > 0 { now + weeks * 7 * 86_400_000 } else { now + 3_155_760_000_000 }
+    let rows = put([step("INSERT INTO pats (owned_by, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?) RETURNING id",
+        [t(canonical.clone()), t(token_hash), int(now), int(expires)])])?
+    pack(mut h, [("id", vein.Val.Num(cell_num(rows.items[0][0]).to_i64().to_f64())), ("owned_by", h.str(canonical)), ("created_at", vein.Val.Num(now.to_f64())), ("expires_at", vein.Val.Num(expires.to_f64())), ("token", h.str(token))])
+}
+
+/// The actor object stored in a PR document's events/reviews: the named agent, else the calling user.
+priv fn pr_actor(mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val {
+    let agent = arg_str(h, args, "agent")
+    if agent.is_empty() { pack(mut h, [("kind", h.str("user")), ("username", h.str(arg_str(h, args, "me_name")))]) }
+    else { pack(mut h, [("kind", h.str("agent")), ("name", h.str(agent))]) }
+}
+
+/// This PR's document with new events/reviews lists (the rest of the document preserved).
+priv fn pr_doc(mut h: vein.Heap, doc: vein.Val, events: vein.Val, reviews: vein.Val) -> vein.Val {
+    pack(mut h, [("description", h.field(doc, "description")), ("merged_by", h.field(doc, "merged_by")), ("merge_commit", h.field(doc, "merge_commit")), ("merged_at", h.field(doc, "merged_at")), ("events", events), ("reviews", reviews)])
+}
+
+priv fn pr_list_plus(mut h: vein.Heap, list: vein.Val, item: vein.Val) -> vein.Val {
+    let out: Vec<vein.Val> = []
+    for i in 0..list.len() { out.push(h.at(list, i)) }
+    out.push(item)
+    h.list(out)
+}
+
+/// Creates the PR row first (allocating the per-repo number), reusing an already-open PR for the
+/// same source->target (the Rust engine model; cf. `step_pr` in `engine4.blood`).
+priv fn ops_pr_create(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Clock } fails { Stop } {
+    let repo = arg_str(h, args, "repo_path")
+    let source = arg_str(h, args, "source_branch")
+    let target = arg_str(h, args, "target_branch")
+    if repo.is_empty() || source.is_empty() || target.is_empty() { fail refuse("branch_needed") }
+    if source == target { fail refuse("same_branch") }
+    if !is_ref(source.clone()) || !is_ref(target.clone()) { fail refuse("branch_bad") }
+    let open = ask_now("SELECT id FROM pull_requests WHERE repo_path = ? AND source_branch = ? AND target_branch = ? AND state NOT IN ('merged', 'rejected') ORDER BY id DESC LIMIT 1", [t(repo.clone()), t(source.clone()), t(target.clone())])?
+    if !open.is_empty() { return rows_as(mut h, "SELECT * FROM pull_requests WHERE id = ?", [int(cell_num(open[0][0]).to_i64())], [("document", "json")])? }
+    let number_row = ask_now("SELECT coalesce(max(number), 0) + 1 FROM pull_requests WHERE repo_path = ?", [t(repo.clone())])?
+    let number = if number_row.is_empty() { 1 } else { cell_num(number_row[0][0]).to_i64() }
+    let now = arg(h, args, "now").num().to_i64()
+    let doc = pack(mut h, [("description", h.str(arg_str(h, args, "description"))), ("merged_by", vein.Val.Null), ("merge_commit", vein.Val.Null), ("merged_at", vein.Val.Null),
+        ("events", h.list([pack(mut h, [("kind", h.str("created")), ("actor", pr_actor(mut h, args.clone())), ("created_at", vein.Val.Num(now.to_f64()))])])), ("reviews", h.list([]))])
+    let inserted = put([step("INSERT INTO pull_requests (space, repo_path, number, source_branch, target_branch, title, state, document, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?) RETURNING id",
+        [t(arg_str(h, args, "space")), t(repo), int(number), t(source), t(target), t(arg_str(h, args, "title")), t(h.json_str(doc)), int(now), int(now)])])?
+    rows_as(mut h, "SELECT * FROM pull_requests WHERE id = ?", [int(cell_num(inserted.items[0][0]).to_i64())], [("document", "json")])?
+}
+
+/// Loads one PR's state and document, refusing when it is missing or closed for this verb.
+priv fn pr_load(mut h: vein.Heap, id: i64) -> (str, vein.Val) needs { Data } fails { Stop } {
+    let rows = ask_now("SELECT state, document FROM pull_requests WHERE id = ?", [int(id)])?
+    if rows.is_empty() { fail refuse("pr_missing") }
+    (cell_str(rows[0][0]), h.parse(cell_str(rows[0][1])) ?? vein.Val.Null)
+}
+
+/// Records a review in the document and moves the cached state (approve -> approved,
+/// request_changes -> review, reject -> rejected; a comment leaves the state).
+priv fn ops_pr_review(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Clock } fails { Stop } {
+    let id = arg(h, args, "id").num().to_i64()
+    let (state, doc) = pr_load(mut h, id)?
+    if state == "merged" || state == "rejected" { fail refuse("pr_closed") }
+    let decision = arg_str(h, args, "decision")
+    let now = arg(h, args, "now").num().to_i64()
+    let actor = pr_actor(mut h, args.clone())
+    let review = pack(mut h, [("reviewer", actor), ("decision", h.str(decision.clone())), ("comment", h.str(arg_str(h, args, "comment"))), ("created_at", vein.Val.Num(now.to_f64()))])
+    let reviews = pr_list_plus(mut h, h.field(doc, "reviews"), review)
+    let events = h.field(doc, "events")
+    let new_state = match decision { "approve" => "approved", "request_changes" => "review", "reject" => "rejected", "comment" => if state == "open" { "review" } else { state.clone() }, _ => state.clone() }
+    let _ = put([step("UPDATE pull_requests SET state = ?, document = ?, updated_at = ? WHERE id = ?", [t(new_state), t(h.json_str(pr_doc(mut h, doc, events, reviews))), int(now), int(id)])])?
+    rows_as(mut h, "SELECT * FROM pull_requests WHERE id = ?", [int(id)], [("document", "json")])?
+}
+
+/// Merges an approved PR: state, merged_by/at/commit and an event, all in the document + cache.
+priv fn ops_pr_merge(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Clock } fails { Stop } {
+    let id = arg(h, args, "id").num().to_i64()
+    let (state, doc) = pr_load(mut h, id)?
+    if state == "merged" || state == "rejected" { fail refuse("pr_closed") }
+    if state != "approved" { fail refuse("not_approved") }
+    let now = arg(h, args, "now").num().to_i64()
+    let who = { let m = arg_str(h, args, "merged_by"); if m.is_empty() { arg_str(h, args, "me_name") } else { m } }
+    let commit = arg_str(h, args, "merge_commit")
+    let event = pack(mut h, [("kind", h.str("merged")), ("actor", pack(mut h, [("kind", h.str("user")), ("username", h.str(who.clone()))])), ("created_at", vein.Val.Num(now.to_f64()))])
+    let events = pr_list_plus(mut h, h.field(doc, "events"), event)
+    let merged_doc = pack(mut h, [("description", h.field(doc, "description")), ("merged_by", h.str(who)), ("merge_commit", if commit.is_empty() { vein.Val.Null } else { h.str(commit) }), ("merged_at", vein.Val.Num(now.to_f64())), ("events", events), ("reviews", h.field(doc, "reviews"))])
+    let _ = put([step("UPDATE pull_requests SET state = 'merged', document = ?, updated_at = ? WHERE id = ?", [t(h.json_str(merged_doc)), int(now), int(id)])])?
+    rows_as(mut h, "SELECT * FROM pull_requests WHERE id = ?", [int(id)], [("document", "json")])?
+}
+
+/// Burst: begin many chats and workflow runs at once (the load-test lever the v3 queue had).
+/// Each chat gets the space's first agent and a first message; each run starts from `workflow`
+/// (or the space's first blueprint). Returns the counts it began.
+priv fn ops_burst(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let space = arg_str(h, args, "space")
+    let n_chats = arg(h, args, "chats").num().to_i64()
+    let n_runs = arg(h, args, "runs").num().to_i64()
+    let now = arg(h, args, "now").num().to_i64()
+    let space = if space.is_empty() {
+        let r = ask_now("SELECT space FROM chats ORDER BY id LIMIT 1", [])?
+        if r.is_empty() { "" } else { cell_str(r[0][0]) }
+    } else { space.clone() }
+    let agent = { let r = ask_now("SELECT agent FROM chat_participants WHERE agent IS NOT NULL ORDER BY id LIMIT 1", [])?; if r.is_empty() { "" } else { cell_str(r[0][0]) } }
+    let space_v = t(space.clone())
+    let me_v = t(arg_str(h, args, "me_name"))
+    let agent_v = t(agent.clone())
+    let began_chats: i64 = 0
+    for i in 0..n_chats {
+        let rows = put([step("INSERT INTO chats (space, title, state, created_by, created_at, updated_at) VALUES (?, ?, 'running', 'burst', ?, ?) RETURNING id",
+            [space_v.clone(), t("burst chat $i"), int(now), int(now)])])?
+        if rows.items.is_empty() { continue }
+        let cid = cell_num(rows.items[0][0]).to_i64()
+        let steps: Vec<Step> = [step("INSERT INTO chat_participants (chat_id, username, seat) VALUES (?, ?, 0)", [int(cid), me_v.clone()])]
+        if !agent.is_empty() { steps.push(step("INSERT INTO chat_participants (chat_id, agent, seat) VALUES (?, ?, 1)", [int(cid), agent_v.clone()])) }
+        steps.push(step("INSERT INTO chat_events (chat_id, kind, payload, occurred_at) VALUES (?, 'user', ?, ?)", [int(cid), t(h.json_str(pack(mut h, [("content", h.str("burst message $i"))]))), int(now)]))
+        let _ = put(steps)?
+        began_chats = began_chats + 1
+    }
+    let workflow = arg_str(h, args, "workflow")
+    let bp = if workflow.is_empty() {
+        let docs = yaml_docs_of(w, mut h, "Workflow")
+        let found = docs.find({ d => h.field_str(h.field(d, "metadata"), "space") == space })
+        match found { .Some(d) => h.field_str(h.field(d, "metadata"), "name"), .None => "" }
+    } else { workflow.clone() }
+    let began_runs: i64 = 0
+    if !bp.is_empty() {
+        for i in 0..n_runs {
+            let empty_params = pack(mut h, [])
+            let _ = start_workflow_run(w, mut h, space.clone(), bp.clone(), empty_params, 0, arg_str(h, args, "me_name"), "burst run $i")?
+            began_runs = began_runs + 1
+        }
+    }
+    pack(mut h, [("chats", vein.Val.Num(began_chats.to_f64())), ("runs", vein.Val.Num(began_runs.to_f64())), ("workflow", h.str(bp))])
+}
+
+/// The blueprint as a graph for the canvas: {start, nodes, edges, workerStyles}. Nodes carry the
+/// stage path and (with `run_id`) the run's stage state; edges carry the `to:` conditions.
+priv fn graph_add(mut h: vein.Heap, stages: vein.Val, prefix: str, worker: str, states: Vec<(str, str)>) -> (Vec<vein.Val>, Vec<vein.Val>) {
+    let nodes: Vec<vein.Val> = []
+    let edges: Vec<vein.Val> = []
+    for i in 0..stages.len() {
+        let st = h.at(stages, i)
+        let nm = h.field_str(st, "name")
+        let path = if prefix.is_empty() { nm.clone() } else { "$prefix/$nm" }
+        let stt = states.find({ s => s.0 == path })
+        let state = if stt.is_some() { stt ?? ("", "") } else { ("", "pending") }
+        let has_nested = h.field(st, "stages").len() > 0
+        nodes.push(pack(mut h, [("path", h.str(path.clone())), ("title", if h.field_str(st, "display_name").is_empty() { h.str(nm.clone()) } else { h.field(st, "display_name") }), ("worker", if h.field_str(st, "agent").is_empty() { h.str(worker) } else { h.field(st, "agent") }), ("state", h.str(state.1)), ("scope", vein.Val.Bool(has_nested)), ("reserved", vein.Val.Bool(false))]))
+        let tos = h.field(st, "to")
+        for j in 0..tos.len() {
+            let e = h.at(tos, j)
+            let tgt = h.field_str(e, "stage")
+            if tgt == "end" { continue }
+            edges.push(pack(mut h, [("from", h.str(path)), ("to", h.str(tgt)), ("when", h.str(h.field_str(e, "when")))]))
+        }
+        let nested = h.field(st, "stages")
+        if nested.len() > 0 {
+            let (n2, e2) = graph_add(mut h, nested, path.clone(), worker, states)
+            for x in n2 { nodes.push(x) }
+            for x in e2 { edges.push(x) }
+        }
+    }
+    (nodes, edges)
+}
+
+priv fn ops_blueprint_graph(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let name = arg_str(h, args, "name")
+    let run_id = arg(h, args, "run_id").num().to_i64()
+    let doc: vein.Val = vein.Val.Null
+    for d in yaml_docs_of(w, mut h, "Workflow") {
+        let meta = h.field(d, "metadata")
+        if h.field_str(meta, "name") == name { doc = d }
+    }
+    if doc is .Null { fail refuse("workflow_missing") }
+    let spec = h.field(doc, "spec")
+    let states: Vec<(str, str)> = []
+    if run_id > 0 {
+        let rows = ask_now("SELECT stage_path, state FROM workflow_stages WHERE workflow_run_id = ?", [int(run_id)])?
+        for r in rows { states.push((cell_str(r[0]), cell_str(r[1]))) }
+    }
+    let (nodes, edges) = graph_add(mut h, h.field(spec, "stages"), "", h.field_str(spec, "worker"), states)
+    pack(mut h, [("start", h.str("")), ("nodes", h.list(nodes)), ("edges", h.list(edges)), ("workerStyles", h.list([]))])
+}
+
+/// The raw YAML text of a blueprint file (for the YAML viewer on the workflows page).
+priv fn ops_blueprint_source(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let name = arg_str(h, args, "name")
+    let kind = { let k = arg_str(h, args, "kind"); if k.is_empty() { "Workflow" } else { k } }
+    for (d, path) in ops_scan(w, mut h, kind) {
+        if h.field_str(h.field(d, "metadata"), "name") == name {
+            let text = (try std.sys.Fs.read_text(path)).ok() ?? ""
+            return pack(mut h, [("text", h.str(text))])
+        }
+    }
+    fail refuse("workflow_missing")
+}
+
+/// Per-minute buckets over the last `minutes` minutes, for the Overview chart: tokens and turns
+/// from chat_events, completions from chats (finished = ended success/failure, succeeded = success).
+priv fn ops_metrics_live(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Clock } fails { Stop } {
+    let now = arg(h, args, "now").num().to_i64()
+    let minutes = { let n = arg(h, args, "minutes").num().to_i64(); if n < 1 { 20 } else { n } }
+    let since = now - minutes * 60_000
+    let tok = rows_as(mut h, "SELECT strftime('%Y-%m-%dT%H:%M', occurred_at / 1000, 'unixepoch') AS minute, coalesce(sum(input_tokens + output_tokens), 0) AS tokens, sum(kind = 'assistant') AS turns FROM chat_events WHERE occurred_at >= ? GROUP BY minute ORDER BY minute", [int(since)], [])?
+    let task = rows_as(mut h, "SELECT strftime('%Y-%m-%dT%H:%M', updated_at / 1000, 'unixepoch') AS minute, count(*) AS finished, sum(state = 'success') AS succeeded FROM chats WHERE updated_at >= ? AND state IN ('success', 'failure') GROUP BY minute ORDER BY minute", [int(since)], [])?
+    pack(mut h, [("minutes", vein.Val.Num(minutes.to_f64())), ("token_minutes", tok), ("task_minutes", task)])
+}
+
+/// Aggregates for the metrics page over chats and their events (the v4 replacement for the v3
+/// metrics host functions, which walked v3 nodes/turns). Filters: range|day window, group = space,
+/// q = title text. Returns the shape the metrics page's view derive expects.
+/// Best-effort aigw metadata: model -> context window and model -> usd per 1k tokens, from
+/// /v1/models and /v1/prices. Empty when the gateway is unreachable (mock/replay).
+priv fn aigw_get(w: World, mut h: vein.Heap, path: str) -> vein.Val needs { http.Client } {
+    if w.aigw.is_empty() { return vein.Val.Null }
+    let r = http.ClientRequest.new(.Get, "${w.aigw}$path")
+    match (try http.Client.execute(r)) { .Ok(resp) if resp.status < 400 => h.parse(resp.text() ?? "") ?? vein.Val.Null, .Err(_) => vein.Val.Null, _ => vein.Val.Null }
+}
+
+priv fn aigw_meta(w: World, mut h: vein.Heap) -> (vein.Val, vein.Val) needs { http.Client } {
+    let models = aigw_get(w, mut h, "/v1/models")
+    let plist = aigw_get(w, mut h, "/v1/prices")
+    let wpairs: Vec<(str, vein.Val)> = []
+    let mlist = h.field(models, "data")
+    for i in 0..mlist.len() {
+        let m = h.at(mlist, i)
+        let id = h.field_str(m, "id")
+        let ctx = h.field(m, "context_length").num().to_i64()
+        if !id.is_empty() && ctx > 0 { wpairs.push((id, vein.Val.Num(ctx.to_f64()))) }
+    }
+    let ppairs: Vec<(str, vein.Val)> = []
+    for i in 0..plist.len() {
+        let m = h.at(plist, i)
+        let id = h.field_str(m, "id")
+        let price = h.field(m, "price").num()
+        if !id.is_empty() { ppairs.push((id, vein.Val.Num(price))) }
+    }
+    (pack(mut h, wpairs), pack(mut h, ppairs))
+}
+
+priv fn ops_metrics_global(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Clock, http.Client } fails { Stop } {
+    let now = arg(h, args, "now").num().to_i64()
+    let span_days: i64 = match arg_str(h, args, "range") { "7d" => 7, "90d" => 90, _ => 30 }
+    let day = arg_str(h, args, "day")
+    let (since, until) = if day.is_empty() { (now - span_days * 86_400_000, now + 86_400_000) } else {
+        let r = ask_now("SELECT CAST(strftime('%s', ?) AS INTEGER) * 1000", [t(day.clone())])?
+        let start = if r.is_empty() { now - span_days * 86_400_000 } else { cell_num(r[0][0]).to_i64() }
+        (start, start + 86_400_000)
+    }
+    let group = arg_str(h, args, "group")
+    let query = arg_str(h, args, "q")
+    let id_rows = ask_now("SELECT c.id FROM chats c WHERE (? = '' OR c.space = ?) AND (? = '' OR c.title LIKE '%' || ? || '%') AND ('' = ? OR EXISTS (SELECT 1 FROM chat_events e WHERE e.chat_id = c.id)) ORDER BY c.updated_at DESC LIMIT 5000",
+        [t(group.clone()), t(group.clone()), t(query.clone()), t(query.clone()), t(day.clone())])?
+    let parts: Vec<str> = []
+    for r in id_rows { parts.push("${cell_num(r[0]).to_i64()}") }
+    let in_list = if parts.is_empty() { "(0)" } else { "(${std.text.join(parts.clone(), ",")})" }
+    let ev = "chat_events WHERE chat_id IN $in_list AND occurred_at >= ? AND occurred_at < ?"
+    let tot = ask_now("SELECT coalesce(sum(input_tokens), 0), coalesce(sum(cached_tokens), 0), coalesce(sum(output_tokens), 0), sum(kind = 'assistant'), sum(kind = 'tool_call'), coalesce(sum(CASE WHEN kind = 'assistant' THEN duration_ms ELSE 0 END), 0), coalesce(sum(CASE WHEN kind = 'tool_call' THEN duration_ms ELSE 0 END), 0), coalesce(avg(CASE WHEN kind = 'assistant' THEN duration_ms END), 0) FROM $ev", [int(since), int(until)])?
+    let t0 = tot[0]
+    let days = rows_as(mut h, "SELECT date(occurred_at / 1000, 'unixepoch') AS day, coalesce(sum(input_tokens), 0) AS input_tokens, coalesce(sum(output_tokens), 0) AS output_tokens, count(DISTINCT chat_id) AS sessions FROM $ev GROUP BY day ORDER BY day", [int(since), int(until)], [])?
+    let tools = rows_as(mut h, "SELECT tool_name AS tool, count(*) AS calls, coalesce(sum(tool_ok = 0), 0) AS failed, coalesce(sum(duration_ms > 10000), 0) AS slow, coalesce(avg(duration_ms), 0) AS avg_ms, coalesce(max(duration_ms), 0) AS max_ms, max(occurred_at) AS last_at FROM chat_events WHERE chat_id IN $in_list AND occurred_at >= ? AND occurred_at < ? AND kind = 'tool_call' AND tool_name IS NOT NULL GROUP BY tool_name ORDER BY calls DESC LIMIT 50", [int(since), int(until)], [])?
+    let groups = rows_as(mut h, "SELECT space AS name, count(*) AS sessions FROM chats WHERE id IN $in_list GROUP BY space ORDER BY sessions DESC", [], [])?
+    let limit = { let n = arg(h, args, "limit").num().to_i64(); if n < 1 { 60 } else { n } }
+    let list = rows_as(mut h, "SELECT c.id AS id, c.title AS title, c.space AS activity, '' AS team, '' AS project, coalesce((SELECT agent FROM chat_participants WHERE chat_id = c.id AND agent IS NOT NULL ORDER BY seat LIMIT 1), '') AS agent, coalesce((SELECT json_extract(payload, '$.model') FROM chat_events WHERE chat_id = c.id AND kind = 'assistant' ORDER BY id DESC LIMIT 1), '') AS model, c.updated_at AS updated_at, coalesce((SELECT sum(input_tokens + output_tokens) FROM chat_events WHERE chat_id = c.id), 0) AS tokens, coalesce((SELECT count(*) FROM chat_events WHERE chat_id = c.id AND kind = 'assistant'), 0) AS steps, coalesce((SELECT count(*) FROM chat_events WHERE chat_id = c.id AND kind = 'tool_call'), 0) AS tool_calls, NULL AS context_window, NULL AS context_used FROM chats c WHERE c.id IN $in_list ORDER BY c.updated_at DESC LIMIT ?", [int(limit)], [])?
+    let (win, price) = aigw_meta(w, mut h)
+    let list2: Vec<vein.Val> = []
+    for i in 0..list.len() {
+        let row = h.at(list, i)
+        let model = h.field_str(row, "model")
+        let cw = h.field(win, model).num()
+        let usedf = h.field(row, "tokens").num()
+        list2.push(h.with(h.with(row, h.str("context_window"), vein.Val.Num(cw)), h.str("context_used"), vein.Val.Num(usedf)))
+    }
+    pack(mut h, [
+        ("input_tokens", vein.Val.Num(cell_num(t0[0]).to_i64().to_f64())), ("cached_tokens", vein.Val.Num(cell_num(t0[1]).to_i64().to_f64())), ("output_tokens", vein.Val.Num(cell_num(t0[2]).to_i64().to_f64())),
+        ("turns", vein.Val.Num(cell_num(t0[3]).to_i64().to_f64())), ("steps", vein.Val.Num(cell_num(t0[3]).to_i64().to_f64())), ("tool_calls", vein.Val.Num(cell_num(t0[4]).to_i64().to_f64())),
+        ("model_ms", vein.Val.Num(cell_num(t0[5]).to_i64().to_f64())), ("tool_ms", vein.Val.Num(cell_num(t0[6]).to_i64().to_f64())), ("ttft_ms", vein.Val.Num(cell_num(t0[7]).to_i64().to_f64())),
+        ("sessions", vein.Val.Num(id_rows.len().to_f64())), ("days", days), ("tools", tools), ("commands", h.list([])), ("skills", h.list([])), ("models", h.list([])), ("groups", groups), ("list", h.list(list2)), ("slowest", h.list([]))])
+}
+
+/// Empties every table except the ones that are not replay output: queue_controls keeps its
+/// singleton row (and its updated_at is stamped so the replay feeder waits one interval), and
+/// devices/pats/audit_logs stay so the signed-in browser is not signed out and the log of who
+/// did what survives. The schema and the files on disk stay; nothing is re-seeded here — in
+/// replay mode the feeder resumes from the empty database at mock_per_minute.
+/// FKs form cycles (tasks <-> hooks_received <-> workflow_runs <-> automation_runs <-> ...), so no
+/// table order satisfies them; `defer_foreign_keys` moves the checks to COMMIT, by which point
+/// every table is empty and nothing can dangle. It must run inside the write transaction.
+const KEEP_ON_NUKE: [str; 4] = ["queue_controls", "devices", "pats", "audit_logs"]
+
+priv fn ops_nuke(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let now = arg(h, args, "now").num().to_i64()
+    let steps: Vec<Step> = [step("PRAGMA defer_foreign_keys = ON", [])]
+    let emptied: i64 = 0
+    for t in w.tables {
+        if !KEEP_ON_NUKE.any({ k => k == t.name }) { steps.push(step("DELETE FROM \"${t.name}\"", [])); emptied = emptied + 1 }
+    }
+    steps.push(step("DELETE FROM sqlite_sequence", []))
+    steps.push(step("UPDATE queue_controls SET updated_at = ? WHERE id = 1", [int(now)]))
+    let _ = put(steps)?
+    std.sys.Stdio.eprintln("nuke: emptied $emptied tables")
+    pack(mut h, [("deleted", vein.Val.Bool(true))])
+}
+
+/// Whether this caller may invoke this operation in its space: admins always; otherwise the
+/// caller's membership role must cover the verb (read >= viewer, write >= member, delete = admin).
+/// Operations with no determinable space fall back to the route's own `needs` (already checked).
+pub fn ops_may(w: World, mut h: vein.Heap, r: Route, args: Vec<(str, vein.Val)>, me_name: str, is_admin: bool) -> bool needs { Data, std.sys.Fs } {
+    if is_admin { return true }
+    let space = ops_space_of(w, mut h, r.clone(), args)
+    if space.is_empty() { return true }
+    let rank = member_role(w, mut h, space.clone(), me_name)
+    let need: i64 = if r.method is .Get { 1 } else if r.verb == "DELETE" { 3 } else { 2 }
+    rank >= need
+}
+
+// ── File-kind writes ───────────────────────────────────────────────────────────────────────────────
+
+/// Every YAML document of one kind with its file path (placement is a recommendation, so scan them all).
+priv fn ops_scan(w: World, mut h: vein.Heap, kind: str) -> Vec<(vein.Val, str)> needs { std.sys.Fs } {
+    let out: Vec<(vein.Val, str)> = []
+    for e in std.fs_ops.walk_dir(w.files.clone()) ?? [] {
+        if !e.path.ends_with(".yaml") && !e.path.ends_with(".yml") { continue }
+        let text = (try std.sys.Fs.read_text(e.path.clone())).ok() ?? ""
+        if text.is_empty() { continue }
+        let (docs, _) = docs_of(mut h, text)
+        for i in 0..docs.len() { let d = docs[i]; if h.field_str(d, "kind") == kind { out.push((d, e.path.clone())) } }
+    }
+    out
+}
+
+priv fn kind_dir(kind: str, space: str, team: str, name: str) -> str {
+    match kind {
+        "Space" => "spaces/$team/$name.yaml",
+        "Agent" => "spaces/$space/agents/$name.yaml",
+        "List" => "spaces/$space/lists/$name.yaml",
+        "Workflow" => "spaces/$space/workflows/$name.yaml",
+        "Automation" => "spaces/$space/automations/$name.yaml",
+        "Judge" => "spaces/$space/judges/$name.yaml",
+        "Benchmark" => "spaces/$space/benchmarks/$name.yaml",
+        "Exercise" => "spaces/$space/exercises/$name.yaml",
+        _ => "spaces/$space/$name.yaml",
+    }
+}
+
+/// Creates or replaces one definition file from its spec body (the `doc` input), enveloped.
+priv fn ops_write_file(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs } fails { Stop } {
+    let kind = arg_str(h, args, "kind")
+    let name = arg_str(h, args, "name")
+    let space = arg_str(h, args, "space")
+    let team = arg_str(h, args, "team")
+    if name.is_empty() { fail refuse("name_needed") }
+    if kind == "Space" && team.is_empty() { fail refuse("space_needed") }
+    if kind != "Space" && space.is_empty() { fail refuse("space_needed") }
+    let doc = arg(h, args, "doc")
+    if !(doc is .Obj { .. }) { fail refuse("doc_needed") }
+    let meta_pairs: Vec<(str, vein.Val)> = [("name", h.str(name.clone()))]
+    let dn = arg_str(h, args, "displayName")
+    if !dn.is_empty() { meta_pairs.push(("displayName", h.str(dn))) }
+    if kind == "Space" { meta_pairs.push(("team", h.str(team.clone()))) } else { meta_pairs.push(("space", h.str(space.clone()))) }
+    let desc = arg_str(h, args, "description")
+    if !desc.is_empty() { meta_pairs.push(("description", h.str(desc))) }
+    let full = pack(mut h, [("apiVersion", h.str("chat/v1")), ("kind", h.str(kind.clone())), ("metadata", pack(mut h, meta_pairs.clone())), ("spec", doc)])
+    let rel = kind_dir(kind.clone(), space.clone(), team.clone(), name.clone())
+    let path = place(w.files.clone(), rel.clone()) ?? fail refuse("bad_path")
+    let dir = match (try path.rfind("/")) { .Ok(at) => path[0..at].clone(), .Err(_) => path.clone() }
+    std.sys.Fs.make_dir_all(dir.clone()) catch { e => fail Stop.Broken { why: "${e}" } }
+    write_yaml(h, path.clone(), full)?
+    pack(mut h, [("path", h.str(rel)), ("kind", h.str(kind.clone())), ("name", h.str(name.clone()))])
+}
+
+priv fn ops_delete_file(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs } fails { Stop } {
+    let kind = arg_str(h, args, "kind")
+    let name = arg_str(h, args, "name")
+    let space = arg_str(h, args, "space")
+    for (d, path) in ops_scan(w, mut h, kind.clone()) {
+        let meta = h.field(d, "metadata")
+        let composite = { let t = h.field_str(meta, "team"); let n = h.field_str(meta, "name"); if t.is_empty() { n } else { "$t/$n" } }
+        if h.field_str(meta, "name") == name && (space.is_empty() || h.field_str(meta, "space") == space || composite == space) {
+            std.sys.Fs.remove(path.clone()) catch { e => fail Stop.Broken { why: "${e}" } }
+            return pack(mut h, [("deleted", vein.Val.Bool(true)), ("path", h.str(path.clone()))])
+        }
+    }
+    fail refuse("file_missing")
+}
+
+// ── Engine-backed operations ───────────────────────────────────────────────────────────────────────
+
+/// Creates a task, inheriting the List's workflow when the caller did not choose one.
+priv fn b64_val(c: u8) -> Option<u8> {
+    if c >= 'A' && c <= 'Z' { .Some(c - 'A') }
+    else if c >= 'a' && c <= 'z' { .Some(c - 'a' + 26) }
+    else if c >= '0' && c <= '9' { .Some(c - '0' + 52) }
+    else if c == '+' { .Some(62) }
+    else if c == '/' { .Some(63) }
+    else { .None }
+}
+
+priv fn b64_decode(s: str) -> Option<Vec<u8>> {
+    let out = std.bytes.Bytes.new()
+    let acc: u64 = 0
+    let bits: u64 = 0
+    let b: [u8] = s
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        i += 1
+        if c == '=' { break }
+        if c == '\n' || c == '\r' || c == ' ' || c == '\t' { continue }
+        let v = b64_val(c) ?? return .None
+        acc = (acc << 6) | v.to_u64()
+        bits += 6
+        if bits >= 8 {
+            bits -= 8
+            out.push_byte(((acc >> bits) & 255).to_u8())
+        }
+    }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+priv fn upload_basename(raw: str) -> str {
+    let s = raw.replace("\\", "/")
+    let parts = s.split("/")
+    if parts.is_empty() { "" } else { parts[parts.len() - 1].trim().clone() }
+}
+
+priv fn safe_upload_name(raw: str) -> str {
+    let base = upload_basename(raw)
+    let b: [u8] = base
+    let out = std.bytes.Bytes.new()
+    for i in 0..b.len() {
+        let c = b[i]
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' { out.push_byte(c) } else { out.push_byte('_') }
+    }
+    let s = std.bytes.Bytes.into_str_lossy(move out)
+    if s.is_empty() || s == "." || s == ".." { return "upload".clone() }
+    if s.starts_with(".") { return "file$s" }
+    s
+}
+
+/// Uploads a base64 data-URL file as a new artifact.
+priv fn ops_artifact_upload(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let space = arg_str(h, args, "space")
+    let raw_name = arg_str(h, args, "name").trim().clone()
+    let data = arg_str(h, args, "data")
+    let task_id = arg(h, args, "task_id").num().to_i64()
+    let chat_id = arg(h, args, "chat_id").num().to_i64()
+    let run_id = arg(h, args, "workflow_run_id").num().to_i64()
+    if space.is_empty() || raw_name.is_empty() { fail refuse("upload_bad") }
+    let comma = match (try data.find(",")) { .Ok(c) => c, .Err(_) => fail refuse("upload_bad") }
+    let head = data[0..comma].clone()
+    if !head.starts_with("data:") || !head.contains(";base64") { fail refuse("upload_bad") }
+    let meta_mime = { let rest = head[5..head.len()].clone(); let semi = match (try rest.find(";")) { .Ok(c) => c, .Err(_) => rest.len() }; rest[0..semi].clone() }
+    let payload = data[comma + 1..data.len()].clone()
+    let bytes = match b64_decode(payload) { .Some(v) => v, .None => fail refuse("upload_bad") }
+    let display = upload_basename(raw_name)
+    let display = if display.is_empty() { "upload".clone() } else { display }
+    let safe = safe_upload_name(display.clone())
+    let (k0, m0) = mime_for(display.clone())
+    let mime = if !meta_mime.is_empty() && meta_mime != "application/octet-stream" { meta_mime.clone() } else { m0 }
+    let kind = if k0 != "file" { k0 } else if mime.starts_with("image/") { "image".clone() } else if mime.starts_with("video/") { "video".clone() } else if mime.starts_with("audio/") { "audio".clone() } else { "file".clone() }
+    let now = arg(h, args, "now").num().to_i64()
+    let dir = if run_id > 0 { "artifacts/run-$run_id".clone() } else if task_id > 0 { "artifacts/task-$task_id".clone() } else if chat_id > 0 { "artifacts/chat-$chat_id".clone() } else { "artifacts".clone() }
+    let rel = "$dir/$now-$safe"
+    let full = "${w.files}/$rel"
+    std.sys.Fs.make_dir_all("${w.files}/$dir") catch { e => fail Stop.Broken { why: "could not make artifacts folder: ${e}" } }
+    let size = bytes.len().to_i64()
+    std.sys.Fs.write(full, bytes) catch { e => fail Stop.Broken { why: "could not write upload: ${e}" } }
+    let made = put([step("INSERT INTO artifacts (space, task_id, chat_id, workflow_run_id, kind, name, mime_type, size_bytes, storage_path, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload', ?, ?) RETURNING id",
+        [t(space), if task_id > 0 { int(task_id) } else { bsqlite.OwnedVal.Null }, if chat_id > 0 { int(chat_id) } else { bsqlite.OwnedVal.Null }, if run_id > 0 { int(run_id) } else { bsqlite.OwnedVal.Null }, t(kind.clone()), t(display.clone()), t(mime), int(size), t(rel), int(now), int(now)])])?
+    let aid = cell_num(made.items[0][0]).to_i64()
+    pack(mut h, [("id", vein.Val.Num(aid.to_f64())), ("name", h.str(display)), ("kind", h.str(kind)), ("size_bytes", vein.Val.Num(size.to_f64()))])
+}
+
+/// Deletes one artifact row and its stored file, when it has one.
+priv fn ops_artifact_delete(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let id = arg(h, args, "id").num().to_i64()
+    let rows = ask_now("SELECT coalesce(storage_path, '') FROM artifacts WHERE id = ?", [int(id)])?
+    if rows.is_empty() { fail refuse("artifact_missing") }
+    let sp = cell_str(rows[0][0])
+    let _ = put([step("DELETE FROM artifacts WHERE id = ?", [int(id)])])?
+    if !sp.is_empty() && !sp.contains("..") && !sp.starts_with("/") {
+        let _ = (try std.sys.Fs.remove("${w.files}/$sp")).ok()
+    }
+    pack(mut h, [("deleted", vein.Val.Bool(true))])
+}
+
+/// The artifacts and pull request of a task: linked to the task, its chat, or any of its workflow runs.
+priv fn ops_task_artifacts(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
+    let id = arg(h, args, "id").num().to_i64()
+    let rows = ask_now("SELECT coalesce(workflow_run_id, 0), coalesce(chat_id, 0), coalesce(space, '') FROM tasks WHERE id = ?", [int(id)])?
+    let run_id = if rows.is_empty() { 0 } else { cell_num(rows[0][0]).to_i64() }
+    let chat_id = if rows.is_empty() { 0 } else { cell_num(rows[0][1]).to_i64() }
+    let artifacts: Vec<vein.Val> = []
+    for r in ask_now("SELECT id, kind, name, coalesce(mime_type, ''), coalesce(storage_path, ''), coalesce(external_url, ''), coalesce(source, ''), size_bytes, pull_request_id, created_at FROM artifacts WHERE (task_id = ? AND ? > 0) OR (chat_id = ? AND ? > 0) OR (workflow_run_id = ? AND ? > 0) OR workflow_run_id IN (SELECT id FROM workflow_runs WHERE task_id = ?) ORDER BY id DESC LIMIT 100",
+        [int(id), int(id), int(chat_id), int(chat_id), int(run_id), int(run_id), int(id)])? {
+        artifacts.push(artifact_val(mut h, r))
+    }
+    let prrows = if run_id > 0 {
+        ask_now("SELECT p.id, p.number, p.title, p.state, p.repo_path, p.source_branch, p.target_branch FROM pull_requests p JOIN workflow_runs r ON r.pull_request_id = p.id WHERE r.id = ? LIMIT 1", [int(run_id)])?
+    } else {
+        ask_now("SELECT p.id, p.number, p.title, p.state, p.repo_path, p.source_branch, p.target_branch FROM pull_requests p JOIN workflow_runs r ON r.pull_request_id = p.id WHERE r.task_id = ? ORDER BY r.id DESC LIMIT 1", [int(id)])?
+    }
+    let pr: vein.Val = if prrows.is_empty() { vein.Val.Null } else {
+        let r = prrows[0]
+        pack(mut h, [("id", vein.Val.Num(cell_num(r[0]))), ("number", vein.Val.Num(cell_num(r[1]))), ("title", h.str(cell_str(r[2]))),
+            ("state", h.str(cell_str(r[3]))), ("repo_path", h.str(cell_str(r[4]))), ("source_branch", h.str(cell_str(r[5]))),
+            ("target_branch", h.str(cell_str(r[6])))])
+    }
+    let _ = rows
+    pack(mut h, [("artifacts", h.list(artifacts)), ("pr", pr)])
+}
+
+priv fn ops_task_create(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let space = arg_str(h, args, "space").trim().clone()
+    let list = arg_str(h, args, "list").trim().clone()
+    let summary = arg_str(h, args, "summary")
+    let description = arg_str(h, args, "description")
+    let kanban = { let k = arg_str(h, args, "kanban"); if k.is_empty() { "backlog" } else { k } }
+    let wf_given = arg_str(h, args, "workflow").trim().clone()
+    let ld = list_doc_of(w, mut h, space.clone(), list.clone())
+    let spec = if ld is .Null { pack(mut h, []) } else { h.field(ld, "spec") }
+    let workflow = if wf_given.is_empty() { h.field_str(spec, "workflow").trim().clone() } else { wf_given.clone() }
+    let delegate_username = arg_str(h, args, "delegate_username")
+    let delegate_agent = arg_str(h, args, "delegate_agent")
+    let external_source = arg_str(h, args, "external_source")
+    let external_key = arg_str(h, args, "external_key")
+    let comment = arg_str(h, args, "comment")
+    let now = arg(h, args, "now").num().to_i64()
+    let me_name = arg_str(h, args, "me_name")
+    let rows = put([step("INSERT INTO tasks (space, list, summary, description, kanban, workflow, delegate_username, delegate_agent, external_source, external_key, created_by, created_at, updated_at, last_transition_at) VALUES (?, ?, ?, ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, ?) RETURNING id",
+        [t(space.clone()), t(list.clone()), t(summary.clone()), t(description.clone()), t(kanban.clone()), t(workflow.clone()), t(delegate_username.clone()), t(delegate_agent.clone()), t(external_source.clone()), t(external_key.clone()), t(me_name.clone()), int(now), int(now), int(now)])])?
+    let task_id = cell_num(rows.items[0][0]).to_i64()
+    let changes = pack(mut h, [("summary", pack(mut h, [("from", vein.Val.Null), ("to", h.str(summary.clone()))])), ("description", pack(mut h, [("from", vein.Val.Null), ("to", h.str(description.clone()))])), ("kanban", pack(mut h, [("from", vein.Val.Null), ("to", h.str(kanban.clone()))])), ("workflow", pack(mut h, [("from", vein.Val.Null), ("to", if workflow.is_empty() { vein.Val.Null } else { h.str(workflow.clone()) })]))])
+    let _ = put([step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, nullif(?, ''), ?, ?, ?)", [int(task_id), t(me_name.clone()), t(comment), t(h.json_str(changes)), int(now)])])?
+    rows_as(mut h, "SELECT * FROM tasks WHERE id = ?", [int(task_id)], [("tags", "json"), ("stakeholders", "json")])?
+}
+
+priv fn ops_create_chat(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Clock } fails { Stop } {
+    let space = arg_str(h, args, "space")
+    let title = arg_str(h, args, "title")
+    let task_id = arg(h, args, "task_id").num().to_i64()
+    let agent = arg_str(h, args, "agent")
+    let me_name = arg_str(h, args, "me_name")
+    let now = arg(h, args, "now").num().to_i64()
+    let rows = put([step("INSERT INTO chats (space, title, task_id, state, created_by, created_at, updated_at) VALUES (?, ?, ?, 'idle', ?, ?, ?) RETURNING id",
+        [t(space.clone()), t(title.clone()), if task_id > 0 { int(task_id) } else { bsqlite.OwnedVal.Null }, t(me_name.clone()), int(now), int(now)])])?
+    let chat_id = cell_num(rows.items[0][0]).to_i64()
+    let steps: Vec<Step> = [step("INSERT INTO chat_participants (chat_id, username, seat) VALUES (?, ?, 0)", [int(chat_id), t(me_name.clone())])]
+    if !agent.is_empty() { steps.push(step("INSERT INTO chat_participants (chat_id, agent, seat) VALUES (?, ?, 1)", [int(chat_id), t(agent.clone())])) }
+    let _ = put(steps)?
+    rows_as(mut h, "SELECT * FROM chats WHERE id = ?", [int(chat_id)], [])?
+}
+
+priv fn ops_chat_phrases(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Clock } fails { Stop } {
+    let id = arg(h, args, "id").num().to_i64()
+    let phrases = arg(h, args, "phrases")
+    if !(phrases is .List { .. }) { fail refuse("phrases_bad") }
+    let clean: Vec<vein.Val> = []
+    for i in 0..phrases.len() {
+        let p = h.at(phrases, i)
+        if !(p is .Str { .. }) { fail refuse("phrases_bad") }
+        let s = h.text_of(p).trim().clone()
+        if !s.is_empty() { clean.push(h.str(s)) }
+    }
+    let now = arg(h, args, "now").num().to_i64()
+    let exists = ask_now("SELECT id FROM chats WHERE id = ?", [int(id)])?
+    if exists.is_empty() { fail refuse("chat_missing") }
+    let _ = put([step("UPDATE chats SET phrases = ?, updated_at = ? WHERE id = ?", [t(h.json_str(h.list(clean))), int(now), int(id)])])?
+    rows_as(mut h, "SELECT * FROM chats WHERE id = ?", [int(id)], [("phrases", "json")])?
+}
+
+priv fn ops_start_workflow(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let space = arg_str(h, args, "space")
+    let workflow = arg_str(h, args, "workflow")
+    let params = h.parse(arg_str(h, args, "params")) ?? vein.Val.Null
+    let task_id = arg(h, args, "task_id").num().to_i64()
+    let run_id = start_workflow_run(w, mut h, space.clone(), workflow.clone(), params, task_id, arg_str(h, args, "me_name"), arg_str(h, args, "prompt"))?
+    rows_as(mut h, "SELECT * FROM workflow_runs WHERE id = ?", [int(run_id)], [("params", "json")])?
+}
+
+priv fn ops_stop_workflow(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Clock } fails { Stop } {
+    let id = arg(h, args, "id").num().to_i64()
+    let now = arg(h, args, "now").num().to_i64()
+    let _ = put([step("UPDATE workflow_runs SET state = 'aborted', ended_at = ?, updated_at = ? WHERE id = ? AND state IN ('queued', 'running', 'blocked')", [int(now), int(now), int(id)])])?
+    rows_as(mut h, "SELECT * FROM workflow_runs WHERE id = ?", [int(id)], [("params", "json")])?
+}
+
+priv fn ops_fire(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let space = arg_str(h, args, "space")
+    let name = arg_str(h, args, "name")
+    let payload = h.parse(arg_str(h, args, "payload")) ?? vein.Val.Null
+    for d in yaml_docs_of(w, mut h, "Automation") {
+        let meta = h.field(d, "metadata")
+        if h.field_str(meta, "space") == space && h.field_str(meta, "name") == name {
+            return fire_automation(w, mut h, d, "manual", payload, arg(h, args, "now").num().to_i64(), 0)?
+        }
+    }
+    fail refuse("automation_missing")
+}
+
+priv fn ops_apply_suggestion(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let id = arg(h, args, "id").num().to_i64()
+    let rows = ask_now("SELECT space, workflow, problem, solution FROM suggestions WHERE id = ?", [int(id)])?
+    if rows.is_empty() { fail refuse("suggestion_missing") }
+    let (space, workflow, problem, solution) = (cell_str(rows[0][0]), cell_str(rows[0][1]), cell_str(rows[0][2]), cell_str(rows[0][3]))
+    let prompt = "Self-improvement cycle: apply the following suggestion.\n\n## Problem\n$problem\n\n## Solution\n$solution"
+    let params_obj = pack(mut h, [])
+    let run_id = start_workflow_run(w, mut h, space.clone(), workflow.clone(), params_obj, 0, arg_str(h, args, "me_name"), prompt.clone())?
+    pack(mut h, [("suggestion_id", vein.Val.Num(id.to_f64())), ("workflow_run_id", vein.Val.Num(run_id.to_f64()))])
+}
+
+priv fn ops_start_benchmark(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let space = arg_str(h, args, "space")
+    let name = arg_str(h, args, "name")
+    let doc: vein.Val = vein.Val.Null
+    for d in yaml_docs_of(w, mut h, "Benchmark") {
+        let meta = h.field(d, "metadata")
+        if h.field_str(meta, "space") == space && h.field_str(meta, "name") == name { doc = d }
+    }
+    if doc is .Null { fail refuse("benchmark_missing") }
+    let spec = h.field(doc, "spec")
+    let now = arg(h, args, "now").num().to_i64()
+    let sha = "${vein.hash_bytes(3, h.json_str(doc))}"
+    let bp = h.field(spec, "blueprint")
+    let workflow = h.field_str(bp, "workflow")
+    let inserted = put([step("INSERT INTO benchmark_runs (space, workflow, suite, state, configs, judges, definition_sha, created_by, started_at, created_at, updated_at) VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        [t(space.clone()), if workflow.is_empty() { bsqlite.OwnedVal.Null } else { t(workflow.clone()) }, t(name.clone()), t(h.json_str(h.field(spec, "benchmarks"))), t(h.json_str(h.field(spec, "judges"))), t(sha.clone()), t(arg_str(h, args, "me_name")), int(now), int(now), int(now)])])?
+    let run_id = cell_num(inserted.items[0][0]).to_i64()
+    let trials = { let t0 = h.field(spec, "trials").num().to_i64(); if t0 < 1 { 1 } else { t0 } }
+    let configs = h.field(spec, "benchmarks")
+    let exercises = h.field(spec, "exercises")
+    let steps: Vec<Step> = []
+    let count: i64 = 0
+    for ci in 0..configs.len() {
+        let cfg = h.at(configs, ci)
+        let cname = h.field_str(cfg, "name")
+        let workers = h.field(cfg, "workers")
+        for ei in 0..exercises.len() {
+            let ex = h.text_of(h.at(exercises, ei))
+            for att in 0..trials {
+                let (an, amodel) = if workers.len() > 0 { (h.field_str(h.at(workers, 0), "worker"), h.field_str(h.at(workers, 0), "model")) } else { ("", "") }
+                steps.push(step("INSERT INTO benchmark_trials (benchmark_run_id, config_name, agent, model, exercise, attempt, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
+                    [int(run_id), t(cname), t(an), t(amodel), t(ex), int(att + 1), int(now), int(now)]))
+                count += 1
+            }
+        }
+    }
+    if !steps.is_empty() { let _ = put(steps)? }
+    let _ = put([step("UPDATE benchmark_runs SET tasks_count = ? WHERE id = ?", [int(count), int(run_id)])])?
+    rows_as(mut h, "SELECT * FROM benchmark_runs WHERE id = ?", [int(run_id)], [("configs", "json"), ("judges", "json")])?
+}
+
+/// Retracts one not-yet-answered user message (dequeue) and idles the chat when no unanswered
+/// user message remains. Answered messages (a later assistant/tool/internal event) cannot be removed.
+priv fn ops_dequeue_chat(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Clock } fails { Stop } {
+    let chat_id = arg(h, args, "id").num().to_i64()
+    let event_id = arg(h, args, "event").num().to_i64()
+    let now = arg(h, args, "now").num().to_i64()
+    let evs = ask_now("SELECT id, kind FROM chat_events WHERE chat_id = ? ORDER BY id", [int(chat_id)])?
+    let kind = { let r = evs.find({ r => cell_num(r[0]) == event_id.to_f64() }); match r { .Some(row) => cell_str(row[1]), .None => "" } }
+    if kind != "user" { return pack(mut h, [("removed", vein.Val.Bool(false))]) }
+    // An answer (assistant, tool call/result, internal note) after this message means it was answered.
+    let answered = evs.any({ r => cell_num(r[0]) > event_id.to_f64() && (cell_str(r[1]) == "assistant" || cell_str(r[1]) == "tool_call" || cell_str(r[1]) == "tool_result" || cell_str(r[1]) == "internal") })
+    if answered { return pack(mut h, [("removed", vein.Val.Bool(false))]) }
+    // The removed event may be the branch tip; step the pointer back to its parent first (the FK
+    // on chats.current_event_id forbids deleting an event it names).
+    let prow = ask_now("SELECT parent_id FROM chat_events WHERE id = ?", [int(event_id)])?
+    let parent_id = if prow.is_empty() { bsqlite.OwnedVal.Null } else { prow[0][0].clone() }
+    let _ = put([step("UPDATE chats SET current_event_id = ? WHERE id = ? AND current_event_id = ?", [parent_id.clone(), int(chat_id), int(event_id)]),
+        step("DELETE FROM chat_events WHERE id = ? AND chat_id = ?", [int(event_id), int(chat_id)])])?
+    // Idle the chat when no unanswered user message is left.
+    let left = ask_now("SELECT id, kind FROM chat_events WHERE chat_id = ? ORDER BY id", [int(chat_id)])?
+    let pending = false
+    for i in 0..left.len() {
+        if cell_str(left[i][1]) != "user" { continue }
+        let eid = cell_num(left[i][0])
+        let got_answer = left.any({ r => cell_num(r[0]) > eid && (cell_str(r[1]) == "assistant" || cell_str(r[1]) == "tool_call" || cell_str(r[1]) == "tool_result" || cell_str(r[1]) == "internal") })
+        if !got_answer { pending = true }
+    }
+    if !pending { let _ = put([step("UPDATE chats SET state = 'idle', updated_at = ? WHERE id = ? AND state = 'running'", [int(now), int(chat_id)])])? }
+    pack(mut h, [("removed", vein.Val.Bool(true))])
+}
+
+/// Records a user message in a chat and marks it running for the engine to answer.
+priv fn ops_send_chat(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Clock } fails { Stop } {
+    let chat_id = arg(h, args, "id").num().to_i64()
+    let text = arg_str(h, args, "text")
+    let image = arg_str(h, args, "image")
+    let reply_to = arg_str(h, args, "reply_to")
+    let reply_event = arg_str(h, args, "reply_event")
+    let now = arg(h, args, "now").num().to_i64()
+    let tip = branch_tip(w, chat_id)
+    let content = if text.is_empty() && !image.is_empty() { "[image]" } else { text.clone() }
+    let pairs: Vec<(str, vein.Val)> = [("content", h.str(content))]
+    if !image.is_empty() { pairs.push(("image", h.str(image.clone()))) }
+    if !reply_to.is_empty() { pairs.push(("reply_to", h.str(reply_to.clone()))) }
+    if !reply_event.is_empty() { pairs.push(("reply_event", h.str(reply_event.clone()))) }
+    let payload = h.json_str(pack(mut h, pairs))
+    let urows = put([step("INSERT INTO chat_events (chat_id, parent_id, kind, payload, occurred_at) VALUES (?, ?, 'user', ?, ?) RETURNING id", [int(chat_id), if tip > 0 { int(tip) } else { bsqlite.OwnedVal.Null }, t(payload), int(now)])])?
+    let uid = if urows.items.is_empty() { 0 } else { cell_num(urows.items[0][0]).to_i64() }
+    let _ = put([step("UPDATE chats SET state = 'running', current_event_id = ?, updated_at = ? WHERE id = ?", [int(uid), int(now), int(chat_id)])])?
+    rows_as(mut h, "SELECT * FROM chat_events WHERE chat_id = ? ORDER BY id DESC LIMIT 1", [int(chat_id)], [("payload", "json")])?
+}
+
+/// The HTTP answer for an ops route, re-rendered as YAML or a Markdown table when `?format=` asks for it.
+pub fn ops_format_answer(r: Route, c: hyper.Ctx, text: str, status: u16) -> Option<http.Response> {
+    let fmt = format_of(c)
+    if fmt != "yaml" && fmt != "table" { return .None }
+    let hh = r.heap.clone()
+    let v = hh.parse(text) ?? vein.Val.Null
+    let rendered = ops_render(mut hh, v, fmt.clone())
+    let ctype = if fmt == "yaml" { "text/yaml" } else { "text/markdown" }
+    .Some(http.Response.text(status, rendered).with_content_type(ctype))
+}
+
+/// Writes the audit row for one successful ops invocation (best effort: audit never blocks the answer).
+pub fn ops_audit(mut h: vein.Heap, args: Vec<(str, vein.Val)>, r: Route, me_name: str) needs { Data } {
+    let nowv = arg(h, args.clone(), "now")
+    let _ = (try put([step("INSERT INTO audit_logs (acted_at, acted_by, acted_as, action, detail) VALUES (?, ?, '', ?, ?)", [int(nowv.num().to_i64()), t(me_name), t(r.id()), t(r.path.clone())])])).ok()
+}

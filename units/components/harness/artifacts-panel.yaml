@@ -1,0 +1,137 @@
+component: artifacts-panel
+group: Inference
+doc: "One Attachments area for a run or task: pull requests, media and files, with upload button and file drop."
+width: 320px
+props:
+  artifacts: {type: list, default: [], doc: "Artifacts {id, kind, name, url, size_bytes}."}
+  pr: {type: any, default: null, doc: "The run's pull request {id, number, title, state}, or null."}
+  empty: {type: str, default: "No attachments yet.", doc: "Text shown when there are no attachments."}
+  media_mode: {type: str, default: tile, doc: "Media view mode: tile or thumb."}
+emits:
+  open_media: "{index, items}, an image or video to show in the lightbox."
+  media: "{group, mode}, the media view mode changed."
+  upload: "{name, size, data}, a file to upload as an artifact."
+  delete: "{id}, the artifact to delete."
+state:
+  closed: false
+  prs_closed: false
+  media: "=media_mode"
+  pending_id: 0
+  pending_name: ""
+derive:
+  images: "filter(artifacts ?? [], a => a.kind == 'image' && a.url)"
+  videos: "filter(artifacts ?? [], a => a.kind == 'video' && a.url)"
+  visuals: "images + videos"
+  files: "filter(artifacts ?? [], a => !contains(['image', 'video'], a.kind))"
+  prs: "pr ? [pr] : []"
+  total: "len(artifacts ?? [])"
+on:
+  toggle: "set closed = !closed"
+  toggle_prs: "set prs_closed = !prs_closed"
+  set_mode(m): |
+    set media = m
+    emit media {group: 'media', mode: m}
+  file_pick: "when event.name && event.data: emit upload {name: event.name, size: event.size, data: event.data}"
+  open_media(i): "emit open_media {index: i, items: visuals}"
+  ask_delete(id, name): |
+    set pending_id = id
+    set pending_name = name
+  cancel_delete: |
+    set pending_id = 0
+    set pending_name = ''
+  delete_action: |
+    when event.name == 'delete' && pending_id: emit delete {id: pending_id}
+    set pending_id = 0
+    set pending_name = ''
+template: |
+  <div class="ap-wrap">
+    <div :if="len(prs) > 0" class="rd-group">
+      <div class="rd-ghead"><button class="rd-gtoggle" type="button" @click="toggle_prs"><i class="ph {prs_closed ? 'ph-caret-right' : 'ph-caret-down'}"/><span>Pull requests</span><span class="rd-gcount">{len(prs)}</span></button></div>
+      <div :if="!prs_closed" class="rd-gbody"><div class="rd-chips"><a :for="p in prs" :key="p.id" class="art-chip art-pr" href={'/prs/' + p.id} title={p.title}><i class="ph ph-git-pull-request"/><span class="art-pr-num">#{p.number}</span><span class="art-pr-title">{p.title}</span><PrStatePill state={p.state} small/></a></div></div>
+    </div>
+    <div class="ap" data-file-drop @change="file_pick">
+      <div class="rd-ghead">
+        <button type="button" class="rd-gtoggle" @click="toggle"><i class="ph {closed ? 'ph-caret-right' : 'ph-caret-down'}"/><i class="ph ph-paperclip"/><span>Attachments</span></button>
+        <span class="rd-gcount">{total}</span>
+        <div :if="len(visuals) > 0" class="rd-viewtog"><button type="button" class="rd-vbtn {media == 'tile' ? 'is-on' : ''}" title="Tiled view" @click="set_mode('tile')"><i class="ph ph-squares-four"/></button><button type="button" class="rd-vbtn {media == 'thumb' ? 'is-on' : ''}" title="Thumbnail view" @click="set_mode('thumb')"><i class="ph ph-image-square"/></button></div>
+        <label class="rd-add" title="Upload an attachment" aria-label="Upload an attachment"><i class="ph ph-plus"/><input class="rd-file-input" type="file" @change="file_pick"/></label>
+      </div>
+      <div :if="!closed" class="rd-gbody ap-body">
+        <p :if="total == 0" class="rd-empty">{empty}</p>
+        <div :if="len(visuals) > 0" class="ap-list ap-media-list">
+          <div :for="a, i in visuals" :key="a.id" class="rd-media-box {media == 'thumb' ? 'is-thumb' : 'is-tile'}">
+            <button type="button" class="rd-media-item" title={a.name} @click="open_media(i)"><img :if="a.kind == 'image'" src={a.url} alt={a.name} loading="lazy"/><video :else src={a.url} muted preload="metadata" playsinline="playsinline"/></button>
+            <button type="button" class="ap-badge" title="Delete attachment" aria-label="Delete attachment" @click="ask_delete(a.id, a.name)"><i class="ph ph-{a.kind == 'image' ? 'image' : 'video-camera'} ap-badge-kind"/><i class="ph ph-trash ap-badge-trash"/></button>
+          </div>
+        </div>
+        <div :if="len(files) > 0" class="ap-list ap-file-list">
+          <div :for="a in files" :key="a.id" class="art-chip art-file">
+            <a class="art-file-link" href={a.url} target="_blank" rel="noopener"><i class="ph ph-file"/><span class="art-name">{a.name}</span></a>
+            <span class="art-size">{bytes(a.size_bytes ?? 0)}</span>
+            <button type="button" class="ap-file-del" title="Delete attachment" aria-label="Delete attachment" @click="ask_delete(a.id, a.name)"><i class="ph ph-trash"/></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <Modal :if="pending_id" title="Delete attachment?" actions={[{name: 'cancel', label: 'Cancel'}, {name: 'delete', label: 'Delete', primary: true}]} @close="cancel_delete" @action="delete_action">
+      <p class="ap-confirm">Delete {pending_name}? This cannot be undone.</p>
+    </Modal>
+  </div>
+css: |
+  .ap-wrap { display: flex; flex-direction: column; gap: 6px; }
+  .ap { display: flex; flex-direction: column; gap: 6px; }
+  .rd-group { display: flex; flex-direction: column; gap: 6px; }
+  .rd-ghead { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .rd-gtoggle { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 3px 4px; border: 0; background: transparent; color: var(--gray-dim); font: inherit; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; text-align: left; cursor: pointer; }
+  .rd-gtoggle:hover { color: var(--text); }
+  .rd-gtoggle > .ph { font-size: 12px; }
+  .rd-gcount { margin-left: 0; font-size: 10px; font-weight: 700; color: var(--gray-dim); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); text-transform: none; }
+  .rd-add { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text); cursor: pointer; }
+  .rd-add:hover { border-color: var(--line-2); }
+  .rd-add .ph { font-size: 12px; }
+  .rd-file-input { display: none; }
+  .rd-gbody { display: flex; flex-direction: column; gap: 4px; }
+  .ap-body { gap: 8px; }
+  .rd-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .ap-list { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; }
+  .ap-prs { width: 100%; }
+  .art-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 11.5px; text-align: left; cursor: pointer; text-decoration: none; }
+  .art-chip:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel-2)); }
+  .art-file { cursor: default; }
+  .art-file:hover { border-color: var(--border); background: var(--panel-2); }
+  .art-file-link { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: inherit; text-decoration: none; }
+  .ap-file-del { display: none; align-items: center; justify-content: center; width: 14px; height: 14px; padding: 0; border: 0; background: transparent; color: var(--pastel-red, #ef4444); cursor: pointer; }
+  .ap-file-del .ph { font-size: 12px; }
+  .art-file:hover .art-size { display: none; }
+  .art-file:hover .ap-file-del { display: inline-flex; }
+  .art-pr { width: 100%; }
+  .art-pr > .ph { color: var(--text); font-size: 14px; }
+  .art-pr-num { color: var(--gray-dim); font-family: var(--mono); font-size: 11px; }
+  .art-pr-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .art-file > .ph { font-size: 13px; color: var(--gray-dim); }
+  .art-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
+  .art-size { color: var(--gray-dim); font-size: 10px; }
+  .rd-viewtog { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .rd-vbtn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--gray-dim); cursor: pointer; font-size: 12px; }
+  .rd-vbtn + .rd-vbtn { border-left: 1px solid var(--border); }
+  .rd-vbtn.is-on { background: var(--panel-2); color: var(--text); }
+  .rd-media-box { position: relative; flex: none; width: 34px; height: 34px; }
+  .rd-media-box.is-thumb { width: 92px; height: 92px; }
+  .rd-media-item { display: block; overflow: hidden; border-radius: 6px; border: 0; background: var(--panel-2); height: 100%; width: 100%; line-height: 0; padding: 0; cursor: zoom-in; }
+  .rd-media-item img, .rd-media-item video { width: 100%; height: 100%; object-fit: cover; display: block; background: #000; }
+  .ap-badge { position: absolute; right: 2px; bottom: 2px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 6px; background: rgba(8, 8, 8, .8); color: rgba(255, 255, 255, .9); cursor: pointer; }
+  .rd-media-box.is-tile .ap-badge { display: none; }
+  .ap-badge .ph { font-size: 11px; }
+  .ap-badge-trash { display: none; }
+  .rd-media-box:hover .ap-badge-kind { display: none; }
+  .rd-media-box:hover .ap-badge-trash { display: inline-block; }
+  .rd-media-box:hover .ap-badge { color: var(--pastel-red, #ef4444); border-color: color-mix(in srgb, var(--pastel-red, #ef4444) 50%, var(--border)); }
+  .ap-confirm { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+  .rd-empty { margin: 0; font-size: 11.5px; color: var(--gray-dim); }
+states:
+  - name: Artifacts
+    props:
+      artifacts: [{id: 20027, kind: image, name: shot_beerguy.png, url: /api/artifacts/20027/file, size_bytes: 521567}, {id: 20026, kind: video, name: demo-beerguy-final-demo.mp4, url: /api/artifacts/20026/file, size_bytes: 23790292}]
+      pr: {id: 28, number: 26, title: "darkmarch: add Beer Guy enemy mob", state: open}
+  - name: Empty
+    props: {}

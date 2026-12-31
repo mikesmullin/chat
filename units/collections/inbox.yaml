@@ -4,11 +4,7 @@ icon: tray
 doc: What came in from other systems, in the look of Slack, a mail program or Jira.
 cover: {component: slack-message, state: "A message"}
 components:
-  - item-row
-  - item-card
   - slack-message
   - email-message
   - jira-ticket
-  - inbox-menu
-  - inbox-panel
   - delivery-row

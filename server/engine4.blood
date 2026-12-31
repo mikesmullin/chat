@@ -1,0 +1,1453 @@
+/// The v4 engine: chats are dispatched when they are running, workflow runs advance stage by stage,
+/// automations fire from cron scans and webhook deliveries. One queue: max_concurrent counts in-flight
+/// chat inferences only — bash-only stages never touch it. (Inference itself is synchronous on this loop,
+/// so slots are honored logically while replies serialize; the replay/mock brains schedule by answer_at instead.)
+namespace harness
+
+const LOOK4_MS: i64 = 100
+
+/// The loop the server runs: one engine loop for the v4 schema (there is no turns table).
+pub fn World.engine_loop(w: World) needs {Data, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, http.SseHub, std.tasks.Tasks, http.Client, std.sys.Process} fails { std.tasks.Cancelled } {
+    let cleaned: i64 = 0
+    let _ = w.stage_elapsed_backfill() catch { e => { std.sys.Stdio.eprintln("engine4 backfill: ${stop_why(e)}"); false } }
+    loop {
+        std.tasks.sleep(std.time.millis(LOOK4_MS))?
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        let moved = did("engine4", try w.engine4_tick(now))
+        if now - cleaned > 60_000 {
+            cleaned = now
+            let _ = w.sandbox_cleanup(now) catch { e => { std.sys.Stdio.eprintln("engine4: ${stop_why(e)}"); false } }
+        }
+        if moved { for topic in ["queue", "tasks", "chats", "workflows", "notices", "spaces", "agents", "lists", "blueprints", "automations", "sandboxes", "judgements", "suggestions", "benchmarks", "pull_requests", "artifacts", "auth"] { let _ = hyper.publish("vein", hyper.Event { data: "{\"topic\":\"$topic\"}", event: "data" }) } }
+    }
+}
+
+pub fn World.engine4_tick(w: World, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks} fails { Stop } {
+    let moved = w.automations_due(now)?
+    if w.replay && w.replay_feed(now)? { moved = true }
+    if w.workflow_resume(now)? { moved = true }
+    if w.tasks_pick(now)? { moved = true }
+    if w.chats_dispatch(now)? { moved = true }
+    moved
+}
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+// ── Small helpers ──────────────────────────────────────────────────────────────────────────────────
+
+/// `{{dotted.path}}` slots resolved against a payload (the Rust standalone-automation renderer).
+pub fn render_tpl(mut h: vein.Heap, tpl: str, payload: vein.Val) -> str {
+    let out = ""
+    let rest = tpl.clone()
+    while true {
+        let at = match (try rest.find("{{")) { .Ok(i) => i, .Err(_) => break }
+        let tail = rest[at + 2..rest.len()].clone()
+        let end = match (try tail.find("}}")) { .Ok(i) => i, .Err(_) => break }
+        out.push(rest[0..at].clone())
+        let key = tail[0..end].trim().clone()
+        let cur = payload
+        let good = true
+        for seg in key.split(".") { if seg.is_empty() { good = false } else { cur = h.field(cur, seg) } }
+        let text = if good { match cur { .Null => "", _ => h.text_of(cur) } } else { "" }
+        out.push(text.trim())
+        rest = tail[end + 2..tail.len()].clone()
+    }
+    out.push(rest)
+    out
+}
+
+/// The `.secrets.yaml` half of secret resolution, without the process environment (for webhook requests in workers, which cannot hold Env).
+pub fn resolve_secret_file(root: str, name: str) -> str needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text("$root/.secrets.yaml")).ok() ?? ""
+    if text.is_empty() { return "" }
+    let h = vein.Heap.new()
+    let doc = h.parse(text) ?? vein.Val.Null
+    h.field_str(doc, name)
+}
+
+/// A secret value by name: process environment first, then the gitignored `.secrets.yaml` in the data folder.
+pub fn resolve_secret(w: World, name: str) -> str needs { std.sys.Fs } {
+    if !name.is_empty() {
+        for (k, v) in w.envs { if k == name && !v.trim().is_empty() { return v.clone() } }
+        let text = (try std.sys.Fs.read_text("${w.files}/.secrets.yaml")).ok() ?? ""
+        if !text.is_empty() {
+            let h = vein.Heap.new()
+            let doc = h.parse(text) ?? vein.Val.Null
+            let got = h.field_str(doc, name)
+            if !got.trim().is_empty() { return got }
+        }
+    }
+    ""
+}
+
+// ── Blueprints ─────────────────────────────────────────────────────────────────────────────────────
+
+/// The blueprint document for (space, name), if one is on disk.
+pub fn blueprint_of(w: World, mut h: vein.Heap, space: str, name: str) -> Option<vein.Val> needs { std.sys.Fs } {
+    for d in yaml_docs_of(w, mut h, "Workflow") {
+        let meta = h.field(d, "metadata")
+        if h.field_str(meta, "space") == space && h.field_str(meta, "name") == name { return .Some(d) }
+    }
+    .None
+}
+
+priv fn bp_stages(mut h: vein.Heap, bp: vein.Val) -> Vec<vein.Val> {
+    let out: Vec<vein.Val> = []
+    let spec = h.field(bp, "spec")
+    let stages = h.field(spec, "stages")
+    for i in 0..stages.len() { bp_collect_stages(mut h, h.at(stages, i), "", mut out) }
+    out
+}
+
+priv fn bp_collect_stages(mut h: vein.Heap, stage: vein.Val, prefix: str, mut out: Vec<vein.Val>) {
+    let nm = h.field_str(stage, "name")
+    let path = if prefix.is_empty() { nm.clone() } else { "$prefix/$nm" }
+    let row = pack(mut h, [("path", h.str(path.clone())), ("name", h.str(nm)), ("parent", h.str(prefix.clone())),
+        ("prompt", h.field(stage, "prompt")), ("steps", h.field(stage, "steps")), ("to", h.field(stage, "to")),
+        ("agent", h.str({ let a = h.field_str(stage, "agent"); if a.is_empty() { h.field_str(stage, "worker") } else { a } })),
+        ("eval", h.str({ let e = h.field_str(stage, "eval"); if e.is_empty() { "agentic" } else { e } })),
+        ("isolate", h.str({ let s = h.field_str(stage, "isolate"); if s.is_empty() { h.field_str(stage, "isolation") } else { s } })),
+        ("env", h.field(stage, "env")), ("params", h.field(stage, "params")), ("start", h.field(stage, "start"))])
+    out.push(row)
+    let kids = h.field(stage, "stages")
+    if kids is .List { .. } { for i in 0..kids.len() { bp_collect_stages(mut h, h.at(kids, i), path, mut out) } }
+    if kids is .Obj { .. } { for i in 0..kids.len() { bp_collect_stages(mut h, h.val_at(kids, i), path, mut out) } }
+}
+
+priv fn bp_stage(h: vein.Heap, bp_stages: Vec<vein.Val>, path: str) -> Option<vein.Val> {
+    for s in bp_stages { if h.field_str(s, "path") == path { return .Some(s) } }
+    .None
+}
+
+/// Normalized edges of one stage: {stage (resolved path or 'end'), when, if, parallel}.
+priv fn bp_edges(mut h: vein.Heap, stage: vein.Val) -> Vec<(str, str, str, bool)> {
+    let out: Vec<(str, str, str, bool)> = []
+    let to = h.field(stage, "to")
+    let parent = h.field_str(stage, "parent")
+    let items: Vec<vein.Val> = []
+    match to {
+        .Str { .. } => items.push(h.str(h.text_of(to))),
+        .List { .. } => { for i in 0..to.len() { items.push(h.at(to, i)) } },
+        .Obj { .. } => items.push(to),
+        _ => {}
+    }
+    for it in items {
+        let (nm, when, cond, par) = match it {
+            .Obj { .. } => (h.field_str(it, "stage"), h.field_str(it, "when"), h.field_str(it, "if"), h.truthy(h.field(it, "parallel"))),
+            _ => (h.text_of(it), "", "", false),
+        }
+        if nm.is_empty() { continue }
+        let target = if nm == "end" || nm.contains("/") { nm.clone() } else if parent.is_empty() { nm.clone() } else { "$parent/$nm" }
+        out.push((target, when, cond, par))
+    }
+    out
+}
+
+priv fn eval_if(h: vein.Heap, cond: str, run_id: i64) -> bool needs { Data } {
+    if cond.is_empty() || cond == "always" || cond == "true" { return true }
+    if cond.contains("artifact") {
+        return match (try ask_now("SELECT count(*) FROM artifacts WHERE workflow_run_id = ?", [int(run_id)])) { .Ok(r) if !r.is_empty() => cell_num(r[0][0]) > 0.0, _ => false }
+    }
+    true
+}
+
+/// The stages a coordinator at `current` ("" = start) may transit to.
+priv fn bp_ways(w: World, mut h: vein.Heap, bp: vein.Val, run_id: i64, current: str, failed: bool) -> Vec<str> needs { Data } {
+    let stages = bp_stages(mut h, bp)
+    let spec = h.field(bp, "spec")
+    let ways: Vec<str> = []
+
+    if current.is_empty() {
+        let start = h.field(spec, "start")
+        let fake = pack(mut h, [("to", h.field(start, "to")), ("parent", h.str(""))])
+        let edges = bp_edges(mut h, fake)
+        if edges.is_empty() && !stages.is_empty() { edges.push((h.field_str(stages[0], "path"), "", "", false)) }
+        for (target, _, cond, _) in edges { if eval_if(h, cond.clone(), run_id) && !ways.contains(target.clone()) { ways.push(target.clone()) } }
+        return ways
+    }
+    if failed { return ways }
+    match bp_stage(h, stages.clone(), current.clone()) {
+        .Some(st) => { for (target, _, cond, _) in bp_edges(mut h, st) { if eval_if(h, cond.clone(), run_id) && !ways.contains(target.clone()) { ways.push(target.clone()) } } },
+        .None => {}
+    }
+    // Unwrap scopes: a stage whose edges lead out of its scope continues from the parent's edges (v3 Graph.ways semantics, simplified to one level of listed edges plus parent edges).
+    ways
+}
+
+
+// ── Starting a run ─────────────────────────────────────────────────────────────────────────────────
+
+/// Instantiates a workflow run from its blueprint file: validates demanded params, inserts the run row queued,
+/// creates the coordinator chat and its first user event. Returns the run id.
+/// The run's params: blueprint defaults overridden by supplied values, plus every stage-demanded param (which must then have a value).
+priv fn merge_supplied(mut h: vein.Heap, supplied: vein.Val, mut merged: Vec<(str, vein.Val)>) {
+    if supplied is .Obj { .. } {
+        for i in 0..supplied.len() {
+            let k = h.text_of(h.key_at(supplied, i))
+            let v = h.val_at(supplied, i)
+            let at = merged.find({ p => p.0 == k })
+            match at { .Some(_) => { for j in 0..merged.len() { if merged[j].0 == k { merged[j] = (k.clone(), v) } } }, .None => merged.push((k, v)) }
+        }
+    }
+}
+
+priv fn merge_stage_demands(mut h: vein.Heap, stages: Vec<vein.Val>, mut merged: Vec<(str, vein.Val)>) fails { Stop } {
+    for st in stages {
+        let sp = h.field(st, "params")
+        if sp is .Obj { .. } {
+            for i in 0..sp.len() {
+                let k = h.text_of(h.key_at(sp, i))
+                let has = merged.any({ p => p.0 == k && !(p.1 is .Null) })
+                let dflt = h.field(h.val_at(sp, i), "default")
+                if !has && dflt is .Null { fail refuse("params_missing") }
+                if !has { merged.push((k, dflt)) }
+            }
+        }
+    }
+}
+
+/// The run's params: blueprint defaults overridden by supplied values, plus every stage-demanded param (which must then have a value).
+priv fn merge_params(mut h: vein.Heap, spec: vein.Val, stages: Vec<vein.Val>, supplied: vein.Val) -> vein.Val fails { Stop } {
+    let merged: Vec<(str, vein.Val)> = []
+    let declared = h.field(spec, "params")
+    for i in 0..declared.len() {
+        let k = h.text_of(h.key_at(declared, i))
+        let dflt = h.field(h.val_at(declared, i), "default")
+        merged.push((k, if !(dflt is .Null) { dflt } else { vein.Val.Null }))
+    }
+    merge_supplied(mut h, supplied, mut merged)
+    merge_stage_demands(mut h, stages, mut merged)?
+    pack(mut h, merged)
+}
+
+
+/// The coordinator chat for a new run: its participants and first user event. Returns the chat id.
+priv fn create_coordinator(mut h: vein.Heap, run_id: i64, space: str, workflow: str, title: str, task_id: i64, created_by: str, coord_agent: str, first_prompt: str) -> i64 needs { Data, std.sys.Clock } fails { Stop } {
+    let chat_rows = put([step("INSERT INTO chats (space, title, task_id, state, created_by, created_at, updated_at) VALUES (?, ?, ?, 'running', ?, ?, ?) RETURNING id",
+        [t(space.clone()), t(title.clone()), if task_id > 0 { int(task_id) } else { bsqlite.OwnedVal.Null }, t(created_by.clone()), int(now_ms()), int(now_ms())])])?
+    let chat_id = cell_num(chat_rows.items[0][0]).to_i64()
+    let steps: Vec<Step> = []
+    if !created_by.is_empty() && created_by != "automation" { steps.push(step("INSERT INTO chat_participants (chat_id, username, seat) VALUES (?, ?, 0)", [int(chat_id), t(created_by.clone())])) }
+    if !coord_agent.is_empty() { steps.push(step("INSERT INTO chat_participants (chat_id, agent, seat) VALUES (?, ?, 1)", [int(chat_id), t(coord_agent.clone())])) }
+    let first = if first_prompt.is_empty() { "Run workflow $workflow.".clone() } else { first_prompt.clone() }
+    steps.push(step("INSERT INTO chat_events (chat_id, parent_id, kind, payload, occurred_at) VALUES (?, NULL, 'user', ?, ?)", [int(chat_id), t(h.json_str(pack(mut h, [("content", h.str(first))]))), int(now_ms())]))
+    steps.push(step("UPDATE chats SET current_event_id = (SELECT max(id) FROM chat_events WHERE chat_id = ?) WHERE id = ?", [int(chat_id), int(chat_id)]))
+    steps.push(step("UPDATE workflow_runs SET coordinator_chat_id = ? WHERE id = ?", [int(chat_id), int(run_id)]))
+    let _ = put(steps)?
+    chat_id
+}
+
+
+pub fn start_workflow_run(w: World, mut h: vein.Heap, space: str, workflow: str, params: vein.Val, task_id: i64, created_by: str, first_prompt: str) -> i64 needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let .Some(bp) = blueprint_of(w, mut h, space.clone(), workflow.clone()) else { fail refuse("workflow_missing") }
+    let spec = h.field(bp, "spec")
+    let stages = bp_stages(mut h, bp)
+    let params_obj = merge_params(mut h, spec, stages, params)?
+    let sha = "${vein.hash_bytes(3, h.json_str(bp))}"
+    let title = { let d = h.field_str(h.field(bp, "metadata"), "displayName"); if d.is_empty() { workflow.clone() } else { d } }
+    let rows = put([step("INSERT INTO workflow_runs (space, workflow, source_sha, task_id, title, state, params, trigger_source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, 'manual', ?, ?, ?) RETURNING id",
+        [t(space.clone()), t(workflow.clone()), t(sha), if task_id > 0 { int(task_id) } else { bsqlite.OwnedVal.Null }, t(title.clone()), t(h.json_str(params_obj)), t(created_by.clone()), int(now_ms()), int(now_ms())])])?
+    let run_id = cell_num(rows.items[0][0]).to_i64()
+    let coord_agent = { let wk = h.field_str(spec, "worker"); if wk.is_empty() { h.field_str(spec, "coordinatorAgent") } else { wk } }
+    create_coordinator(mut h, run_id, space.clone(), workflow.clone(), title.clone(), task_id, created_by.clone(), coord_agent.clone(), first_prompt.clone())?;
+    run_id
+}
+
+priv fn task_request_text(summary: str, description: str) -> str {
+    let out = summary.trim().clone()
+    let d = description.trim().clone()
+    if !d.is_empty() {
+        if !out.is_empty() { out.push("\n\n") }
+        out.push(d)
+    }
+    out
+}
+
+priv fn task_agents_of(mut h: vein.Heap, spec: vein.Val) -> Vec<str> {
+    let out: Vec<str> = []
+    let arr = h.field(spec, "agents")
+    if arr is .List { .. } {
+        for i in 0..arr.len() {
+            let a = h.text_of(h.at(arr, i)).trim().clone()
+            if !a.is_empty() && !out.contains(a.clone()) { out.push(a) }
+        }
+    }
+    out
+}
+
+/// Starts work for every todo task that no human delegate owns and that is not waiting on a
+/// dependency. A List's workflow is copied onto the task and starts a run; otherwise the List's
+/// agents (first = lead) start a chat. The task moves todo -> doing and is linked to its chat/run.
+priv fn World.tasks_pick(w: World, now: i64) -> bool needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let h = vein.Heap.new()
+    let moved = false
+    let rows = ask_now("SELECT id, space, list, coalesce(summary, ''), coalesce(description, ''), coalesce(workflow, ''), coalesce(delegate_agent, ''), coalesce(chat_id, 0), coalesce(workflow_run_id, 0), coalesce(created_by, '') FROM tasks WHERE kanban = 'todo' AND coalesce(delegate_username, '') = '' ORDER BY id", [])?
+    for r in rows {
+        let id = cell_num(r[0]).to_i64()
+        let space = cell_str(r[1])
+        let _list = cell_str(r[2])
+        let summary = cell_str(r[3])
+        let description = cell_str(r[4])
+        let workflow0 = cell_str(r[5])
+        let delegate_agent = cell_str(r[6])
+        let chat0 = cell_num(r[7]).to_i64()
+        let run0 = cell_num(r[8]).to_i64()
+        let created_by = cell_str(r[9])
+        let active = false
+        if chat0 > 0 {
+            let cr = ask_now("SELECT state FROM chats WHERE id = ?", [int(chat0)])?
+            if !cr.is_empty() {
+                let st = cell_str(cr[0][0])
+                if st == "running" || st == "idle" { active = true }
+            }
+        }
+        if run0 > 0 {
+            let rr = ask_now("SELECT state FROM workflow_runs WHERE id = ?", [int(run0)])?
+            if !rr.is_empty() {
+                let st = cell_str(rr[0][0])
+                if st == "queued" || st == "running" || st == "blocked" || st == "posting" || st == "stopping" { active = true }
+            }
+        }
+        if active { continue }
+        let waiting = false
+        for dr in ask_now("SELECT depends_on FROM task_dependencies WHERE task_id = ?", [int(id)])? {
+            let dep_id = cell_num(dr[0]).to_i64()
+            let dst = ask_now("SELECT kanban FROM tasks WHERE id = ?", [int(dep_id)])?
+            if !dst.is_empty() && cell_str(dst[0][0]) != "done" { waiting = true }
+        }
+        if waiting { continue }
+        let spec = task_list_spec(w, mut h, space.clone(), id)
+        let workflow = if workflow0.trim().is_empty() { h.field_str(spec, "workflow").trim().clone() } else { workflow0.trim().clone() }
+        let agents = task_agents_of(mut h, spec)
+        let lead = if !delegate_agent.trim().is_empty() { delegate_agent.trim().clone() } else if !agents.is_empty() { agents[0].clone() } else { "" }
+        let owner = if created_by.trim().is_empty() { "Mike" } else { created_by.trim().clone() }
+        let request = task_request_text(summary.clone(), description.clone())
+        let repo = list_repo_of(h, spec)
+        if !workflow.is_empty() {
+            match blueprint_of(w, mut h, space.clone(), workflow.clone()) {
+                .Some(_) => {},
+                .None => { continue },
+            }
+            let empty_params = pack(mut h, [])
+            match (try start_workflow_run(w, mut h, space.clone(), workflow.clone(), empty_params, id, owner.clone(), request.clone())) {
+                .Ok(run_id) => {
+                    let steps: Vec<Step> = []
+                    if !repo.is_empty() {
+                        steps.push(step("UPDATE workflow_runs SET repo_path = ?, updated_at = ? WHERE id = ?", [t(repo.clone()), int(now), int(run_id)]))
+                    }
+                    let coord = match (try ask_now("SELECT coalesce(coordinator_chat_id, 0) FROM workflow_runs WHERE id = ?", [int(run_id)])) { .Ok(c) if !c.is_empty() => cell_num(c[0][0]).to_i64(), _ => 0 }
+                    let changes = pack(mut h, [("kanban", pack(mut h, [("from", h.str("todo")), ("to", h.str("doing"))])),
+                        ("workflow", pack(mut h, [("from", if workflow0.is_empty() { vein.Val.Null } else { h.str(workflow0.clone()) }), ("to", h.str(workflow.clone()))])),
+                        ("workflow_run_id", pack(mut h, [("from", vein.Val.Null), ("to", vein.Val.Num(run_id.to_f64()))])),
+                        ("chat_id", pack(mut h, [("from", vein.Val.Null), ("to", vein.Val.Num(coord.to_f64()))]))])
+                    steps.push(step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, NULL, '', ?, ?)", [int(id), t(h.json_str(changes)), int(now)]))
+                    steps.push(step("UPDATE tasks SET kanban = 'doing', workflow = coalesce(workflow, ?), workflow_run_id = ?, chat_id = ?, last_transition_at = ?, updated_at = ? WHERE id = ?",
+                        [t(workflow.clone()), int(run_id), if coord > 0 { int(coord) } else { bsqlite.OwnedVal.Null }, int(now), int(now), int(id)]))
+                    let _ = put(steps)?
+                    moved = true
+                },
+                .Err(_) => { continue },
+            }
+        } else if !lead.is_empty() {
+            let title = if summary.trim().is_empty() { "Task $id" } else if summary.len() > 80 { summary[0..80].clone() } else { summary.trim().clone() }
+            let made = put([step("INSERT INTO chats (space, title, task_id, repo_path, state, created_by, created_at, updated_at) VALUES (?, ?, ?, nullif(?, ''), 'running', ?, ?, ?) RETURNING id",
+                [t(space.clone()), t(title.clone()), int(id), t(repo.clone()), t(owner.clone()), int(now), int(now)])])?
+            let chat_id = cell_num(made.items[0][0]).to_i64()
+            let psteps: Vec<Step> = []
+            let seat: i64 = 0
+            if !owner.is_empty() {
+                psteps.push(step("INSERT INTO chat_participants (chat_id, username, seat) VALUES (?, ?, 0)", [int(chat_id), t(owner.clone())]))
+                seat = 1
+            }
+            let routing = { let rv = h.field_str(spec, "routing").trim().clone(); if rv.is_empty() { "everyone" } else { rv } }
+            let chosen: Vec<str> = []
+            if !delegate_agent.trim().is_empty() { chosen.push(delegate_agent.trim().clone()) }
+            if routing == "lead" {
+                if chosen.is_empty() && !lead.is_empty() { chosen.push(lead.clone()) }
+            } else {
+                for a in agents.clone() { if !chosen.contains(a.clone()) { chosen.push(a.clone()) } }
+                if chosen.is_empty() && !lead.is_empty() { chosen.push(lead.clone()) }
+            }
+            let s = seat
+            for a in chosen {
+                psteps.push(step("INSERT INTO chat_participants (chat_id, agent, seat) VALUES (?, ?, ?)", [int(chat_id), t(a), int(s)]))
+                s = s + 1
+            }
+            psteps.push(step("INSERT INTO chat_events (chat_id, kind, payload, occurred_at) VALUES (?, 'user', ?, ?)", [int(chat_id), t(h_json_content(request.clone())), int(now)]))
+            psteps.push(step("UPDATE chats SET current_event_id = (SELECT max(id) FROM chat_events WHERE chat_id = ?) WHERE id = ?", [int(chat_id), int(chat_id)]))
+            let changes = pack(mut h, [("kanban", pack(mut h, [("from", h.str("todo")), ("to", h.str("doing"))])), ("chat_id", pack(mut h, [("from", vein.Val.Null), ("to", vein.Val.Num(chat_id.to_f64()))]))])
+            psteps.push(step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, NULL, '', ?, ?)", [int(id), t(h.json_str(changes)), int(now)]))
+            psteps.push(step("UPDATE tasks SET kanban = 'doing', chat_id = ?, last_transition_at = ?, updated_at = ? WHERE id = ?", [int(chat_id), int(now), int(now), int(id)]))
+            let _ = put(psteps)?
+            moved = true
+        }
+    }
+    moved
+}
+
+
+priv fn stage_row_of(w: World, run_id: i64, path: str) -> Option<(i64, str)> needs { Data } {
+    match (try ask_now("SELECT id, state FROM workflow_stages WHERE workflow_run_id = ? AND stage_path = ?", [int(run_id), t(path.clone())])) {
+        .Ok(r) if !r.is_empty() => .Some((cell_num(r[0][0]).to_i64(), cell_str(r[0][1]))),
+        _ => .None,
+    }
+}
+
+/// How long this stage took on the last finished run of the same workflow.
+priv fn prior_stage_elapsed(w: World, mut h: vein.Heap, space: str, workflow: str, path: str, run_id: i64) -> i64 needs { Data } fails { Stop } {
+    let rids = ask_now("SELECT id FROM workflow_runs WHERE space = ? AND workflow = ? AND id <> ? AND state IN ('success', 'failure', 'aborted') ORDER BY id DESC LIMIT 50", [t(space.clone()), t(workflow.clone()), int(run_id)])?
+    for r in rids {
+        let sr = ask_now("SELECT last_elapsed_ms FROM workflow_stages WHERE workflow_run_id = ? AND stage_path = ? AND last_elapsed_ms > 0 ORDER BY id DESC LIMIT 1", [int(cell_num(r[0]).to_i64()), t(path.clone())])?
+        if !sr.is_empty() { return cell_num(sr[0][0]).to_i64() }
+    }
+    0
+}
+
+/// On startup, fill the prior duration into stage rows made before the seeding existed.
+priv fn World.stage_elapsed_backfill(w: World) -> bool needs { Data } fails { Stop } {
+    let h = vein.Heap.new()
+    let moved = false
+    for r in ask_now("SELECT id, space, workflow FROM workflow_runs WHERE state IN ('queued', 'running', 'blocked') ORDER BY id DESC", [])? {
+        let rid = cell_num(r[0]).to_i64()
+        let space = cell_str(r[1])
+        let workflow = cell_str(r[2])
+        for st in ask_now("SELECT id, stage_path FROM workflow_stages WHERE workflow_run_id = ? AND last_elapsed_ms = 0 AND state IN ('pending', 'running')", [int(rid)])? {
+            let sid = cell_num(st[0]).to_i64()
+            let path = cell_str(st[1])
+            let prev = prior_stage_elapsed(w, mut h, space.clone(), workflow.clone(), path, rid)?
+            if prev > 0 { let _ = put([step("UPDATE workflow_stages SET last_elapsed_ms = ? WHERE id = ?", [int(prev), int(sid)])])?; moved = true }
+        }
+    }
+    moved
+}
+
+priv fn ensure_stage_rows(w: World, mut h: vein.Heap, run_id: i64, space: str, workflow: str, stages: Vec<vein.Val>, target: str) -> i64 needs { Data , std.sys.Clock} fails { Stop } {
+    // Create pending rows for the target and any ancestors that lack one; returns the target's row id.
+    let parent_id: i64 = 0
+    let prefix = ""
+    let parts = target.split("/")
+    for part in parts {
+        let path = if prefix.is_empty() { part.clone() } else { "$prefix/$part" }
+        match stage_row_of(w, run_id, path.clone()) {
+            .Some((id, _)) => { parent_id = id },
+            .None => {
+            let st = bp_stage(h, stages, path) ?? vein.Val.Null
+            let pos = match (try ask_now("SELECT count(*) FROM workflow_stages WHERE workflow_run_id = ?", [int(run_id)])) { .Ok(r) if !r.is_empty() => cell_num(r[0][0]).to_i64(), _ => 0 }
+            let prev = prior_stage_elapsed(w, mut h, space.clone(), workflow.clone(), path.clone(), run_id)?
+            let rows = put([step("INSERT INTO workflow_stages (workflow_run_id, parent_stage_id, name, stage_path, position, state, last_elapsed_ms, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?) RETURNING id",
+                [int(run_id), if parent_id > 0 { int(parent_id) } else { bsqlite.OwnedVal.Null }, t(h.field_str(st, "name")), t(path.clone()), int(pos), int(prev), int(now_ms()), int(now_ms())])])?
+            parent_id = cell_num(rows.items[0][0]).to_i64()
+            },
+        }
+        prefix = path.clone()
+    }
+    parent_id
+}
+
+priv fn coordinator_event(w: World, run_id: i64, text: str) -> bool needs { Data, std.sys.Clock , std.sys.Stdio} fails { Stop } {
+    let rows = ask_now("SELECT coordinator_chat_id, space FROM workflow_runs WHERE id = ?", [int(run_id)])?
+    if rows.is_empty() { return false }
+    let chat = cell_num(rows[0][0]).to_i64()
+    if chat <= 0 { return false }
+    let tip = branch_tip(w, chat)
+    let _ = put([step("INSERT INTO chat_events (chat_id, parent_id, kind, payload, occurred_at) VALUES (?, ?, 'user', ?, ?)", [int(chat), if tip > 0 { int(tip) } else { bsqlite.OwnedVal.Null }, t(h_json_content(text.clone())), int(now_ms())]),
+        step("UPDATE chats SET state = 'running', current_event_id = (SELECT max(id) FROM chat_events WHERE chat_id = ?), updated_at = ? WHERE id = ?", [int(chat), int(now_ms()), int(chat)])])?
+    true
+}
+
+priv fn stage_done(w: World, run_id: i64, path: str) -> bool needs { Data } fails { Stop } {
+    // A stage is done when it and all its descendants are success.
+    let rows = ask_now("SELECT count(*) FROM workflow_stages WHERE workflow_run_id = ? AND (stage_path = ? OR stage_path LIKE ? || '/%') AND state != 'success'", [int(run_id), t(path.clone()), t(path.clone())])?
+    !rows.is_empty() && cell_num(rows[0][0]) == 0.0
+}
+
+priv fn stage_notes(w: World, run_id: i64, stage_id: i64) -> str needs { Data } {
+    let rows = match (try ask_now("SELECT message FROM workflow_journal_entries WHERE workflow_run_id = ? AND stage_id = ? AND kind = 'note' AND message NOT LIKE 'Outcome recorded:%' ORDER BY id", [int(run_id), int(stage_id)])) {
+        .Ok(r) => r,
+        .Err(_) => [],
+    }
+    let out = ""
+    for r in rows {
+        if !out.is_empty() { out.push("\n") }
+        out.push("- ${cell_str(r[0])}")
+    }
+    if out.is_empty() { out } else { "\n\nWorker messages:\n$out" }
+}
+
+priv fn complete_stage(w: World, mut h: vein.Heap, run_id: i64, stage_id: i64, path: str, output: str) -> bool needs { Data, std.sys.Fs , std.sys.Clock, std.sys.Stdio} fails { Stop } {
+    let st = match (try ask_now("SELECT started_at FROM workflow_stages WHERE id = ?", [int(stage_id)])) { .Ok(r) if !r.is_empty() => cell_num(r[0][0]).to_i64(), _ => 0 }
+    let elapsed = if st > 0 { now_ms() - st } else { 0 }
+    let _ = put([step("UPDATE workflow_stages SET state = 'success', ended_at = ?, last_elapsed_ms = ? WHERE id = ?", [int(now_ms()), int(elapsed), int(stage_id)])])?
+    if path.contains("/") {
+        let parent = match (try path.rfind("/")) { .Ok(at) => path[0..at].clone(), .Err(_) => path.clone() }
+        if stage_done(w, run_id, parent.clone())? {
+            match stage_row_of(w, run_id, parent.clone()) { .Some((pid, _)) => { return complete_stage(w, mut h, run_id, pid, parent.clone(), output)? }, .None => {} }
+        }
+        return false
+    }
+    let base = "The stage $path is done. ${if output.is_empty() { "It finished without output." } else { "Its worker says:\\n\\n$output" }}${stage_notes(w, run_id, stage_id)}"
+    coordinator_event(w, run_id, base)?
+}
+
+priv fn fail_stage(w: World, run_id: i64, stage_id: i64, path: str, why: str) -> bool needs { Data , std.sys.Clock, std.sys.Stdio} fails { Stop } {
+    let _ = put([step("UPDATE workflow_stages SET state = 'failure', error = ?, ended_at = ? WHERE id = ?", [t(why.clone()), int(now_ms()), int(stage_id)])])?
+    let msg = "The stage $path failed: $why${stage_notes(w, run_id, stage_id)}"
+    coordinator_event(w, run_id, msg)?
+}
+
+/// Executes one shell step in the run's worktree (or the data root), GHA-style: output lands in the step row.
+pub fn run_shell(w: World, text: str, cwd: str, envs: Vec<str>, budget_ms: i64) -> (bool, str) needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", text.clone()]
+    cmd.cwd = cwd.clone()
+    cmd.timeout_ns = if budget_ms > 0 { budget_ms.to_u64() * 1_000_000 } else { 120_000_000_000 }
+    let all_envs: Vec<str> = []
+    for (k, v) in w.envs { all_envs.push("$k=$v") }
+    for e in envs { all_envs.push(e.clone()) }
+    cmd.env = .Some(all_envs.clone())
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(o) => {
+            let ok = o.status is .Code(0)
+            let out = o.stdout.clone()
+            if !o.stderr.is_empty() { out.push(o.stderr.clone()) }
+            (ok, out)
+        },
+        .Err(e) => (false, "${e}"),
+    }
+}
+
+priv fn secret_envs(w: World, mut h: vein.Heap, doc: vein.Val, stage: vein.Val) -> Vec<str> needs {std.sys.Fs} {
+    let out: Vec<str> = []
+    let spec = h.field(doc, "spec")
+    let names: Vec<str> = []
+    let root = h.field(spec, "secrets")
+    if root is .List { .. } { for i in 0..root.len() { names.push(h.text_of(h.at(root, i))) } }
+    let own = h.field(stage, "secrets")
+    if own is .List { .. } && own.len() > 0 {
+        names = []
+        for i in 0..own.len() { names.push(h.text_of(h.at(own, i))) }
+    }
+    for n in names { let v = resolve_secret(w, n.clone()); if !v.is_empty() { out.push("$n=$v") } }
+    out
+}
+
+/// Completes the stage when no steps remain unfinished; returns whether the run moved.
+priv fn finish_if_done(w: World, mut h: vein.Heap, run_id: i64, stage_id: i64, path: str, last_out: str) -> bool needs { Data, std.sys.Fs, std.sys.Clock , std.sys.Stdio} fails { Stop } {
+    let remaining = ask_now("SELECT count(*) FROM workflow_steps WHERE stage_id = ? AND state NOT IN ('success', 'skipped')", [int(stage_id)])?
+    if !remaining.is_empty() && cell_num(remaining[0][0]) > 0.0 { return true }
+    complete_stage(w, mut h, run_id, stage_id, path.clone(), last_out.clone())?
+}
+
+
+/// Advances one run: executes the current stage's steps until it blocks (agent chat / input), completes, or fails.
+/// One shell step: returns ("done", output) or ("failed", output).
+priv fn step_shell(w: World, step_id: i64, text: str, workdir: str, envs: Vec<str>) -> (str, str) needs { Data, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let _ = put([step("UPDATE workflow_steps SET state = 'running', started_at = ? WHERE id = ?", [int(now_ms()), int(step_id)])])?
+    let (ok, out) = run_shell(w, text, workdir, envs, 0)
+    if ok {
+        let _ = put([step("UPDATE workflow_steps SET state = 'success', ended_at = ? WHERE id = ?", [int(now_ms()), int(step_id)])])?
+        ("done", out)
+    } else {
+        let _ = put([step("UPDATE workflow_steps SET state = 'failure', error = ?, ended_at = ? WHERE id = ?", [t(out.clone()), int(now_ms()), int(step_id)])])?
+        ("failed", out)
+    }
+}
+
+/// One input step: returns ("done", answer) or ("blocked", "") — blocked includes just-created and pending notices.
+priv fn step_input(w: World, step_id: i64, run_id: i64, space: str, path: str, text: str) -> (str, str) needs { Data, std.sys.Clock } fails { Stop } {
+    let notes = ask_now("SELECT id, status, response FROM notices WHERE workflow_run_id = ? AND json_extract(payload, '$.step_id') = ? ORDER BY id DESC LIMIT 1", [int(run_id), int(step_id)])?
+    if !notes.is_empty() && cell_str(notes[0][1]) == "answered" {
+        let answer = cell_str(notes[0][2])
+        let _ = put([step("UPDATE workflow_steps SET state = 'success', ended_at = ? WHERE id = ?", [int(now_ms()), int(step_id)])])?
+        return ("done", answer)
+    }
+    if notes.is_empty() {
+        let _ = put([step("INSERT INTO notices (space, workflow_run_id, kind, title, body, payload, status, created_at, updated_at) VALUES (?, ?, 'input_blocked', ?, ?, ?, 'pending', ?, ?)", [t(space), int(run_id), t("Stage $path needs you"), t(text), t("{\"step_id\":$step_id}"), int(now_ms()), int(now_ms())]),
+            step("UPDATE workflow_steps SET state = 'blocked' WHERE id = ?", [int(step_id)])])?
+    }
+    ("blocked", "")
+}
+
+/// One pr step: creates the pull_requests row (the DB mirror; no forge call) and returns ("done", label).
+priv fn step_pr(w: World, mut h: vein.Heap, step_id: i64, space: str, text: str, run_repo: str) -> (str, str) needs { Data, std.sys.Clock } fails { Stop } {
+    let spec = h.parse(text.clone()) ?? vein.Val.Null
+    let repo = { let r0 = h.field_str(spec, "repo"); if r0.contains("/") { r0 } else { run_repo.clone() } }
+    let number = match (try ask_now("SELECT coalesce(max(number), 0) + 1 FROM pull_requests WHERE repo_path = ?", [t(repo.clone())])) { .Ok(r) if !r.is_empty() => cell_num(r[0][0]).to_i64(), _ => 1 }
+    let doc = pack(mut h, [("description", h.str("")), ("merged_by", vein.Val.Null), ("merge_commit", vein.Val.Null), ("merged_at", vein.Val.Null),
+        ("events", h.list([pack(mut h, [("kind", h.str("created")), ("created_at", vein.Val.Num(now_ms().to_f64()))])])), ("reviews", h.list([]))])
+    let inserted = put([step("INSERT INTO pull_requests (space, repo_path, number, source_branch, target_branch, title, state, document, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?) RETURNING id",
+        [t(space), t(repo), int(number), t(h.field_str(spec, "branch")), t("main"), t(h.field_str(spec, "title")), t(h.json_str(doc)), int(now_ms()), int(now_ms())])])?
+    let pr_id = cell_num(inserted.items[0][0]).to_i64()
+    let _ = put([step("UPDATE workflow_steps SET state = 'success', ended_at = ? WHERE id = ?", [int(now_ms()), int(step_id)])])?
+    ("done", "PR #$number ($pr_id)")
+}
+
+/// One agent step: creates its worker chat on first advance, then reports ("waiting"|"done"|"failed", output).
+priv fn run_request(w: World, mut h: vein.Heap, run_id: i64) -> str needs { Data } {
+    let rows = match (try ask_now("SELECT coalesce(params, '{}'), coalesce(title, '') FROM workflow_runs WHERE id = ?", [int(run_id)])) { .Ok(r) if !r.is_empty() => r, _ => return "" }
+    let p = h.parse(cell_str(rows[0][0])) ?? vein.Val.Null
+    let req = h.field_str(p, "RUN_REQUEST")
+    if !req.trim().is_empty() { req.clone() } else { cell_str(rows[0][1]).trim().clone() }
+}
+
+/// The prompt a stage's worker sees: the coordinator's brief, then the blueprint stage
+/// instructions, the step text (when it differs), and the run's original request (V3 order).
+priv fn worker_brief_prompt(w: World, mut h: vein.Heap, run_id: i64, st: vein.Val, step_text: str, brief: str) -> str needs { Data } {
+    let stage_prompt = h.field_str(st, "prompt")
+    let full = brief.trim().clone()
+    if !stage_prompt.trim().is_empty() {
+        if !full.is_empty() { full.push("\n\n") }
+        full.push("## Stage instructions\n")
+        full.push(stage_prompt.trim().clone())
+    }
+    if !step_text.trim().is_empty() && step_text.trim() != stage_prompt.trim() && step_text.trim() != brief.trim() {
+        if !full.is_empty() { full.push("\n\n") }
+        full.push(step_text.trim().clone())
+    }
+    let request = run_request(w, mut h, run_id)
+    if !request.is_empty() {
+        if !full.is_empty() { full.push("\n\n") }
+        full.push("## The original request\n")
+        full.push(request)
+    }
+    if full.trim().is_empty() { full = step_text.clone() }
+    full
+}
+
+priv fn step_agent(w: World, mut h: vein.Heap, step_id: i64, chat_id: i64, text: str, run_id: i64, stage_id: i64, path: str, space: str, workflow: str, task_id: i64, st: vein.Val, bp: vein.Val) -> (str, str) needs { Data, std.sys.Clock } fails { Stop } {
+    if chat_id <= 0 {
+        let agent_name = { let a = h.field_str(st, "agent"); if a.is_empty() { h.field_str(h.field(bp, "spec"), "worker") } else { a } }
+        let idle = ask_now("SELECT id, coalesce(prompt, '') FROM workflow_tasks WHERE workflow_run_id = ? AND stage_id = ? AND state = 'idle' ORDER BY id DESC LIMIT 1", [int(run_id), int(stage_id)])?
+        let brief = if idle.is_empty() { "" } else { cell_str(idle[0][1]) }
+        let prompt = worker_brief_prompt(w, mut h, run_id, st, text, brief.clone())
+        let owner = { let r = ask_now("SELECT coalesce(created_by, '') FROM workflow_runs WHERE id = ?", [int(run_id)])?; if r.is_empty() || cell_str(r[0][0]).is_empty() { "Mike" } else { cell_str(r[0][0]).clone() } }
+        let created = put([step("INSERT INTO chats (space, title, task_id, state, created_by, created_at, updated_at) VALUES (?, ?, ?, 'running', ?, ?, ?) RETURNING id",
+            [t(space.clone()), t("$path: $workflow"), if task_id > 0 { int(task_id) } else { bsqlite.OwnedVal.Null }, t(owner.clone()), int(now_ms()), int(now_ms())])])?
+        let wid = cell_num(created.items[0][0]).to_i64()
+        let csteps: Vec<Step> = [
+            step("INSERT INTO chat_participants (chat_id, username, seat) VALUES (?, ?, 0)", [int(wid), t(owner.clone())]),
+            step("INSERT INTO chat_participants (chat_id, agent, seat) VALUES (?, ?, 1)", [int(wid), t(agent_name.clone())]),
+            step("INSERT INTO chat_events (chat_id, kind, payload, occurred_at) VALUES (?, 'user', ?, ?)", [int(wid), t(h.json_str(pack(mut h, [("content", h.str(prompt.clone()))]))), int(now_ms())]),
+            step("UPDATE chats SET current_event_id = (SELECT max(id) FROM chat_events WHERE chat_id = ?) WHERE id = ?", [int(wid), int(wid)]),
+            step("UPDATE workflow_steps SET state = 'running', chat_id = ? WHERE id = ?", [int(wid), int(step_id)]),
+        ]
+        if !idle.is_empty() {
+            let tid = cell_num(idle[0][0]).to_i64()
+            csteps.push(step("UPDATE workflow_tasks SET state = 'running', chat_id = ?, agent = ?, started_at = coalesce(started_at, ?), updated_at = ? WHERE id = ?",
+                [int(wid), t(agent_name.clone()), int(now_ms()), int(now_ms()), int(tid)]))
+        } else {
+            let stored = if brief.trim().is_empty() { prompt.clone() } else { brief.clone() }
+            csteps.push(step("INSERT INTO workflow_tasks (workflow_run_id, stage_id, stage_path, agent, prompt, chat_id, state, started_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)",
+                [int(run_id), int(stage_id), t(path.clone()), t(agent_name.clone()), t(stored), int(wid), int(now_ms()), int(now_ms()), int(now_ms())]))
+        }
+        let _ = put(csteps)?
+        return ("waiting", "")
+    }
+    let cst = ask_now("SELECT state FROM chats WHERE id = ?", [int(chat_id)])?
+    if cst.is_empty() { return ("waiting", "") }
+    match cell_str(cst[0][0]) {
+        "success" => {
+            let ar = ask_now("SELECT payload FROM chat_events WHERE chat_id = ? AND kind = 'assistant' ORDER BY id DESC LIMIT 1", [int(chat_id)])?
+            let out = if ar.is_empty() { "" } else { h.field_str(h.parse(cell_str(ar[0][0])) ?? vein.Val.Null, "content") }
+            let _ = put([step("UPDATE workflow_steps SET state = 'success', ended_at = ? WHERE id = ?", [int(now_ms()), int(step_id)])])?
+            ("done", out)
+        },
+        "failure" => {
+            let tr = ask_now("SELECT coalesce(error, '') FROM workflow_tasks WHERE chat_id = ? ORDER BY id DESC LIMIT 1", [int(chat_id)])?
+            let why = if tr.is_empty() || cell_str(tr[0][0]).is_empty() { "The stage's agent failed." } else { cell_str(tr[0][0]) }
+            ("failed", why)
+        },
+        _ => ("waiting", ""),
+    }
+}
+
+priv fn advance_run(w: World, mut h: vein.Heap, run_id: i64) -> bool needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Process , std.sys.Clock} fails { Stop } {
+    let rows = ask_now("SELECT space, workflow, state, coordinator_chat_id, repo_path, worktree_path, task_id, params FROM workflow_runs WHERE id = ?", [int(run_id)])?
+    if rows.is_empty() { return false }
+    let (space, workflow, run_state) = (cell_str(rows[0][0]), cell_str(rows[0][1]), cell_str(rows[0][2]))
+    if run_state != "queued" && run_state != "running" { return false }
+    let .Some(bp) = blueprint_of(w, mut h, space.clone(), workflow.clone()) else {
+        let _ = put([step("UPDATE workflow_runs SET state = 'failure', error = 'blueprint missing', ended_at = ? WHERE id = ?", [int(now_ms()), int(run_id)])])?
+        return false
+    }
+    if run_state == "queued" { let _ = put([step("UPDATE workflow_runs SET state = 'running', started_at = coalesce(started_at, ?), updated_at = ? WHERE id = ?", [int(now_ms()), int(now_ms()), int(run_id)])])? }
+    let stages = bp_stages(mut h, bp)
+    let cur = ask_now("SELECT id, stage_path FROM workflow_stages WHERE workflow_run_id = ? AND state = 'running' ORDER BY id LIMIT 1", [int(run_id)])?
+    if cur.is_empty() { return false }
+    let (stage_id, path) = (cell_num(cur[0][0]).to_i64(), cell_str(cur[0][1]))
+    let st = bp_stage(h, stages.clone(), path.clone()) ?? vein.Val.Null
+    let step_rows = ask_now("SELECT id, kind, text, chat_id FROM workflow_steps WHERE workflow_run_id = ? AND stage_id = ? ORDER BY position, id", [int(run_id), int(stage_id)])?
+    let workdir = { let wt = cell_str(rows[0][5]); if !wt.is_empty() { wt } else { let rp = cell_str(rows[0][4]); if !rp.is_empty() { rp } else { w.files.clone() } } }
+    let envs = secret_envs(w, mut h, bp, st)
+    let last_out = ""
+    for sr in step_rows {
+        let (step_id, kind, text, chat_id) = (cell_num(sr[0]).to_i64(), cell_str(sr[1]), cell_str(sr[2]), cell_num(sr[3]).to_i64())
+        let state_row = ask_now("SELECT state FROM workflow_steps WHERE id = ?", [int(step_id)])?
+        let sstate = if state_row.is_empty() { "" } else { cell_str(state_row[0][0]) }
+        if sstate == "success" || sstate == "skipped" { continue }
+        let (outcome, out) = match kind {
+            "shell" => step_shell(w, step_id, text, workdir, envs)?,
+            "input" => step_input(w, step_id, run_id, space, path, text)?,
+            "pr" => step_pr(w, mut h, step_id, space, text, cell_str(rows[0][4]))?,
+            _ => step_agent(w, mut h, step_id, chat_id, text, run_id, stage_id, path, space, workflow, cell_num(rows[0][6]).to_i64(), st, bp)?,
+        }
+        if outcome == "failed" { return fail_stage(w, run_id, stage_id, path.clone(), if kind == "shell" { "The script failed: $out" } else { out.clone() })? }
+        if outcome == "blocked" || outcome == "waiting" { return true }
+        last_out = out.clone()
+    }
+    finish_if_done(w, mut h, run_id, stage_id, path.clone(), last_out.clone())?
+}
+
+
+priv fn World.workflow_resume(w: World, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, std.sys.Process , std.sys.Clock} fails { Stop } {
+    let h = vein.Heap.new()
+    let moved = false
+    for r in ask_now("SELECT DISTINCT workflow_run_id FROM workflow_steps WHERE state = 'blocked'", [])? {
+        // advance_run re-reads the notice and proceeds; the notice check inside it decides.
+        let _ = h
+        if advance_run(w, mut vein.Heap.new(), cell_num(r[0]).to_i64())? { moved = true }
+    }
+    let _ = now
+    moved
+}
+
+// ── Chat dispatch ──────────────────────────────────────────────────────────────────────────────────
+
+/// The events of the branch this chat currently follows: the parent_id chain from chats.current_event_id
+/// (newest first, reversed), or every event in id order when no branch tip is set.
+/// The current branch tip: chats.current_event_id, else the newest event id (0 for an empty chat).
+pub fn branch_tip(w: World, chat_id: i64) -> i64 needs { Data } {
+    let r = match (try ask_now("SELECT coalesce(current_event_id, (SELECT coalesce(max(id), 0) FROM chat_events WHERE chat_id = ?)) FROM chats WHERE id = ?", [int(chat_id), int(chat_id)])) { .Ok(r) if !r.is_empty() => r[0][0].clone(), .Err(_) => bsqlite.OwnedVal.Null, _ => bsqlite.OwnedVal.Null }
+    match r { .Int(n) => n, _ => 0 }
+}
+
+priv fn branch_events(w: World, chat_id: i64) -> Vec<Vec<bsqlite.OwnedVal>> needs { Data } {
+    let all = match (try ask_now("SELECT id, parent_id, kind, payload, coalesce(tool_name, '') FROM chat_events WHERE chat_id = ? ORDER BY id", [int(chat_id)])) { .Ok(r) => r, .Err(_) => [] }
+    let tip = match (try ask_now("SELECT current_event_id FROM chats WHERE id = ?", [int(chat_id)])) { .Ok(r) if !r.is_empty() => r[0][0].clone(), .Err(_) => bsqlite.OwnedVal.Null, _ => bsqlite.OwnedVal.Null }
+    let tip_id = match tip { .Int(n) => n, _ => 0 }
+    if tip_id <= 0 { return all }
+    let chain: Vec<Vec<bsqlite.OwnedVal>> = []
+    let cur = tip_id
+    let guard = 0
+    while cur > 0 && guard < all.len() + 1 {
+        guard += 1
+        let row = all.find({ r => cell_num(r[0]) == cur.to_f64() })
+        match row { .Some(r) => { chain.push(r.clone()); cur = match r[1] { .Int(n) => n, _ => 0 } }, .None => cur = 0 }
+    }
+    let out: Vec<Vec<bsqlite.OwnedVal>> = []
+    for i in 0..chain.len() { out.push(chain[chain.len() - 1 - i].clone()) }
+    out
+}
+
+priv fn transcript_call(mut h: vein.Heap, payload: vein.Val, tool_name_col: str) -> (bool, vein.Val) {
+    let raw_id = h.field_str(payload, "id")
+    let raw_name = h.field_str(payload, "name")
+    if raw_id.is_empty() || raw_name.is_empty() {
+        let cname = if !tool_name_col.is_empty() { tool_name_col } else { "tool".clone() }
+        let stage = h.field_str(payload, "stage")
+        let txt = if stage.is_empty() { "Called $cname." } else { "Called $cname for stage `$stage`." }
+        return (true, pack(mut h, [("role", h.str("assistant")), ("content", h.str(txt))]))
+    }
+    let cargs = h.field(payload, "args")
+    let args_text = if cargs is .Str { h.text_of(cargs) } else { h.json_str(cargs) }
+    let fpart = pack(mut h, [("name", h.str(raw_name)), ("arguments", h.str(args_text))])
+    (false, pack(mut h, [("id", h.str(raw_id)), ("type", h.str("function")), ("function", fpart)]))
+}
+
+priv fn transcript_special(mut h: vein.Heap, kind: str, payload_text: str, payload: vein.Val) -> Option<vein.Val> {
+    if kind == "tool_result" {
+        let cid = h.field_str(payload, "tool_call_id")
+        let fake = pack(mut h, [("payload", h.str(payload_text))])
+        let content = event_text(mut h, fake)
+        let out = if content.is_empty() { h.field_str(payload, "text") } else { content }
+        return .Some(pack(mut h, [("role", h.str("tool")), ("tool_call_id", h.str(cid)), ("content", h.str(out))]))
+    }
+    let fake = pack(mut h, [("payload", h.str(payload_text))])
+    let content = event_text(mut h, fake)
+    if content.is_empty() { return .None }
+    match kind {
+        "user" => .Some(pack(mut h, [("role", h.str("user")), ("content", h.str(content))])),
+        "assistant" => .Some(pack(mut h, [("role", h.str("assistant")), ("content", h.str(content))])),
+        _ => .None,
+    }
+}
+
+priv fn chat_transcript(w: World, mut h: vein.Heap, chat_id: i64, soul: str, coord_note: str) -> Vec<vein.Val> needs { Data } {
+    let msgs: Vec<vein.Val> = []
+    if !soul.is_empty() || !coord_note.is_empty() {
+        let sys = soul.clone()
+        if !coord_note.is_empty() { if !sys.is_empty() { sys.push("\\n\\n") }; sys.push(coord_note.clone()) }
+        msgs.push(pack(mut h, [("role", h.str("system")), ("content", h.str(sys))]))
+    }
+    let evs = branch_events(w, chat_id)
+    let pending_calls: Vec<vein.Val> = []
+    for r in evs {
+        let kind = cell_str(r[2])
+        let payload_text = cell_str(r[3])
+        let payload = h.parse(payload_text.clone()) ?? vein.Val.Null
+        if kind == "tool_call" {
+            let (legacy, item) = transcript_call(mut h, payload, cell_str(r[4]))
+            if legacy { msgs.push(item) } else { pending_calls.push(item) }
+            continue
+        }
+        if !pending_calls.is_empty() {
+            let calls_val = h.list(pending_calls.clone())
+            msgs.push(pack(mut h, [("role", h.str("assistant")), ("content", h.str("")), ("tool_calls", calls_val)]))
+            pending_calls.clear()
+        }
+        match transcript_special(mut h, kind.clone(), payload_text.clone(), payload) {
+            .Some(msg) => msgs.push(msg),
+            .None => {}
+        }
+    }
+    if !pending_calls.is_empty() {
+        let calls_val = h.list(pending_calls.clone())
+        msgs.push(pack(mut h, [("role", h.str("assistant")), ("content", h.str("")), ("tool_calls", calls_val)]))
+    }
+    msgs
+}
+
+priv fn agent_soul(w: World, mut h: vein.Heap, space: str, agent: str) -> str needs { std.sys.Fs } {
+    if agent.is_empty() { return "" }
+    for d in yaml_docs_of(w, mut h, "Agent") {
+        let meta = h.field(d, "metadata")
+        if h.field_str(meta, "name") == agent && (space.is_empty() || h.field_str(meta, "space") == space) {
+            let soul = h.field_str(h.field(d, "spec"), "soul")
+            if !soul.is_empty() { return soul }
+            return h.field_str(h.field(d, "spec"), "system")
+        }
+    }
+    ""
+}
+
+priv fn fail_chat(w: World, chat_id: i64, why: str) -> bool needs { Data , std.sys.Clock} fails { Stop } {
+    let tip = branch_tip(w, chat_id)
+    let _ = put([step("INSERT INTO chat_events (chat_id, parent_id, kind, payload, summary, error, occurred_at) VALUES (?, ?, 'internal', ?, ?, 1, ?)", [int(chat_id), if tip > 0 { int(tip) } else { bsqlite.OwnedVal.Null }, t(h_json_content(why.clone())), t(why.clone()), int(now_ms())]),
+        step("UPDATE chats SET state = 'failure', current_event_id = (SELECT max(id) FROM chat_events WHERE chat_id = ?), updated_at = ? WHERE id = ?", [int(chat_id), int(now_ms()), int(chat_id)])])?
+    true
+}
+
+priv fn h_json_content(text: str) -> str {
+    let h = vein.Heap.new()
+    h.json_str(pack(mut h, [("content", h.str(text))]))
+}
+
+/// Dispatches running chats while slots are free. Returns true if anything moved.
+priv fn World.chats_dispatch(w: World, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process , std.sys.Clock, std.tasks.Tasks} fails { Stop } {
+    let conf = ask_now("SELECT paused, max_concurrent FROM queue_controls WHERE id = 1", [])?
+    if conf.is_empty() || cell_num(conf[0][0]) != 0.0 { return false }
+    let slots_max = cell_num(conf[0][1]).to_i64()
+    let moved = false
+    while true {
+        // Dispatch is synchronous on this loop, so each pick completes before the next: the slot
+        // limit only bites at zero. (Counting running chats against max_concurrent would deadlock
+        // on seeded replay chats, which arrive pre-marked running with nobody in flight.)
+        if slots_max <= 0 { break }
+        let pick = ask_now("SELECT id, space, coalesce(title, ''), coalesce(task_id, 0) FROM chats WHERE state = 'running' ORDER BY updated_at, id LIMIT 1", [])?
+        if pick.is_empty() { break }
+        let chat_id = cell_num(pick[0][0]).to_i64()
+        if dispatch_one(w, chat_id, now)? { moved = true } else { break }
+    }
+    moved
+}
+
+/// The coordinator context of a chat: its run, current stage, the stages it may transit to, and the note for its system prompt.
+priv fn edge_text(mut h: vein.Heap, e: vein.Val) -> str {
+    if e is .Obj { .. } {
+        let n = h.field_str(e, "stage")
+        let w = h.field_str(e, "when")
+        if w.is_empty() { "`$n`".clone() } else { "`$n` (when $w)".clone() }
+    } else { "`${h.text_of(e)}`".clone() }
+}
+
+priv fn coord_context(w: World, mut h: vein.Heap, chat_id: i64, space: str) -> (i64, str, Vec<str>, str) needs { Data, std.sys.Fs } fails { Stop } {
+    let run_row = ask_now("SELECT id, workflow, current_stage_path FROM workflow_runs WHERE coordinator_chat_id = ?", [int(chat_id)])?
+    if run_row.is_empty() { return (0, "", [], "") }
+    let run_id = cell_num(run_row[0][0]).to_i64()
+    let workflow = cell_str(run_row[0][1])
+    let current = cell_str(run_row[0][2])
+    let .Some(bp) = blueprint_of(w, mut h, space.clone(), workflow.clone()) else { return (run_id, current.clone(), [], "") }
+    let stages = bp_stages(mut h, bp)
+    let failed = match (try ask_now("SELECT state FROM workflow_tasks WHERE workflow_run_id = ? ORDER BY id DESC LIMIT 1", [int(run_id)])) { .Ok(r) => !r.is_empty() && cell_str(r[0][0]) == "failure", .Err(_) => false }
+    let ways = bp_ways(w, mut h, bp, run_id, current.clone(), failed)
+    let lines = "You are the coordinator of workflow $workflow in space $space.\n\nStages:\n"
+    for st in stages.clone() {
+        let p = h.field_str(st, "path")
+        let a = h.field_str(st, "agent")
+        let pr = h.field_str(st, "prompt")
+        let first = { let x = ""; for l in pr.split("\n") { if !l.trim().is_empty() { x = l.trim().clone(); break } }; x }
+        let brief = if first.len() > 140 { first[0..140].clone() } else { first }
+        lines.push("- `$p` — worked by `${if a.is_empty() { "worker" } else { a }}`. $brief\n")
+    }
+    lines.push("Transitions:\n")
+    let spec = h.field(bp, "spec")
+    let start_to = h.field(h.field(spec, "start"), "to")
+    if start_to is .List { for i in 0..start_to.len() { lines.push("- `start` → ${edge_text(mut h, h.at(start_to, i))}\n") } }
+    else if start_to is .Str { lines.push("- `start` → `${h.text_of(start_to)}`\n") }
+    for st in stages.clone() {
+        let p = h.field_str(st, "path")
+        let to = h.field(st, "to")
+        if to is .List { for i in 0..to.len() { lines.push("- `$p` → ${edge_text(mut h, h.at(to, i))}\n") } }
+        else if to is .Str { lines.push("- `$p` → `${h.text_of(to)}`\n") }
+    }
+    if failed && !current.is_empty() { lines.push("\nThe current stage `$current` failed. The run cannot advance through the blueprint; call factory__stage_outcome(success=false, err) with the reason.\n") }
+    lines.push("Current stage: ${if current.is_empty() { "start" } else { current.clone() }}.\nCall factory__transit_blueprint with the next stage and a prompt (the brief for its worker). Keep the branch name and other facts from earlier worker messages in the briefs you pass on. Use stage `end` when the run is complete.")
+    (run_id, current.clone(), ways, lines.clone())
+}
+
+/// The agent who answers a chat: its first agent participant, else the lead agent of its task's list.
+priv fn resolve_agent(w: World, mut h: vein.Heap, chat_id: i64, space: str, task_id: i64) -> str needs { Data, std.sys.Fs } fails { Stop } {
+    let parts = ask_now("SELECT coalesce(agent, '') FROM chat_participants WHERE chat_id = ? ORDER BY seat, id", [int(chat_id)])?
+    for p in parts { if !cell_str(p[0]).is_empty() { return cell_str(p[0]) } }
+    if task_id > 0 {
+        let spec = task_list_spec(w, mut h, space, task_id)
+        let agents = h.field(spec, "agents")
+        if agents.len() > 0 { return h.text_of(h.at(agents, 0)).trim().clone() }
+    }
+    ""
+}
+
+/// The agent's soul with the List's soul_preamble in front (for chats working a task).
+priv fn task_soul(w: World, mut h: vein.Heap, space: str, task_id: i64, agent: str) -> str needs { Data, std.sys.Fs } fails { Stop } {
+    let base = agent_soul(w, mut h, space.clone(), agent)
+    let spec = task_list_spec(w, mut h, space, task_id)
+    let pre = h.field_str(spec, "soul_preamble").trim().clone()
+    if pre.is_empty() { return base }
+    if base.trim().is_empty() { return pre }
+    "$pre\n\n$base"
+}
+
+/// The system note for a plain task chat (not part of a workflow run).
+priv fn task_guide(w: World, mut h: vein.Heap, task_id: i64) -> str needs { Data } {
+    if task_id <= 0 { return "" }
+    let r = match (try ask_now("SELECT coalesce(summary, ''), coalesce(list, '') FROM tasks WHERE id = ?", [int(task_id)])) { .Ok(r) if !r.is_empty() => r, _ => return "" }
+    let summary = cell_str(r[0][0])
+    let list = cell_str(r[0][1])
+    "## Your role: working a task\nYou are working task #$task_id ($summary) from list $list.\n- Do the task's work and report the result.\n- Report findings with `factory__notify_supervisor(summary, detail)`.\n- Finish with `factory__stage_outcome(success, err)` when you are done; nothing after that is read."
+}
+
+priv fn worker_run_of(w: World, chat_id: i64) -> i64 needs { Data } {
+    let r = match (try ask_now("SELECT coalesce((SELECT workflow_run_id FROM workflow_tasks WHERE chat_id = ? ORDER BY id DESC LIMIT 1), (SELECT workflow_run_id FROM workflow_stages WHERE chat_id = ? ORDER BY id DESC LIMIT 1), 0)", [int(chat_id), int(chat_id)])) { .Ok(r) if !r.is_empty() => cell_num(r[0][0]).to_i64(), _ => 0 }
+    r
+}
+
+priv fn dispatch_one(w: World, chat_id: i64, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process , std.sys.Clock, std.tasks.Tasks} fails { Stop } {
+    let h = vein.Heap.new()
+    let row = ask_now("SELECT space, coalesce(title, ''), coalesce(task_id, 0) FROM chats WHERE id = ?", [int(chat_id)])?
+    if row.is_empty() { return false }
+    let (space, title, task_id) = (cell_str(row[0][0]), cell_str(row[0][1]), cell_num(row[0][2]).to_i64())
+    let last_payload_text = match (try ask_now("SELECT payload FROM chat_events WHERE chat_id = ? AND kind = 'user' ORDER BY id DESC LIMIT 1", [int(chat_id)])) { .Ok(r) if !r.is_empty() => cell_str(r[0][0]), _ => "" }
+    let last_payload = h.parse(last_payload_text) ?? vein.Val.Null
+    let reply_target = h.field_str(last_payload, "reply_to").trim().clone()
+    let agent = if !reply_target.is_empty() { reply_target } else { resolve_agent(w, mut h, chat_id, space.clone(), task_id)? }
+    let (coord_run, current, ways, coord_note) = coord_context(w, mut h, chat_id, space.clone())?
+    let is_coord = coord_run > 0
+    let run_id = if is_coord { coord_run } else { worker_run_of(w, chat_id) }
+    if agent.is_empty() && !is_coord {
+        let tip = branch_tip(w, chat_id)
+        let _ = put([step("INSERT INTO chat_events (chat_id, parent_id, kind, payload, summary, error, occurred_at) VALUES (?, ?, 'internal', ?, 'no agent participant to answer this chat', 1, ?)", [int(chat_id), if tip > 0 { int(tip) } else { bsqlite.OwnedVal.Null }, t(h_json_content("no agent participant to answer this chat")), int(now_ms())]),
+            step("UPDATE chats SET state = 'failure', current_event_id = (SELECT max(id) FROM chat_events WHERE chat_id = ?), updated_at = ? WHERE id = ?", [int(chat_id), int(now_ms()), int(chat_id)])])?
+        return true
+    }
+    let soul = task_soul(w, mut h, space.clone(), task_id, agent.clone())?
+    let note = if is_coord { coord_note.clone() } else if run_id > 0 { worker_guide(w, run_id, agent.clone()) } else { task_guide(w, mut h, task_id) }
+    let msgs = chat_transcript(w, mut h, chat_id, soul.clone(), note)
+    let last_user = h.field_str(last_payload, "content")
+    let turn = Turn { id: chat_id, session: "${chat_id}", model: "", prompt: last_user.clone(), ways: ways.clone() }
+    let turn2 = Turn { id: chat_id, session: "${chat_id}", model: "", prompt: last_user.clone(), ways: ways.clone() }
+    let got: Heard = if w.replay {
+        brain_replay_reply(turn2, now, "${w.files}/replays", 0.0)
+    } else if w.mock {
+        mock_heard(turn2)
+    } else if is_coord {
+        brain_real_reply4(w, mut h, turn, msgs, space.clone(), agent.clone(), is_coord)
+    } else {
+        brain_worker_loop(w, mut h, chat_id, run_id, mut msgs, space.clone(), agent.clone())?
+    }
+    apply_reply(w, mut h, chat_id, run_id, is_coord, current.clone(), got, now_ms())?
+}
+
+
+/// Phase 3 of the v4 brain: real gateway call with the assembled messages.
+priv fn brain_real_reply4(w: World, mut h: vein.Heap, turn: Turn, msgs: Vec<vein.Val>, space: str, agent: str, is_coord: bool) -> Heard needs { Data, std.sys.Fs, http.Client, std.sys.Stdio, std.sys.Clock } {
+    let model = if turn.model.is_empty() { model_for(w, mut h, space.clone(), agent.clone()) } else { turn.model.clone() }
+    let pairs: Vec<(str, vein.Val)> = [("model", h.str(model)), ("messages", h.list(msgs))]
+    if is_coord {
+        let tools: Vec<vein.Val> = []
+        if !turn.ways.is_empty() {
+            let stages: Vec<vein.Val> = []
+            for wname in turn.ways { stages.push(h.str(wname)) }
+            let params = pack(mut h, [("type", h.str("object")), ("properties", pack(mut h, [("stage", pack(mut h, [("type", h.str("string")), ("enum", h.list(stages))])), ("prompt", pack(mut h, [("type", h.str("string"))]))])), ("required", h.list([h.str("stage"), h.str("prompt")]))])
+            tools.push(pack(mut h, [("type", h.str("function")), ("function", pack(mut h, [("name", h.str("factory__transit_blueprint")), ("description", h.str("Choose the next stage of the blueprint workflow and prompt its worker.")), ("parameters", params)]))]))
+        }
+        let out_params = schema_obj(mut h, [
+            ("success", schema_prop(mut h, "boolean", "false when the run failed.")),
+            ("err", schema_prop(mut h, "string", "Why the run failed (required when success is false).")),
+        ], ["success"])
+        tools.push(tool_def(mut h, "factory__stage_outcome", "Record the run's outcome: success=false with a one-line `err` fails the run when a stage failed.", out_params))
+        pairs.push(("tools", h.list(tools)))
+    }
+    let t0 = std.sys.Clock.wall().ns / 1_000_000
+    let text = aigw_do(w.aigw.clone(), .Post, "/chat/completions", h.json_str(pack(mut h, pairs)))
+    let model_ms = (std.sys.Clock.wall().ns / 1_000_000) - t0
+    if text.is_empty() {
+        std.sys.Stdio.eprintln("the model gateway at ${w.aigw} did not answer")
+        return Heard { reply: .Said { text: "[the model gateway did not answer]" }, used: Used {} }
+    }
+    let resp = h.parse(text) ?? vein.Val.Null
+    let msg = h.field(h.at(h.field(resp, "choices"), 0), "message")
+    let content = h.field_str(msg, "content")
+    let mut_u = real_used(h, resp)
+    let used = Used { input: mut_u.input, cached: mut_u.cached, output: mut_u.output, first_ms: if model_ms > 0 { model_ms } else { mut_u.first_ms }, context: mut_u.context }
+    if is_coord { return coord_reply(turn, mut h, msg, content, used) }
+    Heard { reply: .Said { text: content }, used }
+}
+
+priv fn coord_reply(turn: Turn, mut h: vein.Heap, msg: vein.Val, content: str, used: Used) -> Heard {
+    let calls = h.field(msg, "tool_calls")
+    if calls.len() > 0 {
+        let first = h.at(calls, 0)
+        let fun = h.field(first, "function")
+        let fname = h.field_str(fun, "name")
+        let raw = h.field(fun, "arguments")
+        let args = if raw is .Str { .. } { h.parse(h.text_of(raw)) ?? vein.Val.Null } else { raw }
+        if fname == "factory__stage_outcome" {
+            let succ = match h.field(args, "success") { .Bool(b) => b, _ => false }
+            let err = h.field_str(args, "err").trim().clone()
+            if !succ { return Heard { reply: .Failed { text: if err.is_empty() { "The run failed." } else { err } }, used } }
+            return Heard { reply: .Said { text: if content.trim().is_empty() { "The run is complete." } else { content.trim().clone() } }, used }
+        }
+        if fname == "factory__transit_blueprint" {
+            let stage = h.field_str(args, "stage")
+            if turn.ways.contains(stage.clone()) { return Heard { reply: .Transit { stage: stage.clone(), prompt: h.field_str(args, "prompt") }, used } }
+            return Heard { reply: .Failed { text: "The coordinator chose a stage that is not available.", }, used }
+        }
+    }
+    if !turn.ways.is_empty() { return transit_reply(turn, mut h, msg, content, used) }
+    Heard { reply: .Said { text: content.clone() }, used }
+}
+
+priv fn apply_reply(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, is_coord: bool, current: str, got: Heard, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, std.sys.Process , std.sys.Clock} fails { Stop } {
+    let still = ask_now("SELECT state FROM chats WHERE id = ?", [int(chat_id)])?
+    if still.is_empty() || cell_str(still[0][0]) != "running" { return true }
+    let used = got.used
+    match got.reply {
+        .Transit { stage, prompt } if is_coord => {
+            let tip = branch_tip(w, chat_id)
+            let cid = "transit-$chat_id-$now"
+            let ctxv = vein.Val.Num(used.context.to_f64())
+            let args_v = pack(mut h, [("stage", h.str(stage.clone())), ("prompt", h.str(prompt.clone())), ("context", ctxv)])
+            let call_p = pack(mut h, [("id", h.str(cid.clone())), ("name", h.str("factory__transit_blueprint")), ("args", args_v), ("stage", h.str(stage.clone())), ("prompt", h.str(prompt.clone())), ("context", ctxv)])
+            let made = put([step("INSERT INTO chat_events (chat_id, parent_id, kind, payload, tool_name, input_tokens, cached_tokens, output_tokens, duration_ms, occurred_at) VALUES (?, ?, 'tool_call', ?, 'factory__transit_blueprint', ?, ?, ?, ?, ?) RETURNING id",
+                [int(chat_id), if tip > 0 { int(tip) } else { bsqlite.OwnedVal.Null }, t(h.json_str(call_p)), int(used.input), int(used.cached), int(used.output), int(used.first_ms), int(now)])])?
+            let call_ev = if made.items.is_empty() { 0 } else { cell_num(made.items[0][0]).to_i64() }
+            let res_text = "Transited to $stage."
+            let res_p = pack(mut h, [("tool_call_id", h.str(cid.clone())), ("name", h.str("factory__transit_blueprint")), ("content", h.str(res_text.clone())), ("text", h.str(res_text.clone())), ("ok", vein.Val.Bool(true))])
+            let _ = put([step("INSERT INTO chat_events (chat_id, parent_id, kind, payload, tool_name, tool_call_id, tool_ok, occurred_at) VALUES (?, ?, 'tool_result', ?, 'factory__transit_blueprint', ?, 1, ?)",
+                [int(chat_id), if call_ev > 0 { int(call_ev) } else { bsqlite.OwnedVal.Null }, t(h.json_str(res_p)), t(cid.clone()), int(now)])])?
+            let _ = put([step("UPDATE chats SET current_event_id = (SELECT max(id) FROM chat_events WHERE chat_id = ?) WHERE id = ?", [int(chat_id), int(chat_id)])])?
+            return transit_to(w, mut h, chat_id, run_id, stage.clone(), prompt.clone(), now)?
+        },
+        .Transit { stage, .. } => fail_chat(w, chat_id, "The answer does not fit what the turn was for (transit to $stage outside a coordinator).")?,
+        .Failed { text } => {
+            let _ = fail_chat(w, chat_id, text.clone())?;
+            let _ = put([step("UPDATE workflow_tasks SET state = 'failure', error = ?, ended_at = ?, updated_at = ? WHERE chat_id = ? AND state = 'running'", [t(text.clone()), int(now), int(now), int(chat_id)])])?
+            if is_coord {
+                let _ = put([step("UPDATE workflow_runs SET state = 'failure', error = ?, ended_at = ?, updated_at = ? WHERE id = ? AND state IN ('queued', 'running', 'blocked', 'posting', 'stopping')", [t(text.clone()), int(now), int(now), int(run_id)])])?
+                return true
+            }
+            let visit = ask_now("SELECT workflow_run_id FROM workflow_tasks WHERE chat_id = ?", [int(chat_id)])?
+            if !visit.is_empty() { return advance_run(w, mut h, cell_num(visit[0][0]).to_i64())? }
+            return true
+        },
+        .Said { text } => {
+            let tip = branch_tip(w, chat_id)
+            let arows = put([step("INSERT INTO chat_events (chat_id, parent_id, kind, payload, input_tokens, cached_tokens, output_tokens, duration_ms, occurred_at) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?) RETURNING id",
+                [int(chat_id), if tip > 0 { int(tip) } else { bsqlite.OwnedVal.Null }, t(h.json_str(pack(mut h, [("content", h.str(text.clone())), ("context", vein.Val.Num(used.context.to_f64()))]))), int(used.input), int(used.cached), int(used.output), int(used.first_ms), int(now)])])?
+            let aid = if arows.items.is_empty() { 0 } else { cell_num(arows.items[0][0]).to_i64() }
+            let _ = put([step("UPDATE chats SET state = 'success', current_event_id = ?, updated_at = ? WHERE id = ?", [int(aid), int(now), int(chat_id)])])?
+            let _ = put([step("UPDATE workflow_tasks SET state = 'success', ended_at = ?, updated_at = ? WHERE chat_id = ? AND state = 'running'", [int(now), int(now), int(chat_id)])])?
+            // A worker chat finishing advances its stage; a task chat moves the task to review when no human delegate owns it.
+            let visit = ask_now("SELECT workflow_run_id FROM workflow_tasks WHERE chat_id = ?", [int(chat_id)])?
+            if !visit.is_empty() { return advance_run(w, mut h, cell_num(visit[0][0]).to_i64())? }
+            if is_coord {
+                let why = "The coordinator ended its turn and chose no stage: $text"
+                let _ = put([step("UPDATE workflow_runs SET state = 'failure', error = ?, ended_at = ?, updated_at = ? WHERE id = ? AND state IN ('queued', 'running', 'blocked', 'posting', 'stopping')", [t(why.clone()), int(now), int(now), int(run_id)])])?
+                return fail_chat(w, chat_id, why)?
+            }
+            let _ = put([step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) SELECT t.id, NULL, '', json_object('kanban', json_object('from', 'doing', 'to', 'review')), ? FROM tasks t JOIN chats c ON c.id = ? WHERE t.id = c.task_id AND t.kanban = 'doing' AND t.delegate_username IS NULL", [int(now), int(chat_id)]),
+                step("UPDATE tasks SET kanban = 'review', last_transition_at = ? WHERE id = (SELECT task_id FROM chats WHERE id = ?) AND kanban = 'doing' AND delegate_username IS NULL", [int(now), int(chat_id)])])?
+            return true
+        },
+        _ => fail_chat(w, chat_id, "The answer does not fit what the turn was for.")?,
+    }
+}
+
+/// A coordinator transit: end the run, or activate the chosen stage (ancestors pending, target running) and advance it.
+priv fn transit_to(w: World, mut h: vein.Heap, coord_chat: i64, run_id: i64, stage: str, prompt: str, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, std.sys.Process , std.sys.Clock} fails { Stop } {
+    if stage == "end" {
+        let steps: Vec<Step> = [step("UPDATE workflow_runs SET state = 'success', ended_at = ?, updated_at = ? WHERE id = ?", [int(now), int(now), int(run_id)]),
+            step("UPDATE chats SET state = 'success', updated_at = ? WHERE id = ?", [int(now), int(coord_chat)])]
+        let trow = ask_now("SELECT coalesce(task_id, 0) FROM workflow_runs WHERE id = ?", [int(run_id)])?
+        let tid = if trow.is_empty() { 0 } else { cell_num(trow[0][0]).to_i64() }
+        if tid > 0 {
+            steps.push(step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) SELECT t.id, NULL, '', json_object('kanban', json_object('from', 'doing', 'to', 'review')), ? FROM tasks t WHERE t.id = ? AND t.kanban = 'doing' AND coalesce(t.delegate_username, '') = ''", [int(now), int(tid)]))
+            steps.push(step("UPDATE tasks SET kanban = 'review', last_transition_at = ?, updated_at = ? WHERE id = ? AND kanban = 'doing' AND coalesce(delegate_username, '') = ''", [int(now), int(now), int(tid)]))
+        }
+        let _ = put(steps)?
+        return true
+    }
+    let run_row = ask_now("SELECT space, workflow, current_stage_path FROM workflow_runs WHERE id = ?", [int(run_id)])?
+    if run_row.is_empty() { return false }
+    let (space, workflow, current) = (cell_str(run_row[0][0]), cell_str(run_row[0][1]), cell_str(run_row[0][2]))
+    let .Some(bp) = blueprint_of(w, mut h, space.clone(), workflow.clone()) else { return fail_chat(w, coord_chat, "The blueprint $workflow is missing.")? }
+    let stages = bp_stages(mut h, bp)
+    let stage_id = ensure_stage_rows(w, mut h, run_id, space.clone(), workflow.clone(), stages.clone(), stage.clone())?
+    let st = bp_stage(h, stages.clone(), stage.clone()) ?? vein.Val.Null
+    let agent_name = h.field_str(st, "agent")
+    let _ = put([step("INSERT INTO workflow_tasks (workflow_run_id, stage_id, stage_path, from_stage_path, stage_title, agent, prompt, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?)",
+            [int(run_id), int(stage_id), t(stage.clone()), t(current.clone()), t(h.field_str(st, "name")), t(agent_name.clone()), t(prompt.clone()), int(now), int(now)]),
+        step("UPDATE workflow_stages SET state = 'running', started_at = coalesce(started_at, ?) WHERE id = ?", [int(now), int(stage_id)]),
+        step("UPDATE workflow_runs SET current_stage_path = ?, updated_at = ? WHERE id = ?", [t(stage.clone()), int(now), int(run_id)]),
+        step("UPDATE chats SET state = 'idle', updated_at = ? WHERE id = ?", [int(now), int(coord_chat)])])?
+    // Materialize the stage's steps (once per activation path: delete-and-recreate on revisit keeps one live set).
+    // Revisit: reset this stage's steps (one live set per visit), then materialize from the blueprint.
+    let _ = put([step("DELETE FROM workflow_steps WHERE stage_id = ?", [int(stage_id)])])?
+    let steps_v = h.field(st, "steps")
+    let ssteps: Vec<Step> = []
+    let stage_agent = h.field_str(st, "agent")
+    if steps_v is .List { .. } {
+        for i in 0..steps_v.len() {
+            let sv = h.at(steps_v, i)
+            let (sk, stext) = step_shape(mut h, sv)
+            ssteps.push(step("INSERT INTO workflow_steps (workflow_run_id, stage_id, position, kind, text, agent, model, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, '', 'waiting', ?, ?)",
+                [int(run_id), int(stage_id), int(i.to_i64()), t(sk), t(stext), t(if sk == "agent" { stage_agent } else { "" }), int(now), int(now)]))
+        }
+    }
+    if ssteps.is_empty() {
+        let sprompt = h.field_str(st, "prompt")
+        if !sprompt.is_empty() {
+            ssteps.push(step("INSERT INTO workflow_steps (workflow_run_id, stage_id, position, kind, text, agent, model, state, created_at, updated_at) VALUES (?, ?, 0, 'agent', ?, ?, '', 'waiting', ?, ?)",
+                [int(run_id), int(stage_id), t(sprompt.clone()), t(stage_agent.clone()), int(now), int(now)]))
+        }
+    }
+    if !ssteps.is_empty() { let _ = put(ssteps)? }
+
+    advance_run(w, mut h, run_id)?
+}
+
+priv fn step_shape(mut h: vein.Heap, sv: vein.Val) -> (str, str) {
+    // A step is a single-key map in the blueprint; the stored text is its value rendered plainly.
+    if sv is .Obj { .. } && sv.len() > 0 {
+        let k = h.text_of(h.key_at(sv, 0))
+        let v = h.val_at(sv, 0)
+        match v {
+            .Str { .. } => (k, h.text_of(v)),
+            _ => (k, h.json_str(v)),
+        }
+    } else { ("shell", h.text_of(sv)) }
+}
+
+// ── Automations: cron derivation and firing ────────────────────────────────────────────────────────
+
+/// Fires every due cron automation once. Returns true if anything fired.
+priv fn World.automations_due(w: World, now: i64) -> bool needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Process , std.sys.Clock} fails { Stop } {
+    let h = vein.Heap.new()
+    let moved = false
+    for d in yaml_docs_of(w, mut h, "Automation") {
+        let spec = h.field(d, "spec")
+        if h.truthy(h.field(spec, "enabled")) == false && h.has(spec, "enabled") { continue }
+        let meta = h.field(d, "metadata")
+        let (space, name) = (h.field_str(meta, "space"), h.field_str(meta, "name"))
+        let when = h.field(spec, "when")
+        let cron = h.field_str(h.field(when, "cron"), "expression")
+        if cron.is_empty() { continue }
+        let last_row = ask_now("SELECT coalesce(max(fired_at), 0) FROM automation_runs WHERE space = ? AND automation = ?", [t(space.clone()), t(name.clone())])?
+        let last = if last_row.is_empty() { 0 } else { cell_num(last_row[0][0]).to_i64() }
+        let next = cron_next(cron.clone(), if last > 0 { last } else { now - 60_000 })
+        if next > 0 && next <= now {
+            let _ = h
+            fire_automation(w, mut h, d, "cron", vein.Val.Null, now, 0)?
+            moved = true
+        }
+    }
+    moved
+}
+
+/// Fires one automation document: records the run, executes its action (task / chat / workflow), updates the run row.
+pub fn fire_automation(w: World, mut h: vein.Heap, doc: vein.Val, triggered_by: str, payload: vein.Val, now: i64, delivery_id: i64) -> vein.Val needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Process , std.sys.Clock} fails { Stop } {
+    let meta = h.field(doc, "metadata")
+    let (space, name) = (h.field_str(meta, "space"), h.field_str(meta, "name"))
+    let spec = h.field(doc, "spec")
+    let payload_text = h.json_str(payload)
+    let inserted = put([step("INSERT INTO automation_runs (space, automation, triggered_by, fired_at, payload, outcome) VALUES (?, ?, ?, ?, ?, 'started') RETURNING id",
+        [t(space.clone()), t(name.clone()), t(triggered_by.clone()), int(now), t(payload_text.clone())])])?
+    let run_row_id = cell_num(inserted.items[0][0]).to_i64()
+    let action = h.field(spec, "action")
+    let kind = h.field_str(action, "kind")
+    let outcome = "started"
+    let err_text = ""
+    let chat_id: i64 = 0
+    let workflow_run_id: i64 = 0
+    let task_id: i64 = 0
+    match kind {
+        "task" => {
+            match (try fire_task(w, mut h, doc, action, payload, now, delivery_id)) { .Ok(id) => task_id = id, .Err(e) => err_text = stop_why(e) }
+        },
+        "chat" => {
+            match (try fire_chat(w, mut h, doc, action, payload, now)) { .Ok(id) => chat_id = id, .Err(e) => err_text = stop_why(e) }
+        },
+        "workflow" => {
+            match (try fire_workflow(w, mut h, doc, action, payload, now)) { .Ok(id) => workflow_run_id = id, .Err(e) => err_text = stop_why(e) }
+        },
+        _ => { err_text = "the automation has no action kind" },
+    }
+    if !err_text.is_empty() { outcome = "nothing began: $err_text".clone() }
+    let _ = put([step("UPDATE automation_runs SET outcome = ?, error = nullif(?, ''), chat_id = ?, workflow_run_id = ? WHERE id = ?", [t(outcome.clone()), t(err_text.clone()), if chat_id > 0 { int(chat_id) } else { bsqlite.OwnedVal.Null }, if workflow_run_id > 0 { int(workflow_run_id) } else { bsqlite.OwnedVal.Null }, int(run_row_id)])])?
+    pack(mut h, [("automation_run_id", vein.Val.Num(run_row_id.to_f64())), ("outcome", h.str(outcome.clone())), ("chat_id", vein.Val.Num(chat_id.to_f64())), ("workflow_run_id", vein.Val.Num(workflow_run_id.to_f64())), ("task_id", vein.Val.Num(task_id.to_f64()))])
+}
+
+priv fn fire_task(w: World, mut h: vein.Heap, doc: vein.Val, action: vein.Val, payload: vein.Val, now: i64, delivery_id: i64) -> i64 needs { Data, std.sys.Fs } fails { Stop } {
+    let meta = h.field(doc, "metadata")
+    let (space, name) = (h.field_str(meta, "space"), h.field_str(meta, "name"))
+    let spec = h.field(doc, "spec")
+    let list = { let l = h.field_str(action, "list"); if l.is_empty() { h.field_str(spec, "list") } else { l } }
+    if list.is_empty() { fail refuse("task_list_missing") }
+    let title_tpl = h.field_str(action, "title_template")
+    let title = if title_tpl.is_empty() { h.field_str(payload, "title") } else { render_tpl(mut h, title_tpl, payload) }
+    let final_title = if title.is_empty() { name } else { title }
+    let body = render_tpl(mut h, h.field_str(spec, "prompt_template"), payload)
+    let reference = render_tpl(mut h, h.field_str(action, "reference_template"), payload)
+    let column = { let c = h.field_str(action, "task_column"); if c.is_empty() { "backlog" } else { c } }
+    let action_wf = h.field_str(action, "workflow").trim().clone()
+    let ld = list_doc_of(w, mut h, space.clone(), list.clone())
+    let list_wf = if ld is .Null { "" } else { h.field_str(h.field(ld, "spec"), "workflow").trim().clone() }
+    let workflow = if action_wf.is_empty() { list_wf } else { action_wf }
+    if !reference.is_empty() {
+        let found = ask_now("SELECT id, summary, description FROM tasks WHERE space = ? AND external_source = ? AND external_key = ?", [t(space.clone()), t(name.clone()), t(reference.clone())])?
+        if !found.is_empty() {
+            let id = cell_num(found[0][0]).to_i64()
+            let (old_summary, old_body) = (cell_str(found[0][1]), cell_str(found[0][2]))
+            let receipt = if delivery_id > 0 { int(delivery_id) } else { bsqlite.OwnedVal.Null }
+            let steps: Vec<Step> = [step("UPDATE tasks SET summary = ?, description = ?, hooks_received_id = coalesce(?, hooks_received_id), updated_at = ? WHERE id = ?", [t(final_title.clone()), t(body.clone()), receipt, int(now), int(id)])]
+            if old_summary != final_title || old_body != body {
+                let changes = pack(mut h, [("summary", pack(mut h, [("from", h.str(old_summary)), ("to", h.str(final_title.clone()))])), ("description", pack(mut h, [("from", h.str(old_body)), ("to", h.str(body.clone()))]))])
+                steps.push(step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, NULL, '', ?, ?)", [int(id), t(h.json_str(changes)), int(now)]))
+            }
+            let _ = put(steps)?
+            return id
+        }
+    }
+    let rows = put([step("INSERT INTO tasks (space, list, summary, description, kanban, workflow, external_source, external_key, hooks_received_id, created_by, created_at, updated_at, last_transition_at) VALUES (?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), ?, ?, ?, ?, ?) RETURNING id",
+        [t(space.clone()), t(list.clone()), t(final_title.clone()), t(body.clone()), t(column.clone()), t(workflow.clone()), t(name.clone()), t(reference.clone()), if delivery_id > 0 { int(delivery_id) } else { bsqlite.OwnedVal.Null }, t(name.clone()), int(now), int(now), int(now)])])?
+    let task_id = cell_num(rows.items[0][0]).to_i64()
+    let changes = pack(mut h, [("summary", pack(mut h, [("from", vein.Val.Null), ("to", h.str(final_title.clone()))])), ("description", pack(mut h, [("from", vein.Val.Null), ("to", h.str(body.clone()))])), ("kanban", pack(mut h, [("from", vein.Val.Null), ("to", h.str(column.clone()))]))])
+    let _ = put([step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, NULL, '', ?, ?)", [int(task_id), t(h.json_str(changes)), int(now)])])?
+    task_id
+}
+
+priv fn fire_chat(w: World, mut h: vein.Heap, doc: vein.Val, action: vein.Val, payload: vein.Val, now: i64) -> i64 needs { Data, std.sys.Fs } fails { Stop } {
+    let meta = h.field(doc, "metadata")
+    let (space, name) = (h.field_str(meta, "space"), h.field_str(meta, "name"))
+    let spec = h.field(doc, "spec")
+    let prompt = render_tpl(mut h, h.field_str(spec, "prompt_template"), payload)
+    let final_prompt = if prompt.is_empty() { name.clone() } else { prompt.clone() }
+    let rows = put([step("INSERT INTO chats (space, title, state, created_by, created_at, updated_at) VALUES (?, ?, 'running', ?, ?, ?) RETURNING id",
+        [t(space.clone()), t(final_prompt[0..std.num.min(final_prompt.len(), 80u64)].clone()), t(name.clone()), int(now), int(now)])])?
+    let chat_id = cell_num(rows.items[0][0]).to_i64()
+    let steps: Vec<Step> = []
+    let agent = h.field_str(action, "agent")
+    if !agent.is_empty() { steps.push(step("INSERT INTO chat_participants (chat_id, agent, seat) VALUES (?, ?, 1)", [int(chat_id), t(agent.clone())])) }
+    steps.push(step("INSERT INTO chat_events (chat_id, kind, payload, occurred_at) VALUES (?, 'user', ?, ?)", [int(chat_id), t(h.json_str(pack(mut h, [("content", h.str(final_prompt.clone()))]))), int(now)]))
+    steps.push(step("UPDATE chats SET current_event_id = (SELECT max(id) FROM chat_events WHERE chat_id = ?) WHERE id = ?", [int(chat_id), int(chat_id)]))
+    let _ = put(steps)?
+    chat_id
+}
+
+priv fn fire_workflow(w: World, mut h: vein.Heap, doc: vein.Val, action: vein.Val, payload: vein.Val, now: i64) -> i64 needs { Data, std.sys.Fs , std.sys.Stdio, std.sys.Clock} fails { Stop } {
+    let meta = h.field(doc, "metadata")
+    let (space, name) = (h.field_str(meta, "space"), h.field_str(meta, "name"))
+    let spec = h.field(doc, "spec")
+    let workflow = h.field_str(action, "workflow")
+    if workflow.is_empty() { fail refuse("workflow_missing") }
+    let declared = h.field(spec, "params")
+    let merged: Vec<(str, vein.Val)> = []
+    if declared is .Obj { .. } { for i in 0..declared.len() { let k = h.text_of(h.key_at(declared, i)); let v = h.val_at(declared, i); merged.push((k, if v is .Str { .. } { h.str(render_tpl(mut h, h.text_of(v), payload)) } else { v })) } }
+    if payload is .Obj { .. } { for i in 0..payload.len() { let k = h.text_of(h.key_at(payload, i)); if !merged.any({ p => p.0 == k }) { merged.push((k, h.val_at(payload, i))) } } }
+    let prompt = render_tpl(mut h, h.field_str(spec, "prompt_template"), payload)
+    let task_id = { let t0 = h.field(spec, "task_id").num().to_i64(); if t0 == 0 { h.field(action, "task_id").num().to_i64() } else { t0 } }
+    let params_obj = pack(mut h, merged.clone())
+    start_workflow_run(w, mut h, space.clone(), workflow.clone(), params_obj, task_id, name.clone(), prompt.clone())?
+}
+
+// ── Webhook endpoint ───────────────────────────────────────────────────────────────────────────────
+
+/// POST /wh/<space>/<name>: finds the automation whose `when.hook` matches, verifies its secret, records the delivery, fires it.
+pub fn hooks_answer(w: World, c: hyper.Ctx) -> http.Response needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let parts = c.path().split("/").clone()
+    if parts.len() != 4 && parts.len() != 5 { return hyper.problem(404, "route_missing", "There is no such route.", "POST /wh/<space>/<automation> reaches an automation.") }
+    let (space, name) = if parts.len() == 5 { ("${parts[2]}/${parts[3]}".clone(), parts[4].clone()) } else { (parts[2].clone(), parts[3].clone()) }
+    let hh = vein.Heap.new()
+    let doc: vein.Val = vein.Val.Null
+    for d in yaml_docs_of(w, mut hh, "Automation") {
+        let meta = hh.field(d, "metadata")
+        if hh.field_str(meta, "space") == space && hh.field_str(meta, "name") == name { doc = d }
+    }
+    if doc is .Null { return hyper.problem(404, "automation_missing", "There is no such automation.", "GET /api/automations lists them.") }
+    let spec = hh.field(doc, "spec")
+    if hh.has(spec, "enabled") && !hh.truthy(hh.field(spec, "enabled")) { return hyper.problem(403, "automation_off", "This automation is off.", "Enable it in its file.") }
+    let hook = hh.field(hh.field(spec, "when"), "hook")
+    let secret_name = { let s = hh.field_str(hook, "secret_env"); if s.is_empty() { hh.field_str(hook, "secretName") } else { s } }
+    if !secret_name.is_empty() {
+        let want = resolve_secret_file(w.files.clone(), secret_name.clone())
+        let given = c.header("x-hook-secret") ?? ""
+        if !want.is_empty() && given != want { return hyper.problem(401, "bad_secret", "The hook secret does not match.", "Send x-hook-secret with the value of the secret named in the automation.") }
+    }
+    let body_text = std.text.from_utf8_lossy(c.req.body_bytes().to_vec())
+    let payload = hh.parse(body_text.clone()) ?? vein.Val.Null
+    let delivery_id = { let d = c.header("webhook-id") ?? (c.header("x-github-delivery") ?? ""); if d.is_empty() { "h-${vein.hash_bytes(3, body_text.clone())}" } else { d } }
+    let now = now_ms()
+    let inserted = match (try put([step("INSERT INTO hooks_received (space, automation, delivery_id, status_code, outcome, payload, payload_bytes, received_at) VALUES (?, ?, ?, 202, '', ?, ?, ?) RETURNING id", [t(space.clone()), t(name.clone()), t(delivery_id.clone()), t(body_text.clone()), int(body_text.len().to_i64()), int(now)])])) {
+        .Ok(r) => r,
+        .Err(_) => {
+            return http.Response.text(200, "{\"accepted\":true,\"duplicate\":true,\"delivery_id\":\"$delivery_id\"}").with_content_type("application/json")
+        },
+    }
+    let delivery_row = if inserted.items.is_empty() { 0 } else { cell_num(inserted.items[0][0]).to_i64() }
+    let outcome = match (try fire_automation(w, mut hh, doc, "hook", payload, now, delivery_row)) {
+        .Ok(v) => v,
+        .Err(e) => pack(mut hh, [("outcome", hh.str(stop_why(e)))]),
+    }
+    let _ = (try put([step("UPDATE hooks_received SET outcome = ?, automation_run_id = ?, task_id = ? WHERE id = ?", [t(hh.field_str(outcome, "outcome")), int(hh.field(outcome, "automation_run_id").num().to_i64()), { let tid = hh.field(outcome, "task_id").num().to_i64(); if tid > 0 { int(tid) } else { bsqlite.OwnedVal.Null } }, int(delivery_row)])])).ok()
+    http.Response.text(200, hh.json_str(pack(mut hh, [("accepted", vein.Val.Bool(true)), ("duplicate", vein.Val.Bool(false)), ("delivery_id", hh.str(delivery_id.clone())), ("automation_run_id", hh.field(outcome, "automation_run_id")), ("outcome", hh.field(outcome, "outcome"))]))).with_content_type("application/json")
+}
+
+// ── Sandbox cleanup ────────────────────────────────────────────────────────────────────────────────
+
+/// Deletes sandboxes no agent file claims and that are older than five minutes, via sbox-b.
+/// One cleanup candidate: an unclaimed sandbox older than five minutes is deleted via sbox-b.
+priv fn sandbox_one(w: World, mut h: vein.Heap, b: vein.Val, claimed: Vec<str>, claimed_paths: Vec<str>, now: i64) -> bool needs { Data, std.sys.Stdio, http.Client } {
+    let id = h.field_str(b, "id")
+    if id.is_empty() || claimed.contains(id) { return false }
+    let vols = h.field(b, "volumes")
+    if vols is .List { .. } {
+        for j in 0..vols.len() {
+            let v = h.at(vols, j)
+            if h.field_str(v, "mount") == "/work" && claimed_paths.contains(h.field_str(v, "path")) { return false }
+        }
+    }
+    let created = h.field_str(b, "createdAt")
+    if created.is_empty() { return false }
+    let age = match (try ask_now("SELECT CAST((julianday(?) - julianday(?)) * 86400000 AS INTEGER)", [int(now), t(created.clone())])) { .Ok(r) if !r.is_empty() => cell_num(r[0][0]).to_i64(), _ => 0 }
+    // createdAt may be epoch ms as a number in some sbox-b versions; the SQL above only parses ISO text.
+    let created_num = h.field(b, "createdAt").num().to_i64()
+    let age_ms = if age > 0 { age } else if created_num > 0 { now - created_num } else { 0 }
+    if age_ms <= 300_000 { return false }
+    match (try sbox(w.sbox, .Delete, "/api/orchestration/sandboxes/$id", "", "")) {
+        .Ok(_) => { std.sys.Stdio.eprintln("sandbox $id cleaned up (unclaimed for over 5 minutes)"); true },
+        .Err(_) => false,
+    }
+}
+
+/// Deletes sandboxes no agent file claims and that are older than five minutes, via sbox-b.
+pub fn World.sandbox_cleanup(w: World, now: i64) -> bool needs { Data, std.sys.Fs, std.sys.Stdio, http.Client } fails { Stop } {
+    let h = vein.Heap.new()
+    let claimed: Vec<str> = []
+    for d in yaml_docs_of(w, mut h, "Agent") {
+        let sid = h.field_str(h.field(d, "spec"), "sandbox_id")
+        if !sid.is_empty() { claimed.push(sid.clone()) }
+    }
+    let active_paths: Vec<str> = []
+    for r in ask_now("SELECT coalesce(worktree_path, '') FROM workflow_runs WHERE state IN ('queued', 'running', 'blocked', 'posting', 'stopping') AND coalesce(worktree_path, '') <> ''", [])? {
+        active_paths.push(cell_str(r[0]))
+    }
+    let list = sbox_json(w.sbox.clone(), mut h, .Get, "/api/orchestration/sandboxes")?
+    let all = match h.field(list, "sandboxes") { .List { .. } => h.field(list, "sandboxes"), _ => list }
+    let cleaned = false
+    if all is .List { .. } {
+        for i in 0..all.len() { if sandbox_one(w, mut h, h.at(all, i), claimed.clone(), active_paths.clone(), now) { cleaned = true } }
+    }
+    cleaned
+}
+
+// ── Cron schedules (moved from factory_cron.blood) ───────────────────────────────────────────
+
+const MONTHS: str = "jan feb mar apr may jun jul aug sep oct nov dec"
+const DAYS: str = "sun mon tue wed thu fri sat"
+const DAY_MS: i64 = 86_400_000
+
+priv fn cron_of(s: str) -> str {
+    match s.trim() { "@yearly" | "@annually" => "0 0 1 1 *", "@monthly" => "0 0 1 * *", "@weekly" => "0 0 * * 0", "@daily" | "@midnight" => "0 0 * * *", "@hourly" => "0 * * * *", _ => s.trim().clone() }
+}
+
+/// 30s, 10m, 2h or 1d, in milliseconds. 0 when it is none of them.
+priv fn span_of(s: str) -> i64 {
+    let b: [u8] = s
+    if b.len() < 2 { return 0 }
+    let unit: i64 = match b[b.len() - 1] { 's' => 1_000, 'm' => 60_000, 'h' => 3_600_000, 'd' => DAY_MS, _ => 0 }
+    let n = std.num.parse_i64(s[0..s.len() - 1]) ?? 0
+    if n < 1 || n > 100_000 { 0 } else { n * unit }
+}
+
+priv fn cron_value(s: str, names: str, first: u64) -> Option<u64> {
+    if (try std.num.parse_u64(s)).ok() is .Some(n) { return .Some(n) }
+    if names.is_empty() { return .None }
+    match names.split(" ").find_index({ n => n == std.text.ascii_lower_str(s) }) { .Some(i) => .Some(i + first), .None => .None }
+}
+
+/// The values of one field, as bits. 0 when it is wrong.
+priv fn cron_bits(field: str, lo: u64, hi: u64, names: str) -> u64 {
+    let (bits, one): (u64, u64) = (0, 1)
+    for part in field.split(",") {
+        let sides = part.split("/")
+        if sides.len() > 2 { return 0 }
+        let step = if sides.len() == 2 { std.num.parse_u64(sides[1]) ?? return 0 } else { 1 }
+        if step == 0 || step > 100 { return 0 }
+        let ends = sides[0].split("-")
+        let (from, to) = if sides[0] == "*" { (lo, hi) } else if ends.len() == 2 { (cron_value(ends[0], names, lo) ?? return 0, cron_value(ends[1], names, lo) ?? return 0) } else if ends.len() == 1 { let n = cron_value(ends[0], names, lo) ?? return 0; (n, if sides.len() == 2 { hi } else { n }) } else { return 0 }
+        if from < lo || to > hi || from > to { return 0 }
+        let n = from
+        while n <= to { bits = bits | (one << n); n += step }
+    }
+    bits
+}
+
+/// Why a schedule cannot be read, or nothing.
+pub fn cron_why(s: str) -> str {
+    if s.trim().is_empty() { return "it is missing" }
+    if s.trim().starts_with("@every ") { return if span_of(s.trim()[7..].trim()) > 0 { "" } else { "@every needs a time such as 30s, 10m, 2h or 1d" } }
+    if s.trim().starts_with("@") && cron_of(s) == s.trim() { return "use @yearly, @monthly, @weekly, @daily, @hourly or @every" }
+    let f = cron_of(s).split(" ").filter { x => !x.is_empty() }
+    if f.len() != 5 { return "it has five parts: minute, hour, day of the month, month, day of the week" }
+    let parts: Vec<(u64, u64, u64, str, str)> = [(0, 0, 59, "", "minute"), (1, 0, 23, "", "hour"), (2, 1, 31, "", "day of the month"), (3, 1, 12, MONTHS, "month"), (4, 0, 7, DAYS, "day of the week")]
+    for (i, lo, hi, names, what) in parts { if cron_bits(f[i], lo, hi, names) == 0 { return "the $what ${f[i]} cannot be read" } }
+    ""
+}
+
+/// The next time after from, in milliseconds. 0 when there is none.
+pub fn cron_next(s: str, from: i64) -> i64 {
+    if !cron_why(s).is_empty() { return 0 }
+    if s.trim().starts_with("@every ") { return from + span_of(s.trim()[7..].trim()) }
+    let f = cron_of(s).split(" ").filter { x => !x.is_empty() }
+    let (mins, hours, days, months) = (cron_bits(f[0], 0, 59, ""), cron_bits(f[1], 0, 23, ""), cron_bits(f[2], 1, 31, ""), cron_bits(f[3], 1, 12, MONTHS))
+    let week = cron_bits(f[4], 0, 7, DAYS)
+    if week & 128 != 0 { week = week | 1 }
+    let one: u64 = 1
+    let start = from / 60_000 + 1
+    for ahead in 0..3660 {
+        let day = start / 1440 + ahead.to_i64()
+        let date = std.time.civil_from_days(day)
+        if months & (one << date.month.to_u64()) == 0 { continue }
+        // 1970-01-01 was a Thursday.
+        let (by_day, by_week) = (days & (one << date.day.to_u64()) != 0, week & (one << ((day + 4) % 7).to_u64()) != 0)
+        let fits = if f[2].starts_with("*") || f[4].starts_with("*") { by_day && by_week } else { by_day || by_week }
+        if !fits { continue }
+        let at = if ahead == 0 { start % 1440 } else { 0 }
+        while at < 1440 {
+            if hours & (one << (at / 60).to_u64()) == 0 { at = (at / 60 + 1) * 60; continue }
+            if mins & (one << (at % 60).to_u64()) != 0 { return (day * 1440 + at) * 60_000 }
+            at += 1
+        }
+    }
+    0
+}

@@ -13,7 +13,11 @@ state:
   sent: {}
   source: {}
   saved: {}
+  side_w: 264
+  side0: 264
 derive:
+  segs: "$route.segments ?? []"
+  route_api: "join(slice(segs, 1, 2), '')"
   routes: "list.data.routes ?? []"
   apis: "uniq(map(routes, r => r.api))"
   units: "filter($units, u => u.api)"
@@ -28,15 +32,23 @@ derive:
   notes: "cur ? filter(comments.data ?? [], c => c.file == cur.file) : []"
 on:
   load: |
+    set sel = route_api == '' ? null : route_api
+    set side_w = num($route.kept.apiSideW ?? 264) ?? 264
+    when side_w < 180 || side_w > 640: set side_w = 264
     call studio_routes -> list
     call studio_comments -> comments
+  side_resize: |
+    when event.phase == 'start': set side0 = side_w
+    when event.phase == 'move': set side_w = min(640, max(180, side0 + event.dx))
+    when event.phase == 'end': keep {apiSideW: side_w}
   live: "when event.topic != 'data': call studio_comments -> comments"
-  find: set find = event.value
-  pick(id): |
-    set sel = id
+  route: |
+    set sel = route_api == '' ? null : route_api
     set form = {}
     set answer = {}
-    when tab == 'Source': call studio_source {file: cur.file} -> source
+    when sel && tab == 'Source': call studio_source {file: cur.file} -> source
+  find: set find = event.value
+  pick(id): go '/api-docs/' + id
   tab: |
     set tab = event.value
     when tab == 'Source' && cur: call studio_source {file: cur.file} -> source
@@ -58,8 +70,9 @@ template: |
       <a class="quiet" href="/openapi.json" target="_blank">OpenAPI</a>
       <CiteBar items={cites} @copy="recopy" @clear="forget"/>
     </AppBar>
-    <div class="body">
+    <div class="body" style="--side-w: {side_w}px">
       <aside class="left">
+        <div class="side-grip" title="drag to resize" @drag="side_resize"/>
         <input class="find" type="search" placeholder="Find a route" value={find} @input="find"/>
         <div :for="a in apis" :key={a}>
           <TreeRow label={a} tone="head"/>
@@ -122,10 +135,12 @@ template: |
   </div>
 css: |
   .page { height: 100%; display: flex; flex-direction: column; }
-  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 264px minmax(0, 1fr) 360px; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side-w, 264px) minmax(0, 1fr) 360px; }
   .left, .right { background: var(--panel); min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px; }
-  .left { border-right: 1px solid var(--border); overflow: auto; }
+  .left { position: relative; border-right: 1px solid var(--border); overflow: auto; }
   .right { border-left: 1px solid var(--border); overflow: auto; padding: 14px; }
+  .side-grip { position: absolute; top: 0; bottom: 0; right: 0; width: 7px; cursor: col-resize; touch-action: none; user-select: none; z-index: 40; background: transparent; }
+  .side-grip:hover { background: var(--accent); opacity: .4; }
   .find { width: 100%; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); font-size: 12.5px; flex: 0 0 auto; }
   .part { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .who { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

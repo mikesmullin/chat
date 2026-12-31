@@ -1,0 +1,159 @@
+api: automations
+base: /api/automations
+doc: Automations, defined by YAML files on disk (runs are in automation_runs).
+needs: user
+errors:
+  bad_path:
+    status: 422
+    message: That name would leave the data folder.
+    fix: Use a plain name without path separators.
+routes:
+  list:
+    get: ''
+    doc: Every automation definition on disk.
+    tool: true
+    run: ops.files
+    in:
+      kind:
+        type: str
+        default: Automation
+    out:
+    - kind: str
+      metadata: json
+      spec: json
+  get:
+    get: /{name}
+    doc: Every automation definition on disk. by metadata.name.
+    tool: true
+    run: ops.files
+    one: true
+    in:
+      name:
+        type: str
+        required: true
+      kind:
+        type: str
+        default: Automation
+    out:
+      kind: str
+      metadata: json
+      spec: json
+  runs:
+    get: /runs
+    doc: Every automation firing, newest first.
+    tool: true
+    in:
+      limit:
+        type: int
+        default: 200
+    sql:
+    - SELECT * FROM automation_runs ORDER BY id DESC LIMIT :limit
+    out:
+    - ..: automation_runs
+  hooks_received:
+    get: /hooks-received
+    doc: Every hook delivery received, newest first (the raw payload log).
+    tool: true
+    in:
+      limit:
+        type: int
+        default: 200
+    sql:
+    - SELECT * FROM hooks_received ORDER BY id DESC LIMIT :limit
+    out:
+    - ..: hooks_received
+  hooks_received_get:
+    get: /hooks-received/{id}
+    doc: One received hook delivery by id.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    sql:
+    - SELECT * FROM hooks_received WHERE id = :id
+    out:
+      ..: hooks_received
+  fire:
+    post: /{name}/fire
+    doc: Fires an automation by hand with a JSON payload.
+    tool: true
+    touches: [automations]
+    run: ops.fire
+    status: 201
+    in:
+      name:
+        type: str
+        required: true
+      space:
+        type: str
+        required: true
+      payload:
+        type: any
+        default: '{}'
+    out:
+      automation_run_id: int
+      outcome: str
+  create:
+    post: ''
+    doc: Creates or replaces a Automation definition file.
+    tool: true
+    touches: [automations]
+    run: ops.write_file
+    in: &id001
+      name:
+        type: str
+        required: true
+      space:
+        type: str
+        default: ''
+      team:
+        type: str
+        default: ''
+      displayName:
+        type: str
+        default: ''
+      description:
+        type: str
+        default: ''
+      doc:
+        type: any
+        required: true
+      kind:
+        type: str
+        default: Automation
+    out: &id002
+      path: str
+      kind: str
+      name: str
+  update:
+    patch: /{name}
+    doc: Creates or replaces a Automation definition file.
+    tool: true
+    touches: [automations]
+    run: ops.write_file
+    in: *id001
+    out: *id002
+  delete:
+    delete: /{name}
+    doc: Deletes a Automation definition file.
+    tool: true
+    touches: [automations]
+    run: ops.delete_file
+    in:
+      name:
+        type: str
+        required: true
+      space:
+        type: str
+        default: ''
+      team:
+        type: str
+        default: ''
+      kind:
+        type: str
+        default: Automation
+    out:
+      deleted: bool
+      path: str

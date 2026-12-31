@@ -1,0 +1,60 @@
+table: pull_requests
+group: Version control
+doc: engine (add_review + approval-policy state transitions), not by polling the forge.
+unique:
+- - repo_path
+  - number
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  space:
+    type: text
+    not_null: true
+    doc: spaces are files, referenced by slug
+  repo_path:
+    type: text
+    not_null: true
+    doc: full path to the repo checkout; a repo is just this string (no repos table)
+  number:
+    type: int
+    not_null: true
+    doc: number within the repository
+  source_branch:
+    type: text
+    not_null: true
+    doc: 'cached: list display'
+  target_branch:
+    type: text
+    not_null: true
+    doc: 'cached: list display'
+  title:
+    type: text
+    not_null: true
+    default: ''
+    doc: 'cached: list display'
+  state:
+    type: text
+    not_null: true
+    default: open
+    options:
+    - open
+    - review
+    - approved
+    - merged
+    - rejected
+    doc: 'cached: enumeration/filter'
+  created_at:
+    type: int
+    not_null: true
+    doc: 'cached: sort/filter'
+  updated_at:
+    type: int
+    not_null: true
+    doc: 'cached: last document write (UI refresh)'
+  document:
+    type: json
+    not_null: true
+    default: '{}'
+    doc: 'THE PR as one JSON object. Shape:'

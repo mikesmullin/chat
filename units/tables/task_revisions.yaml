@@ -1,0 +1,29 @@
+table: task_revisions
+group: Tasks
+doc: The only explicit input is the optional comment (commit message), accepted as a param on mutation operations (MCP/API/CLI).
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  task_id:
+    type: int
+    not_null: true
+    ref: tasks.id
+    on_delete: cascade
+  author_username:
+    type: text
+    doc: NULL for system/agent-written revisions
+  comment:
+    type: text
+    not_null: true
+    default: ''
+    doc: the revision's comment; a revision "can include" one, so empty = none
+  changes:
+    type: json
+    not_null: true
+    default: '{}'
+    doc: 'a JSON object of {field: {from, to}} pairs describing this revision''s changes; empty {} = none; from/to makes it reversable (lightweight revert)'
+  created_at:
+    type: int
+    not_null: true

@@ -1,0 +1,145 @@
+namespace harness
+
+priv fn e4_dir(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = ".build/test-engine4-$name"
+    let _ = (try std.sys.Fs.remove_tree(dir)).ok()
+    std.sys.Fs.make_dir_all(dir)?
+    dir
+}
+
+priv fn e4_world(root: str) -> World needs { Data, std.sys.Fs } fails { Stop, DbError } {
+    let w = World.load("units")
+    w.files = root.clone()
+    w.mock = true
+    let _ = migrate(w.heap, w.tables)?
+    w
+}
+
+test "a mock cycle runs its stage to the end" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("cycle")?
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/workflows")?
+        write_text("$root/spaces/mock/delivery/workflows/hello.yaml", "apiVersion: chat/v1\nkind: Workflow\nmetadata:\n  name: hello\n  space: mock/delivery\nspec:\n  worker: planner\n  stages:\n    - name: only\n      prompt: Say hi\n      to:\n        - stage: end\n")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks } {
+            let w = e4_world(root.clone())?
+            let h = vein.Heap.new()
+            let empty_params = pack(mut h, [])
+            let run_id = start_workflow_run(w, mut h, "mock/delivery", "hello", empty_params, 0, "ann", "")?
+            let now: i64 = 1_800_000_000_000
+            let state = ""
+            for _ in 0..40 {
+                w.engine4_tick(now)?
+                now += 1_000
+                let rows = ask_now("SELECT state FROM workflow_runs WHERE id = ?", [int(run_id)])?
+                state = if rows.is_empty() { "" } else { cell_str(rows[0][0]) }
+                if state == "success" || state == "failure" { break }
+            }
+            assert state == "success"
+            let said = ask_now("SELECT count(*) FROM chat_events WHERE kind = 'assistant'", [])?
+            assert !said.is_empty() && cell_num(said[0][0]) > 0.0
+        }
+    }
+}
+
+test "a cron automation fires once when due" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("cron")?
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/automations")?
+        write_text("$root/spaces/mock/delivery/automations/tick.yaml", "apiVersion: chat/v1\nkind: Automation\nmetadata:\n  name: tick\n  space: mock/delivery\nspec:\n  when:\n    cron: {expression: \"* * * * *\"}\n  action: {kind: task, list: inbox, title_template: \"Cron task\"}\n  list: inbox\n")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks } {
+            let w = e4_world(root.clone())?
+            let t0: i64 = 1_800_000_000_000
+            w.engine4_tick(t0)?
+            assert line_count("SELECT count(*) FROM tasks")? == "1"
+            assert line_count("SELECT count(*) FROM automation_runs")? == "1"
+            w.engine4_tick(t0)?
+            assert line_count("SELECT count(*) FROM tasks")? == "1"
+        }
+    }
+}
+
+test "a hook delivery becomes a task linked to its receipt" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("hooktask")?
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/automations")?
+        write_text("$root/spaces/mock/delivery/automations/slack.yaml", "apiVersion: chat/v1\nkind: Automation\nmetadata:\n  name: slack\n  space: mock/delivery\nspec:\n  when:\n    hook: {source_kind: slack}\n  action: {kind: task, list: inbox, title_template: \"Slack: {{normalized.text}}\", reference_template: \"{{normalized.threadTs}}\"}\n  prompt_template: \"From {{normalized.user}} in {{normalized.channelName}}\"\n")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks } {
+            let w = e4_world(root.clone())?
+            let h = vein.Heap.new()
+            let text = std.sys.Fs.read_text("$root/spaces/mock/delivery/automations/slack.yaml") ?? ""
+            let (docs, _errs) = docs_of(mut h, text)
+            let doc = docs[0]
+            let now: i64 = 1_800_000_000_000
+            let mk_delivery = { let rows = put([step("INSERT INTO hooks_received (space, automation, delivery_id, status_code, outcome, payload, payload_bytes, received_at) VALUES ('mock/delivery', 'slack', ?, 202, '', '{}', 0, ?) RETURNING id", [t("d-1"), int(now)])])?; cell_num(rows.items[0][0]).to_i64() }
+            let payload = h.parse("{\"normalized\":{\"text\":\"map jumps\",\"user\":\"ann\",\"channelName\":\"#maps\",\"threadTs\":\"t-1\"}}") ?? vein.Val.Null
+            let first = fire_automation(w, mut h, doc, "hook", payload, now, mk_delivery)?
+            assert h.field_str(first, "outcome") == "started"
+            let task = ask_now("SELECT summary, description, hooks_received_id FROM tasks", [])?
+            assert task.len() == 1 && cell_str(task[0][0]) == "Slack: map jumps" && cell_str(task[0][1]) == "From ann in #maps" && cell_num(task[0][2]).to_i64() == mk_delivery
+            assert line_count("SELECT count(*) FROM task_revisions")? == "1"
+            let second_rows = put([step("INSERT INTO hooks_received (space, automation, delivery_id, status_code, outcome, payload, payload_bytes, received_at) VALUES ('mock/delivery', 'slack', 'd-2', 202, '', '{}', 0, ?) RETURNING id", [int(now + 1)])])?
+            let second = cell_num(second_rows.items[0][0]).to_i64()
+            let payload2 = h.parse("{\"normalized\":{\"text\":\"map jumps worse\",\"user\":\"ann\",\"channelName\":\"#maps\",\"threadTs\":\"t-1\"}}") ?? vein.Val.Null
+            let _again = fire_automation(w, mut h, doc, "hook", payload2, now + 1, second)?
+            let task2 = ask_now("SELECT summary, hooks_received_id FROM tasks", [])?
+            assert task2.len() == 1 && cell_str(task2[0][0]) == "Slack: map jumps worse" && cell_num(task2[0][1]).to_i64() == second
+            assert line_count("SELECT count(*) FROM task_revisions")? == "2"
+        }
+    }
+}
+
+priv fn line_count(sql: str) -> str needs { Data } fails { Stop } {
+    let r = ask_now(sql, [])?
+    if r.is_empty() { "0" } else { cell_str(r[0][0]) }
+}
+
+test "a todo task is picked up and worked by its list's agents" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("pickup-chat")?
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/lists")?
+        write_text("$root/spaces/mock/delivery/lists/inbox.yaml", "apiVersion: chat/v1\nkind: List\nmetadata:\n  name: inbox\n  space: mock/delivery\nspec:\n  agents: [planner, builder]\n  routing: everyone\n  soul_preamble: Be careful.\n  workspace_root: /tmp/work\n")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks } {
+            let w = e4_world(root.clone())?
+            let now: i64 = 1_800_000_000_000
+            let rows = put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_at, updated_at, last_transition_at) VALUES ('mock/delivery', 'inbox', 'Do it', 'With care', 'todo', ?, ?, ?) RETURNING id", [int(now), int(now), int(now)])])?
+            let tid = cell_num(rows.items[0][0]).to_i64()
+            w.engine4_tick(now)?
+            let task = ask_now("SELECT kanban, coalesce(chat_id, 0) FROM tasks WHERE id = ?", [int(tid)])?
+            let cid = cell_num(task[0][1]).to_i64()
+            assert cell_str(task[0][0]) == "review" && cid > 0
+            let chat = ask_now("SELECT state, coalesce(task_id, 0) FROM chats WHERE id = ?", [int(cid)])?
+            assert cell_str(chat[0][0]) == "success" && cell_num(chat[0][1]).to_i64() == tid
+            let parts = ask_now("SELECT agent FROM chat_participants WHERE chat_id = ? AND agent IS NOT NULL ORDER BY seat", [int(cid)])?
+            assert parts.len() == 2 && cell_str(parts[0][0]) == "planner" && cell_str(parts[1][0]) == "builder"
+        }
+    }
+}
+
+test "a todo task starts its list's workflow and completes" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("pickup-run")?
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/workflows")?
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/lists")?
+        write_text("$root/spaces/mock/delivery/workflows/hello.yaml", "apiVersion: chat/v1\nkind: Workflow\nmetadata:\n  name: hello\n  space: mock/delivery\nspec:\n  worker: planner\n  stages:\n    - name: only\n      prompt: Say hi\n      to:\n        - stage: end\n")?
+        write_text("$root/spaces/mock/delivery/lists/inbox.yaml", "apiVersion: chat/v1\nkind: List\nmetadata:\n  name: inbox\n  space: mock/delivery\nspec:\n  agents: [planner]\n  workflow: hello\n  workspace_root: /tmp/work\n")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks } {
+            let w = e4_world(root.clone())?
+            let now: i64 = 1_800_000_000_000
+            let rows = put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_at, updated_at, last_transition_at) VALUES ('mock/delivery', 'inbox', 'Ship it', '', 'todo', ?, ?, ?) RETURNING id", [int(now), int(now), int(now)])])?
+            let tid = cell_num(rows.items[0][0]).to_i64()
+            let state = ""
+            for _ in 0..60 {
+                w.engine4_tick(now)?
+                now += 1_000
+                let tr = ask_now("SELECT kanban, coalesce(workflow_run_id, 0), coalesce(workflow, '') FROM tasks WHERE id = ?", [int(tid)])?
+                if cell_str(tr[0][0]) == "review" { state = "done"; break }
+            }
+            assert state == "done"
+            let tr = ask_now("SELECT workflow_run_id, workflow FROM tasks WHERE id = ?", [int(tid)])?
+            let rid = cell_num(tr[0][0]).to_i64()
+            assert cell_str(tr[0][1]) == "hello" && rid > 0
+            let run = ask_now("SELECT state, coalesce(task_id, 0), coalesce(repo_path, '') FROM workflow_runs WHERE id = ?", [int(rid)])?
+            assert cell_str(run[0][0]) == "success" && cell_num(run[0][1]).to_i64() == tid && cell_str(run[0][2]) == "/tmp/work"
+        }
+    }
+}

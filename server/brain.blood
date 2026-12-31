@@ -1,0 +1,79 @@
+/// The brain shared by the v4 engine: the shapes of a turn and its answer, the mock answer, and two small helpers.
+/// (Rescued from the v3 engine when it was deleted in Goal Charlie; the Brain service and ModeBrain layer are gone —
+/// engine4 calls the mock/replay/real replies directly.)
+namespace harness
+
+pub struct Turn {
+    pub id: i64
+    pub session: str
+    pub model: str
+    pub prompt: str
+    /// Where a cycle can go from here. Empty for a turn that is not one of a coordinator.
+    pub ways: Vec<str> = []
+    /// Those of them that this cycle took from here before.
+    pub taken: Vec<str> = []
+    /// What a judge can say. Empty for every other turn.
+    pub labels: Vec<str> = []
+    /// Which judges were not content, and with how many runs, for a turn that looks for improvements.
+    pub failing: Vec<(str, i64)> = []
+    /// How many letters the session has, with the prompt.
+    pub letters: i64 = 0
+}
+
+pub enum Reply {
+    /// The turn ended by itself, with finish-reason:stop.
+    Said { text: str },
+    /// The coordinator called factory__transit_blueprint.
+    Transit { stage: str, prompt: str },
+    /// The judge chose one of its labels.
+    Judged { label: str, why: str },
+    /// What could be better: each time the problem and the solution.
+    Suggests { list: Vec<(str, str)> },
+    /// The worker reported failure (factory__stage_outcome success=false).
+    Failed { text: str },
+}
+
+/// What an answer used, in tokens.
+@derive(Copy)
+pub struct Used { pub input: i64 = 0, pub cached: i64 = 0, pub output: i64 = 0, pub first_ms: i64 = 0, pub context: i64 = 0 }
+pub struct Heard { pub reply: Reply, pub used: Used }
+
+pub fn mock_heard(turn: Turn) -> Heard needs { std.sys.Random } {
+    let reply = mock_reply(turn)
+    let said = match reply { .Said { text } => text.len(), .Transit { stage, prompt } => stage.len() + prompt.len(), .Judged { label, why } => label.len() + why.len(), .Suggests { list } => list.len() * 150, .Failed { text } => text.len() }
+    // Nobody counts tokens here, so it is four letters for each. What was there before the prompt counts as cached.
+    let input = (turn.letters + 3) / 4
+    let new = std.num.min(input, (turn.prompt.len().to_i64() + 3) / 4)
+    let output = (said.to_i64() + 3) / 4
+    Heard { reply, used: Used { input, cached: input - new, output, first_ms: 200 + below_n(600).to_i64(), context: input + output } }
+}
+
+priv fn mock_reply(turn: Turn) -> Reply needs { std.sys.Random } {
+    if !turn.labels.is_empty() { return .Judged { label: turn.labels[below_n(turn.labels.len())].clone(), why: "This is the mock. The label is a random one." } }
+    if !turn.failing.is_empty() {
+        let list: Vec<(str, str)> = []
+        for (judge, n) in turn.failing { list.push(("$n runs did not pass $judge.", "${MOCK_FIXES[below_n(MOCK_FIXES.len())]} This is the mock, so the advice is a random one.")) }
+        return .Suggests { list }
+    }
+    if turn.ways.is_empty() { return .Said { text: MOCK_TEXT } }
+    let fresh = turn.ways.filter { x => !turn.taken.contains(x) }
+    let from = if fresh.is_empty() { turn.ways.clone() } else { fresh }
+    let stage = from[below_n(from.len())].clone()
+    .Transit { stage: stage.clone(), prompt: "This is the mock. Do the stage $stage." }
+}
+
+const MOCK_TEXT: str = "This is the mock. No model was asked, and nothing was done."
+const MOCK_FIXES: [str; 5] = ["Say in the prompt of the stage what a good result looks like.", "Give the worker an example of a good answer.", "Let the reviewer read the change before the tests run.", "Split the stage into a plan and the work.", "Ask a person when the ticket says too little."]
+
+/// A random number below `n`.
+priv fn below_n(n: u64) -> u64 needs { std.sys.Random } {
+    if n < 2 { return 0 }
+    let x: u64 = 0
+    for b in std.sys.Random.bytes(7) ?? [] { x = x * 256 + b.to_u64() }
+    x % n
+}
+
+pub fn stop_why(e: Stop) -> str { match e { .Broken { why } => why.clone(), .Refused { code } => code.clone(), .Bad { .. } => "the input is wrong" } }
+
+/// Whether something changed. One part that fails says so in the log, and the others go on.
+priv fn did(part: str, r: Result<bool, Stop>) -> bool needs { std.sys.Stdio } { match r { .Ok(b) => b, .Err(e) => { std.sys.Stdio.eprintln("the $part: ${stop_why(e)}"); false } } }

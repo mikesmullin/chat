@@ -28,13 +28,15 @@ on:
 template: |
   <div class="dropdown {shown ? 'open' : ''}" @outside="close">
     <button type="button" class="dropdown-btn" aria-expanded="{shown ? 'true' : 'false'}" @click="toggle">
-      <i :if="icon" class="ph ph-{icon} dropdown-icon tone-{tone}"/>
+      <CycleState :if="icon == 'workflow'" tone="idle" title="Workflow"/>
+      <i :else :if="icon" class="ph ph-{icon} dropdown-icon tone-{tone}"/>
       <span class="dropdown-value {cur_muted ? 'is-muted' : ''}">{value || fallback}</span>
       <i class="ph ph-caret-down dropdown-caret"/>
     </button>
     <div :if="shown" class="dropdown-menu {down ? 'down' : ''}">
       <button :for="r in rows" :key="r.value" type="button" class="dropdown-item {value == r.value ? 'on' : ''}" @click="pick(r.value)">
-        <i :if="r.icon" class="ph ph-{r.icon}"/>
+        <CycleState :if="r.icon == 'workflow'" tone="idle" title="Workflow"/>
+        <i :else :if="r.icon" class="ph ph-{r.icon}"/>
         <span class="dropdown-item-label {r.muted ? 'is-muted' : ''}">{r.label}</span>
         <i :if="value == r.value" class="ph ph-check dropdown-item-check"/>
       </button>

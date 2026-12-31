@@ -1,0 +1,58 @@
+table: hooks_received
+group: Automation
+doc: replaces webhook_log_entries; one HTTP request, retained exactly as received
+unique:
+- - space
+  - automation
+  - delivery_id
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  space:
+    type: text
+    not_null: true
+    doc: snapshot of the endpoint's space slug
+  automation:
+    type: text
+    not_null: true
+    doc: slug snapshot of the automation whose "when.hook" received it; kept even if the file is later deleted/renamed. NOT a FK -- automations are files
+  delivery_id:
+    type: text
+    not_null: true
+    doc: sender-supplied id (Webhook-Id / x-github-delivery / dedupeKey / body hash)
+  status_code:
+    type: int
+    not_null: true
+  outcome:
+    type: text
+    not_null: true
+    default: ''
+  payload:
+    type: json
+    not_null: true
+    default: '{}'
+  payload_bytes:
+    type: int
+    not_null: true
+    default: 0
+  task_id:
+    type: int
+    ref: tasks.id
+    on_delete: 'null'
+  chat_id:
+    type: int
+    ref: chats.id
+    on_delete: 'null'
+  workflow_run_id:
+    type: int
+    ref: workflow_runs.id
+    on_delete: 'null'
+  automation_run_id:
+    type: int
+    ref: automation_runs.id
+    on_delete: 'null'
+  received_at:
+    type: int
+    not_null: true

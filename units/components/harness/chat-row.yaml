@@ -9,16 +9,17 @@ props:
 emits:
   open: "{id}"
 derive:
-  tone: "{running: 'working', success: 'done', error: 'error'}[chat.status] ?? 'idle'"
-  icon: "{cycle: 'flow-arrow', stage: 'robot', job: 'briefcase', measure: 'scales'}[chat.kind] ?? 'chat-circle'"
+  tone: "{running: 'working', success: 'done', failure: 'error', error: 'error'}[chat.state ?? chat.status] ?? 'idle'"
+  icon: "{stage: 'robot', job: 'briefcase', measure: 'scales'}[chat.kind] ?? 'chat-circle'"
 on:
   open: "emit open {id: chat.id}"
 template: |
   <button type="button" class="chr {selected ? 'is-on' : ''}" @click="open">
-    <i class="ph ph-{icon} chr-icon"/>
+    <CycleState :if="chat.kind == 'cycle'" tone="idle" title="Cycle"/>
+    <i :else class="ph ph-{icon} chr-icon"/>
     <span class="chr-title">{chat.title || 'Untitled'}</span>
     <span :if="len(chat.participants ?? [])" class="ptree-presence"><Presence participants={chat.participants ?? []} cap={4} compact/></span>
-    <SessionState tone={tone} title={chat.status}/>
+    <SessionState tone={tone} title={chat.state ?? chat.status}/>
     <span class="ptree-time"><Reltime at={chat.updated_at} now={now}/></span>
   </button>
 css: |

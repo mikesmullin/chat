@@ -1,0 +1,237 @@
+/// The pull-request page's data: one request shaped for the ported v3 components, plus the
+/// repository/branch/cleanup helpers the page calls. The v4 schema keeps a PR as a row plus one
+/// JSON document; migrated v3 documents and v4 ones differ a little, so everything is normalised here.
+namespace harness
+
+priv fn pr_val_text(mut h: vein.Heap, v: vein.Val) -> str {
+    match v {
+        .Str { .. } => h.text_of(v),
+        .Num(_) | .Bool(_) => h.json_str(v),
+        _ => "",
+    }
+}
+
+priv fn pr_actor_name(mut h: vein.Heap, v: vein.Val) -> str {
+    let out = ""
+    match v {
+        .Str { .. } => { out = h.text_of(v) },
+        .Obj { .. } => {
+            let u = h.field_str(v, "username")
+            if !u.is_empty() { out = u } else {
+                let n = h.field_str(v, "name")
+                if !n.is_empty() { out = n } else { out = h.field_str(v, "handle") }
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+priv fn pr_num_or(mut h: vein.Heap, v: vein.Val, fallback: f64) -> f64 {
+    match v {
+        .Num(n) => n,
+        .Str { .. } => std.num.parse_f64(h.text_of(v)) ?? fallback,
+        _ => fallback,
+    }
+}
+
+priv fn pr_add_repo(mut h: vein.Heap, mut seen: Vec<str>, mut out: Vec<vein.Val>, path: str) {
+    let p = path.trim().clone()
+    if p.is_empty() || seen.contains(p.clone()) { return }
+    seen.push(p.clone())
+    out.push(pack(mut h, [("id", h.str(p.clone())), ("name", h.str(basename_of(p.clone()))), ("path", h.str(p)), ("default_branch", h.str("main"))]))
+}
+
+pub fn pr_repos(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let seen: Vec<str> = []
+    let out: Vec<vein.Val> = []
+    for r in ask_now("SELECT DISTINCT repo_path FROM pull_requests ORDER BY id DESC", [])? {
+        pr_add_repo(mut h, mut seen, mut out, cell_str(r[0]))
+    }
+    for r in ask_now("SELECT DISTINCT repo_path FROM workflow_runs WHERE repo_path IS NOT NULL AND repo_path != ''", [])? {
+        pr_add_repo(mut h, mut seen, mut out, cell_str(r[0]))
+    }
+    for d in yaml_docs_of(w, mut h, "Workflow") {
+        let repos = h.field(h.field(d, "spec"), "repositories")
+        if repos is .List { .. } {
+            for i in 0..repos.len() {
+                let it = h.at(repos, i)
+                if it is .Str { .. } { pr_add_repo(mut h, mut seen, mut out, h.text_of(it)) }
+                else { pr_add_repo(mut h, mut seen, mut out, h.field_str(it, "path")) }
+            }
+        }
+    }
+    pack(mut h, [("repos", h.list(out))])
+}
+
+pub fn pr_branches(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let repo = arg_str(h, args, "repo_path").trim().clone()
+    let out: Vec<vein.Val> = []
+    if !repo.is_empty() && (std.sys.Fs.exists(repo.clone()) ?? false) {
+        let (ok, text) = run_shell(w, "git -C '$repo' for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null", w.files.clone(), [], 15_000)
+        if ok {
+            for line in text.lines() {
+                let name = line.trim().clone()
+                if !name.is_empty() { out.push(pack(mut h, [("name", h.str(name))])) }
+            }
+        }
+    }
+    pack(mut h, [("branches", h.list(out))])
+}
+
+pub fn pr_view(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let id = arg(h, args, "id").num().to_i64()
+    let rows = ask_now("SELECT id, coalesce(space, ''), repo_path, number, source_branch, target_branch, title, state, created_at, updated_at, document FROM pull_requests WHERE id = ?", [int(id)])?
+    if rows.is_empty() { fail refuse("pr_missing") }
+    let r = rows[0]
+    let pr_id = cell_num(r[0]).to_i64()
+    let space = cell_str(r[1])
+    let repo_path = cell_str(r[2])
+    let number = cell_num(r[3]).to_i64()
+    let source = cell_str(r[4])
+    let target = cell_str(r[5])
+    let title = cell_str(r[6])
+    let state = cell_str(r[7])
+    let created_at = cell_num(r[8])
+    let updated_at = cell_num(r[9])
+    let doc = h.parse(cell_str(r[10])) ?? vein.Val.Null
+
+    let rev_src = h.field(doc, "reviews")
+    let reviews: Vec<vein.Val> = []
+    let approvals: i64 = 0
+    if rev_src is .List { .. } {
+        for i in 0..rev_src.len() {
+            let rv = h.at(rev_src, i)
+            let by = pr_actor_name(mut h, h.field(rv, "reviewer"))
+            if by.is_empty() { by = pr_actor_name(mut h, h.field(rv, "actor")) }
+            let decision = h.field_str(rv, "decision")
+            if decision == "approve" { approvals = approvals + 1 }
+            let rid = match h.field(rv, "id") {
+                .Num(n) => n.to_i64(),
+                _ => (i + 1).to_i64(),
+            }
+            let at = pr_num_or(mut h, h.field(rv, "created_at"), updated_at)
+            reviews.push(pack(mut h, [("id", vein.Val.Num(rid.to_f64())), ("reviewer", h.str(by)),
+                ("decision", h.str(decision)), ("comment", h.str(h.field_str(rv, "comment"))), ("created_at", vein.Val.Num(at))]))
+        }
+    }
+
+    let merge_commit = pr_val_text(mut h, h.field(doc, "merge_commit"))
+    let ev_src = h.field(doc, "events")
+    let events: Vec<vein.Val> = []
+    let author = h.field_str(doc, "author")
+    if author.is_empty() { author = h.field_str(doc, "author_name") }
+    if ev_src is .List { .. } {
+        for i in 0..ev_src.len() {
+            let ev = h.at(ev_src, i)
+            let kind = h.field_str(ev, "kind")
+            if kind == "review" { continue }
+            if kind == "merged" && !merge_commit.is_empty() { continue }
+            let actor = pr_actor_name(mut h, h.field(ev, "actor"))
+            if author.is_empty() && kind == "created" { author = actor.clone() }
+            let eid = match h.field(ev, "id") {
+                .Num(n) => n.to_i64(),
+                _ => (i + 1).to_i64(),
+            }
+            let at = pr_num_or(mut h, h.field(ev, "created_at"), created_at)
+            events.push(pack(mut h, [("id", vein.Val.Num(eid.to_f64())), ("kind", h.str(kind)),
+                ("actor", h.str(actor)), ("detail", h.str(h.field_str(ev, "detail"))), ("created_at", vein.Val.Num(at))]))
+        }
+    }
+    if author.is_empty() { author = "agent" }
+
+    let attachments: Vec<vein.Val> = []
+    for a in ask_now("SELECT id, coalesce(kind, 'file'), coalesce(name, ''), coalesce(size_bytes, 0), coalesce(storage_path, ''), coalesce(external_url, ''), coalesce(workflow_run_id, 0) FROM artifacts WHERE pull_request_id = ? ORDER BY id", [int(pr_id)])? {
+        let aid = cell_num(a[0]).to_i64()
+        let kind = cell_str(a[1])
+        let name = cell_str(a[2])
+        let size = cell_num(a[3])
+        let ext = cell_str(a[5])
+        let wr = cell_num(a[6]).to_i64()
+        let url = if !ext.is_empty() { ext } else { "/api/artifacts/$aid/file" }
+        attachments.push(pack(mut h, [("id", vein.Val.Num(aid.to_f64())), ("kind", h.str(kind.clone())),
+            ("name", h.str(name)), ("size_bytes", vein.Val.Num(size)), ("url", h.str(url)), ("auto", vein.Val.Bool(wr > 0))]))
+    }
+
+    let merged_by = pr_val_text(mut h, h.field(doc, "merged_by"))
+    let merged_at_v = h.field(doc, "merged_at")
+    let merged_at: vein.Val = match merged_at_v {
+        .Null => vein.Val.Null,
+        .Num(n) => vein.Val.Num(n),
+        _ => vein.Val.Null,
+    }
+    let description = h.field_str(doc, "description")
+    let pr = pack(mut h, [("id", vein.Val.Num(pr_id.to_f64())), ("space", h.str(space)),
+        ("repo_path", h.str(repo_path.clone())), ("repo_id", h.str(repo_path.clone())), ("repo", h.str(basename_of(repo_path.clone()))),
+        ("number", vein.Val.Num(number.to_f64())), ("source_branch", h.str(source.clone())), ("target_branch", h.str(target.clone())),
+        ("title", h.str(title)), ("state", h.str(state.clone())), ("description", h.str(description)),
+        ("author", h.str(author.clone())), ("author_name", h.str(author)),
+        ("merged_by", h.str(merged_by)), ("merge_commit", h.str(merge_commit.clone())), ("merged_at", merged_at),
+        ("created_at", vein.Val.Num(created_at)), ("updated_at", vein.Val.Num(updated_at)),
+        ("reviews", h.list(reviews)), ("events", h.list(events)), ("attachments", h.list(attachments))])
+
+    let exists = (std.sys.Fs.exists(repo_path.clone()) ?? false)
+    let mergeable = if exists { "clean" } else { "unknown" }
+    let approved = state == "approved" || state == "merged"
+    let status = pack(mut h, [("state", h.str(state)), ("approvals", vein.Val.Num(approvals.to_f64())),
+        ("min_approvals", vein.Val.Num(1.0)), ("approved", vein.Val.Bool(approved)),
+        ("mergeable", h.str(mergeable)), ("out_of_date", vein.Val.Bool(false)),
+        ("conflicted_files", h.list([])), ("merge_commit", h.str(merge_commit))])
+
+    let diff = ""
+    if exists && !repo_path.is_empty() && !source.is_empty() && !target.is_empty() {
+        let (ok, out) = run_shell(w, "git -C '$repo_path' diff 'refs/heads/$target...refs/heads/$source' 2>/dev/null", w.files.clone(), [], 15_000)
+        if ok { diff = out }
+    }
+    pack(mut h, [("pr", pr), ("status", status), ("checks", h.list([])), ("diff", h.str(diff))])
+}
+
+pub fn pr_cleanup(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let id = arg(h, args, "id").num().to_i64()
+    let rows = ask_now("SELECT state, repo_path, source_branch, target_branch, document FROM pull_requests WHERE id = ?", [int(id)])?
+    if rows.is_empty() { fail refuse("pr_missing") }
+    let state = cell_str(rows[0][0])
+    if state != "merged" && state != "rejected" { fail refuse("pr_not_cleanable") }
+    let repo = cell_str(rows[0][1])
+    let source = cell_str(rows[0][2])
+    let target = cell_str(rows[0][3])
+    let doc = h.parse(cell_str(rows[0][4])) ?? vein.Val.Null
+    let base_doc = if doc is .Obj { .. } { doc } else { pack(mut h, []) }
+    let ev_src = h.field(base_doc, "events")
+    let events: Vec<vein.Val> = []
+    if ev_src is .List { .. } { for i in 0..ev_src.len() { events.push(h.at(ev_src, i)) } }
+    let now = arg(h, args, "now").num().to_i64()
+    let who = arg_str(h, args, "me_name")
+    let actor = pack(mut h, [("kind", h.str("user")), ("username", h.str(who.clone()))])
+    let notes: Vec<str> = []
+    if !repo.is_empty() && (std.sys.Fs.exists(repo.clone()) ?? false) {
+        for wr in ask_now("SELECT id, coalesce(worktree_path, '') FROM workflow_runs WHERE pull_request_id = ?", [int(id)])? {
+            let wt = cell_str(wr[1])
+            if wt.is_empty() || !(std.sys.Fs.exists(wt.clone()) ?? false) { continue }
+            let (ok, _) = run_shell(w, "git -C '$repo' worktree remove --force '$wt' 2>/dev/null", w.files.clone(), [], 15_000)
+            if ok {
+                let detail = basename_of(wt)
+                events.push(pack(mut h, [("kind", h.str("worktree_removed")), ("actor", actor), ("detail", h.str(detail.clone())), ("created_at", vein.Val.Num(now.to_f64()))]))
+                notes.push("worktree $detail removed")
+            }
+        }
+        if !source.is_empty() && source != target {
+            let (ok, _) = run_shell(w, "git -C '$repo' branch -D '$source' 2>/dev/null", w.files.clone(), [], 15_000)
+            if ok {
+                events.push(pack(mut h, [("kind", h.str("branch_deleted")), ("actor", actor), ("detail", h.str(source.clone())), ("created_at", vein.Val.Num(now.to_f64()))]))
+                notes.push("branch $source deleted")
+            }
+        }
+    }
+    let new_doc = h.with(base_doc, h.str("events"), h.list(events))
+    let _ = put([step("UPDATE pull_requests SET document = ?, updated_at = ? WHERE id = ?", [t(h.json_str(new_doc)), int(now), int(id)])])?
+    rows_as(mut h, "SELECT * FROM pull_requests WHERE id = ?", [int(id)], [("document", "json")])?
+}
+
+pub fn pr_detach(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Clock } fails { Stop } {
+    let id = arg(h, args, "id").num().to_i64()
+    let aid = arg(h, args, "artifact_id").num().to_i64()
+    let now = arg(h, args, "now").num().to_i64()
+    let _ = put([step("UPDATE artifacts SET pull_request_id = NULL, updated_at = ? WHERE id = ? AND pull_request_id = ?", [int(now), int(aid), int(id)])])?
+    pack(mut h, [("removed", vein.Val.Num(aid.to_f64()))])
+}

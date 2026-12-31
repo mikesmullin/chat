@@ -7,7 +7,7 @@ components:
   - kanban-card
   - kanban-state
   - task-detail
+  - artifacts-panel
   - task-row
   - task-priority
-  - task-wait-dashboard
   - session-state

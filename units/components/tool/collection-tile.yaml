@@ -13,7 +13,7 @@ template: |
   <article class="ct">
     <div class="ct-pic" inert="" aria-hidden="true"><slot/></div>
     <div class="ct-text">
-      <h3><i class="ph ph-{icon}"/><a href={href}>{title}</a></h3>
+      <h3><CycleState :if="icon == 'workflow'" tone="idle" title={title}/><i :else class="ph ph-{icon}"/><a href={href}>{title}</a></h3>
       <p>{doc}</p>
       <span class="ct-note">{note}<b :if="bad">{bad}</b></span>
     </div>
@@ -31,5 +31,5 @@ css: |
   .ct-note { margin-top: auto; padding-top: 4px; font-size: 11.5px; color: var(--gray-dim); display: flex; gap: 8px; }
   .ct-note b { color: var(--pastel-red); font-weight: 600; }
 states:
-  - {name: Plain, props: {title: Task board, icon: kanban, doc: "Tasks by column, and one task with what worked on it.", note: "7 components, 24 states", href: "/storybook?collection=board"}}
-  - {name: With a mistake, props: {title: Jobs, icon: briefcase, doc: "Scripts in stages.", note: "12 components, 57 states", href: "/storybook?collection=jobs", bad: 1 error}}
+  - {name: Plain, props: {title: Task board, icon: kanban, doc: "Tasks by column, and one task with what worked on it.", note: "7 components, 24 states", href: "/storybook/board"}}
+  - {name: With a mistake, props: {title: Jobs, icon: briefcase, doc: "Scripts in stages.", note: "12 components, 57 states", href: "/storybook/jobs", bad: 1 error}}

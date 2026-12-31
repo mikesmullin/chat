@@ -1,0 +1,62 @@
+component: hook-receipt
+group: Queue
+doc: "The original webhook receipt a task was converted from: delivery metadata plus the full body — rendered for its source kind (slack/email/jira/alert), else as formatted JSON."
+width: 640px
+height: 420px
+props:
+  receipt: {type: obj, required: true, doc: "One hooks_received row {space, automation, delivery_id, status_code, outcome, payload, received_at}."}
+  source_kind: {type: str, default: json, doc: "slack | email | jira | alert | json — from the automation's when.hook.source_kind (explicit field, no sniffing)."}
+derive:
+  body: "type(receipt.payload) == 'obj' ? receipt.payload : parse(receipt.payload ?? '{}') ?? {}"
+  norm: "body.normalized ?? body"
+  slack_text: "norm.text ?? body.text ?? ''"
+  slack_who: "norm.user ?? norm.username ?? norm.sender ?? ''"
+  slack_chan: "norm.channelName ?? norm.channel ?? ''"
+  mail_subject: "norm.subject ?? body.subject ?? norm.title ?? ''"
+  mail_from: "norm.from ?? body.from ?? norm.sender ?? ''"
+  jira_key: "body.key ?? body.issue.key ?? norm.key ?? ''"
+  jira_summary: "body.fields.summary ?? body.summary ?? norm.summary ?? ''"
+  jira_status: "body.fields.status.name ?? body.status ?? norm.status ?? ''"
+template: |
+  <div class="hr">
+    <div class="hr-head">
+      <span class="hr-auto"><i class="ph ph-webhook-logo"/><span>{receipt.automation}</span></span>
+      <span class="hr-meta"><Reltime at={receipt.received_at} suffix=" ago" now={$now}/></span>
+      <span class="hr-did">{receipt.delivery_id}</span>
+    </div>
+    <p :if="receipt.outcome" class="hr-outcome">{receipt.outcome}</p>
+    <div :if="source_kind == 'slack' && slack_text" class="hr-kind">
+      <p class="hr-line"><b>{slack_who}</b><span :if="slack_chan" class="hr-dim"> in {slack_chan}</span><span :if="norm.threadTs" class="hr-dim"> · thread {norm.threadTs}</span></p>
+      <p class="hr-text">{slack_text}</p>
+    </div>
+    <div :if="source_kind == 'email' && mail_subject" class="hr-kind">
+      <p class="hr-line"><b>{mail_subject}</b></p>
+      <p :if="mail_from" class="hr-dim">From {mail_from}</p>
+      <p class="hr-text">{norm.body ?? norm.text ?? body.text ?? ''}</p>
+    </div>
+    <div :if="source_kind == 'jira' && jira_key" class="hr-kind">
+      <p class="hr-line"><span class="hr-ticket">{jira_key}</span><span :if="jira_status" class="hr-dim"> · {jira_status}</span></p>
+      <p class="hr-text">{jira_summary}</p>
+    </div>
+    <details class="hr-raw">
+      <summary>Original body (JSON)</summary>
+      <pre>{json(body)}</pre>
+    </details>
+  </div>
+css: |
+  .hr { display: flex; flex-direction: column; gap: 10px; }
+  .hr-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .hr-auto { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; color: var(--text); }
+  .hr-meta, .hr-did { font-size: 12px; color: var(--gray-dim); font-family: var(--mono); }
+  .hr-outcome { margin: 0; font-size: 12.5px; color: var(--muted); }
+  .hr-kind { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+  .hr-line { margin: 0; font-size: 13px; color: var(--text); }
+  .hr-text { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); white-space: pre-wrap; }
+  .hr-dim { color: var(--gray-dim); font-size: 12px; }
+  .hr-ticket { font: 600 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--gray-dim); }
+  .hr-raw summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+  .hr-raw pre { margin: 8px 0 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--text); font-size: 11.5px; line-height: 1.5; overflow: auto; max-height: 320px; white-space: pre-wrap; word-break: break-word; }
+states:
+  - {name: Slack, props: {source_kind: slack, receipt: {automation: slack, delivery_id: slack_1, received_at: 1798704206986, outcome: started, payload: '{"normalized":{"channelName":"#maps","user":"ann","text":"The map jumps two levels when I scroll once.","threadTs":"1.2"}}'}}}
+  - {name: Jira, props: {source_kind: jira, receipt: {automation: jira, delivery_id: d-9, received_at: 1798704206986, payload: '{"key":"MAP-31","fields":{"summary":"Show the scale","status":{"name":"Open"}}}'}}}
+  - {name: Json, props: {source_kind: json, receipt: {automation: alerts, delivery_id: a-1, received_at: 1798704206986, payload: '{"alert":{"id":"a1","name":"Disk","host":"tiles-2"}}'}}}

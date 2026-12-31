@@ -1,0 +1,65 @@
+table: chats
+group: Sessions
+doc: The chats table.
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  space:
+    type: text
+    not_null: true
+    doc: ACL scope
+  task_id:
+    type: int
+    ref: tasks.id
+    on_delete: 'null'
+    doc: task being worked on, if any
+  repo_path:
+    type: text
+    doc: full path to the repo this chat works on; absent that, inherited from its List (via its Task)
+  worktree_path:
+    type: text
+    doc: full path to this chat's git worktree; absent that, inherited from its List (via its Task)
+  title:
+    type: text
+    not_null: true
+    default: ''
+    doc: automatic title generation is a later phase; remains '' until then. Human users may edit/override the title at any time.
+  state:
+    type: text
+    not_null: true
+    default: idle
+    options:
+    - idle
+    - running
+    - success
+    - failure
+    doc: 'note: cancelled and archived are not fsm states. cancelled is an fsm failure reason. archived is `archived_at` below: a human-set epoch field, independent of fsm state.'
+  created_by:
+    type: text
+  summary:
+    type: text
+    not_null: true
+    default: ''
+    doc: automatic summary generation is a later phase; remains '' until then
+  phrases:
+    type: json
+    not_null: true
+    default: '[]'
+    doc: reusable prompt phrases shown above this chat's composer
+  created_at:
+    type: int
+    not_null: true
+  updated_at:
+    type: int
+    not_null: true
+    doc: last turn run at this time
+  archived_at:
+    type: int
+    doc: when a human marked this chat archived; NULL = not archived (manual only, no automatic archiving)
+  current_event_id:
+    type: int
+    ref: chat_events.id
+    on_delete: null
+    doc: the tip of the branch this chat currently follows; a branch is a chain via chat_events.parent_id, and forking points this elsewhere (NULL = follow the newest chain)

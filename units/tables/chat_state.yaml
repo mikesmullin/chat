@@ -1,7 +1,0 @@
-table: chat_state
-group: Settings
-doc: A mark that the app keeps for itself.
-source: harness, conversations.db
-columns:
-  key: {type: text, pk: true, doc: Its name.}
-  value: {type: text, not_null: true, doc: Its value.}

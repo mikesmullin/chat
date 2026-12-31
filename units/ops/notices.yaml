@@ -1,0 +1,94 @@
+api: notices
+base: /api/notices
+doc: 'Notices: the Needs-you inbox. Only a human member (role member+) of the space may answer; viewers see but cannot answer, agents never answer.'
+needs: user
+errors: {}
+routes:
+  list:
+    get: ''
+    doc: Notices, newest first, optionally filtered by space and status.
+    tool: true
+    in:
+      space:
+        type: str
+        default: ''
+      status:
+        type: enum
+        options:
+        - pending
+        - answered
+        - dismissed
+        - expired
+        default: ''
+      limit:
+        type: int
+        default: 200
+    sql:
+    - SELECT * FROM notices WHERE (nullif(:space, '') IS NULL OR space = :space) AND (nullif(:status, '') IS NULL OR status = :status) ORDER BY id DESC LIMIT :limit
+    out:
+    - ..: notices
+  answer:
+    patch: /{id}/answer
+    doc: Answers a notice as the calling user; `response` is JSON text (e.g. a JSON string or object), stored as given.
+    tool: true
+    touches: [notices]
+    in:
+      id:
+        type: int
+        required: true
+      response:
+        type: str
+        required: true
+    one: true
+    sql:
+    - UPDATE notices SET response = :response, status = 'answered', answered_by = :me_name, answered_at = :now, updated_at = :now WHERE id = :id
+    - SELECT * FROM notices WHERE id = :id
+    out:
+      ..: notices
+  create:
+    post: ''
+    doc: Creates a notice in a space (engine/manual use; answering is member+ humans only).
+    tool: true
+    touches: [notices]
+    status: 201
+    in:
+      space:
+        type: str
+        required: true
+      username:
+        type: str
+        default: ''
+      chat_id:
+        type: int
+        default: 0
+      task_id:
+        type: int
+        default: 0
+      workflow_run_id:
+        type: int
+        default: 0
+      kind:
+        type: enum
+        options:
+        - question
+        - input_blocked
+        - review_request
+        - judge_failed
+        - report
+        - system
+        required: true
+      title:
+        type: str
+        default: ''
+      body:
+        type: str
+        default: ''
+      payload:
+        type: any
+        default: '{}'
+    sql:
+    - INSERT INTO notices (space, username, chat_id, task_id, workflow_run_id, kind, title, body, payload, created_at, updated_at) VALUES (:space, nullif(:username, ''), nullif(:chat_id, 0), nullif(:task_id, 0), nullif(:workflow_run_id, 0), :kind, :title, :body, :payload, :now, :now)
+    - SELECT * FROM notices WHERE id = last_insert_rowid()
+    one: true
+    out:
+      ..: notices

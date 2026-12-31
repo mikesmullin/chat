@@ -1,19 +1,76 @@
 table: artifacts
-group: Sessions
-doc: A file that a session or a cycle made.
-source: harness, conversations.db
+group: Tasks
+doc: per-space outputs made by humans or agents; may reference a task and/or a PR
+checks:
+- task_id IS NOT NULL OR chat_id IS NOT NULL OR workflow_run_id IS NOT NULL OR workflow_stage_id IS NOT NULL OR pull_request_id IS NOT NULL
 columns:
-  id: {type: int, pk: true, auto: true, doc: The number of the row.}
-  owner_kind: {type: text, not_null: true, options: [session, cycle], doc: What it belongs to.}
-  owner_id: {type: text, not_null: true, doc: The id of its owner.}
-  session_id: {type: text, not_null: true, default: "", doc: The chat session.}
-  kind: {type: text, not_null: true, default: "file", doc: A file or media.}
-  name: {type: text, not_null: true, default: "", doc: The name that people see.}
-  mime: {type: text, not_null: true, default: "", doc: The media type of the file.}
-  size: {type: int, not_null: true, default: 0, doc: The size in bytes.}
-  path: {type: text, not_null: true, unique: true, doc: "Where it is, below the data folder."}
-  source: {type: text, not_null: true, default: "", doc: What made it.}
-  created_at: {type: time, not_null: true, doc: When it was made.}
-indexes:
-  idx_artifacts_owner: [owner_kind, owner_id, created_at desc]
-  idx_artifacts_session: [session_id]
+  id:
+    type: int
+    pk: true
+    auto: true
+  space:
+    type: text
+    not_null: true
+  task_id:
+    type: int
+    ref: tasks.id
+    on_delete: 'null'
+    doc: may reference a task
+  chat_id:
+    type: int
+    ref: chats.id
+    on_delete: 'null'
+  workflow_run_id:
+    type: int
+    ref: workflow_runs.id
+    on_delete: 'null'
+  workflow_stage_id:
+    type: int
+    ref: workflow_stages.id
+    on_delete: 'null'
+  pull_request_id:
+    type: int
+    ref: pull_requests.id
+    on_delete: 'null'
+    doc: may reference a PR
+  kind:
+    type: text
+    not_null: true
+    default: file
+    options:
+    - file
+    - image
+    - video
+    - audio
+    - link
+  name:
+    type: text
+    not_null: true
+    default: ''
+  mime_type:
+    type: text
+    not_null: true
+    default: ''
+  size_bytes:
+    type: int
+    not_null: true
+    default: 0
+  storage_path:
+    type: text
+    doc: path below the data folder; NULL for link rows
+  sha256:
+    type: text
+  source:
+    type: text
+    not_null: true
+    default: ''
+    doc: producing tool, command, upload, or ...
+  external_url:
+    type: text
+    doc: for links and pull requests
+  created_at:
+    type: int
+    not_null: true
+  updated_at:
+    type: int
+    not_null: true

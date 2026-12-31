@@ -1,0 +1,680 @@
+/// The shape that the v4 chats page needs from one chat: participants, paired and grouped transcript
+/// rows for the Inference cards, run links, artifacts, and the context/token metrics above the composer.
+namespace harness
+
+/// One artifact row (the columns chat_view and task artifacts select) as the page consumes it.
+pub fn artifact_val(mut h: vein.Heap, r: Vec<bsqlite.OwnedVal>) -> vein.Val {
+    let aid = cell_num(r[0]).to_i64()
+    let ext = cell_str(r[5])
+    let url = if ext.is_empty() { "/api/artifacts/$aid/file".clone() } else { ext }
+    pack(mut h, [("id", vein.Val.Num(cell_num(r[0]))), ("kind", h.str(cell_str(r[1]))), ("name", h.str(cell_str(r[2]))),
+        ("mime_type", h.str(cell_str(r[3]))), ("storage_path", h.str(cell_str(r[4]))), ("external_url", h.str(ext)),
+        ("source", h.str(cell_str(r[6]))), ("size_bytes", vein.Val.Num(cell_num(r[7]))),
+        ("pull_request_id", if cell_str(r[8]).is_empty() { vein.Val.Null } else { vein.Val.Num(cell_num(r[8])) }),
+        ("created_at", vein.Val.Num(cell_num(r[9]))), ("url", h.str(url))])
+}
+
+priv struct ChatEv {
+    pub id: i64
+    pub kind: str
+    pub at: i64
+    pub pid: i64
+    pub text: str
+    pub name: str
+    pub args: vein.Val
+    pub call_id: str
+    pub tool_ok: bool
+    pub duration_ms: i64
+    pub input_tokens: i64
+    pub cached_tokens: i64
+    pub output_tokens: i64
+    pub used: bool
+    pub result: str
+    pub result_ok: bool
+    pub result_at: i64
+    pub status: str
+    pub took: i64
+    pub error: bool
+    pub model: str
+    pub image: str
+    pub reply_to: str
+    pub reply_event: str
+    pub context: i64
+}
+
+priv fn agent_looks(w: World, mut h: vein.Heap) -> Vec<(str, str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str, str)> = []
+    for d in yaml_docs_of(w, mut h, "Agent") {
+        let meta = h.field(d, "metadata")
+        let name = h.field_str(meta, "name")
+        if name.is_empty() { continue }
+        let spec = h.field(d, "spec")
+        let icon = { let x = h.field_str(spec, "icon"); if x.is_empty() { "robot" } else { x } }
+        let accent = { let x = h.field_str(spec, "accent_color"); if x.is_empty() { "#a78bfa" } else { x } }
+        out.push((name, icon, accent))
+    }
+    out
+}
+
+priv fn look_of(looks: Vec<(str, str, str)>, handle: str) -> (str, str) {
+    for (name, icon, accent) in looks {
+        if name == handle { return (icon.clone(), accent.clone()) }
+    }
+    ("robot", "#a78bfa")
+}
+
+priv fn chat_participants_view(mut h: vein.Heap, chat_id: i64, me_name: str, looks: Vec<(str, str, str)>) -> Vec<vein.Val> needs { Data } fails { Stop } {
+    let out: Vec<vein.Val> = []
+    for r in ask_now("SELECT id, coalesce(username, ''), coalesce(agent, ''), seat FROM chat_participants WHERE chat_id = ? ORDER BY seat, id", [int(chat_id)])? {
+        let id = cell_num(r[0]).to_i64()
+        let username = cell_str(r[1])
+        let agent = cell_str(r[2])
+        let seat = cell_num(r[3]).to_i64()
+        let is_agent = !agent.is_empty()
+        let handle = if is_agent { agent.clone() } else { username.clone() }
+        let (icon, accent) = if is_agent { look_of(looks.clone(), agent.clone()) } else { ("user", "#aaaaaa") }
+        let current = !username.is_empty() && username.eq_ignore_ascii_case(me_name)
+        out.push(pack(mut h, [("id", vein.Val.Num(id.to_f64())), ("kind", h.str(if is_agent { "agent" } else { "user" })),
+            ("handle", h.str(handle.clone())), ("agentName", h.str(agent.clone())), ("username", h.str(username.clone())),
+            ("seat", vein.Val.Num(seat.to_f64())), ("active", vein.Val.Bool(true)), ("current", vein.Val.Bool(current)),
+            ("icon", h.str(icon)), ("accentColor", h.str(accent))]))
+    }
+    out
+}
+
+priv fn chat_event_args(mut h: vein.Heap, kind: str, payload: vein.Val) -> vein.Val {
+    let a = h.field(payload, "args")
+    if a is .Obj { .. } { return a }
+    if kind == "tool_call" {
+        if payload is .Obj { .. } { return payload }
+    }
+    pack(mut h, [])
+}
+
+priv fn chat_event_text(mut h: vein.Heap, kind: str, payload: vein.Val) -> str {
+    let c = h.field_str(payload, "content")
+    if !c.is_empty() { return c }
+    if kind == "reasoning" || kind == "thought" {
+        let r = h.field_str(payload, "reasoning")
+        if !r.is_empty() { return r }
+    }
+    let t = h.field_str(payload, "text")
+    if !t.is_empty() { return t }
+    if kind == "tool_result" {
+        let sc = h.field(payload, "structuredContent")
+        if !(sc is .Null) { return h.json_str(sc) }
+    }
+    ""
+}
+
+priv fn read_chat_events(mut h: vein.Heap, chat_id: i64, chat_running: bool, keep: Vec<i64>) -> Vec<ChatEv> needs { Data } fails { Stop } {
+    let evs: Vec<ChatEv> = []
+    let rows = ask_now("SELECT id, kind, payload, coalesce(tool_name, ''), coalesce(tool_call_id, ''), coalesce(tool_ok, 1), coalesce(duration_ms, 0), input_tokens, cached_tokens, output_tokens, occurred_at, coalesce(participant_id, 0), error, denied FROM chat_events WHERE chat_id = ? ORDER BY id", [int(chat_id)])?
+    for r in rows {
+        let id = cell_num(r[0]).to_i64()
+        if !keep.is_empty() && !keep.contains(id) { continue }
+        let kind = cell_str(r[1])
+        let raw = cell_str(r[2])
+        let p = h.parse(raw.clone()) ?? vein.Val.Null
+        let tname = { let n = cell_str(r[3]); if !n.is_empty() { n } else { h.field_str(p, "name") } }
+        let call_id = { let c = cell_str(r[4]); if !c.is_empty() { c } else { h.field_str(p, "id") } }
+        let text = if kind == "tool_result" {
+            let c = h.field_str(p, "content")
+            if !c.is_empty() { c } else { chat_event_text(mut h, "tool_result", p) }
+        } else { chat_event_text(mut h, kind.clone(), p) }
+        let args = chat_event_args(mut h, kind.clone(), p)
+        let at = cell_num(r[10]).to_i64()
+        let status = if kind == "tool_result" { "paired" } else { "ok" }
+        evs.push(ChatEv {
+            id, kind: kind.clone(), at, pid: cell_num(r[11]).to_i64(), text, name: tname, args, call_id,
+            tool_ok: cell_num(r[5]).to_i64() != 0, duration_ms: cell_num(r[6]).to_i64(),
+            input_tokens: cell_num(r[7]).to_i64(), cached_tokens: cell_num(r[8]).to_i64(), output_tokens: cell_num(r[9]).to_i64(),
+            used: false, result: "", result_ok: true, result_at: 0, status, took: 0,
+            error: cell_num(r[12]).to_i64() != 0,
+            model: h.field_str(p, "model"), image: h.field_str(p, "image"), reply_to: h.field_str(p, "reply_to"),
+            reply_event: h.field_str(p, "reply_event"),
+            context: h.field(p, "context").num().to_i64(),
+        })
+    }
+    for i in 0..evs.len() {
+        if evs[i].kind != "tool_call" { continue }
+        let cid = evs[i].call_id.clone()
+        let name = evs[i].name.clone()
+        let found: i64 = -1
+        for j in i + 1..evs.len() {
+            if evs[j].kind != "tool_result" || evs[j].used { continue }
+            let rid = evs[j].call_id.clone()
+            if (!cid.is_empty() && rid == cid) || (cid.is_empty() && (rid.is_empty() || rid == cid) && evs[j].name == name) {
+                found = j.to_i64()
+                break
+            }
+        }
+        if found >= 0 {
+            let j = found.to_u64()
+            evs[i].result = evs[j].text.clone()
+            evs[i].result_ok = evs[j].tool_ok && evs[i].tool_ok
+            evs[i].result_at = evs[j].at
+            evs[i].status = if evs[i].result_ok { "ok" } else { "failed" }
+            let dt = evs[j].at - evs[i].at
+            evs[i].took = if dt >= 0 { dt } else { 0 }
+            evs[j].used = true
+        } else if chat_running && i + 1 == evs.len() {
+            evs[i].status = "running"
+        }
+    }
+    evs
+}
+
+priv fn chat_actor_of(part_lookup: Vec<(i64, str, str)>, looks: Vec<(str, str, str)>, pid: i64, is_user: bool, default_user: str, agent_default: str) -> (str, str, str) {
+    let handle = ""
+    let user = is_user
+    if pid > 0 {
+        for (id, username, agent) in part_lookup.clone() {
+            if id == pid {
+                if !agent.is_empty() { handle = agent.clone(); user = false }
+                else if !username.is_empty() { handle = username.clone(); user = true }
+            }
+        }
+    }
+    if handle.is_empty() {
+        if user { handle = if default_user.is_empty() { "You" } else { default_user.clone() } }
+        else { handle = if agent_default.is_empty() { "agent" } else { agent_default.clone() } }
+    }
+    if user { ("user", handle, "#aaaaaa") }
+    else {
+        let (icon, accent) = look_of(looks, handle.clone())
+        (icon, handle, accent)
+    }
+}
+
+priv fn tool_entry(mut h: vein.Heap, e: ChatEv, result: str, took: i64) -> vein.Val {
+    pack(mut h, [("id", h.str("e${e.id}")), ("kind", h.str("tool")), ("name", h.str(e.name.clone())),
+        ("args", e.args), ("status", h.str(e.status.clone())), ("result", h.str(result)), ("took", vein.Val.Num(took.to_f64())),
+        ("started", vein.Val.Num(e.at.to_f64())), ("at", vein.Val.Num(e.at.to_f64())), ("running", vein.Val.Bool(e.status == "running"))])
+}
+
+priv fn flush_work(mut h: vein.Heap, mut rows: Vec<vein.Val>, work: Vec<ChatEv>, turn: str, handle: str, accent: str, now: i64) {
+    if work.is_empty() { return }
+    let first_at = work[0].at
+    let last_at = work[work.len() - 1].at
+    let total = if last_at >= first_at { last_at - first_at } else { 0 }
+    let groups: Vec<vein.Val> = []
+    let i: u64 = 0
+    while i < work.len() {
+        let e = work[i]
+        if e.kind == "thought" || e.kind == "reasoning" {
+            let trows: Vec<vein.Val> = []
+            let t_start = e.at
+            let t_took: i64 = 0
+            let j = i
+            let jj = i
+            while jj < work.len() && (work[jj].kind == "thought" || work[jj].kind == "reasoning") {
+                let x = work[jj]
+                let took = if x.duration_ms > 0 { x.duration_ms } else { 0 }
+                t_took = t_took + took
+                trows.push(pack(mut h, [("id", h.str("e${x.id}")), ("kind", h.str("reasoning")), ("text", h.str(x.text.clone())), ("took", vein.Val.Num(took.to_f64()))]))
+                jj = jj + 1
+            }
+            groups.push(pack(mut h, [("id", h.str("tg-${e.id}")), ("kind", h.str("thought_group")), ("rows", h.list(trows)),
+                ("took", vein.Val.Num(t_took.to_f64())), ("started", vein.Val.Num(t_start.to_f64()))]))
+            i = jj
+            let _ = j
+        } else {
+            let trows: Vec<vein.Val> = []
+            let jj = i
+            while jj < work.len() && !(work[jj].kind == "thought" || work[jj].kind == "reasoning") {
+                let x = work[jj]
+                trows.push(tool_entry(mut h, x, x.result.clone(), x.took))
+                jj = jj + 1
+            }
+            groups.push(pack(mut h, [("id", h.str("g-${e.id}")), ("kind", h.str("tool_group")), ("rows", h.list(trows))]))
+            i = jj
+        }
+    }
+    let running = work.any({ x => x.status == "running" })
+    let props = pack(mut h, [("took", vein.Val.Num(total.to_f64())), ("rows", h.list(groups)), ("running", vein.Val.Bool(running)),
+        ("started", vein.Val.Num(first_at.to_f64())), ("now", vein.Val.Num(now.to_f64()))])
+    rows.push(pack(mut h, [("id", h.str("w-${work[0].id}")), ("kind", h.str("work_group")), ("turn", h.str(turn)),
+        ("handle", h.str(handle)), ("accent", h.str(accent)), ("event", h.str("w-${work[0].id}")), ("props", props)]))
+}
+
+priv fn event_metrics(evs: Vec<ChatEv>) -> (i64, i64, i64, i64, str, i64, i64, i64, i64) {
+    let total: i64 = 0
+    let last_in: i64 = 0
+    let last_out: i64 = 0
+    let last_ms: i64 = 0
+    let model = ""
+    let sum_in: i64 = 0
+    let sum_out: i64 = 0
+    let bytes: i64 = 0
+    let ctx: i64 = 0
+    for e in evs {
+        total = total + e.input_tokens + e.output_tokens
+        bytes = bytes + e.text.len().to_i64()
+        if e.kind == "assistant" || (e.kind == "tool_call" && e.name == "factory__transit_blueprint") {
+            last_in = e.input_tokens
+            last_out = e.output_tokens
+            sum_in = sum_in + e.input_tokens
+            sum_out = sum_out + e.output_tokens
+            ctx = if e.context > 0 { e.context } else { e.input_tokens + e.output_tokens }
+            if e.duration_ms > 0 { last_ms = e.duration_ms }
+            if !e.model.is_empty() { model = e.model.clone() }
+        }
+    }
+    (total, last_in, last_out, last_ms, model, sum_in, sum_out, bytes, ctx)
+}
+
+priv fn context_window(w: World, mut h: vein.Heap, model: str) -> i64 needs { http.Client } {
+    let r = http.ClientRequest.new(.Get, "${w.aigw}/models")
+    let text = match (try http.Client.execute(r)) { .Ok(got) if got.status < 400 => got.text() ?? "", _ => "" }
+    if !text.is_empty() {
+        let doc = h.parse(text) ?? vein.Val.Null
+        let list = h.field(doc, "data")
+        if !model.is_empty() {
+            for i in 0..list.len() {
+                let m = h.at(list, i)
+                if h.field_str(m, "id") == model {
+                    let c = h.field(m, "context_length").num().to_i64()
+                    if c > 0 { return c }
+                }
+            }
+        }
+        if list.len() > 0 {
+            let c = h.field(h.at(list, 0), "context_length").num().to_i64()
+            if c > 0 { return c }
+        }
+    }
+    128000
+}
+
+priv fn chat_run_view(w: World, mut h: vein.Heap, chat_id: i64) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let run_rows = ask_now("SELECT id FROM workflow_runs WHERE coordinator_chat_id = ? ORDER BY id DESC LIMIT 1", [int(chat_id)])?
+    let run_id: i64 = if !run_rows.is_empty() { cell_num(run_rows[0][0]).to_i64() } else {
+        let t = ask_now("SELECT coalesce(workflow_run_id, 0) FROM workflow_tasks WHERE chat_id = ? ORDER BY id DESC LIMIT 1", [int(chat_id)])?
+        if !t.is_empty() { cell_num(t[0][0]).to_i64() } else {
+            let s = ask_now("SELECT coalesce(workflow_run_id, 0) FROM workflow_stages WHERE chat_id = ? ORDER BY id DESC LIMIT 1", [int(chat_id)])?
+            if !s.is_empty() { cell_num(s[0][0]).to_i64() } else { 0 }
+        }
+    }
+    if run_id <= 0 { return vein.Val.Null }
+    let rr = ask_now("SELECT id, space, workflow, title, state, current_stage_path, coordinator_chat_id, pull_request_id, error, started_at, ended_at, coalesce(task_id, 0) FROM workflow_runs WHERE id = ?", [int(run_id)])?
+    if rr.is_empty() { return vein.Val.Null }
+    let stages: Vec<vein.Val> = []
+    for r in ask_now("SELECT id, workflow_run_id, name, stage_path, state, chat_id, error, started_at, ended_at FROM workflow_stages WHERE workflow_run_id = ? ORDER BY position, id", [int(run_id)])? {
+        let spath = cell_str(r[3])
+        let cid: i64 = if !cell_str(r[5]).is_empty() { cell_num(r[5]).to_i64() } else {
+            let tq = ask_now("SELECT coalesce(max(chat_id), 0) FROM workflow_tasks WHERE workflow_run_id = ? AND stage_path = ? AND chat_id IS NOT NULL", [int(run_id), t(spath.clone())])?
+            if tq.is_empty() { 0 } else { cell_num(tq[0][0]).to_i64() }
+        }
+        stages.push(pack(mut h, [("id", vein.Val.Num(cell_num(r[0]))), ("name", h.str(cell_str(r[2]))), ("stage_path", h.str(spath)),
+            ("state", h.str(cell_str(r[4]))), ("chat_id", if cid > 0 { vein.Val.Num(cid.to_f64()) } else { vein.Val.Null }),
+            ("error", h.str(cell_str(r[6]))), ("started_at", if cell_str(r[7]).is_empty() { vein.Val.Null } else { vein.Val.Num(cell_num(r[7])) }),
+            ("ended_at", if cell_str(r[8]).is_empty() { vein.Val.Null } else { vein.Val.Num(cell_num(r[8])) })]))
+    }
+    let looks = agent_looks(w, mut h)
+    let tasks: Vec<vein.Val> = []
+    for r in ask_now("SELECT id, stage_path, stage_title, coalesce(agent, ''), chat_id, state, error, started_at, ended_at, created_at FROM workflow_tasks WHERE workflow_run_id = ? ORDER BY id", [int(run_id)])? {
+        let agent_name = cell_str(r[3])
+        let (aicon, aaccent) = look_of(looks.clone(), agent_name.clone())
+        tasks.push(pack(mut h, [("id", vein.Val.Num(cell_num(r[0]))), ("stage_path", h.str(cell_str(r[1]))), ("stage_title", h.str(cell_str(r[2]))),
+            ("agent", h.str(agent_name)), ("icon", h.str(aicon)), ("accent", h.str(aaccent)),
+            ("chat_id", if cell_str(r[4]).is_empty() { vein.Val.Null } else { vein.Val.Num(cell_num(r[4])) }),
+            ("state", h.str(cell_str(r[5]))), ("error", h.str(cell_str(r[6]))),
+            ("started_at", if cell_str(r[7]).is_empty() { vein.Val.Null } else { vein.Val.Num(cell_num(r[7])) }),
+            ("ended_at", if cell_str(r[8]).is_empty() { vein.Val.Null } else { vein.Val.Num(cell_num(r[8])) }),
+            ("created_at", if cell_str(r[9]).is_empty() { vein.Val.Null } else { vein.Val.Num(cell_num(r[9])) })]))
+    }
+    let coord_id = cell_num(rr[0][6]).to_i64()
+    let coord_state = if coord_id > 0 {
+        let cr = ask_now("SELECT coalesce(state, '') FROM chats WHERE id = ?", [int(coord_id)])?
+        if cr.is_empty() { "" } else { cell_str(cr[0][0]) }
+    } else { "" }
+    let coord_agent = if coord_id > 0 {
+        let ca = ask_now("SELECT coalesce(agent, '') FROM chat_participants WHERE chat_id = ? AND agent IS NOT NULL ORDER BY seat, id LIMIT 1", [int(coord_id)])?
+        if ca.is_empty() { "" } else { cell_str(ca[0][0]) }
+    } else { "" }
+    let (coord_icon, coord_accent) = look_of(looks.clone(), coord_agent.clone())
+    let tid_run = cell_num(rr[0][11]).to_i64()
+    let tid = tid_run
+    if tid <= 0 {
+        let ct = ask_now("SELECT coalesce(task_id, 0) FROM chats WHERE id = ?", [int(chat_id)])?
+        if !ct.is_empty() { tid = cell_num(ct[0][0]).to_i64() }
+    }
+    let task_title = ""
+    let task_state = "backlog"
+    if tid > 0 {
+        let tr = ask_now("SELECT coalesce(summary, ''), coalesce(kanban, 'backlog') FROM tasks WHERE id = ?", [int(tid)])?
+        if !tr.is_empty() { task_title = cell_str(tr[0][0]); task_state = cell_str(tr[0][1]) }
+    }
+    let _ = w
+    pack(mut h, [("id", vein.Val.Num(cell_num(rr[0][0]))), ("space", h.str(cell_str(rr[0][1]))), ("workflow", h.str(cell_str(rr[0][2]))),
+        ("title", h.str(cell_str(rr[0][3]))), ("state", h.str(cell_str(rr[0][4]))), ("current_stage_path", h.str(cell_str(rr[0][5]))),
+        ("coordinator_chat_id", vein.Val.Num(cell_num(rr[0][6]))), ("coordinator_state", h.str(coord_state)),
+        ("coordinator_agent", h.str(coord_agent)), ("coordinator_icon", h.str(coord_icon)), ("coordinator_accent", h.str(coord_accent)),
+        ("pull_request_id", if cell_str(rr[0][7]).is_empty() { vein.Val.Null } else { vein.Val.Num(cell_num(rr[0][7])) }),
+        ("error", h.str(cell_str(rr[0][8]))), ("started_at", if cell_str(rr[0][9]).is_empty() { vein.Val.Null } else { vein.Val.Num(cell_num(rr[0][9])) }),
+        ("ended_at", if cell_str(rr[0][10]).is_empty() { vein.Val.Null } else { vein.Val.Num(cell_num(rr[0][10])) }),
+        ("stages", h.list(stages)), ("tasks", h.list(tasks)), ("this_chat", vein.Val.Num(chat_id.to_f64())),
+        ("task_id", if tid > 0 { vein.Val.Num(tid.to_f64()) } else { vein.Val.Null }),
+        ("task_title", h.str(task_title)), ("task_state", h.str(task_state))])
+}
+
+/// The event ids on the branch this chat currently follows. Empty means no tip is set: show all.
+priv fn branch_chain(w: World, chat_id: i64) -> Vec<i64> needs { Data } {
+    let out: Vec<i64> = []
+    let tips = match (try ask_now("SELECT coalesce(current_event_id, 0) FROM chats WHERE id = ?", [int(chat_id)])) { .Ok(r) if !r.is_empty() => r, _ => [] }
+    let tip = if tips.is_empty() { 0 } else { cell_num(tips[0][0]).to_i64() }
+    if tip <= 0 { return out }
+    let rows = match (try ask_now("SELECT id, coalesce(parent_id, 0) FROM chat_events WHERE chat_id = ? ORDER BY id", [int(chat_id)])) { .Ok(r) => r, .Err(_) => [] }
+    let parent_of: Map<i64, i64> = Map.new()
+    for r in rows.clone() { parent_of.insert(cell_num(r[0]).to_i64(), cell_num(r[1]).to_i64()) }
+    let cur = tip
+    let guard: i64 = 0
+    while cur > 0 && guard <= rows.len().to_i64() && !out.contains(cur) {
+        out.push(cur)
+        cur = parent_of.lookup(cur) ?? 0
+        guard += 1
+    }
+    out
+}
+
+priv fn tree_labels(mut h: vein.Heap, kind: str, payload: vein.Val, tool_name: str, is_error: bool) -> (str, str, str) {
+    let label = if is_error { "error" } else if kind == "assistant" { "assistant" }
+        else if kind == "user" { "user" } else if kind == "tool_call" { "tool" }
+        else if kind == "tool_result" { "result" } else if kind == "thought" || kind == "reasoning" { "thought" }
+        else if kind == "internal" || kind == "system" { "system" } else { kind.clone() }
+    let tone = if kind == "user" { "user" } else if kind == "assistant" { "assistant" } else { "other" }
+    let raw = if kind == "tool_call" {
+        let n = if !tool_name.is_empty() { tool_name.clone() } else { h.field_str(payload, "name") }
+        if n.is_empty() { "tool call" } else { n }
+    } else {
+        let c = chat_event_text(mut h, kind.clone(), payload)
+        if c.is_empty() { h.field_str(payload, "content") } else { c }
+    }
+    let text = raw.replace("\r", " ").replace("\n", " ").replace("\t", " ").trim().clone()
+    (label, tone, text)
+}
+
+pub fn chat_tree(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
+    let chat_id = arg(h, args, "id").num().to_i64()
+    let chats = ask_now("SELECT coalesce(current_event_id, 0) FROM chats WHERE id = ?", [int(chat_id)])?
+    if chats.is_empty() { fail refuse("chat_missing") }
+    let rows = ask_now("SELECT id, coalesce(parent_id, 0), kind, coalesce(payload, '{}'), coalesce(tool_name, ''), coalesce(error, 0) FROM chat_events WHERE chat_id = ? ORDER BY id", [int(chat_id)])?
+    let tip = cell_num(chats[0][0]).to_i64()
+    let max_id: i64 = if rows.is_empty() { 0 } else { cell_num(rows[rows.len() - 1][0]).to_i64() }
+    if tip <= 0 { tip = max_id }
+    let parent_of: Map<i64, i64> = Map.new()
+    let hidden_of: Map<i64, bool> = Map.new()
+    for r in rows.clone() {
+        let id = cell_num(r[0]).to_i64()
+        let kind = cell_str(r[2])
+        parent_of.insert(id, cell_num(r[1]).to_i64())
+        hidden_of.insert(id, kind == "tool_call" || kind == "tool_result")
+    }
+    let chain: Vec<i64> = []
+    let cur = tip
+    let guard: i64 = 0
+    while cur > 0 && guard <= rows.len().to_i64() && !chain.contains(cur) {
+        chain.push(cur)
+        cur = parent_of.lookup(cur) ?? 0
+        guard += 1
+    }
+    let visible_tip = tip
+    let guard_tip: i64 = 0
+    while visible_tip > 0 && (hidden_of.lookup(visible_tip) ?? false) && guard_tip <= rows.len().to_i64() {
+        visible_tip = parent_of.lookup(visible_tip) ?? 0
+        guard_tip += 1
+    }
+    let nodes: Vec<vein.Val> = []
+    let edges: Vec<vein.Val> = []
+    let lane_of: Map<i64, i64> = Map.new()
+    let children: Map<i64, i64> = Map.new()
+    let ax_of: Map<i64, i64> = Map.new()
+    let ay_of: Map<i64, i64> = Map.new()
+    let max_lane: i64 = 0
+    let index: i64 = 0
+    for r in rows.clone() {
+        let id = cell_num(r[0]).to_i64()
+        let raw_par = cell_num(r[1]).to_i64()
+        let kind_raw = cell_str(r[2])
+        let payload = h.parse(cell_str(r[3])) ?? vein.Val.Null
+        let tool_name = cell_str(r[4])
+        let is_error = cell_num(r[5]).to_i64() != 0
+        if kind_raw == "tool_call" || kind_raw == "tool_result" { continue }
+        let par = raw_par
+        let guard_par: i64 = 0
+        while par != 0 && !lane_of.contains(par) && guard_par <= rows.len().to_i64() {
+            par = parent_of.lookup(par) ?? 0
+            guard_par += 1
+        }
+        let lane: i64 = 0
+        let parent_lane = lane_of.lookup(par)
+        if par != 0 && parent_lane.is_some() {
+            lane = parent_lane ?? 0
+            let seen = children.lookup(par) ?? 0
+            if seen > 0 { max_lane += 1; lane = max_lane }
+            children.insert(par, seen + 1)
+        }
+        lane_of.insert(id, lane)
+        let x = lane * 300 + 24
+        let y = index * 34 + 8
+        let ax = lane * 300 + 8
+        let ay = y + 12
+        ax_of.insert(id, ax)
+        ay_of.insert(id, ay)
+        if par != 0 && ax_of.lookup(par).is_some() {
+            let pax = ax_of.lookup(par) ?? ax
+            let pay = ay_of.lookup(par) ?? ay
+            let mid = pay + (ay - pay) / 2
+            let d = if pax == ax { "M $pax $pay L $ax $ay" } else { "M $pax $pay L $pax $mid L $ax $mid L $ax $ay" }
+            edges.push(pack(mut h, [("key", h.str("$par-$id")), ("d", h.str(d)), ("current", vein.Val.Bool(chain.contains(id)))]))
+        }
+        let (kind, tone, text) = tree_labels(mut h, kind_raw.clone(), payload, tool_name.clone(), is_error)
+        nodes.push(pack(mut h, [("id", vein.Val.Num(id.to_f64())), ("parent", vein.Val.Num(par.to_f64())),
+            ("x", vein.Val.Num(x.to_f64())), ("y", vein.Val.Num(y.to_f64())),
+            ("ax", vein.Val.Num(ax.to_f64())), ("ay", vein.Val.Num(ay.to_f64())),
+            ("kind", h.str(kind)), ("tone", h.str(tone)), ("text", h.str(text)), ("current", vein.Val.Bool(id == visible_tip))]))
+        index += 1
+    }
+    let width = max_lane * 300 + 320
+    let height = if index == 0 { 64 } else { index * 34 + 16 }
+    pack(mut h, [("nodes", h.list(nodes)), ("edges", h.list(edges)), ("cursor", vein.Val.Num(tip.to_f64())),
+        ("width", vein.Val.Num(width.to_f64())), ("height", vein.Val.Num(height.to_f64()))])
+}
+
+/// One chat with everything its page draws: participants, cards, metrics, run and artifacts.
+/// The headed sandboxes that belong to this session: they carry the chat's or its run's worktree at /work.
+priv fn session_sandboxes(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64) -> Vec<vein.Val> needs { Data, http.Client } {
+    let paths: Vec<str> = []
+    let cr = match (try ask_now("SELECT coalesce(worktree_path, '') FROM chats WHERE id = ?", [int(chat_id)])) { .Ok(r) if !r.is_empty() => cell_str(r[0][0]), _ => "" }
+    if !cr.trim().is_empty() { paths.push(cr.trim().clone()) }
+    if run_id > 0 {
+        let rr = match (try ask_now("SELECT coalesce(worktree_path, '') FROM workflow_runs WHERE id = ?", [int(run_id)])) { .Ok(r) if !r.is_empty() => cell_str(r[0][0]), _ => "" }
+        if !rr.trim().is_empty() && !paths.contains(rr.trim().clone()) { paths.push(rr.trim().clone()) }
+    }
+    if paths.is_empty() { return [] }
+    let req = http.ClientRequest.new(.Get, "${w.sbox}/api/orchestration/sandboxes").with_max_response_bytes(4_000_000)
+        .with_timeout(http.ClientTimeout { connect_ms: 2_000, headers_ms: 5_000, total_ms: 8_000, idle_ms: 5_000 })
+    let doc = match (try http.Client.execute(req)) { .Ok(got) if got.status < 400 => h.parse(got.text() ?? "") ?? vein.Val.Null, _ => return [] }
+    let all = h.field(doc, "sandboxes")
+    let out: Vec<vein.Val> = []
+    if all is .List { .. } {
+        for i in 0..all.len() {
+            let sb = h.at(all, i)
+            let state = h.field_str(sb, "state")
+            if state != "ready" && state != "running" { continue }
+            let kind = h.field_str(sb, "kind")
+            let image = h.field_str(sb, "image")
+            if kind != "headed" && !image.contains("desktop") { continue }
+            let vols = h.field(sb, "volumes")
+            let matched = false
+            if vols is .List { .. } {
+                for j in 0..vols.len() {
+                    let v = h.at(vols, j)
+                    if h.field_str(v, "mount") == "/work" && paths.contains(h.field_str(v, "path").trim().clone()) { matched = true }
+                }
+            }
+            if !matched { continue }
+            out.push(pack(mut h, [("id", h.str(h.field_str(sb, "id"))), ("image", h.str(image)), ("desktop", vein.Val.Bool(true)),
+                ("ready", vein.Val.Bool(true)), ("state", h.str(state)), ("made_at", h.field(sb, "createdAt"))]))
+        }
+    }
+    out
+}
+
+pub fn chat_view(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Clock, http.Client } fails { Stop } {
+    let chat_id = arg(h, args, "id").num().to_i64()
+    let me_name = arg_str(h, args, "me_name")
+    let now = arg(h, args, "now").num().to_i64()
+    let chat_rows = ask_now("SELECT id, space, title, state, created_by, updated_at, archived_at FROM chats WHERE id = ?", [int(chat_id)])?
+    if chat_rows.is_empty() { fail refuse("chat_missing") }
+    let chat_rows_val = rows_as(mut h, "SELECT * FROM chats WHERE id = ?", [int(chat_id)], [("phrases", "json")])?
+    let chat = if chat_rows_val.len() > 0 { h.at(chat_rows_val, 0) } else { vein.Val.Null }
+    let chat_state = cell_str(chat_rows[0][3])
+    let created_by = cell_str(chat_rows[0][4])
+    let looks = agent_looks(w, mut h)
+    let participants = chat_participants_view(mut h, chat_id, me_name.clone(), looks.clone())?
+    let part_lookup: Vec<(i64, str, str)> = []
+    let agent_default = ""
+    for r in ask_now("SELECT id, coalesce(username, ''), coalesce(agent, '') FROM chat_participants WHERE chat_id = ? ORDER BY seat, id", [int(chat_id)])? {
+        let username = cell_str(r[1])
+        let agent = cell_str(r[2])
+        part_lookup.push((cell_num(r[0]).to_i64(), username, agent.clone()))
+        if agent_default.is_empty() && !agent.is_empty() { agent_default = agent.clone() }
+    }
+    let keep = branch_chain(w, chat_id)
+    let evs = read_chat_events(mut h, chat_id, chat_state == "running", keep)?
+    let built: Vec<vein.Val> = []
+    let work: Vec<ChatEv> = []
+    let turn = "t0"
+    for e in evs.clone() {
+        if e.kind == "tool_result" && e.used { continue }
+        if e.kind == "thought" || e.kind == "reasoning" || e.kind == "tool_call" || (e.kind == "tool_result" && !e.used) {
+            if e.kind == "tool_result" && !e.used {
+                let x = e.clone()
+                x.kind = "tool_call"
+                x.status = if x.tool_ok { "ok" } else { "failed" }
+                x.result = x.text.clone()
+                work.push(x)
+            } else { work.push(e.clone()) }
+            continue
+        }
+        let is_user = e.kind == "user"
+        let (ic, hd, ac) = chat_actor_of(part_lookup.clone(), looks.clone(), e.pid, is_user, created_by.clone(), agent_default.clone())
+        if !work.is_empty() {
+            let base = if turn.is_empty() { "t${e.id}" } else { turn.clone() }
+            flush_work(mut h, mut built, work.clone(), base, hd.clone(), ac.clone(), now)
+            work = []
+        }
+        if is_user {
+            turn = "t${e.id}"
+            let text = if e.text.is_empty() { "[image]" } else { e.text.clone() }
+            let props = pack(mut h, [("text", h.str(text)), ("name", h.str(hd.clone())), ("at", vein.Val.Num(e.at.to_f64())),
+                ("image", h.str(e.image.clone()))])
+            let row = pack(mut h, [("id", h.str("e${e.id}")), ("kind", h.str("user")), ("from", h.str(hd.clone())),
+                ("props", props)])
+            if !e.reply_to.is_empty() || !e.reply_event.is_empty() {
+                let dhandle = e.reply_to.clone()
+                let daccent = ""
+                if !e.reply_event.is_empty() {
+                    for i in 0..built.len() {
+                        let prev = built[i]
+                        if h.field_str(prev, "id") == e.reply_event {
+                            let rh = h.field_str(prev, "handle")
+                            if !rh.is_empty() { dhandle = rh }
+                            let ra = h.field_str(prev, "accent")
+                            if !ra.is_empty() { daccent = ra }
+                            break
+                        }
+                    }
+                }
+                let acc = if !daccent.is_empty() { daccent.clone() } else { let (_ai, ac) = look_of(looks.clone(), dhandle.clone()); ac }
+                let direct_row = pack(mut h, [("id", h.str("e${e.id}")), ("kind", h.str("user")), ("from", h.str(hd.clone())),
+                    ("direct", vein.Val.Bool(true)), ("handle", h.str(dhandle)), ("accent", h.str(acc)), ("props", props)])
+                let _ = row
+                built.push(direct_row)
+            } else { built.push(row) }
+        } else if e.kind == "assistant" {
+            let props = pack(mut h, [("text", h.str(e.text.clone())), ("name", h.str(hd.clone())), ("icon", h.str(ic.clone())),
+                ("accent", h.str(ac.clone())), ("at", vein.Val.Num(e.at.to_f64())), ("finish", h.str("stop"))])
+            built.push(pack(mut h, [("id", h.str("e${e.id}")), ("kind", h.str("assistant")), ("turn", h.str(turn.clone())),
+                ("handle", h.str(hd.clone())), ("accent", h.str(ac.clone())), ("event", h.str("e${e.id}")), ("props", props)]))
+        } else if e.kind == "internal" || e.error {
+            built.push(pack(mut h, [("id", h.str("e${e.id}")), ("kind", h.str(if e.error { "error" } else { "system" })),
+                ("handle", h.str(hd.clone())), ("accent", h.str(ac.clone())), ("event", h.str("e${e.id}")),
+                ("props", pack(mut h, [("text", h.str(if e.text.is_empty() { "Something went wrong." } else { e.text.clone() }))]))]))
+        } else {
+            built.push(pack(mut h, [("id", h.str("e${e.id}")), ("kind", h.str("system")),
+                ("handle", h.str(hd.clone())), ("accent", h.str(ac.clone())), ("event", h.str("e${e.id}")),
+                ("props", pack(mut h, [("text", h.str(e.text.clone())), ("at", vein.Val.Num(e.at.to_f64()))]))]))
+        }
+    }
+    if !work.is_empty() {
+        let last_hd = if agent_default.is_empty() { "agent" } else { agent_default.clone() }
+        let (_ic, ac) = look_of(looks.clone(), last_hd.clone())
+        let base = if turn.is_empty() { "t0" } else { turn.clone() }
+        flush_work(mut h, mut built, work.clone(), base, last_hd.clone(), ac, now)
+    }
+    let target_idx: i64 = -1
+    for i in 0..built.len() {
+        if h.field_str(built[i], "kind") != "user" { target_idx = i.to_i64() }
+    }
+    let marked: Vec<vein.Val> = []
+    for i in 0..built.len() {
+        let row = built[i]
+        let point = i.to_i64() == target_idx && !h.field_str(row, "handle").is_empty()
+        marked.push(h.with(row, h.str("reply"), vein.Val.Bool(point)))
+    }
+    built = marked
+    let since: i64 = 0
+    for e in evs.clone() { if e.kind == "user" { since = e.at } }
+    let (total, last_in, last_out, last_ms, model, sum_in, sum_out, bytes, ctx) = event_metrics(evs.clone())
+    let window = context_window(w, mut h, model.clone())
+    let tps = if last_ms > 0 { (sum_out.to_f64() * 1000.0) / last_ms.to_f64() } else { 0.0 }
+    let ctx_tokens = if ctx > 0 { ctx } else if last_in + last_out > 0 { last_in + last_out } else { total }
+    let metrics = pack(mut h, [("tokens", vein.Val.Num(ctx_tokens.to_f64())), ("total", vein.Val.Num(total.to_f64())),
+        ("window", vein.Val.Num(window.to_f64())), ("input", vein.Val.Num(last_in.to_f64())), ("output", vein.Val.Num(last_out.to_f64())),
+        ("input_tokens", vein.Val.Num(sum_in.to_f64())), ("output_tokens", vein.Val.Num(sum_out.to_f64())),
+        ("bytes", vein.Val.Num(bytes.to_f64())),
+        ("duration_ms", vein.Val.Num(last_ms.to_f64())), ("tps", vein.Val.Num(tps)), ("model", h.str(model.clone())),
+        ("since", vein.Val.Num(if chat_state == "running" { since } else { 0 }.to_f64()))])
+    let run = chat_run_view(w, mut h, chat_id)?
+    let run_id = if run is .Obj { .. } { h.field(run, "id").num().to_i64() } else { 0 }
+    let artifacts: Vec<vein.Val> = []
+    for r in ask_now("SELECT id, kind, name, coalesce(mime_type, ''), coalesce(storage_path, ''), coalesce(external_url, ''), coalesce(source, ''), size_bytes, pull_request_id, created_at FROM artifacts WHERE chat_id = ? OR (workflow_run_id = ? AND ? > 0) ORDER BY id DESC LIMIT 100", [int(chat_id), int(run_id), int(run_id)])? {
+        artifacts.push(artifact_val(mut h, r))
+    }
+    let pr_id = if run is .Obj { .. } { h.field(run, "pull_request_id").num().to_i64() } else { 0 }
+    let pr: vein.Val = if pr_id > 0 {
+        let prr = ask_now("SELECT id, number, title, state, repo_path, source_branch, target_branch FROM pull_requests WHERE id = ?", [int(pr_id)])?
+        if prr.is_empty() { vein.Val.Null } else {
+            pack(mut h, [("id", vein.Val.Num(cell_num(prr[0][0]))), ("number", vein.Val.Num(cell_num(prr[0][1]))),
+                ("title", h.str(cell_str(prr[0][2]))), ("state", h.str(cell_str(prr[0][3]))), ("repo_path", h.str(cell_str(prr[0][4]))),
+                ("source_branch", h.str(cell_str(prr[0][5]))), ("target_branch", h.str(cell_str(prr[0][6])))])
+        }
+    } else { vein.Val.Null }
+    let judgements: Vec<vein.Val> = []
+    for r in ask_now("SELECT id, kind, coalesce(judge, ''), score, passed, coalesce(classification, ''), coalesce(result, ''), state, coalesce(error, ''), coalesce(judging_chat_id, 0), created_at FROM judgements WHERE (? > 0 AND workflow_run_id = ?) OR source_chat_id = ? OR judging_chat_id = ? ORDER BY id DESC LIMIT 50", [int(run_id), int(run_id), int(chat_id), int(chat_id)])? {
+        judgements.push(pack(mut h, [("id", vein.Val.Num(cell_num(r[0]))), ("kind", h.str(cell_str(r[1]))), ("judge", h.str(cell_str(r[2]))),
+            ("score", vein.Val.Num(cell_num(r[3]))), ("passed", vein.Val.Bool(cell_num(r[4]) != 0.0)),
+            ("classification", h.str(cell_str(r[5]))), ("result", h.str(cell_str(r[6]))), ("state", h.str(cell_str(r[7]))),
+            ("error", h.str(cell_str(r[8]))),
+            ("judging_chat_id", if cell_str(r[9]).is_empty() { vein.Val.Null } else { vein.Val.Num(cell_num(r[9])) }),
+            ("created_at", vein.Val.Num(cell_num(r[10])))]))
+    }
+    let sandboxes = session_sandboxes(w, mut h, chat_id, run_id)
+    let _ = chat
+    pack(mut h, [("chat", chat), ("participants", h.list(participants)), ("rows", h.list(built)),
+        ("metrics", metrics), ("run", run), ("artifacts", h.list(artifacts)), ("pr", pr), ("judgements", h.list(judgements)), ("sandboxes", h.list(sandboxes))])
+}
+
+/// The bytes of one artifact file, for a route with `file: true`.
+pub fn artifact_file(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data } fails { Stop } {
+    let id = arg(h, args, "id").num().to_i64()
+    let rows = ask_now("SELECT coalesce(storage_path, ''), coalesce(mime_type, '') FROM artifacts WHERE id = ?", [int(id)])?
+    if rows.is_empty() { fail refuse("artifact_missing") }
+    let sp = cell_str(rows[0][0])
+    let mime = { let m = cell_str(rows[0][1]); if m.is_empty() { "application/octet-stream" } else { m } }
+    if sp.is_empty() || sp.contains("..") || sp.starts_with("/") { fail refuse("artifact_missing") }
+    pack(mut h, [("path", h.str("${w.files}/$sp")), ("type", h.str(mime))])
+}

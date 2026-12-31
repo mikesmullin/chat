@@ -1,0 +1,50 @@
+table: suggestions
+group: Quality
+doc: 'prompt is the suggestion text (problem + solution) — Rust: improve::cycle, title "SI cycle: <first problem line>".'
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  space:
+    type: text
+    not_null: true
+    doc: spaces are files, referenced by slug
+  workflow:
+    type: text
+    doc: blueprint slug, scoped by space
+  judgement_id:
+    type: int
+    ref: judgements.id
+    on_delete: 'null'
+    doc: the improve evaluation that produced this suggestion
+  problem:
+    type: text
+    not_null: true
+    default: ''
+  solution:
+    type: text
+    not_null: true
+    default: ''
+  source_chat_id:
+    type: int
+    ref: chats.id
+    on_delete: 'null'
+    doc: improve chat that found this
+  created_by_agent:
+    type: text
+    doc: agent name, scoped by space (agents are files)
+  status:
+    type: text
+    not_null: true
+    default: review
+    options:
+    - review
+    - approved
+    - rejected
+  created_at:
+    type: int
+    not_null: true
+  updated_at:
+    type: int
+    not_null: true

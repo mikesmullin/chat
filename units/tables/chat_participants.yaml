@@ -1,0 +1,29 @@
+table: chat_participants
+group: Sessions
+doc: The chat_participants table.
+unique:
+- - chat_id
+  - seat
+checks:
+- (username IS NOT NULL AND agent IS NULL) OR (username IS NULL AND agent IS NOT NULL)
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  chat_id:
+    type: int
+    not_null: true
+    ref: chats.id
+    on_delete: cascade
+  username:
+    type: text
+    doc: set iff this is a user participant (agent_id NULL)
+  agent:
+    type: text
+    doc: set iff this is an agent participant (user_id NULL)
+  seat:
+    type: int
+    not_null: true
+    default: 0
+    doc: speaking/display order in the group chat

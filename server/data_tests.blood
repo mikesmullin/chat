@@ -1,5 +1,12 @@
 namespace harness
 
+priv fn data_dir(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = ".build/test-data-$name"
+    let _ = (try std.sys.Fs.remove_tree(dir)).ok()
+    std.sys.Fs.make_dir_all(dir)?
+    "$dir/app.db"
+}
+
 priv fn journal_len(path: str) -> u64 needs { std.sys.Fs } { match (try std.sys.Fs.stat("$path-wal")) { .Ok(s) => s.len, .Err(_) => 0 } }
 
 priv fn data_add(w: std.sync.Shared<std.sync.Mutex<Conn>>, n: u64) needs { std.sys.Fs } fails { DbError } {
@@ -11,7 +18,7 @@ priv fn data_count(r: std.sync.Shared<std.sync.Mutex<Conn>>) -> f64 needs { std.
 
 test "a fold empties the journal, and every connection reads on" {
     provide { std.sys.SystemFs, std.sys.Clock.Live } {
-        let path = line_dir("fold")?
+        let path = data_dir("fold")?
         let w = connect(path, false)?
         defer close(move w)
         let r0 = connect(path, true)?

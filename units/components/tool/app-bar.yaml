@@ -6,11 +6,11 @@ props:
   page: {type: enum, options: [home, inbox, board, cycles, jobs, chats, sandboxes, quality, metrics, storybook, db, api], required: true}
   title: {type: str, doc: What the page shows now.}
 derive:
-  pages: "[{name: 'home', to: '/', icon: 'gauge', label: 'Overview'}, {name: 'inbox', to: '/inbox', icon: 'tray', label: 'Inbox'}, {name: 'board', to: '/board', icon: 'kanban', label: 'Board'}, {name: 'cycles', to: '/cycles', icon: 'flow-arrow', label: 'Cycles'}, {name: 'jobs', to: '/jobs', icon: 'briefcase', label: 'Jobs'}, {name: 'chats', to: '/chats', icon: 'chats-circle', label: 'Chats'}, {name: 'sandboxes', to: '/sandboxes', icon: 'cube', label: 'Sandboxes'}, {name: 'quality', to: '/quality', icon: 'scales', label: 'Quality'}, {name: 'metrics', to: '/metrics', icon: 'chart-donut', label: 'Metrics'}]"
+  pages: "[{name: 'home', to: '/', icon: 'gauge', label: 'Overview'}, {name: 'inbox', to: '/inbox', icon: 'tray', label: 'Inbox'}, {name: 'board', to: '/board', icon: 'kanban', label: 'Board'}, {name: 'cycles', to: '/cycles', icon: 'workflow', label: 'Cycles'}, {name: 'jobs', to: '/jobs', icon: 'briefcase', label: 'Jobs'}, {name: 'chats', to: '/chats', icon: 'chats-circle', label: 'Chats'}, {name: 'sandboxes', to: '/sandboxes', icon: 'cube', label: 'Sandboxes'}, {name: 'quality', to: '/quality', icon: 'scales', label: 'Quality'}, {name: 'metrics', to: '/metrics', icon: 'chart-donut', label: 'Metrics'}]"
 template: |
   <header class="bar">
     <nav>
-      <a :for="p in pages" :key="p.name" href={p.to} class="tab {p.name == page ? 'on' : ''} {p.tool ? 'tool' : ''}"><i class="ph ph-{p.icon}"/>{p.label}</a>
+      <a :for="p in pages" :key="p.name" href={p.to} class="tab {p.name == page ? 'on' : ''} {p.tool ? 'tool' : ''}"><CycleState :if="p.icon == 'workflow'" tone="idle" title={p.label}/><i :else class="ph ph-{p.icon}"/>{p.label}</a>
     </nav>
     <span :if="title" class="title">{title}</span>
     <span class="right"><slot/></span>

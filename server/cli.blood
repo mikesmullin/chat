@@ -9,6 +9,12 @@ pub struct Cli {
     pub fg: bool = false
     pub nolock: bool = false
     pub mock: bool = false
+    pub replay: bool = false
+    pub time_scale: f64 = 0.0
+    pub max_concurrent: u64 = 0
+    pub mock_per_minute: u64 = 0
+    pub aigw: str = ""
+    pub format: str = "json"
     pub bin: bool = false
     pub help: bool = false
     pub team: str = ""
@@ -21,15 +27,38 @@ const HELP: str = "chat: the harness
 
   chat init [--bin] [--team <team> --activity <activity>]   makes the data folder
   chat validate                                             checks the data folder: every factory.yaml parses, slugs are unique in a team, and the database agrees with the disk
-  chat server start [-fg] [--mock] [--nolock]               starts the server, in the background without -fg
+  chat server start [-fg] [--mock] [--replay] [--nolock]  starts the server, in the background without -fg (--headless is -fg)
   chat server stop                                          stops it
   chat server status                                        says whether it runs
+  chat export <chat_id|workflow_id|run:<id>|chat:<id>|task:<id>>   dumps a chat, workflow run or task to <root>/replays/<id>.json for replay mode (run:/chat:/task: disambiguate shared ids)
 
   --root <dir>    the data folder, .factory without it
   --port <port>   the port, in place of the one in config.yaml
   --mock          no model is asked: the mock answers, and sends work by itself. It has a database of its own, mock.db
+  --replay        answers from .factory/replays/*.json exports (see chat export): tool calls are no-ops returning the logged result, time passes by sleep() scaled with --time-scale. It has a database of its own, replay.db
+  --time-scale <f>        replay time factor (1.0 = real time, 0.5 = twice as fast); stored in queue_controls.time_scale
+  --max-concurrent <n>    seed the queue throttle (max turns at once) at startup
+  --mock-per-minute <n>   seed how many mock/replay submissions begin per minute (0 stops them)
+  --headless      run in the foreground, like -fg, without a browser
+  --aigw <url>    base URL of the model gateway for real answers (default: $$HARNESS_AIGW_URL or http://127.0.0.1:1241/v1)
   --nolock        something else, such as systemd, watches over the server
 "
+
+/// Applies one `--option value` pair to the command line being built.
+priv fn cli_opt_value(move c: Cli, name: str, value: str) -> Cli {
+    match name {
+        "--root" => c.root = value.clone(),
+        "--port" => { let n = std.num.parse_u64(value) ?? 0; if n > 0 && n < 65_536 { c.port = n.to_u16() } else { c.bad = "$value is no port" } },
+        "--team" => c.team = value.clone(),
+        "--time-scale" => { let n = std.num.parse_f64(value) ?? 0.0; if n > 0.0 { c.time_scale = n } else { c.bad = "$value is no time scale (a number above 0)" } },
+        "--max-concurrent" => { let n = std.num.parse_u64(value) ?? 0; if n <= 10_000 { c.max_concurrent = n } else { c.bad = "$value is no max concurrent" } },
+        "--mock-per-minute" => { let n = std.num.parse_u64(value) ?? 0; if n <= 600 { c.mock_per_minute = n } else { c.bad = "$value is no mock per minute (0 to 600)" } },
+        "--aigw" => c.aigw = value.clone(),
+        "--format" => { if value == "json" || value == "yaml" || value == "table" { c.format = value.clone() } else { c.bad = "$value is no format (json, yaml, or table)" } },
+        _ => c.activity = value.clone(),
+    }
+    c
+}
 
 pub fn cli_of(args: Vec<str>) -> Cli {
     let c = Cli {}
@@ -38,23 +67,19 @@ pub fn cli_of(args: Vec<str>) -> Cli {
         let (name, given) = match (try args[i].find("=")) { .Ok(at) if args[i].starts_with("--") => (args[i][0..at].clone(), Option<str>.Some(args[i][at + 1..args[i].len()].clone())), _ => (args[i].clone(), Option<str>.None) }
         i += 1
         match name {
-            "-fg" | "--fg" => { c.fg = true; continue },
+            "-fg" | "--fg" | "--headless" => { c.fg = true; continue },
             "--nolock" => { c.nolock = true; continue },
             "--mock" => { c.mock = true; continue },
+            "--replay" => { c.replay = true; continue },
             "--bin" => { c.bin = true; continue },
             "-h" | "--help" | "help" => { c.help = true; continue },
-            "--root" | "--port" | "--team" | "--activity" => {},
+            "--root" | "--port" | "--team" | "--activity" | "--time-scale" | "--max-concurrent" | "--mock-per-minute" | "--aigw" | "--format" => {},
             _ => { if name.starts_with("-") { c.bad = "there is no option $name" } else { c.words.push(name) }; continue },
         }
         let value: str = match given { .Some(v) => v.clone(), .None => "" }
         if given is .None && i < args.len() { value = args[i].clone(); i += 1 }
         if value.is_empty() { c.bad = "$name needs a value"; continue }
-        match name {
-            "--root" => c.root = value.clone(),
-            "--port" => { let n = std.num.parse_u64(value) ?? 0; if n > 0 && n < 65_536 { c.port = n.to_u16() } else { c.bad = "$value is no port" } },
-            "--team" => c.team = value.clone(),
-            _ => c.activity = value.clone(),
-        }
+        c = cli_opt_value(move c, name.clone(), value.clone())
     }
     c
 }
@@ -78,14 +103,14 @@ priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$s\n") ??
 // ── The lock: one server for one data folder, with the mock or without it ───────────────────────
 
 @derive(Copy)
-pub struct Lock { pub pid: u64, pub started: i64, pub mock: bool }
+pub struct Lock { pub pid: u64, pub started: i64, pub mock: bool, pub replay: bool }
 
 pub fn lock_of(root: str) -> Option<Lock> needs { std.sys.Fs } {
     let h = vein.Heap.new()
     let doc = read_yaml(mut h, "$root/.lock") ?? return .None
     let pid = h.field(doc, "pid").num().to_u64()
     if pid == 0 { return .None }
-    .Some(Lock { pid, started: h.field(doc, "started_at").num().to_i64(), mock: h.truthy(h.field(doc, "mock")) })
+    .Some(Lock { pid, started: h.field(doc, "started_at").num().to_i64(), mock: h.truthy(h.field(doc, "mock")), replay: h.truthy(h.field(doc, "replay")) })
 }
 
 /// Signal 0 only asks whether the process is there.
@@ -96,14 +121,14 @@ priv fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_0
 pub fn uptime(s: i64) -> str { if s < 60 { "${s}s" } else if s < 3600 { "${s / 60}m ${s % 60}s" } else { "${s / 3600}h ${s % 3600 / 60}m" } }
 
 /// Takes the lock, or says who has it. The lock of a process that is gone counts for nothing.
-pub fn lock_take(root: str, mock: bool) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+pub fn lock_take(root: str, mock: bool, replay: bool) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
     if lock_of(root) is .Some(l) {
         if is_alive(l.pid) { return "chat server is already running (pid ${l.pid}, uptime ${uptime(seconds() - l.started)}); stop it before you start another one" }
         std.sys.Fs.remove("$root/.lock") ?? ()
     }
     // Only one of two that start at once can make the file.
     let fd = std.sys.Fs.open("$root/.lock", .CreateNew) catch { e => return "$root/.lock: ${e}" }
-    let text = "pid: ${std.sys.Process.pid()}\nstarted_at: ${seconds()}\nmock: $mock\n"
+    let text = "pid: ${std.sys.Process.pid()}\nstarted_at: ${seconds()}\nmock: $mock\nreplay: $replay\n"
     let done = try std.sys.Fs.write_all(fd, text)
     std.sys.Fs.close(move fd) ?? ()
     match done { .Ok(_) => "", .Err(e) => "$root/.lock: ${e}" }
@@ -111,10 +136,13 @@ pub fn lock_take(root: str, mock: bool) -> str needs { std.sys.Clock, std.sys.Fs
 
 pub fn lock_drop(root: str) needs { std.sys.Fs } { std.sys.Fs.remove("$root/.lock") ?? () }
 
+/// The database file for a mode: replay has its own, like the mock.
+pub fn db_of(c: Cli) -> str { if c.replay { "${c.root}/replay.db" } else if c.mock { "${c.root}/mock.db" } else { "${c.root}/app.db" } }
+
 // ── The commands ────────────────────────────────────────────────────────────────────────────────
 
 /// Runs a command and says its exit code, or nothing when the server has to start here.
-pub fn cli_run(c: Cli) -> Option<u8> needs { std.sys.Host } {
+pub fn cli_run(c: Cli) -> Option<u8> needs { std.sys.Host, http.Client } {
     if !c.bad.is_empty() { std.sys.Stdio.eprintln("chat: ${c.bad}"); return .Some(2) }
     let words = std.text.join(c.words, " ")
     if c.help || words.is_empty() { say(HELP); return .Some(0) }
@@ -124,6 +152,17 @@ pub fn cli_run(c: Cli) -> Option<u8> needs { std.sys.Host } {
         "server start" => if c.fg { .None } else { .Some(start_behind(c)) },
         "server stop" => .Some(stop(c)),
         "server status" => .Some(status(c)),
+        "ops" => .Some(ops_list_cmd(c)),
+        _ if words.starts_with("get ") => { let parts = words.split(" "); .Some(ops_get_cmd(c, parts[1].clone(), if parts.len() > 2 { parts[2].clone() } else { "" })) },
+        _ if words.starts_with("describe ") => { let parts = words.split(" "); .Some(ops_describe_cmd(c, parts[1].clone(), if parts.len() > 2 { parts[2].clone() } else { "" })) },
+        _ if words.starts_with("op ") => {
+            let parts = words.split(" ")
+            let pairs: Vec<(str, str)> = []
+            for i in 2..parts.len() { match (try parts[i].find("=")) { .Ok(at) => pairs.push((parts[i][0..at].clone(), parts[i][at + 1..parts[i].len()].clone())), .Err(_) => {} } }
+            .Some(ops_op_cmd(c, parts[1].clone(), pairs))
+        },
+        _ if words.starts_with("export ") => .Some(export_cmd(c, words[7..words.len()].trim().clone()) catch { DbError.Other { why } => { std.sys.Stdio.eprintln("chat export: $why"); 1 }, DbError.Unique | DbError.Foreign | DbError.Must { .. } => { std.sys.Stdio.eprintln("chat export: the database refused"); 1 } }),
+        _ if words == "export" => { std.sys.Stdio.eprintln("chat: export needs a chat id or workflow (run) id"); .Some(2) },
         _ => { std.sys.Stdio.eprintln("chat: there is no command \"$words\". See chat --help"); .Some(2) },
     }
 }
@@ -152,16 +191,16 @@ priv fn init_in(c: Cli) needs { std.sys.Host } fails { Stop, DbError } {
 }
 
 priv fn init_team(c: Cli) needs { std.sys.Host } fails { Stop, DbError } {
-    provide { SqliteData("${c.root}/app.db") } {
-        let w = World.load(UNITS)
-        w.files = c.root.clone()
-        let _ = migrate(w.heap, w.tables)?
-        for (name, code) in [("factory.team_create", "team_taken"), ("factory.activity_add", "")] {
-            let h = vein.Heap.new()
-            let args: Vec<(str, vein.Val)> = [("me", vein.Val.Num(1.0)), ("me_name", h.str("ann")), ("team", h.str(c.team)), ("name", h.str(if code.is_empty() { c.activity } else { c.team }))]
-            let _ = w.factory(name, mut h, args) catch { Stop.Refused { code: got } if got == code => vein.Val.Null, e => fail e }
-        }
-    }
+    // A space is a YAML file (kind: Space); placement is a recommendation, so `spaces/<activity>.yaml` it is.
+    // The current OS user becomes its first admin member (derived-user sign-in is by username).
+    let who = std.sys.Env.var("USER") ?? "admin"
+    let rel = "spaces/${c.activity}.yaml"
+    let path = "${c.root}/$rel"
+    if std.sys.Fs.exists(path.clone()) ?? false { return }
+    std.sys.Fs.make_dir_all("${c.root}/spaces") catch { e => fail Stop.Broken { why: "${c.root}: ${e}" } }
+    let h = vein.Heap.new()
+    let doc = pack(mut h, [("apiVersion", h.str("chat/v1")), ("kind", h.str("Space")), ("metadata", pack(mut h, [("name", h.str(c.activity.clone())), ("team", h.str(c.team.clone()))])), ("spec", pack(mut h, [("members", h.list([pack(mut h, [("user", h.str(who)), ("role", h.str("admin"))])]))]))])
+    write_yaml(h, path, doc)?
 }
 
 /// Checks the data folder: every factory.yaml parses and has a name, slugs are unique in a team,
@@ -173,56 +212,55 @@ priv fn validate(c: Cli) -> u8 needs { std.sys.Host } {
     1
 }
 
+/// One document's problems, and its identity key (empty when it has none) for duplicate detection.
+priv fn validate_doc(mut h: vein.Heap, path: str, d: vein.Val, seen: Vec<str>) -> (Vec<str>, str) {
+    let problems: Vec<str> = []
+    let kind = h.field_str(d, "kind")
+    if kind.is_empty() { return (problems, "") }
+    if h.field_str(d, "apiVersion") != "chat/v1" { problems.push("$path: apiVersion must be chat/v1"); return (problems, "") }
+    let meta = h.field(d, "metadata")
+    let name = h.field_str(meta, "name").trim().clone()
+    if name.is_empty() { problems.push("$path: metadata.name is missing"); return (problems, "") }
+    let scope = { let sp = h.field_str(meta, "space"); if !sp.is_empty() { sp } else { let t = h.field_str(meta, "team"); if t.is_empty() { "" } else { "$t/$name" } } }
+    let key = "$kind|$scope|$name"
+    if seen.contains(key.clone()) { let where = if scope.is_empty() { "" } else { " in $scope" }; problems.push("$path: duplicate $kind $name$where") }
+    (problems, key)
+}
+
 priv fn validate_in(c: Cli) -> Vec<str> needs { std.sys.Host } fails { Stop, DbError } {
     let h = vein.Heap.new()
     let problems: Vec<str> = []
-    let seen: Vec<(str, str)> = []
-    for t0 in std.sys.Fs.list("${c.root}/teams") ?? [] {
-        if t0.kind != .Dir || t0.name.starts_with(".") { continue }
-        for a in std.sys.Fs.list("${c.root}/teams/${t0.name}") ?? [] {
-            if a.kind != .Dir || a.name.starts_with(".") { continue }
-            let rel = "teams/${t0.name}/${a.name}"
-            let text = std.sys.Fs.read_text("${c.root}/$rel/factory.yaml") ?? { problems.push("$rel: no factory.yaml"); continue }
-            let (docs, bad) = docs_of(mut h, text)
-            if docs.len() != 1 { problems.push("$rel: it has to be one document of YAML"); continue }
-            let name = scalar_at(h, docs[0], "name").trim()
-            if name.is_empty() { problems.push("$rel: factory.yaml needs a name"); continue }
-            let slug = factory_slug(name)
-            if seen.any({ s => s.0 == low(t0.name) && s.1 == slug }) { problems.push("$rel: the slug $slug is used by another factory of ${t0.name}") }
-            seen.push((low(t0.name), slug))
+    let seen: Vec<str> = []
+    for e in std.fs_ops.walk_dir(c.root.clone()) ?? [] {
+        if !is_yaml(e.path.clone()) { continue }
+        let text = std.sys.Fs.read_text(e.path.clone()) ?? continue
+        if text.trim().is_empty() { continue }
+        let (docs, bad) = docs_of(mut h, text)
+        for b in bad { problems.push("${e.path}: $b") }
+        for d in docs {
+            let (found, key) = validate_doc(mut h, e.path, d, seen)
+            for p in found { problems.push(p.clone()) }
+            if !key.is_empty() { seen.push(key) }
         }
     }
-    if std.sys.Fs.exists("${c.root}/teams.yaml") ?? false {
-        let _ = read_yaml(mut h, "${c.root}/teams.yaml") catch { e => { problems.push("teams.yaml: ${stop_why(e)}"); vein.Val.Null } }
-    }
-    let db = if c.mock { "${c.root}/mock.db" } else { "${c.root}/app.db" }
-    if std.sys.Fs.exists(db) ?? false {
-        let found = validate_db(c, move seen)?
-        for p in move found { problems.push(p) }
+    if std.sys.Fs.exists(db_of(c)) ?? false {
+        let found = validate_db(c)?
+        for p in found { problems.push(p.clone()) }
     }
     problems
 }
 
-priv fn validate_db(c: Cli, move seen: Vec<(str, str)>) -> Vec<str> needs { std.sys.Host } fails { Stop, DbError } {
-    let db = if c.mock { "${c.root}/mock.db" } else { "${c.root}/app.db" }
-    provide { SqliteData(db) } { validate_db_in(c, move seen)? }
+priv fn validate_db(c: Cli) -> Vec<str> needs { std.sys.Host } fails { Stop, DbError } {
+    let db = db_of(c)
+    provide { SqliteData(db) } { validate_db_in(c)? }
 }
 
-priv fn validate_db_in(c: Cli, move seen: Vec<(str, str)>) -> Vec<str> needs { Data, std.sys.Fs } fails { Stop } {
+priv fn validate_db_in(c: Cli) -> Vec<str> needs { Data, std.sys.Fs } fails { Stop, DbError } {
     let problems: Vec<str> = []
-    let rows = ask("SELECT team_id, slug, coalesce(source_path, '') FROM factories", [])?
-    for i in 0..rows.len() {
-        let (team, slug, path) = (cell_str(rows[i][0]), cell_str(rows[i][1]), cell_str(rows[i][2]))
-        if path.is_empty() { continue }
-        for j in i + 1..rows.len() {
-            if cell_str(rows[j][0]) == team && cell_str(rows[j][2]) == path { problems.push("factories: $team/$slug and $team/${cell_str(rows[j][1])} share $path: one factory per team and activity") }
-        }
-        if !(std.sys.Fs.exists("${c.root}/$path/factory.yaml") ?? false) { problems.push("factories: $team/$slug points at $path, which is not on disk") }
-    }
-    for i in 0..seen.len() {
-        let (team, slug) = seen[i]
-        if !rows.any({ r => cell_str(r[0]) == team && cell_str(r[1]) == slug }) { problems.push("factories: $team/$slug is on disk but has no row") }
-    }
+    let w = World.load(UNITS)
+    for g in drift(w.tables)? { problems.push("drift: ${g.table}: ${g.what}") }
+    let qc = ask("SELECT count(*) FROM queue_controls WHERE id = 1", [])?
+    if qc.is_empty() || cell_num(qc[0][0]) == 0.0 { problems.push("queue_controls: the singleton row is missing (the server seeds it at startup)") }
     problems
 }
 
@@ -230,7 +268,7 @@ priv fn status(c: Cli) -> u8 needs { std.sys.Host } {
     if c.nolock { say("chat server status is managed by the supervisor (--nolock)"); return 0 }
     let .Some(l) = lock_of(c.root) else { say("chat server is not running (no lock file)"); return 1 }
     if !is_alive(l.pid) { say("chat server is not running (its last process was ${l.pid})"); return 1 }
-    say("running${if l.mock { " with the mock" } else { "" }}\npid: ${l.pid}\nstarted_at: ${l.started}\nuptime: ${uptime(seconds() - l.started)}")
+    say("running${if l.mock { " with the mock" } else if l.replay { " in replay mode" } else { "" }}\npid: ${l.pid}\nstarted_at: ${l.started}\nuptime: ${uptime(seconds() - l.started)}")
     0
 }
 
@@ -250,9 +288,9 @@ priv fn stop(c: Cli) -> u8 needs { std.sys.Host } {
 /// Starts this program again with -fg, and waits until it takes requests.
 priv fn start_behind(c: Cli) -> u8 needs { std.sys.Host } {
     say("reading ${c.root}")
-    if !c.nolock && lock_of(c.root) is .Some(l) && is_alive(l.pid) { std.sys.Stdio.eprintln("chat: ${lock_take(c.root, c.mock)}"); return 1 }
+    if !c.nolock && lock_of(c.root) is .Some(l) && is_alive(l.pid) { std.sys.Stdio.eprintln("chat: ${lock_take(c.root, c.mock, c.replay)}"); return 1 }
     match (try start_child(c)) {
-        .Ok(port) => { say("factory online${if c.mock { " with the mock" } else { "" }}\nlistening on http://127.0.0.1:$port/"); 0 },
+        .Ok(port) => { say("factory online${if c.mock { " with the mock" } else if c.replay { " in replay mode" } else { "" }}\nlistening on http://127.0.0.1:$port/"); 0 },
         .Err(e) => { std.sys.Stdio.eprintln("chat: ${stop_why(e)}"); 1 },
     }
 }

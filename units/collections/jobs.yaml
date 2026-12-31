@@ -2,19 +2,12 @@ collection: jobs
 title: Jobs
 icon: briefcase
 doc: Scripts in stages, with their runs, their log and what they ask.
-cover: {component: job-card, state: "With a schedule"}
+cover: {component: job-state, state: "Working"}
 components:
   - job-state
-  - jobs-menu
-  - job-card
-  - job-panel
   - job-row
-  - job-run-row
   - job-run-chip
-  - pipelines-menu
   - pipeline-graph
-  - run-panel
   - run-state-badge
-  - stage-timeline
   - journal-tail
   - input-prompt

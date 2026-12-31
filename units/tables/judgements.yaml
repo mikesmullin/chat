@@ -1,25 +1,110 @@
 table: judgements
-group: Factory
-doc: What a judge says about a session.
-source: harness, conversations.db
-unique:
-  - [source_session, judge_slug]
+group: Quality
+doc: 'replaces measures + judgements: ONE row per evaluation job AND its output (kind says which)'
 columns:
-  id: {type: int, pk: true, auto: true, doc: The number of the row.}
-  factory_id: {type: text, not_null: true, doc: The factory.}
-  judge_slug: {type: text, not_null: true, doc: The judge.}
-  source_session: {type: text, not_null: true, doc: The session that was judged.}
-  judging_session: {type: text, not_null: true, default: "", doc: The session that the judge worked in.}
-  result: {type: text, not_null: true, default: "", doc: What it says.}
-  score: {type: real, not_null: true, default: 0, doc: The score.}
-  classification: {type: text, not_null: true, default: "", doc: The class it chose.}
-  passed: {type: bool, not_null: true, default: false, doc: Whether it is good enough.}
-  cost_usd: {type: real, not_null: true, default: 0, doc: "What it cost, in US dollars."}
-  duration_ms: {type: int, not_null: true, default: 0, doc: "How long it took, in milliseconds."}
-  created_at: {type: time, not_null: true, doc: When it was made.}
-indexes:
-  idx_judgements_factory: [factory_id, created_at]
-  idx_judgements_judge: [factory_id, judge_slug, created_at]
-seed:
-  - {id: 1, factory_id: f-maps, judge_slug: tests-pass, source_session: s-cycle, result: All 41 tests pass., score: 1, classification: good, passed: true, cost_usd: 0.02, duration_ms: 5200, created_at: "2026-12-23T10:50:00Z"}
-  - {id: 2, factory_id: f-maps, judge_slug: small-change, source_session: s-cycle, result: It touches nine files., score: 0.4, classification: large, passed: false, cost_usd: 0.01, duration_ms: 3100, created_at: "2026-12-23T10:51:00Z"}
+  id:
+    type: int
+    pk: true
+    auto: true
+  space:
+    type: text
+    not_null: true
+    doc: spaces are files, referenced by slug
+  kind:
+    type: text
+    not_null: true
+    options:
+    - judge
+    - improve
+    doc: 'the former "measures.kind": judge jobs produce this row''s score; improve jobs produce a "suggestions" row instead'
+  workflow:
+    type: text
+    doc: blueprint slug being evaluated, scoped by space, if any (from "measures")
+  workflow_run_id:
+    type: int
+    ref: workflow_runs.id
+    on_delete: 'null'
+    doc: workflow run the judged chat belonged to, if any (from "judgements")
+  source_chat_id:
+    type: int
+    not_null: true
+    ref: chats.id
+    on_delete: cascade
+    doc: 'chat being judged (for improvements: the pattern of failures -- see the former "measures" note)'
+  judging_chat_id:
+    type: int
+    ref: chats.id
+    on_delete: 'null'
+  benchmark_trial_id:
+    type: int
+    ref: benchmark_trials.id
+    on_delete: cascade
+    doc: set means the score belongs to a benchmark trial (was CASCADE on measures / SET NULL on judgements; CASCADE wins -- the row is a trial's work item)
+  judge:
+    type: text
+    not_null: true
+    default: ''
+    doc: empty for kind='improve'
+  passing_score:
+    type: real
+    not_null: true
+    default: 0.0
+    check: passing_score BETWEEN 0 AND 1
+    doc: threshold snapshot, from the former "measures"
+  labels:
+    type: json
+    not_null: true
+    default: '[]'
+    doc: snapshot of {value, score, description} labels as they were (from "measures")
+  failing:
+    type: json
+    not_null: true
+    default: '[]'
+    doc: 'for improvements: {judge, runs} that did not pass (from "measures")'
+  state:
+    type: text
+    not_null: true
+    default: waiting
+    options:
+    - waiting
+    - running
+    - success
+    - failure
+    - cancelled
+    doc: job lifecycle (from "measures"); score fields are only meaningful when kind='judge' AND state='success' -- pending/failed rows carry the defaults (score 0), so consumers must filter
+  error:
+    type: text
+  result:
+    type: text
+    not_null: true
+    default: ''
+    doc: judge's explanation text (the output)
+  score:
+    type: real
+    not_null: true
+    default: 0.0
+    check: score BETWEEN 0 AND 1
+  classification:
+    type: text
+    not_null: true
+    default: ''
+  passed:
+    type: bool
+    not_null: true
+    default: false
+  cost_usd:
+    type: real
+    not_null: true
+    default: 0.0
+  duration_ms:
+    type: int
+    not_null: true
+    default: 0
+  created_at:
+    type: int
+    not_null: true
+  updated_at:
+    type: int
+    not_null: true
+  ended_at:
+    type: int

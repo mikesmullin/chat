@@ -5,7 +5,6 @@ doc: What is said in a chat, and the parts around it.
 cover: {component: assistant-card, state: "Message"}
 components:
   - session
-  - session-panel
   - user-card
   - assistant-card
   - reasoning-card
@@ -22,6 +21,7 @@ components:
   - card-clock
   - markdown
   - lightbox
+  - artifacts-panel
   - history-tree
   - chat-row
   - thread

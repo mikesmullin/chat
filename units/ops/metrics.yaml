@@ -1,0 +1,62 @@
+api: metrics
+base: /api/metrics
+doc: 'Aggregates over chats and their events, for the metrics page.'
+needs: user
+errors: {}
+routes:
+  global:
+    get: /global
+    doc: Totals, per-day tokens, tool tallies, groups and the chat list for a range (7d|30d|90d), optionally one day, one space (group) or title text (q).
+    tool: true
+    run: ops.metrics_global
+    in:
+      range:
+        type: str
+        default: 30d
+      q:
+        type: str
+        default: ''
+      group:
+        type: str
+        default: ''
+      day:
+        type: str
+        default: ''
+      sort:
+        type: str
+        default: updated
+      limit:
+        type: int
+        default: 60
+    out:
+      input_tokens: int
+      cached_tokens: int
+      output_tokens: int
+      model_ms: int
+      tool_ms: int
+      ttft_ms: int
+      sessions: int
+      turns: int
+      steps: int
+      tool_calls: int
+      days: json
+      tools: json
+      commands: json
+      skills: json
+      models: json
+      groups: json
+      list: json
+      slowest: json
+  live:
+    get: /live
+    doc: Per-minute buckets over the last `minutes` minutes (tokens, turns, completions), for the Overview chart.
+    tool: true
+    run: ops.metrics_live
+    in:
+      minutes:
+        type: int
+        default: 20
+    out:
+      minutes: int
+      token_minutes: json
+      task_minutes: json

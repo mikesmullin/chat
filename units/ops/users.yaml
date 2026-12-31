@@ -1,0 +1,28 @@
+api: users
+base: /api/users
+doc: 'Users are derived: the unique members[].user names across every space definition.'
+needs: user
+errors: {}
+routes:
+  list:
+    get: ''
+    doc: Every derived user, with the spaces they belong to.
+    tool: true
+    run: ops.users
+    in: {}
+    out:
+    - username: str
+      spaces: json
+  get:
+    get: /{name}
+    doc: One derived user by username.
+    tool: true
+    run: ops.users
+    one: true
+    in:
+      name:
+        type: str
+        required: true
+    out:
+      username: str
+      spaces: json

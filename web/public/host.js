@@ -56,6 +56,7 @@ function apply(b) {
   screens()
   // On a canvas many components are open at once, and none of them may take the focus. `data-view` keeps a row of a list in sight.
   for (const [k, el] of late) if (!el.closest('[data-canvas]')) { if (k === 'data-view') el.scrollIntoView({ block: 'nearest' }); else { el.focus({ preventScroll: true }); if (el.dataset.select !== undefined) el.select?.() } }
+  watchTurn()
   for (const t of todo) act[t.do](t)
 }
 /** A `data-grow` text area is as high as its text. Where CSS can do it, theme.css does. */
@@ -150,6 +151,28 @@ const act = {
   fit(t) { const c = canvas(), again = c && fitted?.id === t.id && fitted.k === w.vein_canvas_get(app, c.vein, 2); fitted = null; look(t.id, again ? 1 : 0) },
 }
 const kept = () => { try { return JSON.parse(localStorage.getItem('kept')) ?? {} } catch { return {} } }
+// A turn that ends while its session view is open plays the alert when notifications are on.
+let notifyAudio = null, turnWatch = { id: '', state: '' }
+function ensureAudio() { if (!notifyAudio) notifyAudio = new Audio('/assets/sfx/idle.wav'); return notifyAudio }
+function primeAudio() {
+  const a = ensureAudio(); a.muted = true
+  const p = a.play()
+  if (p?.then) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false }).catch(() => { a.muted = false })
+  else a.muted = false
+}
+function playAlert() { const a = ensureAudio(); a.muted = false; a.currentTime = 0; const p = a.play(); p?.catch?.(() => {}) }
+function watchTurn() {
+  const path = location.pathname.split('/').filter(Boolean)
+  const el = path[0] === 'chats' && path[1] && path[1] !== 'new' ? root.querySelector('[data-chat-id]') : null
+  if (!el) { turnWatch.id = ''; turnWatch.state = ''; return }
+  const id = el.dataset.chatId || '', state = el.dataset.chatState || '', notify = el.dataset.notify === '1'
+  if (!id) { turnWatch.id = ''; turnWatch.state = ''; return }
+  if (turnWatch.id !== id) { turnWatch.id = id; turnWatch.state = state; return }
+  if (turnWatch.state === 'running' && state !== 'running' && (state === 'success' || state === 'failure') && notify) playAlert()
+  turnWatch.state = state
+}
+addEventListener('pointerdown', primeAudio, { once: true })
+addEventListener('keydown', primeAudio, { once: true })
 /** What a page asked to do later. When it closes, that is now: a change that waits to be saved is not lost. */
 const waiting = new Map()
 let closing = false
@@ -185,7 +208,7 @@ async function look(id, scale) {
 function old(s) { const t = document.body.appendChild(document.createElement('textarea')); t.value = s; t.select(); document.execCommand('copy'); t.remove() }
 
 const own = el => { while (el && el.vein === undefined) el = el.parentNode; return el }
-const tell = (el, e, kind, more) => call('vein_event', el.vein, kind, JSON.stringify({ value: e.target.value ?? null, checked: !!e.target.checked, key: e.key ?? null, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey, inst: e.target.closest?.('[data-i]')?.dataset.i.split(' ').pop() ?? null, ...more }))
+const tell = (el, e, kind, more) => call('vein_event', el.vein, kind, JSON.stringify({ value: e.target.value ?? null, checked: !!e.target.checked, key: e.key ?? null, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey, at: Date.now(), inst: e.target.closest?.('[data-i]')?.dataset.i.split(' ').pop() ?? null, ...more }))
 for (const kind of ['click', 'dblclick', 'input', 'change', 'keydown', 'submit', 'focusin', 'focusout']) root.addEventListener(kind, e => {
   const el = own(e.target); if (!el) return
   // Not before an input: the frame would put the old text over what was just typed, and an input says all of its text anyway.
@@ -205,15 +228,32 @@ for (const kind of ['click', 'dblclick', 'input', 'change', 'keydown', 'submit',
   if (heard) { if (kind === 'keydown' && (e.key === 'Enter' || e.key === 's') && (e.ctrlKey || e.metaKey)) e.preventDefault(); draw() }
 })
 
+/** A file goes to the page as its text, and small files also as a data URL. */
+async function file_payload(f) {
+  const text = f.size > 16e6 ? '' : await f.text()
+  let data = ''
+  const cap = f.type.startsWith('image/') ? 16e6 : 12e6
+  if (f.size <= cap) data = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(''); fr.readAsDataURL(f) })
+  return { name: f.name, size: f.size, text, data }
+}
 /** A file goes to the page as its text. The field is empty again after it, so the same file can be chosen twice. */
 async function chosen(el, e) {
   const input = e.target, f = input.files[0]; if (!f) return
-  const text = f.size > 16e6 ? '' : await f.text()
-  let data = ''
-  if (f.type.startsWith('image/') && f.size <= 16e6) data = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(''); fr.readAsDataURL(f) })
-  if (tell(el, { target: input }, 'change', { name: f.name, size: f.size, text, data })) draw()
+  if (tell(el, { target: input }, 'change', await file_payload(f))) draw()
   input.value = ''
 }
+// A file dropped on an element marked `data-file-drop` arrives as a change event with the same payload.
+root.addEventListener('dragover', e => {
+  const zone = e.target.closest?.('[data-file-drop]'); if (!zone) return
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+})
+root.addEventListener('drop', async e => {
+  const zone = e.target.closest?.('[data-file-drop]'); if (!zone) return
+  e.preventDefault()
+  const el = own(zone), f = e.dataTransfer?.files?.[0]; if (!el || !f) return
+  if (tell(el, { target: { value: null, checked: false } }, 'change', await file_payload(f))) draw()
+})
 
 // A key that no field takes goes to the page, if it has a handler `key`. So Escape works without a focus.
 addEventListener('keydown', e => {
@@ -353,14 +393,37 @@ function hands(el) {
   el.addEventListener('blur', () => { down.clear(); say({ t: 'release' }) })
 }
 
+const segsOf = (path = location.pathname) => path.split('/').filter(Boolean).map(s => { try { return decodeURIComponent(s) } catch { return s } })
+/** Old query-string links turn into their slash routes before the page opens. */
+function legacyPath() {
+  const q = new URLSearchParams(location.search); if (!q.toString()) return ''
+  const first = location.pathname.split('/').filter(Boolean)[0] || ''
+  const e = encodeURIComponent
+  if (first === 'chats' && q.get('chat')) return '/chats/' + e(q.get('chat'))
+  if (first === 'agents' && q.get('agent')) return '/agents/' + e(q.get('agent'))
+  if (first === 'prs' && q.get('pr')) return '/prs/' + e(q.get('pr'))
+  if (first === 'workflows' && q.get('run')) return '/workflows/' + e(q.get('run'))
+  if (first === 'task' && (q.get('task') || q.get('id'))) return '/task/' + e(q.get('task') || q.get('id'))
+  if (first === 'sandboxes' && q.get('box')) return '/sandboxes/' + e(q.get('box'))
+  if (first === 'quality') {
+    if (q.get('judge')) return '/quality/judges/' + e(q.get('judge'))
+    if (q.get('benchmark')) return '/quality/benchmarks/' + e(q.get('benchmark'))
+    if (q.get('tab')) return '/quality/' + e(q.get('tab'))
+  }
+  if (first === 'storybook' && q.get('collection')) return '/storybook/' + e(q.get('collection'))
+  if (first === 'db' && q.get('group')) return '/db/groups/' + e(q.get('group'))
+  return ''
+}
 function route() {
-  const first = location.pathname.split('/')[1], next = first && call('vein_has', first) ? first : document.documentElement.dataset.home
+  const legacy = legacyPath()
+  if (legacy) history.replaceState(null, '', legacy)
+  const rawFirst = segsOf()[0] || '', first = ({ 'api-docs': 'api', board: 'tasks', lists: 'tasks' })[rawFirst] || rawFirst, next = first && call('vein_has', first) ? first : document.documentElement.dataset.home
   if (next !== page) hurry()
   page = next
   // The handler `route` of a page that is open already hears of the new address.
   show(); call('vein_tell', 'route', 'null')
 }
-function show() { call('vein_page', page, JSON.stringify({ path: location.pathname, query: Object.fromEntries(new URLSearchParams(location.search)), kept: kept(), zone: -new Date().getTimezoneOffset() })); draw() }
+function show() { call('vein_page', page, JSON.stringify({ path: location.pathname, segments: segsOf(), query: Object.fromEntries(new URLSearchParams(location.search)), kept: kept(), zone: -new Date().getTimezoneOffset() })); draw() }
 async function load() {
   if (!call('vein_load', await (await fetch('/_vein/bundle')).text())) return
   const n = w.vein_css(app); if (n) sheet.textContent = dec.decode(read(n))

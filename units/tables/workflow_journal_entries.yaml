@@ -1,0 +1,64 @@
+table: workflow_journal_entries
+group: Workflows
+doc: run-scoped log across stages/steps/tasks/chats
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  workflow_run_id:
+    type: int
+    not_null: true
+    ref: workflow_runs.id
+    on_delete: cascade
+  stage_id:
+    type: int
+    ref: workflow_stages.id
+    on_delete: 'null'
+  step_id:
+    type: int
+    ref: workflow_steps.id
+    on_delete: 'null'
+  task_id:
+    type: int
+    ref: workflow_tasks.id
+    on_delete: 'null'
+  chat_id:
+    type: int
+    ref: chats.id
+    on_delete: 'null'
+  kind:
+    type: text
+    not_null: true
+    options:
+    - stage_start
+    - stage_end
+    - step_start
+    - step_end
+    - task_start
+    - task_end
+    - artifact
+    - note
+    - error
+    - tool
+    - llm
+  level:
+    type: text
+    not_null: true
+    default: info
+    options:
+    - debug
+    - info
+    - warn
+    - error
+  message:
+    type: text
+    not_null: true
+    default: ''
+  payload:
+    type: json
+    not_null: true
+    default: '{}'
+  created_at:
+    type: int
+    not_null: true

@@ -1,0 +1,59 @@
+component: related-list
+group: Inference
+doc: "The Related list of a task or session: the task, its workflow run, the coordinator and the stage chats. A collapsible group."
+width: 300px
+props:
+  task_id: {type: num, default: 0}
+  task_title: {type: str, default: ""}
+  task_state: {type: str, default: backlog}
+  run: {type: obj, default: {}}
+  omit_task: {type: bool, default: false, doc: "Hide the task pill, when the page itself is that task."}
+  current_chat_id: {type: num, default: 0, doc: "The chat of this page, so the Related list leaves it out."}
+emits:
+  open_session: "{session}, the worker chat that was clicked."
+state:
+  closed: []
+derive:
+  sessions: "map(filter(run.tasks ?? [], t => t.chat_id && t.chat_id != current_chat_id), t => {key: t.id, id: t.chat_id, title: t.stage_path, state: t.state, worker: t.agent ?? '', icon: t.icon ?? 'robot', accent: t.accent ?? '#a78bfa', tone: {running: 'working', success: 'done', failure: 'error'}[t.state] ?? 'idle', at: t.ended_at ?? t.started_at ?? t.created_at})"
+  tones: "{running: 'working', success: 'done', failure: 'error', aborted: 'error', blocked: 'blocked', queued: 'idle'}"
+  has_task: "!!task_id && !omit_task"
+  has_coord: "!!run.coordinator_chat_id && run.coordinator_chat_id != current_chat_id"
+  related_count: "len(sessions) + (run.id ? 1 : 0) + (has_coord ? 1 : 0) + (has_task ? 1 : 0)"
+on:
+  toggle: "set closed = contains(closed, 'sessions') ? filter(closed, c => c != 'sessions') : closed + ['sessions']"
+  open_session(id): "emit open_session {session: id}"
+template: |
+  <div :if="related_count > 0" class="rd-group">
+    <div class="rd-ghead"><button class="rd-gtoggle" type="button" @click="toggle"><i class="ph {contains(closed, 'sessions') ? 'ph-caret-right' : 'ph-caret-down'}"/><span>Related</span><span class="rd-gcount">{related_count}</span></button></div>
+    <div :if="!contains(closed, 'sessions')" class="rd-gbody"><div class="rd-chips"><a :if="has_task" class="art-chip art-session" href={'/task/' + task_id} title={(task_title || 'Task') + ' #' + task_id}><KanbanState state={task_state} size={14}/><span class="art-session-title"><b class="art-run-name">{task_title || 'Task'}</b> <span class="art-run-id">#{task_id}</span></span></a><a :if="run.id" class="art-chip art-session" href={'/workflows/' + run.id} title={(run.workflow ?? '') + '#' + run.id}><CycleState tone={tones[run.state] ?? 'idle'} title={run.state ?? ''}/><span class="art-session-title"><b class="art-run-name">{run.workflow ?? ''}</b> <span class="art-run-id">#{run.id}</span></span></a><button :if="has_coord" type="button" class="art-chip art-session" title={'Coordinator chat #' + run.coordinator_chat_id} @click="open_session(run.coordinator_chat_id)"><SessionState tone={tones[run.coordinator_state] ?? 'idle'} title={run.coordinator_state ?? ''}/><span class="art-session-title"><b class="art-run-name">coordinator</b> <span class="art-run-id">#{run.coordinator_chat_id}</span></span><span :if="run.coordinator_agent" class="art-session-stage" style="--agent-accent: {run.coordinator_accent}"><i class="ph ph-{run.coordinator_icon}"/><span>{run.coordinator_agent}</span></span></button><button :for="s in sessions" :key="s.key" type="button" class="art-chip art-session" title={s.title} @click="open_session(s.id)"><SessionState tone={s.tone} title={s.state}/><span class="art-session-title"><b class="art-run-name">{s.title}</b> <span class="art-run-id">#{s.id}</span></span><span :if="s.worker" class="art-session-stage" style="--agent-accent: {s.accent}"><i class="ph ph-{s.icon}"/><span>{s.worker}</span></span></button></div></div>
+  </div>
+css: |
+  .rd-group { display: flex; flex-direction: column; gap: 6px; }
+  .rd-ghead { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .rd-gtoggle { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 3px 4px; border: 0; background: transparent; color: var(--gray-dim); font: inherit; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; text-align: left; cursor: pointer; }
+  .rd-gtoggle:hover { color: var(--text); }
+  .rd-gtoggle > .ph { font-size: 12px; }
+  .rd-gcount { margin-left: auto; font-size: 10px; font-weight: 700; color: var(--gray-dim); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); text-transform: none; }
+  .rd-gbody { display: flex; flex-direction: column; gap: 4px; }
+  .rd-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .art-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 11.5px; text-align: left; cursor: pointer; text-decoration: none; }
+  .art-chip:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel-2)); }
+  .art-session { gap: 8px; padding: 5px 9px; background: var(--panel); color: var(--gray-dim); width: 100%; }
+  .art-session > .ph { font-size: 13px; color: var(--gray-dim); }
+  .art-session > .ks { flex: 0 0 auto; }
+  .art-session-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text); }
+  .art-run-name { font-weight: 700; }
+  .art-run-id { color: var(--muted); font-weight: 400; }
+  .art-session-stage { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--agent-accent, var(--gray-dim)); white-space: nowrap; }
+  .art-session-stage > .ph { font-size: 12px; }
+states:
+  - name: Related
+    props:
+      task_id: 5
+      task_title: 'create new enemy mob: starfish boy'
+      task_state: review
+      run: {id: 112, workflow: games, state: success, coordinator_chat_id: 176, coordinator_state: success, coordinator_agent: foreman, coordinator_icon: hard-hat, coordinator_accent: '#e9af2e', tasks: [{id: 60, stage_path: implement, agent: coder, icon: code, accent: '#a78bfa', chat_id: 177, state: success, ended_at: 1798769740161}, {id: 61, stage_path: proof, agent: coder-video, icon: video, accent: '#ff596b', chat_id: 178, state: success, ended_at: 1798769910000}]}
+  - name: On the task page
+    props: {omit_task: true, task_id: 5, task_title: 'create new enemy mob: starfish boy', task_state: review, run: {id: 112, workflow: games, state: success, coordinator_chat_id: 176, coordinator_state: success, coordinator_agent: foreman, coordinator_icon: hard-hat, coordinator_accent: '#e9af2e', tasks: [{id: 60, stage_path: implement, agent: coder, icon: code, accent: '#a78bfa', chat_id: 177, state: success}]}}
+  - name: Nothing related
+    props: {}

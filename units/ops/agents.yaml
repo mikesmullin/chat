@@ -1,0 +1,156 @@
+api: agents
+base: /api/agents
+doc: Agents, defined by YAML files on disk.
+needs: user
+errors:
+  bad_path:
+    status: 422
+    message: That name would leave the data folder.
+    fix: Use a plain name without path separators.
+  name_needed:
+    status: 422
+    message: An agent needs a name.
+    fix: Set draft.name.
+  space_needed:
+    status: 422
+    message: An agent lives in a space.
+    fix: Pass the space of the agent.
+  agent_missing:
+    status: 404
+    message: There is no agent with that name.
+    fix: Read the names from GET /api/agents.
+  doc_needed:
+    status: 422
+    message: The save needs an agent draft object.
+    fix: Send the AgentEditor draft as an object.
+routes:
+  list:
+    get: ''
+    doc: Every agent definition on disk.
+    tool: true
+    run: ops.files
+    in:
+      kind:
+        type: str
+        default: Agent
+    out:
+    - kind: str
+      metadata: json
+      spec: json
+  get:
+    get: /{name}
+    doc: Every agent definition on disk. by metadata.name.
+    tool: true
+    run: ops.files
+    one: true
+    in:
+      name:
+        type: str
+        required: true
+      kind:
+        type: str
+        default: Agent
+    out:
+      kind: str
+      metadata: json
+      spec: json
+  create:
+    post: ''
+    doc: Creates or replaces a Agent definition file.
+    tool: true
+    touches: [agents]
+    run: ops.write_file
+    in: &id001
+      name:
+        type: str
+        required: true
+      space:
+        type: str
+        default: ''
+      team:
+        type: str
+        default: ''
+      displayName:
+        type: str
+        default: ''
+      description:
+        type: str
+        default: ''
+      doc:
+        type: any
+        required: true
+      kind:
+        type: str
+        default: Agent
+    out: &id002
+      path: str
+      kind: str
+      name: str
+  update:
+    patch: /{name}
+    doc: Creates or replaces a Agent definition file.
+    tool: true
+    touches: [agents]
+    run: ops.write_file
+    in: *id001
+    out: *id002
+  view:
+    get: /view
+    doc: One agent normalised for the editor, plus the tools, models, sandboxes and icons the editor needs.
+    tool: true
+    run: ops.agent_view
+    in:
+      name:
+        type: str
+        default: ''
+      space:
+        type: str
+        default: ''
+    out:
+      agent: any
+      tools: any
+      models: any
+      sandboxes: any
+      icons: any
+      specializations: any
+  save:
+    post: /save
+    doc: Saves an agent draft into its YAML file, preserving fields the editor does not show.
+    tool: true
+    touches: [agents]
+    run: ops.agent_save
+    in:
+      original:
+        type: str
+        default: ''
+      space:
+        type: str
+        default: ''
+      draft:
+        type: any
+        required: true
+    out:
+      name: str
+      path: str
+  delete:
+    delete: /{name}
+    doc: Deletes a Agent definition file.
+    tool: true
+    touches: [agents]
+    run: ops.delete_file
+    in:
+      name:
+        type: str
+        required: true
+      space:
+        type: str
+        default: ''
+      team:
+        type: str
+        default: ''
+      kind:
+        type: str
+        default: Agent
+    out:
+      deleted: bool
+      path: str

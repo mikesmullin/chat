@@ -1,15 +1,24 @@
 table: pats
 group: People
-doc: A token for scripts. Only its hash is kept.
-source: harness, conversations.db
+doc: The pats table.
 columns:
-  id: {type: int, pk: true, auto: true, doc: The number of the row.}
-  user_id: {type: int, not_null: true, doc: The person.}
-  alias: {type: text, not_null: true, doc: What it is called.}
-  token_hash: {type: text, not_null: true, unique: true, doc: The hash of the token.}
-  expires_at: {type: time, doc: When it ends.}
-  revoked: {type: bool, not_null: true, default: false, doc: Whether it was taken back.}
-  created_at: {type: time, not_null: true, doc: When it was made.}
-indexes:
-  idx_pats_user: [user_id, id desc]
-  idx_pats_hash: [token_hash]
+  id:
+    type: int
+    pk: true
+    auto: true
+  owned_by:
+    type: text
+    not_null: true
+    doc: The person.
+  token_hash:
+    type: text
+    not_null: true
+    unique: true
+    doc: The hash of the token.
+  created_at:
+    type: int
+    not_null: true
+  expires_at:
+    type: int
+    not_null: true
+    doc: When it can no longer be used (this can also be modified to occur sooner, as a means to enforce revocations)

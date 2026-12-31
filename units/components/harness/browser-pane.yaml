@@ -1,50 +1,52 @@
 component: browser-pane
 group: Inference
-doc: The desktop of a sandbox, above the composer of a session. Its head folds it, and it picks the sandbox when there are more. The live picture is an iframe in harness, which a unit cannot have, so the stage only has its texts.
+doc: The desktop of the session's headed sandbox, above the composer. It shows the small JPEG stream; Take control opens the sandbox page with the mouse and keyboard.
 source: harness/app/src/components/browser_pane.rs
 width: 480px
 props:
-  sandboxes: {type: list, default: [], doc: "Each one is {id, name, hint}. An empty list is a session whose sandbox is not ready."}
-  sandbox: {type: str, doc: The id of the one that is shown.}
-  collapsed: {type: bool}
+  sandboxes: {type: list, default: [], doc: "The headed sandboxes for this session, as GET /api/sandboxes gives them."}
+  sandbox: {type: str, default: "", doc: The id of the one that is shown."}
+  collapsed: {type: bool, default: false}
 emits:
   collapsed: "{collapsed}"
   sandbox: "{sandbox}, from the picker."
+derive:
+  box: "find(sandboxes, s => s.id == sandbox) ?? (sandboxes[0] ?? {})"
+  options: "map(sandboxes, s => {id: s.id, name: s.id, icon: 'monitor', hint: s.image ?? ''})"
 on:
-  toggle: "emit collapsed {collapsed: !collapsed}"
+  toggle: "emit collapsed {collapsed: !(collapsed ?? false)}"
   pick: "emit sandbox {sandbox: event.value}"
 template: |
-  <div class="browser-pane">
+  <aside :if="len(sandboxes) > 0" class="browser-pane {(collapsed ?? false) ? 'is-collapsed' : ''}">
     <div class="bp-head">
-      <button :if="len(sandboxes)" class="bp-collapse" type="button" aria-expanded={collapsed ? 'false' : 'true'} @click="toggle"><i class="ph ph-monitor"/><span class="bp-title">Sandbox desktop</span><i class="ph ph-caret-down"/></button>
-      <i :if="len(sandboxes) == 0" class="ph ph-monitor"/>
-      <span :if="len(sandboxes) == 0" class="bp-title">Sandbox desktop</span>
-      <span :if="len(sandboxes)" class="bp-id">{sandbox}</span>
-      <Picker :if="len(sandboxes) > 1" icon="monitor" search="Search sandboxes…" items={sandboxes} value={sandbox} @pick="pick"/>
+      <button class="bp-collapse" type="button" aria-expanded={!(collapsed ?? false)} @click="toggle"><i class="ph ph-monitor"/><span class="bp-title">Sandbox desktop</span><i class="ph {(collapsed ?? false) ? 'ph-caret-right' : 'ph-caret-down'}"/></button>
+      <span class="bp-id">{box.id ?? sandbox ?? ''}</span>
+      <Picker :if="len(sandboxes) > 1" icon="monitor" search="Search sandboxes…" items={options} value={box.id ?? ''} @pick="pick"/>
     </div>
-    <div :if="!collapsed || len(sandboxes) == 0" class="bp-stage">
-      <div class="bp-empty"><i class="ph ph-desktop"/><p>{len(sandboxes) ? 'connecting to the sandbox desktop…' : "the desktop appears here when the session's sandbox is ready"}</p></div>
+    <div :if="!(collapsed ?? false)" class="bp-stage">
+      <DesktopView :key="box.id ?? ''" id={box.id ?? ''} ready={box.ready ?? true} fill={true}/>
+      <a class="bp-take" href={'/sandboxes/' + (box.id ?? '')} title="Open the desktop in full size and take control"><i class="ph ph-cursor-click"/><span>Take control</span></a>
     </div>
-  </div>
+  </aside>
 css: |
   .browser-pane {
     display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel);
-    flex: 0 0 auto; margin: 0 10px 8px; max-height: 45%; overflow: auto; font-size: 16px; line-height: normal;
+    flex: 0 0 auto; margin: 0 12px 8px; max-height: 45%; overflow: hidden; font-size: 16px; line-height: normal;
   }
+  .browser-pane:not(.is-collapsed) { height: 45%; }
   .bp-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .bp-head .ph { font-size: 16px; color: var(--muted); flex: 0 0 auto; }
-  .bp-title { font-family: var(--sans); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: var(--fg); flex: 0 0 auto; }
+  .bp-title { font-family: var(--sans); font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--text); flex: 0 0 auto; }
   .bp-id { font-family: var(--mono); font-size: 11px; color: var(--gray-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }
+  .bp-head .picker { flex: 0 0 auto; }
+  .bp-head .picker .dropdown-btn { background: var(--panel-2); border: 1px solid transparent; border-radius: 8px; padding: 4px 8px; font-size: 12px; }
+  .bp-head .picker .picker-menu { left: auto; right: 0; }
   .bp-collapse { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-  .bp-stage { position: relative; width: 100%; aspect-ratio: 16 / 10; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #0b0b0d; }
-  .bp-empty {
-    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-    border: 1px dashed var(--border); border-radius: 8px; color: var(--gray-dim);
-  }
-  .bp-empty .ph { font-size: 26px; }
-  .bp-empty p { margin: 0; font-family: var(--sans); font-size: 12px; text-align: center; padding: 0 14px; }
+  .bp-stage { position: relative; flex: 1 1 auto; min-height: 0; width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #0b0b0d; }
+  .bp-take { position: absolute; z-index: 2; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 7px; background: var(--panel-2); color: var(--text); font-size: 12.5px; text-decoration: none; opacity: 0; transition: opacity .13s; }
+  .bp-stage:hover .bp-take, .bp-take:focus-visible { opacity: 1; }
 states:
-  - {name: Connecting, props: {sandbox: sandbox2-a41f, sandboxes: [{id: sandbox2-a41f, name: lab}]}}
-  - {name: Two sandboxes, props: {sandbox: sandbox2-a41f, sandboxes: [{id: sandbox2-a41f, name: lab, hint: atlas}, {id: sandbox2-09be, name: desk, hint: lantern}]}}
-  - {name: Folded, props: {collapsed: true, sandbox: sandbox2-a41f, sandboxes: [{id: sandbox2-a41f, name: lab}]}}
+  - {name: Desktop, props: {sandbox: 5f52ac79cca7, sandboxes: [{id: 5f52ac79cca7, image: 'sbox-desktop:latest', desktop: true, ready: true, state: ready}]}}
+  - {name: Two sandboxes, props: {sandbox: 5f52ac79cca7, sandboxes: [{id: 5f52ac79cca7, image: 'sbox-desktop:latest', desktop: true, ready: true, state: ready}, {id: 6e481b8958a0, image: 'sbox-desktop:latest', desktop: true, ready: true, state: ready}]}}
+  - {name: Folded, props: {collapsed: true, sandbox: 5f52ac79cca7, sandboxes: [{id: 5f52ac79cca7, image: 'sbox-desktop:latest', desktop: true, ready: true, state: ready}]}}
   - {name: Not ready, props: {}}

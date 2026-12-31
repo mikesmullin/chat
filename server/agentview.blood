@@ -1,0 +1,250 @@
+/// The agents page's data: one Agent YAML document normalised to the AgentEditor draft shape,
+/// plus the tools/models/sandboxes/icons lists the editor needs. Saving merges the draft into the
+/// existing spec so fields the editor does not show (cwd, env, secrets, mcp, allowlist, aliases)
+/// are preserved.
+namespace harness
+
+const AGENT_TOOLS_SANDBOX: [str; 18] = ["bash", "read", "write", "browser_status", "browser_open", "browser_navigate", "browser_dialog", "browser_resize", "browser_snapshot", "browser_act", "browser_evaluate", "browser_wait_for", "browser_recording_start", "browser_recording_stop", "browser_list", "browser_close", "browser_fullscreen", "browser_narrate"]
+const AGENT_TOOLS_FACTORY: [str; 5] = ["factory__notify_supervisor", "factory__stage_outcome", "factory__transit_blueprint", "chat__vcs_open_pr", "chat__vcs_list_repos"]
+const AGENT_TOOLS_CHAT: [str; 4] = ["chat__download_artifact", "chat__upload_artifact", "chat__ask", "codemode"]
+const AGENT_ICONS: [str; 32] = ["code", "video", "robot", "compass", "hammer", "seal-check", "flask", "eye", "gear", "wrench", "git-branch", "clock", "cube", "leaf", "lightning", "map-trifold", "moon", "note", "package", "pencil", "rocket", "sun", "user", "chats-circle", "briefcase", "hard-hat", "brain", "terminal-window", "desktop", "globe", "palette", "shield"]
+
+priv fn agent_text(mut h: vein.Heap, v: vein.Val) -> str {
+    match v {
+        .Str { .. } => h.text_of(v),
+        .Num(_) | .Bool(_) => h.json_str(v),
+        _ => "",
+    }
+}
+
+priv fn agent_find(w: World, mut h: vein.Heap, name: str, space: str) -> (vein.Val, str) needs { std.sys.Fs } {
+    let out: vein.Val = vein.Val.Null
+    let path = ""
+    for e in std.fs_ops.walk_dir(w.files.clone()) ?? [] {
+        if !e.path.ends_with(".yaml") && !e.path.ends_with(".yml") { continue }
+        let text = (try std.sys.Fs.read_text(e.path.clone())).ok() ?? ""
+        if text.is_empty() { continue }
+        let (docs, _) = docs_of(mut h, text)
+        for i in 0..docs.len() {
+            let d = docs[i]
+            if h.field_str(d, "kind") != "Agent" { continue }
+            let meta = h.field(d, "metadata")
+            let nm = h.field_str(meta, "name")
+            let sp = h.field_str(meta, "space")
+            if nm == name && (space.is_empty() || sp == space) { out = d; path = e.path.clone() }
+        }
+    }
+    (out, path)
+}
+
+priv fn agent_models_draft(mut h: vein.Heap, raw: vein.Val) -> vein.Val {
+    let out: Vec<vein.Val> = []
+    if raw is .List { .. } {
+        for i in 0..raw.len() {
+            let it = h.at(raw, i)
+            if it is .Str { .. } {
+                let ref = h.text_of(it).trim().clone()
+                if !ref.is_empty() { out.push(pack(mut h, [("ref", h.str(ref)), ("fallbacks", h.list([])), ("optional", vein.Val.Bool(false))])) }
+            } else if it is .Obj { .. } {
+                let ref = { let a = h.field_str(it, "ref"); if a.is_empty() { h.field_str(it, "model") } else { a } }
+                let fbs = h.field(it, "fallbacks")
+                let fb_list: Vec<vein.Val> = []
+                if fbs is .List { .. } {
+                    for j in 0..fbs.len() {
+                        let f = h.at(fbs, j)
+                        let txt = if f is .Str { .. } { h.text_of(f) } else { h.field_str(f, "ref") }
+                        if !txt.trim().is_empty() { fb_list.push(h.str(txt.trim().clone())) }
+                    }
+                }
+                out.push(pack(mut h, [("ref", h.str(ref)), ("fallbacks", h.list(fb_list)), ("optional", vein.Val.Bool(h.truthy(h.field(it, "optional"))))]))
+            }
+        }
+    }
+    if out.is_empty() { out.push(pack(mut h, [("ref", h.str("")), ("fallbacks", h.list([])), ("optional", vein.Val.Bool(false))])) }
+    h.list(out)
+}
+
+priv fn agent_models_refs(mut h: vein.Heap, raw: vein.Val) -> vein.Val {
+    let seen: Vec<str> = []
+    let out: Vec<vein.Val> = []
+    if raw is .List { .. } {
+        for i in 0..raw.len() {
+            let it = h.at(raw, i)
+            let ref = if it is .Str { .. } { h.text_of(it) } else { h.field_str(it, "ref") }
+            let r = ref.trim().clone()
+            if !r.is_empty() && !seen.contains(r.clone()) { seen.push(r.clone()); out.push(h.str(r)) }
+        }
+    }
+    h.list(out)
+}
+
+priv fn agent_tool_acl(mut h: vein.Heap, spec: vein.Val) -> vein.Val {
+    let row: Vec<vein.Val> = []
+    let raw = h.field(spec, "tools_enabled")
+    if raw is .List { .. } {
+        for i in 0..raw.len() {
+            let name = h.text_of(h.at(raw, i)).trim().clone()
+            if name.is_empty() { continue }
+            row.push(h.str(name))
+            row.push(h.str("always"))
+        }
+    }
+    h.obj(row)
+}
+
+priv fn agent_tool_group(mut h: vein.Heap, group: str, names: Vec<str>) -> vein.Val {
+    let tools: Vec<vein.Val> = []
+    for name in names {
+        tools.push(pack(mut h, [("name", h.str(name.clone())), ("description", h.str("")), ("params", pack(mut h, []))]))
+    }
+    pack(mut h, [("group", h.str(group)), ("tools", h.list(tools))])
+}
+
+priv fn agent_editor_tools(mut h: vein.Heap) -> vein.Val {
+    let sandbox: Vec<str> = []
+    for n in AGENT_TOOLS_SANDBOX { sandbox.push("sandbox__$n") }
+    let factory: Vec<str> = []
+    for n in AGENT_TOOLS_FACTORY { factory.push(n.clone()) }
+    let chat: Vec<str> = []
+    for n in AGENT_TOOLS_CHAT { chat.push(n.clone()) }
+    let groups: Vec<vein.Val> = [
+        agent_tool_group(mut h, "sandbox", sandbox),
+        agent_tool_group(mut h, "factory", factory),
+        agent_tool_group(mut h, "chat", chat),
+    ]
+    h.list(groups)
+}
+
+priv fn agent_meta(w: World, mut h: vein.Heap, agent: vein.Val) -> vein.Val needs { std.sys.Fs } {
+    let docs = yaml_docs_of(w, mut h, "Agent")
+    let models: Vec<str> = []
+    let sandboxes: Vec<str> = []
+    for d in docs {
+        let spec = h.field(d, "spec")
+        let ms = h.field(spec, "models")
+        if ms is .List { .. } {
+            for i in 0..ms.len() {
+                let it = h.at(ms, i)
+                let r = if it is .Str { .. } { h.text_of(it) } else { h.field_str(it, "ref") }
+                let m = r.trim().clone()
+                if !m.is_empty() && !models.contains(m.clone()) { models.push(m) }
+            }
+        }
+        let sid = h.field_str(spec, "sandbox_id").trim().clone()
+        if !sid.is_empty() && !sandboxes.contains(sid.clone()) { sandboxes.push(sid) }
+    }
+    if agent is .Obj { .. } {
+        let ms = h.field(h.field(agent, "spec"), "models")
+        if ms is .List { .. } {
+            for i in 0..ms.len() {
+                let it = h.at(ms, i)
+                let r = if it is .Str { .. } { h.text_of(it) } else { h.field_str(it, "ref") }
+                let m = r.trim().clone()
+                if !m.is_empty() && !models.contains(m.clone()) { models.push(m) }
+            }
+        }
+    }
+    let model_vals: Vec<vein.Val> = []
+    for m in models { model_vals.push(h.str(m)) }
+    let box_vals: Vec<vein.Val> = []
+    for b in sandboxes { box_vals.push(h.str(b)) }
+    let icon_vals: Vec<vein.Val> = []
+    for n in AGENT_ICONS { icon_vals.push(h.str(n.clone())) }
+    pack(mut h, [("tools", agent_editor_tools(mut h)), ("models", h.list(model_vals)),
+        ("sandboxes", h.list(box_vals)), ("icons", h.list(icon_vals)), ("specializations", pack(mut h, []))])
+}
+
+pub fn agent_view(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs } fails { Stop } {
+    let name = arg_str(h, args, "name").trim().clone()
+    let space = arg_str(h, args, "space").trim().clone()
+    let (doc, _path) = agent_find(w, mut h, name.clone(), space)
+    let agent: vein.Val = if name.is_empty() { vein.Val.Null } else if !(doc is .Obj { .. }) { fail refuse("agent_missing") } else {
+        let meta = h.field(doc, "metadata")
+        let spec = h.field(doc, "spec")
+        let nm = h.field_str(meta, "name")
+        let sp = h.field_str(meta, "space")
+        let desc = { let d = h.field_str(meta, "description"); if d.is_empty() { h.field_str(spec, "description") } else { d } }
+        let icon = { let a = h.field_str(spec, "icon"); if a.is_empty() { "robot" } else { a } }
+        let accent = { let a = h.field_str(spec, "accent_color"); if a.is_empty() { "#a78bfa" } else { a } }
+        let engagement = { let e = h.field_str(spec, "engagement"); if e.is_empty() { "engaged" } else { e } }
+        let reasoning = { let r = h.field_str(spec, "reasoning_effort"); if r.is_empty() { h.field_str(spec, "reasoning") } else { r } }
+        let max_turns = agent_text(mut h, h.field(spec, "max_turns"))
+        let isolation = { let i = h.field_str(spec, "isolation"); if i.is_empty() { "host" } else { i } }
+        let sandbox = h.field_str(spec, "sandbox_id")
+        let soul = { let s = h.field_str(spec, "soul"); if s.is_empty() { h.field_str(spec, "system") } else { s } }
+        pack(mut h, [("name", h.str(nm)), ("space", h.str(sp)),
+            ("description", h.str(desc)), ("icon", h.str(icon)), ("accentColor", h.str(accent)),
+            ("engagement", h.str(engagement)), ("soul", h.str(soul)),
+            ("goals", h.str(h.field_str(spec, "goals"))), ("memory", h.str(h.field_str(spec, "memory"))),
+            ("models", agent_models_draft(mut h, h.field(spec, "models"))),
+            ("reasoning", h.str(reasoning)), ("maxTurns", h.str(max_turns)),
+            ("isolation", h.str(isolation)), ("sandbox", h.str(sandbox)),
+            ("toolAcl", agent_tool_acl(mut h, spec))])
+    }
+    let meta_out = agent_meta(w, mut h, doc)
+    pack(mut h, [("agent", agent), ("tools", h.field(meta_out, "tools")),
+        ("models", h.field(meta_out, "models")), ("sandboxes", h.field(meta_out, "sandboxes")),
+        ("icons", h.field(meta_out, "icons")), ("specializations", h.field(meta_out, "specializations"))])
+}
+
+pub fn agent_save(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { std.sys.Fs } fails { Stop } {
+    let original = arg_str(h, args, "original").trim().clone()
+    let space_arg = arg_str(h, args, "space").trim().clone()
+    let draft = arg(h, args, "draft")
+    if !(draft is .Obj { .. }) { fail refuse("doc_needed") }
+    let new_name = h.field_str(draft, "name").trim().clone()
+    if new_name.is_empty() { fail refuse("name_needed") }
+    if new_name.contains("/") || new_name.contains("..") { fail refuse("bad_path") }
+    let (old_doc, old_path) = if original.is_empty() { (vein.Val.Null, "") } else { agent_find(w, mut h, original.clone(), space_arg.clone()) }
+    if !original.is_empty() && !(old_doc is .Obj { .. }) { fail refuse("agent_missing") }
+    let space = {
+        if !space_arg.is_empty() { space_arg.clone() }
+        else if old_doc is .Obj { let s = h.field_str(h.field(old_doc, "metadata"), "space"); if !s.is_empty() { s } else { fail refuse("space_needed") } }
+        else { fail refuse("space_needed") }
+    }
+    let spec0 = if old_doc is .Obj { h.field(old_doc, "spec") } else { pack(mut h, []) }
+    let spec_base = if spec0 is .Obj { spec0 } else { pack(mut h, []) }
+    let spec = h.with(spec_base, h.str("models"), agent_models_refs(mut h, h.field(draft, "models")))
+    let acl = h.field(draft, "toolAcl")
+    let tool_vals: Vec<vein.Val> = []
+    if acl is .Obj {
+        for i in 0..acl.len() {
+            let key = h.text_of(h.key_at(acl, i))
+            let level = h.text_of(h.val_at(acl, i))
+            if level != "none" && !level.is_empty() { tool_vals.push(h.str(key)) }
+        }
+    }
+    spec = h.with(spec, h.str("tools_enabled"), h.list(tool_vals))
+    spec = h.with(spec, h.str("soul"), h.str(h.field_str(draft, "soul")))
+    spec = h.with(spec, h.str("icon"), h.str(h.field_str(draft, "icon")))
+    spec = h.with(spec, h.str("accent_color"), h.str(h.field_str(draft, "accentColor")))
+    spec = h.with(spec, h.str("engagement"), h.str({ let e = h.field_str(draft, "engagement"); if e.is_empty() { "engaged" } else { e } }))
+    spec = h.with(spec, h.str("goals"), h.str(h.field_str(draft, "goals")))
+    spec = h.with(spec, h.str("memory"), h.str(h.field_str(draft, "memory")))
+    let reasoning = h.field_str(draft, "reasoning")
+    spec = h.with(spec, h.str("reasoning_effort"), h.str(if reasoning.is_empty() { "medium" } else { reasoning }))
+    let mt_txt = agent_text(mut h, h.field(draft, "maxTurns")).trim().clone()
+    let mt_i = if mt_txt.is_empty() { 0 } else { std.num.parse_i64(mt_txt) ?? 0 }
+    let mt_val: vein.Val = if mt_i > 0 { vein.Val.Num(mt_i.to_f64()) } else { vein.Val.Null }
+    spec = h.with(spec, h.str("max_turns"), mt_val)
+    let isolation = { let i = h.field_str(draft, "isolation"); if i.is_empty() { "host" } else { i } }
+    spec = h.with(spec, h.str("isolation"), h.str(isolation))
+    let sandbox = h.field_str(draft, "sandbox").trim().clone()
+    let sb_val: vein.Val = if sandbox.is_empty() { vein.Val.Null } else { h.str(sandbox) }
+    spec = h.with(spec, h.str("sandbox_id"), sb_val)
+
+    let meta0 = if old_doc is .Obj { h.field(old_doc, "metadata") } else { pack(mut h, []) }
+    let meta_base = if meta0 is .Obj { meta0 } else { pack(mut h, []) }
+    let meta = h.with(meta_base, h.str("name"), h.str(new_name.clone()))
+    meta = h.with(meta, h.str("space"), h.str(space.clone()))
+    meta = h.with(meta, h.str("description"), h.str(h.field_str(draft, "description")))
+    let full = pack(mut h, [("apiVersion", h.str("chat/v1")), ("kind", h.str("Agent")), ("metadata", meta), ("spec", spec)])
+    let rel = "spaces/$space/agents/$new_name.yaml"
+    let old_name = if old_doc is .Obj { h.field_str(h.field(old_doc, "metadata"), "name") } else { "" }
+    let new_path = if !old_path.is_empty() && old_name == new_name { old_path.clone() } else { place(w.files.clone(), rel.clone()) ?? fail refuse("bad_path") }
+    let dir = match (try new_path.rfind("/")) { .Ok(at) => new_path[0..at].clone(), .Err(_) => new_path.clone() }
+    std.sys.Fs.make_dir_all(dir.clone()) catch { e => fail Stop.Broken { why: "${e}" } }
+    write_yaml(h, new_path.clone(), full)?
+    if !old_path.is_empty() && old_path != new_path { let _ = (try std.sys.Fs.remove(old_path.clone())).ok() }
+    pack(mut h, [("name", h.str(new_name)), ("path", h.str(new_path))])
+}

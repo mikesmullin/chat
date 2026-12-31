@@ -1,0 +1,83 @@
+table: workflow_steps
+group: Workflows
+doc: step rows snapshot for one workflow execution; the queue moves them in order
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  workflow_run_id:
+    type: int
+    not_null: true
+    ref: workflow_runs.id
+    on_delete: cascade
+  stage_id:
+    type: int
+    not_null: true
+    ref: workflow_stages.id
+    on_delete: cascade
+  position:
+    type: int
+    not_null: true
+    default: 0
+  kind:
+    type: text
+    not_null: true
+    options:
+    - agent
+    - shell
+    - input
+    - pull_request
+  text:
+    type: text
+    not_null: true
+    default: ''
+    doc: prompt, shell script, or question, depending on kind
+  agent:
+    type: text
+    doc: agent name (agents are files, never a FK)
+  model:
+    type: text
+    not_null: true
+    default: ''
+  budget_ms:
+    type: int
+    not_null: true
+    default: 0
+    doc: 0 = no limit; no new step of the stage begins after the budget
+  state:
+    type: text
+    not_null: true
+    default: waiting
+    options:
+    - waiting
+    - running
+    - success
+    - failure
+    - aborted
+    - skipped
+  due_at:
+    type: int
+    doc: when to poll for completion (shell/input steps)
+  chat_id:
+    type: int
+    ref: chats.id
+    on_delete: 'null'
+    doc: chat created by an agent step, if any
+  output:
+    type: text
+    not_null: true
+    default: ''
+    doc: shell/tool output or answer summary
+  error:
+    type: text
+  started_at:
+    type: int
+  ended_at:
+    type: int
+  created_at:
+    type: int
+    not_null: true
+  updated_at:
+    type: int
+    not_null: true

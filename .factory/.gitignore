@@ -2,7 +2,6 @@
 /*
 !/.gitignore
 !/config.yaml
-!/mocks/
 !/teams/
 /teams/*
 !/teams/mock/

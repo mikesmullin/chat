@@ -10,7 +10,6 @@ components:
   - rail-head
   - page-nav
   - scope-switcher
-  - chats-panel
   - project-tree
   - settings-menu-item
   - search-input

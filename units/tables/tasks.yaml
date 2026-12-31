@@ -1,0 +1,108 @@
+table: tasks
+group: Tasks
+doc: replaces workunit; inbox Lists/Items merge into Tasks
+checks:
+- delegate_username IS NULL OR delegate_agent IS NULL
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  space:
+    type: text
+    not_null: true
+    doc: the task's space, copied from its list at creation (a task always lives within exactly one space, via its list); present as a column so external identity can be unique per space
+  list:
+    type: text
+    not_null: true
+    doc: exactly one owning list
+  rank:
+    type: int
+    not_null: true
+    default: 0
+    doc: sibling order, highest first
+  summary:
+    type: text
+    not_null: true
+  description:
+    type: text
+    not_null: true
+    default: ''
+    doc: markdown; a checklist at the end is the task checklist
+  kanban:
+    type: text
+    not_null: true
+    default: backlog
+    options:
+    - backlog
+    - todo
+    - doing
+    - review
+    - done
+    doc: 'transitions: if the delegate is a non-agent user, only that user transitions it (manually); otherwise the engine transitions it on chat/workflow completion'
+  important:
+    type: bool
+    not_null: true
+    default: false
+  urgent:
+    type: bool
+    not_null: true
+    default: false
+  tags:
+    type: json
+    not_null: true
+    default: '[]'
+  stakeholders:
+    type: json
+    not_null: true
+    default: '[]'
+    doc: JSON array of user ids
+  delegate_username:
+    type: text
+  delegate_agent:
+    type: text
+  workflow:
+    type: text
+    doc: copied from the list; the blueprint a workflow instance will follow
+  workflow_run_id:
+    type: int
+    ref: workflow_runs.id
+    on_delete: 'null'
+    doc: current workflow attempt
+  chat_id:
+    type: int
+    ref: chats.id
+    on_delete: 'null'
+    doc: current chat working on it
+  external_source:
+    type: text
+    doc: e.g. 'jira', 'slack', 'email', or a hook name
+  external_key:
+    type: text
+    doc: e.g. 'jira:MAP-12'; a hook finds/updates the task by this
+  hooks_received_id:
+    type: int
+    ref: hooks_received.id
+    on_delete: 'null'
+    doc: the webhook receipt this task was converted from (automation action kind=task); NULL for hand-made tasks; on repeat deliveries it moves to the latest receipt
+  due_at:
+    type: int
+  estimate_optimistic_at:
+    type: int
+  estimate_likely_at:
+    type: int
+  estimate_pessimistic_at:
+    type: int
+  created_by:
+    type: text
+  created_at:
+    type: int
+    not_null: true
+  updated_at:
+    type: int
+    not_null: true
+  last_transition_at:
+    type: int
+    not_null: true
+indexes:
+  idx_tasks_hooks_received: [hooks_received_id]

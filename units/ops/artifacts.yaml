@@ -1,0 +1,145 @@
+api: artifacts
+base: /api/artifacts
+doc: 'Artifacts: outputs made by humans or agents. At least one link (task, chat, workflow run/stage, or PR) is required.'
+needs: user
+errors:
+  artifact_missing:
+    status: 404
+    message: There is no artifact file with this id.
+    fix: Read the ids from GET /api/artifacts.
+  upload_bad:
+    status: 422
+    message: The uploaded file is missing or is not a base64 data URL.
+    fix: Send data as a data:<type>;base64,... string with a filename.
+routes:
+  list:
+    get: ''
+    doc: Every artifact, newest first.
+    tool: true
+    in:
+      limit:
+        type: int
+        default: 200
+    sql:
+    - SELECT * FROM artifacts ORDER BY id DESC LIMIT :limit
+    out:
+    - ..: artifacts
+  upload:
+    post: /upload
+    doc: Uploads a file as a new artifact linked to a task, chat or workflow run.
+    tool: true
+    touches: [artifacts]
+    status: 201
+    max_body: 17000000
+    run: ops.artifact_upload
+    in:
+      space:
+        type: str
+        required: true
+      name:
+        type: str
+        required: true
+      data:
+        type: str
+        required: true
+      task_id:
+        type: int
+        default: 0
+      chat_id:
+        type: int
+        default: 0
+      workflow_run_id:
+        type: int
+        default: 0
+    out:
+      id: int
+      name: str
+      kind: str
+      size_bytes: int
+  get:
+    get: /{id}
+    doc: One artifact by id.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    sql:
+    - SELECT * FROM artifacts WHERE id = :id
+    out:
+      ..: artifacts
+  file:
+    get: /{id}/file
+    doc: The bytes of a stored artifact file.
+    tool: true
+    file: true
+    in:
+      id:
+        type: int
+        required: true
+    run: ops.artifact_file
+    out:
+      path: str
+      type: str
+  delete:
+    delete: /{id}
+    doc: Deletes an artifact and its stored file.
+    tool: true
+    touches: [artifacts]
+    run: ops.artifact_delete
+    in:
+      id:
+        type: int
+        required: true
+    out:
+      deleted: bool
+  create:
+    post: ''
+    doc: Creates an artifact. At least one of task_id, chat_id, workflow_run_id, workflow_stage_id, pull_request_id must be non-zero.
+    tool: true
+    touches: [artifacts]
+    status: 201
+    in:
+      space:
+        type: str
+        required: true
+      kind:
+        type: enum
+        options:
+        - file
+        - image
+        - video
+        - audio
+        - link
+        default: file
+      name:
+        type: str
+        default: ''
+      task_id:
+        type: int
+        default: 0
+      chat_id:
+        type: int
+        default: 0
+      workflow_run_id:
+        type: int
+        default: 0
+      workflow_stage_id:
+        type: int
+        default: 0
+      pull_request_id:
+        type: int
+        default: 0
+      external_url:
+        type: str
+        default: ''
+      storage_path:
+        type: str
+        default: ''
+    sql:
+    - INSERT INTO artifacts (space, kind, name, task_id, chat_id, workflow_run_id, workflow_stage_id, pull_request_id, external_url, storage_path, created_at, updated_at) VALUES (:space, :kind, :name, nullif(:task_id, 0), nullif(:chat_id, 0), nullif(:workflow_run_id, 0), nullif(:workflow_stage_id, 0), nullif(:pull_request_id, 0), nullif(:external_url, ''), nullif(:storage_path, ''), :now, :now)
+    - SELECT * FROM artifacts WHERE id = last_insert_rowid()
+    one: true
+    out:
+      ..: artifacts

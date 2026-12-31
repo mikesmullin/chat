@@ -35,41 +35,45 @@ priv fn token_of(c: hyper.Ctx) -> (str, bool) {
 priv fn cell_int(v: bsqlite.OwnedVal) -> i64 { match v { .Int(n) => n, _ => 0 } }
 priv fn cell_text(h: vein.Heap, v: bsqlite.OwnedVal) -> str { let own = h.clone(); let x = from_sql(mut own, v); own.text_of(x) }
 
-const IS_ADMIN: str = "EXISTS (SELECT 1 FROM team_members m WHERE m.user_id = p.name COLLATE NOCASE AND lower(m.role) = 'admin')"
-
-/// Without a token it is the owner, because the server listens on this computer only. A token that is wrong, old or revoked is nobody:
-/// taking a token back must not turn its holder into the owner.
-pub fn actor_of(c: hyper.Ctx) -> Actor needs { Data } fails { Stop } {
+/// Without a token it is the owner, because the server listens on this computer only. A token that is wrong, old, revoked,
+/// or whose user is no longer a member of any space is nobody: taking a token back must not turn its holder into the owner.
+/// Users are derived (a `members[].user` in some space); `admin` means admin of at least one space.
+pub fn actor_of(w: World, c: hyper.Ctx) -> Actor needs { Data, std.sys.Fs, std.sys.Clock } fails { Stop } {
     let (token, script) = token_of(c)
-    let found = if token.is_empty() { try Data.read("SELECT p.id, p.name, 1, 0 FROM principal p WHERE p.id = 1", []) }
-        else if script { try Data.read("SELECT p.id, p.name, $IS_ADMIN, 0 FROM pats t JOIN principal p ON p.id = t.user_id WHERE t.token_hash = ? AND t.revoked = 0 AND (t.expires_at IS NULL OR t.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AND p.disabled = 0 AND p.kind = 'user'", [bsqlite.OwnedVal.text(hash_of(token))]) }
-        else { try Data.read("SELECT p.id, p.name, $IS_ADMIN, d.id FROM device d JOIN principal p ON p.id = d.user_id WHERE d.token_hash = ? AND d.revoked_at IS NULL AND p.disabled = 0", [bsqlite.OwnedVal.text(hash_of(token))]) }
-    let rows = match found { .Ok(r) => r, .Err(e) => fail Stop.Broken { why: e.why() } }
-    if rows.items.is_empty() {
-        if token.is_empty() { return Actor { id: 1, name: "owner", admin: true } }
-        fail Stop.Refused { code: "signed_out" }
+    if token.is_empty() { return Actor { id: 1, name: "owner", admin: true } }
+    let now: i64 = std.sys.Clock.wall().ns / 1_000_000
+    let found = if script {
+        try Data.read("SELECT id, owned_by FROM pats WHERE token_hash = ? AND expires_at > ?", [bsqlite.OwnedVal.text(hash_of(token)), bsqlite.OwnedVal.Int(now)])
+    } else {
+        try Data.read("SELECT id, owned_by FROM devices WHERE token_hash = ? AND revoked_at IS NULL", [bsqlite.OwnedVal.text(hash_of(token))])
     }
+    let rows = match found { .Ok(r) => r, .Err(e) => fail Stop.Broken { why: e.why() } }
+    if rows.items.is_empty() { fail Stop.Refused { code: "signed_out" } }
     let r = rows.items[0]
-    Actor { id: cell_int(r[0]), name: cell_text(vein.Heap.new(), r[1]), admin: cell_int(r[2]) != 0, device: cell_int(r[3]) }
+    let name = cell_text(vein.Heap.new(), r[1])
+    let h = vein.Heap.new()
+    let (member, is_admin, _canonical) = membership_of(w, mut h, name.clone())
+    if !member { fail Stop.Refused { code: "signed_out" } }
+    let row_id = cell_int(r[0])
+    Actor { id: row_id, name, admin: is_admin, device: if script { 0 } else { row_id } }
 }
 
 /// Whether the browser is signed in: it carries a device cookie that still works. A token of a script does not count.
 pub fn signed_in(c: hyper.Ctx) -> bool needs { Data } {
     let (token, script) = token_of(c)
     if token.is_empty() || script { return false }
-    match (try Data.read("SELECT 1 FROM device d JOIN principal p ON p.id = d.user_id WHERE d.token_hash = ? AND d.revoked_at IS NULL AND p.disabled = 0", [bsqlite.OwnedVal.text(hash_of(token))])) {
+    match (try Data.read("SELECT 1 FROM devices WHERE token_hash = ? AND revoked_at IS NULL", [bsqlite.OwnedVal.text(hash_of(token))])) {
         .Ok(r) => !r.items.is_empty(),
         .Err(_) => false,
     }
 }
 
-/// Fails when the person may not do what the route needs.
-pub fn Actor.may(a: Actor, needs: Vec<str>) needs { Data } fails { Stop } {
+/// Fails when the person may not do what the route needs. The capability table is gone (per-space
+/// roles in space files are the ACL now; see `ops_may`), so `admin` and capability needs pass only for admins.
+pub fn Actor.may(a: Actor, needs: Vec<str>) fails { Stop } {
     for n in needs {
         if n == "anyone" || n == "user" || a.admin { continue }
-        if n == "admin" { fail Stop.Refused { code: "not_allowed" } }
-        let rows = match (try Data.read("SELECT 1 FROM user_capability WHERE user_id = ? AND capability = ?", [bsqlite.OwnedVal.Int(a.id), bsqlite.OwnedVal.text(n)])) { .Ok(r) => r, .Err(e) => fail Stop.Broken { why: e.why() } }
-        if rows.items.is_empty() { fail Stop.Refused { code: "not_allowed" } }
+        fail Stop.Refused { code: "not_allowed" }
     }
 }
 

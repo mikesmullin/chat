@@ -1,0 +1,98 @@
+api: workflows
+base: /api/workflows
+doc: 'Workflow runs (executions). Blueprints themselves are files: see the blueprints resource.'
+needs: user
+errors:
+  run_missing:
+    status: 404
+    message: There is no workflow run with this id.
+    fix: Read the ids from GET /api/workflows.
+routes:
+  list:
+    get: ''
+    doc: Every workflow run, newest first.
+    tool: true
+    in:
+      limit:
+        type: int
+        default: 200
+    sql:
+    - SELECT * FROM workflow_runs ORDER BY id DESC LIMIT :limit
+    out:
+    - ..: workflow_runs
+  get:
+    get: /{id}
+    doc: One workflow run with its stages, steps, visits and journal.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    none: run_missing
+    sql:
+    - SELECT * FROM workflow_runs WHERE id = :id
+    parts:
+      stages: SELECT * FROM workflow_stages WHERE workflow_run_id = :id ORDER BY position, id
+      steps: SELECT * FROM workflow_steps WHERE workflow_run_id = :id ORDER BY stage_id, position, id
+      tasks: SELECT * FROM workflow_tasks WHERE workflow_run_id = :id ORDER BY id
+      journal: SELECT * FROM workflow_journal_entries WHERE workflow_run_id = :id ORDER BY id
+    out:
+      ..: workflow_runs
+      stages:
+      - ..: workflow_stages
+      steps:
+      - ..: workflow_steps
+      tasks:
+      - ..: workflow_tasks
+      journal:
+      - ..: workflow_journal_entries
+  stages:
+    get: /{id}/stages
+    doc: The stages of a run, in order.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    sql:
+    - SELECT * FROM workflow_stages WHERE workflow_run_id = :id ORDER BY position, id
+    out:
+    - ..: workflow_stages
+  start:
+    post: ''
+    doc: Starts a workflow run from its blueprint file (params validated against stage demands).
+    tool: true
+    touches: [workflows]
+    status: 201
+    run: ops.start_workflow
+    in:
+      space:
+        type: str
+        required: true
+      workflow:
+        type: str
+        required: true
+      params:
+        type: any
+        default: '{}'
+      task_id:
+        type: int
+        default: 0
+      prompt:
+        type: str
+        default: ''
+    out:
+      ..: workflow_runs
+  stop:
+    post: /{id}/stop
+    doc: Aborts a queued or running workflow run.
+    tool: true
+    touches: [workflows]
+    run: ops.stop_workflow
+    in:
+      id:
+        type: int
+        required: true
+    out:
+      ..: workflow_runs

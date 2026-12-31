@@ -1,0 +1,474 @@
+page: tasks
+doc: "Tasks: the Kanban board (with lists as swimlanes) and the List view, over the lists of every space and their tasks."
+state:
+  spaces: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_space: "$route.kept.ssSpace ?? \"\""
+  me: {}
+  people: {}
+  agents: {}
+  sw: {}
+  lo: {}
+  lists: {}
+  tasks: {}
+  blueprints: {}
+  sel: ""
+  creating: false
+  editing: false
+  draft_list: {}
+  list_saving: false
+  list_error: ""
+  made: {}
+  task_open: false
+  task_draft: {}
+  task_saving: false
+  task_error: ""
+  task_made: {}
+  task_col_open: false
+  task_wf_open: false
+  cols: {backlog: false, todo: true, doing: true, review: true, done: true}
+  closed_lanes: {}
+  cols_open: false
+  plans: {}
+  prog: {}
+  plan: {}
+  plan_key: ""
+  long: null
+  most: 200
+derive:
+  segs: "$route.segments ?? []"
+  view: "(((segs[0] ?? '') == 'lists' || (segs[0] ?? '') == 'list' || ((segs[0] ?? '') == 'tasks' && ((segs[1] ?? '') == 'list' || (segs[1] ?? '') == 'lists'))) ? 'list' : 'board')"
+  route_list: "(((segs[0] ?? '') == 'lists' || (segs[0] ?? '') == 'list') ? join(slice(segs, 1, 2), '') : (((segs[0] ?? '') == 'tasks' && ((segs[1] ?? '') == 'list' || (segs[1] ?? '') == 'lists')) ? join(slice(segs, 2, 3), '') : ''))"
+  sp0: "((spaces.data ?? [])[0] ?? {}).metadata ?? {}"
+  first_space: "sp0.name ? (((sp0.team ?? '') ? sp0.team + '/' : '') + sp0.name) : ''"
+  raw_tasks: "filter(tasks.data ?? [], t => !ss_space || t.space == ss_space)"
+  b: "{backlog: filter(raw_tasks, t => t.kanban == 'backlog'), todo: filter(raw_tasks, t => t.kanban == 'todo'), doing: filter(raw_tasks, t => t.kanban == 'doing'), review: filter(raw_tasks, t => t.kanban == 'review'), done: filter(raw_tasks, t => t.kanban == 'done'), backlog_count: len(filter(raw_tasks, t => t.kanban == 'backlog')), todo_count: len(filter(raw_tasks, t => t.kanban == 'todo')), doing_count: len(filter(raw_tasks, t => t.kanban == 'doing')), review_count: len(filter(raw_tasks, t => t.kanban == 'review')), done_count: len(filter(raw_tasks, t => t.kanban == 'done'))}"
+  all_columns: "[{key: 'backlog', name: 'Backlog'}, {key: 'todo', name: 'Todo'}, {key: 'doing', name: 'Doing'}, {key: 'review', name: 'Review'}, {key: 'done', name: 'Done'}]"
+  columns: "filter(all_columns, c => cols[c.key] ?? false)"
+  lane_min: "len(columns) * 120"
+  col_options: "map(all_columns, c => {value: c.key, label: c.name, kanban: c.key})"
+  col_on: "map(columns, c => c.key)"
+  col_label: "len(columns) == 5 ? 'All columns' : len(columns) + ' of 5 columns'"
+  prog_of: "parse('{' + join(map(prog.data ?? [], p => json(p.task_id) + ':' + json(p.last_elapsed_ms > 0 ? min(1, ($now - p.started_at) / p.last_elapsed_ms) : 0)), ',') + '}')"
+  agent_look: "parse('{' + join(map(agents.data ?? [], a => json(a.metadata.name) + ':' + json({icon: a.spec.icon || 'robot', accent: a.spec.accent_color || '#a78bfa'})), ',') + '}')"
+  plan_keys: "uniq(map(filter(raw_tasks, t => t.workflow != null && t.workflow != ''), t => t.workflow))"
+  missing_plan: "find(plan_keys, k => !contains(keys(plans), k))"
+  visible_lists: "filter(lists.data ?? [], l => !ss_space || (l.metadata.space ?? '') == ss_space)"
+  lane_keys: "uniq(map(visible_lists, l => (l.metadata.space ?? '') + '::' + (l.metadata.name ?? '')) + map(raw_tasks, t => (t.space ?? '') + '::' + (t.list ?? '')))"
+  lanes: "map(lane_keys, k => {key: k, label: (((find(visible_lists, l => ((l.metadata.space ?? '') + '::' + (l.metadata.name ?? '')) == k) ?? {}).metadata ?? {}).displayName ?? ((find(visible_lists, l => ((l.metadata.space ?? '') + '::' + (l.metadata.name ?? '')) == k) ?? {}).metadata ?? {}).name ?? (split(k, '::')[1] ?? k)), tasks: filter(raw_tasks, t => ((t.space ?? '') + '::' + (t.list ?? '')) == k)})"
+  space_options: "map(spaces.data ?? [], s => {value: ((s.metadata.team ?? '') ? s.metadata.team + '/' : '') + (s.metadata.name ?? ''), label: s.metadata.displayName || s.metadata.name, icon: 'stack'})"
+  list_rows: "map(lists.data ?? [], l => merge(l, {name: l.metadata.name, display_name: l.metadata.displayName || l.metadata.name, space: l.metadata.space || '', count: len(filter(tasks.data ?? [], t => t.space == (l.metadata.space ?? '') && t.list == (l.metadata.name ?? '')))}))"
+  selected_list: "find(lists.data ?? [], l => (l.metadata.name ?? '') == sel) ?? null"
+  selected_space: "selected_list ? (selected_list.metadata.space ?? '') : ''"
+  selected_name: "selected_list ? (selected_list.metadata.name ?? '') : ''"
+  selected_title: "selected_list ? (selected_list.metadata.displayName || selected_list.metadata.name) : ''"
+  selected_desc: "selected_list ? (selected_list.metadata.description ?? '') : ''"
+  selected_workflow: "selected_list ? (selected_list.spec.workflow ?? '') : ''"
+  selected_agents: "selected_list ? (selected_list.spec.agents ?? []) : []"
+  selected_routing: "selected_list ? (selected_list.spec.routing || 'everyone') : 'everyone'"
+  selected_soul: "selected_list ? (selected_list.spec.soul_preamble ?? '') : ''"
+  selected_workspace: "selected_list ? (selected_list.spec.workspace_root ?? '') : ''"
+  selected_wt_repo: "selected_list ? ((selected_list.spec.worktree ?? {}).repo_path ?? '') : ''"
+  selected_wt_branch: "selected_list ? ((selected_list.spec.worktree ?? {}).branchPattern ?? '') : ''"
+  selected_wt_path: "selected_list ? ((selected_list.spec.worktree ?? {}).pathPattern ?? '') : ''"
+  list_tasks: "filter(tasks.data ?? [], t => !!selected_list && t.space == (selected_list.metadata.space ?? '') && t.list == (selected_list.metadata.name ?? ''))"
+  blank_list: "{name: '', space: '', display_name: '', description: '', workflow: '', agents: '', routing: 'everyone', soul_preamble: '', workspace_root: '', wt_repo: '', wt_branch: '', wt_path: ''}"
+  blank_task: "{summary: '', description: '', kanban: 'backlog', workflow: ''}"
+  draft_agents_list: "map(filter(split(draft_list.agents ?? '', ','), a => trim(a) != ''), a => trim(a))"
+  draft_worktree: "(trim(draft_list.wt_repo ?? '') != '' || trim(draft_list.wt_branch ?? '') != '' || trim(draft_list.wt_path ?? '') != '') ? {repo_path: trim(draft_list.wt_repo ?? ''), branchPattern: trim(draft_list.wt_branch ?? ''), pathPattern: trim(draft_list.wt_path ?? '')} : null"
+  list_doc: "{agents: draft_agents_list, routing: draft_list.routing ?? 'everyone', soul_preamble: draft_list.soul_preamble ?? '', workspace_root: trim(draft_list.workspace_root ?? '') == '' ? null : trim(draft_list.workspace_root ?? ''), workflow: trim(draft_list.workflow ?? ''), worktree: draft_worktree}"
+  workflow_options: "[{value: '', label: '(no workflow)', icon: 'ban'}] + map(filter(blueprints.data ?? [], b => (b.metadata.space ?? '') == (draft_list.space ?? '')), b => {value: b.metadata.name, label: b.metadata.displayName || b.metadata.name, icon: 'workflow'})"
+  task_workflow_options: "[{value: '', label: '(no workflow)', icon: 'ban'}] + map(filter(blueprints.data ?? [], b => (b.metadata.space ?? '') == selected_space), b => {value: b.metadata.name, label: b.metadata.displayName || b.metadata.name, icon: 'workflow'})"
+  column_options: "[{value: 'backlog', label: 'Backlog', kanban: 'backlog'}, {value: 'todo', label: 'Todo', kanban: 'todo'}, {value: 'doing', label: 'Doing', kanban: 'doing'}, {value: 'review', label: 'Review', kanban: 'review'}, {value: 'done', label: 'Done', kanban: 'done'}]"
+  task_col_label: "(find(column_options, o => o.value == (task_draft.kanban ?? 'backlog')) ?? {}).label ?? 'Backlog'"
+  task_wf_label: "(find(task_workflow_options, o => o.value == (task_draft.workflow ?? '')) ?? {}).label ?? '(no workflow)'"
+  task_summary_text: "slice(join(slice(split(trim(task_draft.description ?? ''), '\n'), 0, 1), ''), 0, 120)"
+on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssSpace: event.space}
+    set ss_space = event.space
+    after 0 reload
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/overview'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
+  go_login: "go '/login'"
+  load: |
+    title 'Tasks'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_space = $route.kept.ssSpace ?? ""
+    call auth_me -> me
+    call users_list -> people
+    call spaces_list -> spaces
+    call agents_list -> agents
+    call lists_list -> lists
+    call blueprints_list -> blueprints
+    call tasks_list {limit: most} -> tasks
+    call tasks_progress -> prog
+    set cols = $route.kept.cols ?? {backlog: false, todo: true, doing: true, review: true, done: true}
+    set closed_lanes = $route.kept.closedLanes ?? {}
+    set sel = route_list
+    set creating = sel == 'new'
+    set editing = false
+    set draft_list = blank_list
+    set task_draft = blank_task
+    when creating: set list_error = ''
+  route: |
+    set sel = route_list
+    set creating = sel == 'new'
+    set editing = false
+    set list_error = ''
+    set task_error = ''
+    set task_open = false
+    set task_col_open = false
+    set task_wf_open = false
+    set task_draft = blank_task
+    when view == 'list' && creating: set draft_list = merge(blank_list, {space: ss_space || first_space})
+    when view == 'list' && !creating: set draft_list = blank_list
+  spaces_done: "when creating && trim(draft_list.space ?? '') == '' && first_space != '': set draft_list = put(draft_list, 'space', first_space)"
+  live: |
+    when event.topic == 'lists' || event.topic == 'all': call lists_list -> lists
+    when event.topic == 'tasks' || event.topic == 'all': call tasks_list {limit: most} -> tasks
+    when event.topic == 'tasks' || event.topic == 'all': call tasks_progress -> prog
+  go_board: "go '/tasks'"
+  go_list: "go '/lists'"
+  reload: "call tasks_list {limit: most} -> tasks"
+  tasks_done: "after 0 plan_next"
+  plan_next: |
+    when missing_plan && missing_plan != '' && !(plan.loading ?? false): set plan_key = missing_plan
+    when missing_plan && missing_plan != '' && !(plan.loading ?? false): call blueprints_get {name: missing_plan} -> plan
+  plan_done: |
+    when plan.ok && plan_key: set plans = put(plans, plan_key, len(plan.data.spec.stages ?? []))
+    when plan.ok && plan_key: set plan_key = ''
+    when plan.ok: after 0 plan_next
+  open_cols: set cols_open = true
+  close_cols: set cols_open = false
+  col_pick: |
+    keep {cols: put(cols, event.value, !(cols[event.value] ?? false))}
+    set cols = put(cols, event.value, !(cols[event.value] ?? false))
+  more(c): |
+    set most = min(most + 100, 350)
+    set long = c
+    call tasks_list {limit: most} -> tasks
+  toggle_lane(k): |
+    keep {closedLanes: put(closed_lanes, k, !(closed_lanes[k] ?? false))}
+    set closed_lanes = put(closed_lanes, k, !(closed_lanes[k] ?? false))
+  open: "go '/task/' + event.id"
+  open_list: "when event.name: go '/lists/' + event.name"
+  new_list: "go '/lists/new'"
+  edit_list: |
+    set editing = true
+    set list_error = ''
+    set task_open = false
+    set draft_list = {
+      name: selected_list.metadata.name ?? '',
+      space: selected_list.metadata.space ?? '',
+      display_name: selected_list.metadata.displayName ?? '',
+      description: selected_list.metadata.description ?? '',
+      workflow: selected_list.spec.workflow ?? '',
+      agents: join(selected_list.spec.agents ?? [], ', '),
+      routing: selected_list.spec.routing || 'everyone',
+      soul_preamble: selected_list.spec.soul_preamble ?? '',
+      workspace_root: selected_list.spec.workspace_root ?? '',
+      wt_repo: (selected_list.spec.worktree ?? {}).repo_path ?? '',
+      wt_branch: (selected_list.spec.worktree ?? {}).branchPattern ?? '',
+      wt_path: (selected_list.spec.worktree ?? {}).pathPattern ?? ''
+    }
+  cancel_list_form: |
+    set draft_list = blank_list
+    set list_error = ''
+    set creating = false
+    set editing = false
+    when sel != 'new' && sel != '': go '/lists/' + sel
+    when sel == 'new' || sel == '': go '/lists'
+  list_name: "set draft_list = put(draft_list, 'name', event.value)"
+  list_display: "set draft_list = put(draft_list, 'display_name', event.value)"
+  list_desc: "set draft_list = put(draft_list, 'description', event.value)"
+  list_space: "set draft_list = put(draft_list, 'space', event.value)"
+  list_workflow: "set draft_list = put(draft_list, 'workflow', event.value)"
+  list_agents: "set draft_list = put(draft_list, 'agents', event.value)"
+  list_routing: "set draft_list = put(draft_list, 'routing', event.value)"
+  list_soul: "set draft_list = put(draft_list, 'soul_preamble', event.value)"
+  list_workspace: "set draft_list = put(draft_list, 'workspace_root', event.value)"
+  list_wt_repo: "set draft_list = put(draft_list, 'wt_repo', event.value)"
+  list_wt_branch: "set draft_list = put(draft_list, 'wt_branch', event.value)"
+  list_wt_path: "set draft_list = put(draft_list, 'wt_path', event.value)"
+  create_list: |
+    set list_error = trim(draft_list.name ?? '') == '' ? 'A list needs a name.' : ''
+    set list_error = trim(draft_list.name ?? '') != '' && trim(draft_list.space ?? '') == '' ? 'Pick a space for this list.' : list_error
+    when trim(draft_list.name ?? '') != '' && trim(draft_list.space ?? '') != '' && editing: set list_saving = true
+    when trim(draft_list.name ?? '') != '' && trim(draft_list.space ?? '') != '' && editing: call lists_update {name: trim(draft_list.name ?? ''), space: draft_list.space ?? '', displayName: trim(draft_list.display_name ?? ''), description: trim(draft_list.description ?? ''), doc: list_doc} -> made
+    when trim(draft_list.name ?? '') != '' && trim(draft_list.space ?? '') != '' && !editing: set list_saving = true
+    when trim(draft_list.name ?? '') != '' && trim(draft_list.space ?? '') != '' && !editing: call lists_create {name: trim(draft_list.name ?? ''), space: draft_list.space ?? '', displayName: trim(draft_list.display_name ?? ''), description: trim(draft_list.description ?? ''), doc: list_doc} -> made
+  made_done: |
+    when made.ok: set list_saving = false
+    when made.ok: set creating = false
+    when made.ok: set editing = false
+    when made.ok: set list_error = ''
+    when made.ok: set draft_list = blank_list
+    when made.ok: call lists_list -> lists
+    when made.ok: set sel = made.data.name ?? ''
+    when made.ok: go '/lists/' + (made.data.name ?? '')
+    when made.ok == false: set list_saving = false
+    when made.ok == false: set list_error = made.data.detail ?? made.data.fix ?? 'Could not save the list.'
+  toggle_task: |
+    set task_open = !task_open
+    set task_error = ''
+    set task_col_open = false
+    set task_wf_open = false
+    set task_draft = merge(blank_task, {workflow: selected_workflow})
+  close_task: |
+    set task_open = false
+    set task_error = ''
+    set task_col_open = false
+    set task_wf_open = false
+  key: |
+    when event.key == 'Escape' && task_open && !task_col_open && !task_wf_open: set task_open = false
+    when event.key == 'Escape' && task_open && !task_col_open && !task_wf_open: set task_error = ''
+  task_key: |
+    when event.key == 'Escape' && !task_col_open && !task_wf_open: set task_open = false
+    when event.key == 'Escape' && !task_col_open && !task_wf_open: set task_error = ''
+  task_desc: "set task_draft = put(task_draft, 'description', event.value)"
+  task_kanban: "set task_draft = put(task_draft, 'kanban', event.value)"
+  open_task_col: set task_col_open = true
+  close_task_col: set task_col_open = false
+  task_col_pick: |
+    set task_col_open = false
+    set task_draft = put(task_draft, 'kanban', event.value)
+  open_task_wf: set task_wf_open = true
+  close_task_wf: set task_wf_open = false
+  task_wf_pick: |
+    set task_wf_open = false
+    set task_draft = put(task_draft, 'workflow', event.value)
+  create_task: |
+    set task_error = trim(task_draft.description ?? '') == '' ? 'Describe the task.' : ''
+    when trim(task_draft.description ?? '') != '' && !task_saving && !!selected_list: set task_saving = true
+    when trim(task_draft.description ?? '') != '' && !task_saving && !!selected_list: call tasks_create {space: selected_space, list: selected_name, summary: task_summary_text, description: task_draft.description ?? '', kanban: task_draft.kanban ?? 'backlog', workflow: task_draft.workflow ?? ''} -> task_made
+  task_made_done: |
+    when task_made.ok: set task_saving = false
+    when task_made.ok: set task_open = false
+    when task_made.ok: set task_error = ''
+    when task_made.ok: set task_draft = blank_task
+    when task_made.ok: call tasks_list {limit: most} -> tasks
+    when task_made.ok == false: set task_saving = false
+    when task_made.ok == false: set task_error = task_made.data.detail ?? task_made.data.fix ?? 'Could not create the task.'
+template: |
+  <div class="page">
+    <SideRail page="tasks" spaces={spaces.data ?? []} width={rail_w} @resize="rail" space={ss_space} @scope="scope" user={me.data.name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @signin="go_login" @logout="logout"/>
+    <div class="main">
+      <div class="tabbar">
+        <div class="tabs-left">
+          <button :if="view == 'board'" type="button" class="kind-pill" aria-haspopup="dialog" @click="open_cols"><i class="ph ph-columns"/><span>{col_label}</span></button>
+          <p :if="view == 'board' && tasks.ok == false" class="bad">{tasks.data.detail ?? 'The server does not answer.'}</p>
+        </div>
+        <div class="tabs-right">
+          <button type="button" class="kind-pill {view == 'board' ? 'is-on' : ''}" @click="go_board"><i class="ph ph-kanban"/><span>Board</span></button>
+          <button type="button" class="kind-pill {view == 'list' ? 'is-on' : ''}" @click="go_list"><i class="ph ph-list-checks"/><span>List</span></button>
+        </div>
+      </div>
+      <div :if="view == 'board'" class="view-board">
+        <div class="bscroll">
+          <div class="lanes" style="min-width:{lane_min}px">
+            <div class="head-row">
+              <div :for="c in columns" :key="c.key" class="col-head"><KanbanState state={c.key}/><h2>{c.name}</h2><b>{count(b[c.key + '_count'] ?? 0)}</b><button :if="(b[c.key + '_count'] ?? 0) > len(b[c.key] ?? []) && !(long == c.key && most >= 350)" type="button" class="quiet more-head" @click="more(c.key)">Show more</button></div>
+            </div>
+            <div :for="lane in lanes" :key="lane.key" class="lane">
+              <button type="button" class="lane-title {((closed_lanes[lane.key] ?? false) ? 'is-closed' : '')}" aria-expanded={!(closed_lanes[lane.key] ?? false)} @click="toggle_lane(lane.key)"><i class="ph ph-{((closed_lanes[lane.key] ?? false) ? 'caret-right' : 'caret-down')}"/><i class="ph ph-list-checks"/><span class="lane-name">{lane.label}</span><b>{len(lane.tasks)}</b></button>
+              <div :if="!(closed_lanes[lane.key] ?? false)" class="lane-row">
+                <section :for="c in columns" :key="c.key" class="cell">
+                  <KanbanCard :for="t in filter(lane.tasks, t => t.kanban == c.key)" :key="t.id" task={t} agents={agent_look} plan_total={plans[t.workflow] ?? 0} stage_progress={prog_of[t.id] ?? 0} @open="open"/>
+                  <p :if="len(filter(lane.tasks, t => t.kanban == c.key)) == 0" class="cell-none">—</p>
+                </section>
+              </div>
+            </div>
+            <p :if="tasks.ok && !len(lanes)" class="none">No lists or tasks yet.</p>
+          </div>
+        </div>
+      </div>
+      <div :if="view == 'list'" class="view-list">
+      <div class="body {sel || creating ? 'has-one' : ''}">
+        <section class="side">
+          <div class="tools"><a class="new-btn" href="/lists/new"><i class="ph ph-plus"/>New list</a></div>
+          <div class="rows">
+            <a :for="l in list_rows" :key="l.space + '/' + l.name" class="lrow {l.name == sel ? 'is-on' : ''}" href={'/lists/' + l.name}>
+              <i class="ph ph-list-checks"/>
+              <span class="l-main"><span class="l-name">{l.display_name}</span></span>
+              <span class="l-count">{l.count}</span>
+            </a>
+            <p :if="lists.ok && !len(list_rows)" class="none">No lists yet. Create the first one.</p>
+          </div>
+        </section>
+        <section class="one">
+          <div class="pane">
+            <p :if="lists.ok == false" class="bad">{lists.data.detail ?? 'The server does not answer.'}</p>
+            <div :if="creating || editing" class="form-wrap">
+              <a class="back" href="/lists"><i class="ph ph-arrow-left"/>All lists</a>
+              <h1>{editing ? 'Edit list' : 'New list'}</h1>
+              <p :if="list_error" class="bad">{list_error}</p>
+              <div class="form">
+                <div :if="!editing" class="field"><label>Name</label><input value={draft_list.name ?? ''} placeholder="my-list" @input="list_name"/></div>
+                <div :if="!editing" class="field"><label>Space</label><Dropdown value={draft_list.space ?? ''} options={space_options} icon="stack" fallback="Pick a space…" down={true} @pick="list_space"/></div>
+                <div :if="editing" class="field"><label>List</label><span class="ro">{draft_list.space} / {draft_list.name}</span></div>
+                <div class="field"><label>Display name</label><input value={draft_list.display_name ?? ''} placeholder="My List" @input="list_display"/></div>
+                <div class="field"><label>Workflow</label><Dropdown value={draft_list.workflow ?? ''} options={workflow_options} icon="workflow" fallback="(no workflow)" down={true} @pick="list_workflow"/></div>
+                <div class="field wide"><label>Description</label><textarea rows="2" value={draft_list.description ?? ''} placeholder="What belongs in this list?" @input="list_desc"/></div>
+                <div class="field wide"><label>Agents (comma separated; first is lead)</label><input value={draft_list.agents ?? ''} placeholder="coder, foreman" @input="list_agents"/></div>
+                <div class="field wide"><label>Routing</label><RoutingModes value={draft_list.routing ?? 'everyone'} @pick="list_routing"/><p class="hint">{((draft_list.routing ?? 'everyone') == 'lead') ? 'The lead agent decides who speaks; other agents are not seated on task chats.' : 'Every agent in the list is seated on task chats, in order.'}</p></div>
+                <div class="field wide"><label>Soul preamble</label><textarea rows="3" value={draft_list.soul_preamble ?? ''} placeholder="Prepended to each agent's soul for chats in this list…" @input="list_soul"/></div>
+                <div class="field wide"><label>Workspace root</label><input value={draft_list.workspace_root ?? ''} placeholder="/path/to/workspace" @input="list_workspace"/></div>
+                <div class="field"><label>Worktree repo path</label><input value={draft_list.wt_repo ?? ''} placeholder="/path/to/repo" @input="list_wt_repo"/></div>
+                <div class="field"><label>Worktree branch pattern</label><input value={draft_list.wt_branch ?? ''} placeholder={'chat/{{hex}}'} @input="list_wt_branch"/></div>
+                <div class="field wide"><label>Worktree path pattern</label><input value={draft_list.wt_path ?? ''} placeholder="(default: workspace/worktrees/repo/chat-…)" @input="list_wt_path"/></div>
+              </div>
+              <div class="actions"><button type="button" class="quiet" @click="cancel_list_form">Cancel</button><button type="button" class="primary" disabled={list_saving} @click="create_list"><i class="ph ph-check"/>{list_saving ? 'Saving…' : (editing ? 'Save List' : 'Create List')}</button></div>
+            </div>
+            <div :if="!creating && selected_list" class="detail">
+              <header class="lhead">
+                <div class="lhead-main">
+                  <h1>{selected_title}</h1>
+                  <p class="lmeta"><span class="chip"><i class="ph ph-stack"/>{selected_space}</span><span :if="selected_workflow" class="chip"><CycleState tone="idle" title="Workflow"/>{selected_workflow}</span><span :if="len(selected_agents) > 0" class="chip"><i class="ph ph-robot"/>{join(selected_agents, ', ')}</span></p>
+                  <p :if="selected_desc" class="desc">{selected_desc}</p>
+                  <div class="lcfg">
+                    <div class="lcfg-row"><span class="lcfg-k">Routing</span><span class="lcfg-v">{selected_routing == 'lead' ? 'Lead decides who speaks' : 'Everyone takes a turn'}</span></div>
+                    <div :if="selected_soul" class="lcfg-row"><span class="lcfg-k">Soul preamble</span><span class="lcfg-v lcfg-pre">{selected_soul}</span></div>
+                    <div :if="selected_workspace" class="lcfg-row"><span class="lcfg-k">Workspace root</span><span class="lcfg-v lcfg-mono">{selected_workspace}</span></div>
+                    <div :if="selected_wt_repo || selected_wt_branch || selected_wt_path" class="lcfg-row"><span class="lcfg-k">Worktree</span><span class="lcfg-v lcfg-mono">repo {selected_wt_repo || '—'} · branch {selected_wt_branch || '(default)'} · path {selected_wt_path || '(default)'}</span></div>
+                  </div>
+                </div>
+                <div class="lhead-actions"><button type="button" class="quiet" @click="edit_list"><i class="ph ph-pencil-simple"/>Edit</button><button type="button" class="primary" @click="toggle_task"><i class="ph ph-plus"/>New task</button></div>
+              </header>
+              <div :if="task_open" class="task-form">
+                <p :if="task_error" class="bad">{task_error}</p>
+                <div class="task-entry" @keydown="task_key"><AutoTextarea label="Description" value={task_draft.description ?? ''} placeholder="Describe the task…" max_rows={10} bare={true} @change="task_desc"/></div>
+                <div class="task-bar">
+                  <button type="button" class="pick-btn" aria-haspopup="dialog" @click="open_task_col"><KanbanState state={task_draft.kanban ?? 'backlog'} size={14}/><span>{task_col_label}</span></button>
+                  <button type="button" class="pick-btn" aria-haspopup="dialog" @click="open_task_wf"><CycleState :if="(task_draft.workflow ?? '') != ''" tone="idle" title="Workflow"/><i :else class="ph ph-ban"/><span>{task_wf_label}</span></button>
+                  <button type="button" class="primary" disabled={task_saving || trim(task_draft.description ?? '') == ''} @click="create_task"><i class="ph ph-check"/>{task_saving ? 'Creating…' : 'Create Task'}</button>
+                </div>
+              </div>
+              <h2 class="thead"><KanbanState state="backlog" size={14}/><span>Tasks</span><b>{len(list_tasks)}</b></h2>
+              <div class="trows">
+                <a :for="t in list_tasks" :key="t.id" class="trow" href={'/task/' + t.id}>
+                  <KanbanState state={t.kanban}/>
+                  <span class="t-summary">{t.summary}</span>
+                  <span :if="t.workflow" class="t-flow">{t.workflow}</span>
+                  <span class="t-id">#{t.id}</span>
+                </a>
+                <p :if="len(list_tasks) == 0" class="none">No tasks in this list yet.</p>
+              </div>
+            </div>
+            <div :if="!creating && !selected_list" class="none">
+              <p :if="sel != '' && lists.ok != false" class="none">No list named {sel}.</p>
+              <p :if="sel == '' || lists.ok == false" class="none">Pick a list on the left, or create one.</p>
+            </div>
+          </div>
+        </section>
+      </div>
+      </div>
+    </div>
+  </div>
+  <CommandPalette :if="task_col_open" open context="Kanban Column" placeholder="Pick a column…" options={column_options} value={task_draft.kanban ?? 'backlog'} @pick="task_col_pick" @close="close_task_col"/>
+  <CommandPalette :if="task_wf_open" open context="Workflow" placeholder="Pick a workflow…" options={task_workflow_options} value={task_draft.workflow ?? ''} @pick="task_wf_pick" @close="close_task_wf"/>
+  <CommandPalette :if="cols_open" open multi context="Columns" placeholder="Show columns…" options={col_options} on={col_on} @pick="col_pick" @close="close_cols"/>
+css: |
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+  .body.has-one { grid-template-columns: 340px minmax(0, 1fr); }
+  .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+  .tools { flex: none; padding: 10px; border-bottom: 1px solid var(--border); }
+  .new-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); font-size: 12.5px; text-decoration: none; }
+  .new-btn:hover { background: var(--panel-2); }
+  .rows { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px; }
+  .lrow { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border: 1px solid transparent; border-radius: 7px; color: var(--muted); font-size: 12.5px; line-height: 18px; text-decoration: none; }
+  .lrow:hover { background: var(--panel-2); color: var(--text); }
+  .lrow.is-on { background: var(--accent-tint); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); }
+  .lrow > .ph { flex: none; font-size: 15px; color: var(--gray-dim); }
+  .lrow.is-on > .ph { color: var(--accent); }
+  .l-main { flex: 1; min-width: 0; }
+  .l-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .l-count { flex: none; color: var(--gray-dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .one { min-width: 0; min-height: 0; overflow: auto; }
+  .pane { max-width: 980px; padding: 22px 26px 60px; }
+  .form-wrap { display: flex; flex-direction: column; gap: 12px; max-width: 680px; }
+  .back { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); font-size: 12px; text-decoration: none; }
+  .back:hover { background: var(--panel-2); }
+  h1 { margin: 0; font-size: 18px; font-weight: 650; }
+  .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .field.wide { grid-column: 1 / -1; }
+  .field > label { font-size: 11px; color: var(--gray-dim); }
+  .field input, .field textarea { width: 100%; min-width: 0; min-height: 30px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--text); font: 13px/1.4 var(--sans); }
+  .field textarea { resize: vertical; }
+  .ro { display: inline-flex; align-items: center; min-height: 30px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--muted); font: 13px/1.4 var(--mono); }
+  .hint { margin: 0; color: var(--gray-dim); font-size: 11px; line-height: 1.4; }
+  .lcfg { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+  .lcfg-row { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; }
+  .lcfg-k { flex: 0 0 108px; color: var(--gray-dim); font-size: 11px; padding-top: 1px; }
+  .lcfg-v { flex: 1; min-width: 0; color: var(--muted); }
+  .lcfg-pre { white-space: pre-wrap; }
+  .lcfg-mono { font-family: var(--mono); font-size: 11.5px; }
+  .field input:focus, .field textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .field .dropdown-btn { width: 100%; padding: 7px 9px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
+  .field .dropdown-value { flex: 1; text-align: left; }
+  .pick-btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 12.5px; cursor: pointer; }
+  .pick-btn:hover { background: var(--panel); }
+  .pick-btn .ph { font-size: 13px; }
+  .actions { display: flex; align-items: center; gap: 8px; }
+  .primary, .quiet { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 7px; font-size: 12.5px; cursor: pointer; }
+  .quiet { background: transparent; color: var(--text); }
+  .quiet:hover { background: var(--panel-2); }
+  .primary { background: var(--accent); border-color: var(--accent); color: #0b0b14; font-weight: 600; }
+  .primary:hover { filter: brightness(1.06); }
+  .primary[disabled] { opacity: .5; cursor: default; }
+  .detail { display: flex; flex-direction: column; gap: 14px; }
+  .lhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+  .lhead-actions { flex: none; display: flex; align-items: center; gap: 8px; }
+  .lhead-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .lmeta { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11px; }
+  .chip .ph { font-size: 12px; }
+  .desc { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+  .task-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+  .task-bar { display: flex; align-items: center; gap: 8px; }
+  .task-bar .pick-btn { flex: 0 0 auto; }
+  .task-bar .primary { flex: 0 0 auto; margin-left: auto; }
+  .thead { margin: 6px 0 0; display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--gray-dim); }
+  .thead b { padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; font-size: 10px; }
+  .trows { display: flex; flex-direction: column; gap: 1px; border-top: 1px solid var(--border); }
+  .trow { display: flex; align-items: center; gap: 9px; padding: 7px 6px; border-bottom: 1px solid var(--border); color: var(--text); font-size: 13px; text-decoration: none; }
+  .trow:hover { background: var(--panel-2); }
+  .t-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .t-flow { flex: none; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; color: var(--gray-dim); font-size: 11px; }
+  .t-id { flex: none; color: var(--gray-dim); font: 11px var(--mono); }
+  .bad { margin: 0; padding: 6px 0; color: var(--pastel-red); font-size: 12.5px; }
+  .none { margin: 0; padding: 14px; color: var(--gray-dim); font-size: 12.5px; }
+  .tabbar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px 0; }
+  .tabs-left, .tabs-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .kind-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 12.5px; cursor: pointer; }
+  .kind-pill:hover { background: var(--panel); }
+  .kind-pill.is-on { border-color: var(--accent); background: var(--accent-tint); }
+  .kind-pill .ph { font-size: 13px; }
+  .view-board { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .view-list { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .bscroll { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px 14px; }
+  .lanes { display: flex; flex-direction: column; gap: 10px; width: 100%; align-items: stretch; }
+  .head-row, .lane-row { display: flex; align-items: stretch; width: 100%; }
+  .col-head { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: #0e0e0e; }
+  .col-head h2 { margin: 0; font-size: 14px; }
+  .col-head b { color: var(--gray-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .more-head { margin-left: auto; height: 24px; padding: 0 7px; font-size: 11px; }
+  .lane { display: flex; flex-direction: column; background: #0e0e0e; border: 1px solid transparent; border-radius: 12px; overflow: hidden; }
+  .lane-title { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; min-width: 0; }
+  .lane-title:hover { background: var(--panel-2); }
+  .lane-title.is-closed { border-bottom: 0; }
+  .lane-title .ph { font-size: 14px; color: var(--gray-dim); flex: none; }
+  .lane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lane-title b { margin-left: auto; color: var(--gray-dim); font-weight: 500; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .cell { flex: 1 1 0; min-width: 0; min-height: 104px; max-height: 300px; overflow: auto; display: flex; flex-direction: column; gap: 7px; padding: 8px; border-left: 1px solid var(--border); }
+  .cell:first-child { border-left: 0; }
+  .cell > * { flex: none; }
+  .cell-none { margin: 0; padding: 4px 2px; color: var(--gray-dim); font-size: 12px; }

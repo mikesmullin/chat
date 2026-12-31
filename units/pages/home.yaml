@@ -1,112 +1,98 @@
-page: home
-doc: "What happens now, from left to right: what came in, what waits for a slot, and what runs. Above it are the levers of the queue."
+page: overview
+doc: "Overview: what came in from other systems, what chats are running, what workflow runs are queued — and the levers of the queue."
 state:
-  teams: {}
+  spaces: {}
   rail_w: "$route.kept.railW ?? 240"
-  ss_team: ""
-  ss_activity: ""
+  ss_space: "$route.kept.ssSpace ?? \"\""
   me: {}
   people: {}
   sw: {}
   lo: {}
   line: {}
-  turns: {}
-  recent: {}
   tasks: {}
+  chats: {}
+  runs: {}
+  hooks: {}
   agents: {}
-  got: {}
-  live: {}
   sent: {}
-  burst: {}
-  nuked: {}
+  live: {}
 derive:
   q: "line.data ?? {}"
-  n: "tasks.data ?? {}"
-  running: "turns.data.running ?? []"
-  waiting: "turns.data.waiting ?? []"
-  entries: "ss_team ? filter(recent.data ?? [], x => x.team == ss_team && x.activity == ss_activity) : (recent.data ?? [])"
-  columns: "[['backlog', 'Backlog'], ['todo', 'Todo'], ['doing', 'Doing'], ['review', 'Review'], ['done', 'Done']]"
-  total_tokens: "(got.data.input_tokens ?? 0) + (got.data.output_tokens ?? 0)"
-  tokens_text: "total_tokens >= 1000000 ? fixed(floor(total_tokens / 1000000), 0) + 'M' : total_tokens >= 10000 ? fixed(floor(total_tokens / 1000), 0) + 'k' : total_tokens >= 1000 ? fixed(floor(total_tokens / 100) / 10, 1) + 'k' : str(floor(total_tokens))"
-  sessions_text: "(got.data.sessions ?? 0) >= 1000000 ? fixed(floor((got.data.sessions ?? 0) / 1000000), 0) + 'M' : (got.data.sessions ?? 0) >= 10000 ? fixed(floor((got.data.sessions ?? 0) / 1000), 0) + 'k' : (got.data.sessions ?? 0) >= 1000 ? fixed(floor((got.data.sessions ?? 0) / 100) / 10, 1) + 'k' : str(floor(got.data.sessions ?? 0))"
+  in_space: "ss_space ? filter(tasks.data ?? [], t => t.space == ss_space) : (tasks.data ?? [])"
+  n: "{backlog: len(filter(in_space, t => t.kanban == 'backlog')), todo: len(filter(in_space, t => t.kanban == 'todo')), doing: len(filter(in_space, t => t.kanban == 'doing')), review: len(filter(in_space, t => t.kanban == 'review')), done: len(filter(in_space, t => t.kanban == 'done'))}"
+  incoming: "filter(in_space, t => t.external_source)"
+  running_chats: "filter(chats.data ?? [], c => c.state == 'running' && (!ss_space || c.space == ss_space))"
+  queued_runs: "filter(runs.data ?? [], r => (r.state == 'queued' || r.state == 'running') && (!ss_space || r.space == ss_space))"
+  stats: "{running_chats: len(running_chats), queued_runs: len(queued_runs), doing: n.doing, done: n.done}"
   minute_keys: "map(range(20), i => date($now - (19 - i) * 60000, 'YYYY-MM-DDTHH:mm', 0))"
   minute_labels: "map(minute_keys, k => date(k, 'HH:mm', $route.zone ?? 0))"
   token_by_minute: "parse('{' + join(map(live.data.token_minutes ?? [], b => json(b.minute) + ':' + json(b.tokens)), ',') + '}')"
   task_by_minute: "parse('{' + join(map(live.data.task_minutes ?? [], b => json(b.minute) + ':' + json({finished: b.finished, succeeded: b.succeeded})), ',') + '}')"
-  token_values: "map(minute_keys, k => get(token_by_minute, k) ?? 0)"
   completion_values: "map(minute_keys, k => get(task_by_minute, k) && get(task_by_minute, k).finished ? round(get(task_by_minute, k).succeeded / get(task_by_minute, k).finished * 100, 1) : null)"
-  failed: "find([line, turns, recent, tasks, agents, got, live, sent, burst, nuked], x => x.ok == false)"
+  columns: "[['backlog', 'Backlog'], ['todo', 'Todo'], ['doing', 'Doing'], ['review', 'Review'], ['done', 'Done']]"
+  failed: "find([line, tasks, chats, runs, agents, sent], x => x.ok == false)"
 on:
   rail: |
     keep {railW: event.w}
     set rail_w = event.w
   scope: |
-    keep {ssTeam: event.team, ssActivity: event.activity}
-    set ss_team = event.team
-    set ss_activity = event.activity
+    keep {ssSpace: event.space}
+    set ss_space = event.space
   switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
-  sw_done: "when sw.ok: go '/'"
+  sw_done: "when sw.ok: go '/overview'"
   logout: "call auth_logout -> lo"
   lo_done: "go '/login'"
+  go_login: "go '/login'"
+  load_all: |
+    call queue_get -> line
+    call tasks_list {limit: 300} -> tasks
+    call chats_list {limit: 1000} -> chats
+    call workflows_list {limit: 1000} -> runs
+    call automations_hooks_received {limit: 40} -> hooks
+    call metrics_live {minutes: 20} -> live
   load: |
     title 'Overview'
     set rail_w = $route.kept.railW ?? 240
-    set ss_team = $route.kept.ssTeam ?? ""
-    set ss_activity = $route.kept.ssActivity ?? ""
+    set ss_space = $route.kept.ssSpace ?? ""
     call auth_me -> me
-    call people_list -> people
-    call teams_list {all: true} -> teams
-    call queue_state -> line
-    call queue_now {limit: 40} -> turns
-    call inbox_recent {limit: 40} -> recent
-    call tasks_counts -> tasks
+    call users_list -> people
+    call spaces_list -> spaces
     call agents_list -> agents
-    call metrics_global {range: 'all', sort: 'updated', limit: 1} -> got
-    call metrics_live {minutes: 20} -> live
+    after 0 load_all
   live: |
-    when event.topic == 'queue' || event.topic == 'all': call queue_state -> line
-    when event.topic == 'queue' || event.topic == 'all': call queue_now {limit: 40} -> turns
-    when event.topic == 'queue' || event.topic == 'all': call metrics_live {minutes: 20} -> live
-    when event.topic == 'inbox' || event.topic == 'all': call inbox_recent {limit: 40} -> recent
-    when event.topic == 'tasks' || event.topic == 'all': call tasks_counts -> tasks
-  pause: |
-    set line.data.paused = event.paused
-    call queue_control {paused: event.paused} -> sent
-  throttle: |
-    set line.data.throttle = event.value
-    call queue_control {throttle: event.value} -> sent
-  rate: |
-    set line.data.mock_per_minute = event.value
-    call queue_control {mock_per_minute: event.value} -> sent
-  flush: call queue_flush -> sent
-  nuke: "call queue_nuke {sure: true} -> nuked"
-  burst: "call queue_burst {chats: event.chats, cycles: event.cycles, jobs: event.jobs} -> burst"
-  hold: "call queue_hold {id: event.id, held: event.held} -> sent"
-  flush_one: "call queue_flush_one {id: event.id} -> sent"
-  open: "go '/task?task=' + event.task_id"
-  chat: "go '/chats?chat=' + event.session_id"
+    when event.topic == 'queue' || event.topic == 'tasks' || event.topic == 'chats' || event.topic == 'workflows' || event.topic == 'all': after 0 load_all
+  pause: "call queue_update {paused: event.paused} -> sent"
+  throttle: "call queue_update {max_concurrent: event.value} -> sent"
+  rate: "call queue_update {mock_per_minute: event.value} -> sent"
+  time_scale: "call queue_update {time_scale: event.value} -> sent"
+  burst: "call queue_burst {chats: event.chats, runs: event.runs} -> sent"
+  nuke: "call queue_nuke {} -> sent"
+  sent_done: "after 0 load_all"
+  open: "go '/task/' + event.task_id"
+  open_chat(id): "go '/chats/' + id"
+  open_run(id): "go '/workflows/' + id"
 template: |
   <div class="page">
-    <SideRail page="overview" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <SideRail page="overview" spaces={spaces.data ?? []} width={rail_w} @resize="rail" space={ss_space} @scope="scope" user={me.data.name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @signin="go_login" @logout="logout"/>
     <div class="main">
     <div class="body">
       <div class="strip">
-        <section class="panel"><h2>Main metrics</h2><div class="stats"><div><span>Agents</span><b>{count(len(agents.data ?? []))}</b></div><div><span>Tokens</span><b>{tokens_text}</b></div><div><span>Sessions</span><b>{sessions_text}</b></div></div></section>
-        <section class="panel"><h2>Live throughput</h2><div class="stats"><div><span>Tokens/s</span><b>{fixed(live.data.tokens_per_second ?? 0, 1)}</b></div><div><span>Turns/min</span><b>{count(q.last_minute ?? 0)}</b></div></div></section>
+        <section class="panel"><h2>Now</h2><div class="stats"><div><span>Agents</span><b>{count(len(agents.data ?? []))}</b></div><div><span>Chats</span><b>{count(len(chats.data ?? []))}</b><span style="text-transform:none;font-size:10px">{count(len(running_chats))} running</span></div><div><span>Runs</span><b>{count(len(runs.data ?? []))}</b><span style="text-transform:none;font-size:10px">{count(len(queued_runs))} queued</span></div></div></section>
+        <section class="panel"><h2>Tasks</h2><div class="stats"><div><span>Doing</span><b>{count(n.doing)}</b></div><div><span>Review</span><b>{count(n.review)}</b></div><div><span>Done</span><b>{count(n.done)}</b></div></div></section>
         <section class="panel chart"><TimeChart title="Task completion rate" sub="Done tasks with a successful chat session, of Done tasks with a finished session · last 20 minutes" unit="pct" compact labels={minute_labels} series={[{key: 'rate', name: 'Completion', slot: '0', values: completion_values}]} empty="No Done task with a finished chat session in the last 20 minutes."/></section>
       </div>
-      <QueueControls :if="line.data" line={q} todo={n.todo ?? 0} busy={burst.loading ?? false} nuking={nuked.loading ?? false} @nuke="nuke" @pause="pause" @throttle="throttle" @rate="rate" @flush="flush" @burst="burst"/>
+      <QueueControls :if="line.data" line={q} stats={stats} @pause="pause" @throttle="throttle" @rate="rate" @time_scale="time_scale" @burst="burst" @nuke="nuke"/>
       <p :if="failed" class="bad">{failed.data.detail ?? 'The server does not answer.'} {failed.data.fix}</p>
-      <nav class="tasks" aria-label="Tasks by column"><a :for="c in columns" :key={c[0]} href={c[0] == 'backlog' ? '/board?backlog=1' : '/board'}><KanbanState state={c[0]}/><span>{c[1]}</span><b>{count(n[c[0]] ?? 0)}</b></a></nav>
+      <nav class="tasks" aria-label="Tasks by column"><a :for="c in columns" :key={c[0]} href="/board"><KanbanState state={c[0]}/><span>{c[1]}</span><b>{count(n[c[0]] ?? 0)}</b></a></nav>
       <div class="flow">
-        <section class="lane"><header><h2>Came in</h2><span>the newest first</span></header>
-          <div class="rows"><DeliveryRow :for="e in entries" :key="e.id" entry={e} @open="open"/><p :if="recent.ok && !len(entries)" class="none">Nothing came in yet. Other systems send events to /wh/&lt;team&gt;/&lt;name&gt;.</p></div>
+        <section class="lane"><header><h2>Came in</h2><span>hook deliveries, newest first</span></header>
+          <div class="rows"><a :for="e in hooks.data ?? []" :key="e.id" class="qrow" href="e.task_id ? '/task/' + e.task_id : (e.chat_id ? '/chats/' + e.chat_id : (e.workflow_run_id ? '/workflows/' + e.workflow_run_id : '/inbox'))"><span class="qrow-title">{e.automation} · {e.delivery_id}</span><span class="qrow-when">{e.outcome} · <Reltime at={e.received_at} now={$now}/></span></a><p :if="hooks.ok && !len(hooks.data ?? [])" class="none">Nothing came in yet. Automations with a hook turn deliveries into tasks.</p></div>
         </section>
-        <section class="lane"><header><h2>Waiting</h2><span>{(turns.data.waiting_count ?? 0) > len(waiting) ? 'the next ' + len(waiting) + ' of ' + count(turns.data.waiting_count) : 'the next one on top'}</span></header>
-          <div class="rows"><TurnRow :for="t in waiting" :key="t.id" turn={t} @hold="hold" @flush="flush_one" @open="chat"/><p :if="turns.data && !len(waiting)" class="none">No turn waits for a slot.</p></div>
+        <section class="lane"><header><h2>Running chats</h2><span>{plural(len(running_chats), 'chat')}</span></header>
+          <div class="rows"><button :for="c in running_chats" :key="c.id" type="button" class="qrow" @click="open_chat(c.id)"><span class="qrow-title">{c.title || 'Untitled chat'}</span><span class="qrow-when">{c.space}</span></button><p :if="chats.ok && !len(running_chats)" class="none">No chat is running.</p></div>
         </section>
-        <section class="lane"><header><h2>Running</h2><span>{(turns.data.running_count ?? 0) > len(running) ? len(running) + ' of ' + count(turns.data.running_count) : plural(q.throttle ?? 0, 'slot')}</span></header>
-          <div class="rows"><TurnRow :for="t in running" :key="t.id" turn={t} @open="chat"/><p :if="turns.data && !len(running)" class="none">Nothing runs.</p></div>
+        <section class="lane"><header><h2>Queued runs</h2><span>{plural(len(queued_runs), 'run')}</span></header>
+          <div class="rows"><button :for="r in queued_runs" :key="r.id" type="button" class="qrow" @click="open_run(r.id)"><span class="qrow-title">{r.title || r.workflow}</span><span class="qrow-when">{r.state} · {r.current_stage_path || 'start'}</span></button><p :if="runs.ok && !len(queued_runs)" class="none">No run is queued or running.</p></div>
         </section>
       </div>
     </div>
@@ -140,3 +126,7 @@ css: |
   .stats b { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
   @media (max-width: 700px) { .strip { grid-template-columns: 1fr; } }
   @media (max-width: 900px) { .flow { grid-template-columns: minmax(0, 1fr); flex: none; } .lane { max-height: 420px; } .tasks a { flex-direction: column; gap: 0; padding: 8px 12px; } }
+  .qrow { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+  .qrow:hover { background: var(--panel-2); }
+  .qrow-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qrow-when { flex: none; color: var(--gray-dim); font-size: 11.5px; }

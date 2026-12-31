@@ -1,110 +1,90 @@
 page: inbox
-doc: "What came in from other systems, by inbox and list. A person opens an item, makes a task from it, or deletes it."
+doc: "The incoming queue: tasks that arrived from hooks (Slack, mail, tickets, alerts — each linking to its webhook receipt) and notices awaiting you."
 state:
-  teams: {}
+  spaces: {}
   rail_w: "$route.kept.railW ?? 240"
-  ss_team: ""
-  ss_activity: ""
+  ss_space: "$route.kept.ssSpace ?? \"\""
   me: {}
   people: {}
   sw: {}
   lo: {}
-  lists: {}
-  items: {}
-  list: ""
-  kind: ""
+  tasks: {}
+  notices: {}
+  source: ""
   find: ""
-  limit: 100
+  limit: 200
   palette_open: false
-  kind_palette_open: false
+  answering: 0
+  draft: ""
 derive:
-  all: "lists.data ?? []"
-  visible: "ss_team ? filter(all, l => l.team == ss_team && lower(l.activity) == lower(ss_activity)) : all"
-  rows: "items.data ?? []"
-  list_options: "[{value: '', label: 'All', icon: 'tray'}] + map(visible, l => {value: l.id, label: l.inbox, sub: l.name, icon: 'tray'})"
-  list_label: "(find(list_options, o => o.value == list) ?? {}).label ?? 'All'"
-  list_sub: "(find(list_options, o => o.value == list) ?? {}).sub ?? ''"
-  list_icon: "(find(list_options, o => o.value == list) ?? {}).icon ?? 'tray'"
-  list_text: "list_sub ? list_label + ' > ' + list_sub : list_label"
-  kind_options: "[{value: '', label: 'All', icon: 'list-checks'}, {value: 'slack', label: 'Slack', icon: 'slack-logo'}, {value: 'mail', label: 'Mail', icon: 'envelope-simple'}, {value: 'ticket', label: 'Ticket', icon: 'ticket'}, {value: 'other', label: 'Other', icon: 'brackets-curly'}]"
-  kind_label: "(find(kind_options, o => o.value == kind) ?? {}).label ?? 'All'"
-  kind_icon: "(find(kind_options, o => o.value == kind) ?? {}).icon ?? 'list-checks'"
-  bad: "find([items, lists], x => x.ok == false)"
+  me_name: "me.data.name ?? ''"
+  incoming: "filter(tasks.data ?? [], t => t.external_source && (!ss_space || t.space == ss_space) && (!source || t.external_source == source) && (!find || contains(lower(t.summary), lower(find))))"
+  source_options: "[{value: '', label: 'All sources', icon: 'webhook-logo'}] + map(uniq(map(filter(tasks.data ?? [], t => t.external_source), t => t.external_source)), sx => {value: sx, label: sx, icon: 'webhook-logo'})"
+  source_label: "(find(source_options, o => o.value == source) ?? {}).label ?? 'All sources'"
+  mine: "filter(notices.data ?? [], n => n.status == 'pending' && (!ss_space || n.space == ss_space) && (!n.username || lower(n.username) == lower(me_name)))"
+  bad: "find([tasks, notices], x => x.ok == false)"
 on:
   rail: |
     keep {railW: event.w}
     set rail_w = event.w
   scope: |
-    keep {ssTeam: event.team, ssActivity: event.activity}
-    set ss_team = event.team
-    set ss_activity = event.activity
-    set limit = 100
-    call inbox_all {list: list || null, kind: kind || null, find: find || null, limit: 100, team: event.team || null, activity: event.activity || null} -> items
+    keep {ssSpace: event.space}
+    set ss_space = event.space
   switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
-  sw_done: "when sw.ok: go '/'"
+  sw_done: "when sw.ok: go '/overview'"
   logout: "call auth_logout -> lo"
   lo_done: "go '/login'"
+  go_login: "go '/login'"
   load: |
     title 'Inbox'
     set rail_w = $route.kept.railW ?? 240
-    set ss_team = $route.kept.ssTeam ?? ""
-    set ss_activity = $route.kept.ssActivity ?? ""
-    set list = $route.query.list || ($route.kept.inboxList ?? '')
-    set kind = ($route.kept.inboxKind == 'slack' || $route.kept.inboxKind == 'mail' || $route.kept.inboxKind == 'ticket' || $route.kept.inboxKind == 'other') ? $route.kept.inboxKind : ''
+    set ss_space = $route.kept.ssSpace ?? ""
     call auth_me -> me
-    call people_list -> people
-    call teams_list {all: true} -> teams
-    call inbox_lists -> lists
-    call inbox_all {list: list || null, kind: kind || null, limit: 100, team: ss_team || null, activity: ss_activity || null} -> items
+    call users_list -> people
+    call spaces_list -> spaces
+    call tasks_list {limit: 200} -> tasks
+    call notices_list {status: 'pending', limit: 200} -> notices
   live: |
-    when event.topic == 'inbox' || event.topic == 'all': call inbox_lists -> lists
-    when event.topic == 'inbox' || event.topic == 'all': call inbox_all {list: list || null, kind: kind || null, find: find || null, limit: limit, team: ss_team || null, activity: ss_activity || null} -> items
-  ask: "call inbox_all {list: list || null, kind: kind || null, find: find || null, limit: limit, team: ss_team || null, activity: ss_activity || null} -> items"
-  open: "go '/item?item=' + event.id + (list ? '&list=' + list : '') + (kind ? '&kind=' + kind : '')"
+    when event.topic == 'tasks' || event.topic == 'notices' || event.topic == 'all': call tasks_list {limit: 200} -> tasks
+    when event.topic == 'tasks' || event.topic == 'notices' || event.topic == 'all': call notices_list {status: 'pending', limit: 200} -> notices
+  open(id): "go '/task/' + id"
   open_palette: set palette_open = true
   close_palette: set palette_open = false
-  list_pick: |
-    set list = event.value
-    keep {inboxList: event.value}
+  source_pick: |
+    set source = event.value
     set palette_open = false
-    set limit = 100
-    query {list: event.value || null}
-    call inbox_all {list: event.value || null, kind: kind || null, find: find || null, limit: 100, team: ss_team || null, activity: ss_activity || null} -> items
-  open_kind_palette: set kind_palette_open = true
-  close_kind_palette: set kind_palette_open = false
-  kind_pick: |
-    set kind = event.value
-    keep {inboxKind: event.value}
-    set kind_palette_open = false
-    set limit = 100
-    call inbox_all {list: list || null, kind: event.value || null, find: find || null, limit: 100, team: ss_team || null, activity: ss_activity || null} -> items
-  type: |
-    set find = event.value
-    set limit = 100
-    after 200 ask
-  more: |
-    set limit = min(limit + 100, 300)
-    call inbox_all {list: list || null, kind: kind || null, find: find || null, limit: limit, team: ss_team || null, activity: ss_activity || null} -> items
+  type: "set find = event.value"
+  answer_open(id): |
+    set answering = answering == id ? 0 : id
+    set draft = ''
+  answer_input: "set draft = event.value"
+  answer_submit(id): "call notices_answer {id: id, response: json({text: draft})} -> notices"
+  notices_done: "call notices_list {status: 'pending', limit: 200} -> notices"
 template: |
   <div class="page">
-    <SideRail page="inbox" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <SideRail page="inbox" spaces={spaces.data ?? []} width={rail_w} @resize="rail" space={ss_space} @scope="scope" user={me.data.name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @signin="go_login" @logout="logout"/>
     <div class="main">
     <div class="body">
       <section class="mid">
-        <div class="tools"><button type="button" class="kind-pill" aria-haspopup="dialog" @click="open_palette"><i class="ph ph-funnel filter-mark"/><i class="ph ph-{list_icon}"/><span>{list_text}</span></button><button type="button" class="kind-pill" aria-haspopup="dialog" @click="open_kind_palette"><i class="ph ph-funnel filter-mark"/><i class="ph ph-{kind_icon}"/><span>{kind_label}</span></button><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/></div>
+        <div class="tools"><button type="button" class="kind-pill" aria-haspopup="dialog" @click="open_palette"><i class="ph ph-funnel filter-mark"/><i class="ph ph-webhook-logo"/><span>{source_label}</span></button><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/></div>
         <p :if="bad" class="bad">{bad.data.detail ?? 'The server does not answer.'} {bad.data.fix}</p>
         <div class="rows">
-          <ItemRow :for="i in rows" :key="i.id" item={i} @open="open"/>
-          <p :if="items.ok && !len(rows)" class="none">{find || list || kind || ss_team ? 'Nothing here fits.' : 'Nothing came in yet. Other systems send events to /wh/<team>/<name>.'}</p>
-          <button :if="len(rows) >= limit && limit < 300" type="button" class="quiet more" @click="more">Show more</button>
-          <p :if="len(rows) >= 300" class="none">These are the newest 300. Search to find an older one.</p>
+          <p class="sec">Needs you</p>
+          <div :if="!len(mine)" class="none">Nothing needs you right now.</div>
+          <div :for="n in mine" :key="n.id" class="nrow">
+            <div class="nrow-head"><span class="nrow-title">{n.title || n.kind}</span><span class="irow-chip">{n.kind}</span><span class="irow-when"><Reltime at={n.created_at} now={$now}/></span><span style="flex:1"/><button type="button" class="quiet" @click="answer_open(n.id)">{answering == n.id ? 'Close' : 'Answer'}</button></div>
+            <p :if="n.body" class="nrow-body">{n.body}</p>
+            <div :if="answering == n.id" class="nrow-form"><textarea rows="2" placeholder="Your answer…" value={draft} @input="answer_input"/><button type="button" class="quiet" disabled={trim(draft) == ''} @click="answer_submit(n.id)">Send answer</button></div>
+          </div>
+          <p class="sec">Came in from other systems</p>
+          <button :for="t in incoming" :key="t.id" type="button" class="irow" @click="open(t.id)"><span class="irow-title">{t.summary}</span><span class="irow-chip"><i class="ph ph-webhook-logo"/>{t.external_source}</span><span :if="t.hooks_received_id" class="irow-chip" title="Has its original webhook receipt"><i class="ph ph-receipt"/></span><span class="irow-when"><Reltime at={t.created_at} now={$now}/></span></button>
+          <p :if="tasks.ok && !len(incoming)" class="none">{find || source ? 'Nothing here fits.' : 'Nothing came in yet. Automations with a hook turn deliveries into tasks here.'}</p>
         </div>
       </section>
     </div>
     </div>
   </div>
-  <CommandPalette :if="palette_open" open context="Inbox List" placeholder="Filter inbox…" options={list_options} value={list} @pick="list_pick" @close="close_palette"/>
-  <CommandPalette :if="kind_palette_open" open context="Item Kind" placeholder="Filter by kind…" options={kind_options} value={kind} @pick="kind_pick" @close="close_kind_palette"/>
+  <CommandPalette :if="palette_open" open context="Source" placeholder="Filter by source automation…" options={source_options} value={source} @pick="source_pick" @close="close_palette"/>
 css: |
   .page { height: 100%; display: flex; flex-direction: row; }
   .main { flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; }
@@ -122,3 +102,15 @@ css: |
   .more { margin: 12px auto; display: flex; }
   .none { margin: 0; padding: 14px; color: var(--gray-dim); font-size: 12.5px; }
   .bad { margin: 0; padding: 8px 14px; color: var(--pastel-red); font-size: 12.5px; }
+  .sec { padding: 14px 14px 4px; font-size: 12px; font-weight: 600; color: var(--gray-dim); text-transform: uppercase; letter-spacing: .06em; }
+  .irow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 14px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+  .irow:hover { background: var(--panel-2); }
+  .irow-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .irow-chip { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11px; }
+  .irow-when { flex: none; color: var(--gray-dim); font-size: 11.5px; }
+  .nrow { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .nrow-head { display: flex; align-items: baseline; gap: 8px; }
+  .nrow-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .nrow-body { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); white-space: pre-wrap; }
+  .nrow-form { display: flex; gap: 8px; margin-top: 8px; }
+  .nrow-form textarea { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; resize: vertical; }

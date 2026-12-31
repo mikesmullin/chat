@@ -31,9 +31,18 @@ pub layer Gate: hyper.App needs { hyper.App, Data } {
     ..
 }
 
+/// The unit route behind a request id, including the extra HEAD ids of file routes.
+priv fn units_at(w: World, id: u32, first: u32, head_first: u32) -> Option<u64> {
+    let count: u32 = w.routes.len().to_u32()
+    if id >= first && id < first + count { return .Some((id - first).to_u64()) }
+    if id >= head_first && id < head_first + count { return .Some((id - head_first).to_u64()) }
+    .None
+}
+
 /// The routes of the units, as a plugin. They are in OpenAPI and are MCP tools like every other operation.
-pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.SseHub, http.Client } {
+pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.SseHub, http.Client, ArtifactFiles } {
     let first: u32 = hyper.route_id("harness.units", 0)
+    let head_first: u32 = hyper.route_id("harness.units.head", 0)
 
     fn spec() -> hyper.Spec {
         let s = hyper.App.spec()
@@ -46,32 +55,35 @@ pub layer Units(w: World): hyper.App needs { hyper.App, Data, std.sys.Fs, std.sy
             let r = w.routes[i]
             if !r.starts() { continue }
             let bodiless = r.method is .Get | .Delete
-            b.add(r.method, r.path, first + i.to_u32(), http.RoutePolicy { body_plan: if bodiless { .Worker { max_bytes: .Some(0) } } else { .Worker { max_bytes: .Some(r.max_body) } } })?
+            let rid = first + i.to_u32()
+            b.add(r.method, r.path, rid, http.RoutePolicy {
+                route_kind: if r.file_out { .Sse } else { .Reply },
+                body_plan: if r.file_out { .Discard } else if bodiless { .Worker { max_bytes: .Some(0) } } else { .Worker { max_bytes: .Some(r.max_body) } },
+            })?
+            if r.file_out && r.method is .Get { b.add(.Head, r.path, head_first + i.to_u32(), http.RoutePolicy { body_plan: .Worker { max_bytes: .Some(0) } })? }
         }
     }
     fn handle(mut c: hyper.Ctx) -> http.Response {
         let id = c.route()
+        // Webhook deliveries reach automations directly: POST /wh/<space>/<automation>.
+        if id == http.NO_ROUTE && c.path().starts_with("/wh/") { return hooks_answer(w, c) }
         // The pages are single-page, so any path gets the HTML. A wrong path of the API must not.
         if id == http.NO_ROUTE && (c.path().starts_with("/api/") || c.path().starts_with("/wh/")) { return hyper.problem(404, "route_missing", "There is no such route.", "GET /openapi.json lists them.") }
-        if id == http.NO_ROUTE || id < first || (id - first).to_u64() >= w.routes.len() { return hyper.App.handle(mut c) }
-        let r = w.routes[(id - first).to_u64()]
+        let .Some(at) = units_at(w, id, first, head_first) else { return hyper.App.handle(mut c) }
+        let r = w.routes[at]
         if !(c.method() is .Get | .Head) && is_foreign(c) { return hyper.problem(403, "other_site", "Another site sent this request.", "Send it from the page of this server.") }
-        match (try answer(w, r, c)) {
+        match (try answer(w, r, mut c)) {
             .Ok(a) => {
                 if a.ready is .Some(done) { return done.clone() }
-                if r.file_out { return file_answer(a) }
+                if r.file_out { return file_answer(mut c, a) }
                 for t in r.touches { let _ = hyper.publish("vein", hyper.Event { data: "{\"topic\":\"$t\"}", event: "data" }) }
+                if r.file.contains("/ops/") && !r.file_out {
+                    match ops_format_answer(r.clone(), c, a.text.clone(), r.status) { .Some(resp) => { return resp }, .None => {} }
+                }
                 let out = http.Response.text(r.status, a.text).with_content_type("application/json").with_header("Cache-Control", "no-store")
                 if r.cookie.is_empty() { out } else { out.with_header("Set-Cookie", cookie_line(a.cookie)) }
             },
-            .Err(stop) => match stop {
-                .Bad { issues } => hyper.invalid(issues.clone()),
-                .Refused { code } => match r.failure(code) {
-                    .Some(f) => hyper.problem(f.status, f.code, f.message, f.fix),
-                    .None => hyper.problem(500, code, "The unit does not describe this error."),
-                },
-                .Broken { why } => { std.sys.Stdio.eprintln("${r.id()}: $why"); hyper.problem(500, "broken", "The server could not do this. Its log says why.") },
-            },
+            .Err(stop) => route_problem(r.clone(), stop),
         }
     }
     ..
@@ -87,21 +99,67 @@ priv fn is_foreign(c: hyper.Ctx) -> bool { match c.header("Sec-Fetch-Site") { .S
 priv struct Answer { text: str, cookie: str = "", mime: str = "", ready: Option<http.Response> = .None }
 
 /// A picture is shown, and everything else that a browser could run is only downloaded. The sandbox stops the scripts of an SVG.
-priv fn file_answer(a: Answer) -> http.Response needs { std.sys.Fs } {
-    let .Ok(data) = (try std.sys.Fs.read(a.text)) else { return hyper.problem(404, "file_missing", "This file is not there any more.", "") }
-    let out = http.Response.bytes(200, move data).with_content_type(a.mime).with_header("Cache-Control", "private, max-age=3600").with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:")
-    if a.mime == "application/octet-stream" { out.with_header("Content-Disposition", "attachment") } else { out }
+/// A large file is sent in ranges: the worker answers hold at most 16 MB at once.
+const FILE_MAX_BYTES: u64 = 12_000_000
+
+priv fn file_answer(mut c: hyper.Ctx, a: Answer) -> http.Response needs { std.sys.Fs, ArtifactFiles } {
+    let .Ok(st) = (try std.sys.Fs.stat(a.text.clone())) else { return hyper.problem(404, "file_missing", "This file is not there any more.", "") }
+    let len = st.len
+    let part = hyper.static_files.part_of(c.header("Range") ?? "", len)
+    let (from, to_req): (u64, u64) = match part { .Some { from, to } => (from, to), _ => (0, len) }
+    let base = http.Response.empty(200)
+        .with_content_type(a.mime)
+        .with_header("Cache-Control", "private, max-age=3600")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Accept-Ranges", "bytes")
+    let media = a.mime.starts_with("video/") || a.mime.starts_with("audio/")
+    if !media { base = base.with_header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:") }
+    if part is .Outside { return base.with_header("Content-Range", "bytes */$len") }
+    if c.method() is .Head {
+        let out = base
+        out.body = .SizedEmpty(len)
+        return out
+    }
+    if part is .Whole && to_req - from > FILE_MAX_BYTES {
+        let id = ArtifactFiles.open(a.text.clone(), from, to_req)
+        let out = hyper.chunks(mut c, id, a.mime.clone())
+            .with_header("Cache-Control", "private, max-age=3600")
+            .with_header("X-Content-Type-Options", "nosniff")
+            .with_header("Accept-Ranges", "bytes")
+        if a.mime == "application/octet-stream" { return out.with_header("Content-Disposition", "attachment") }
+        return out
+    }
+    let to = std.num.min(to_req, from + FILE_MAX_BYTES)
+    let opened = try std.sys.Fs.open(a.text.clone(), .ReadNonBlockNoFollow)
+    let .Ok(fd) = move opened else { return hyper.problem(404, "file_missing", "This file is not there any more.", "") }
+    let data = std.bytes.Bytes.new()
+    let got = std.sys.Fs.read_at(fd, from, to - from, mut data) ?? 0
+    std.sys.Fs.close_quiet(move fd)
+    if got != to - from { return hyper.problem(500, "internal", "Something went wrong.", "") }
+    let out = base
+    if a.mime == "application/octet-stream" { out = out.with_header("Content-Disposition", "attachment") }
+    if part is .Some { .. } || to < to_req {
+        out.status = 206
+        out = out.with_header("Content-Range", "bytes $from-${to - 1}/$len")
+    }
+    out.body = .Bytes(std.bytes.Bytes.into_vec(move data))
+    out
 }
 
-priv fn answer(w: World, r: Route, c: hyper.Ctx) -> Answer needs { Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } fails { Stop } {
-    let h = r.heap.clone()
-    // A sign-in and a sign-out work with an old token too. Everything else needs one that is good, or none.
-    let who = if r.open { Actor {} } else if r.cookie.is_empty() { actor_of(c)? } else { actor_of(c) catch { Stop.Refused { .. } => Actor {}, e => fail e } }
-    who.may(r.needs)?
-    let args = r.inputs_of(c, mut h)?
-    args.push(("now", vein.Val.Num((std.sys.Clock.wall().ns / 1_000_000).to_f64())))
-    args.push(("new_id", h.str(std.text.to_hex(std.sys.Random.bytes(8) ?? []))))
-    for (n, v) in [("me", vein.Val.Num(who.id.to_f64())), ("me_name", h.str(who.name)), ("me_handle", h.str(handle_of(who.name))), ("admin", vein.Val.Bool(who.admin)), ("device", vein.Val.Num(who.device.to_f64())), ("mock", vein.Val.Bool(w.mock))] { args.push((n.clone(), v)) }
+/// The problem answer for a refused or broken route call.
+priv fn route_problem(r: Route, stop: Stop) -> http.Response needs { std.sys.Stdio } {
+    match stop {
+        .Bad { issues } => hyper.invalid(issues.clone()),
+        .Refused { code } => match r.failure(code) {
+            .Some(f) => hyper.problem(f.status, f.code, f.message, f.fix),
+            .None => hyper.problem(500, code, "The unit does not describe this error."),
+        },
+        .Broken { why } => { std.sys.Stdio.eprintln("${r.id()}: $why"); hyper.problem(500, "broken", "The server could not do this. Its log says why.") },
+    }
+}
+
+/// The token, rules and computed values of one route call, applied to the caller's arguments.
+priv fn route_prep(mut h: vein.Heap, r: Route, move args: Vec<(str, vein.Val)>) -> (Vec<(str, vein.Val)>, vein.Val) needs { std.sys.Random, std.sys.Clock } fails { Stop } {
     let token = vein.Val.Null
     if r.token is .Some(mark) { for (n, v) in token_new(mut h, mark)? { if n == "token" { token = v } else { args.push((n.clone(), v)) } } }
     let code = r.code.clone()
@@ -109,10 +167,25 @@ priv fn answer(w: World, r: Route, c: hyper.Ctx) -> Answer needs { Data, std.sys
     for (n, v) in args { scope.add(code.sym(n), v) }
     for rule in r.rules { let v = code.run(mut h, mut scope, rule.cond); if h.truthy(v) { fail Stop.Refused { code: rule.code.clone() } } }
     for (n, e) in r.set { let v = code.run(mut h, mut scope, e); scope.add(code.sym(n), v); args.push((n.clone(), v)) }
+    (args, token)
+}
+
+priv fn answer(w: World, r: Route, mut c: hyper.Ctx) -> Answer needs { Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client, ArtifactFiles } fails { Stop } {
+    let h = r.heap.clone()
+    // A sign-in and a sign-out work with an old token too. Everything else needs one that is good, or none.
+    let who = if r.open { Actor {} } else if r.cookie.is_empty() { actor_of(w, c)? } else { actor_of(w, c) catch { Stop.Refused { .. } => Actor {}, e => fail e } }
+    who.may(r.needs)?
+    let args = r.inputs_of(c, mut h)?
+    args.push(("now", vein.Val.Num((std.sys.Clock.wall().ns / 1_000_000).to_f64())))
+    args.push(("new_id", h.str(std.text.to_hex(std.sys.Random.bytes(8) ?? []))))
+    for (n, v) in [("me", vein.Val.Num(who.id.to_f64())), ("me_name", h.str(who.name)), ("me_handle", h.str(handle_of(who.name))), ("admin", vein.Val.Bool(who.admin)), ("device", vein.Val.Num(who.device.to_f64())), ("mock", vein.Val.Bool(w.mock))] { args.push((n.clone(), v)) }
+    if r.file.contains("/ops/") && !ops_may(w, mut h, r.clone(), args, who.name.clone(), who.admin) { fail Stop.Refused { code: "not_allowed" } }
+    let (args, token) = route_prep(mut h, r.clone(), move args)?
     if r.run == "boxes.picture" { return Answer { text: "", ready: .Some(box_picture(w.sbox, h, args, c.header("If-None-Match") ?? "")?) } }
     let out = if r.run.is_empty() { r.statements(mut h, args)? } else { r.guarded(h, args)?; if r.run.starts_with("boxes.") { boxes(w.sbox, r.run, mut h, args)? } else { w.call(r.run, mut h, args)? } }
     // A browser gets its token in a cookie that no script can read, so it is not in the answer.
     if r.token is .Some(_) && r.cookie.is_empty() { let k = h.str("token"); out = h.with(out, k, token) }
+    if r.file.contains("/ops/") { ops_audit(mut h, args.clone(), r.clone(), who.name.clone()) }
     if r.file_out { return Answer { text: h.field_str(out, "path"), mime: h.field_str(out, "type") } }
     Answer { text: h.json_str(out), cookie: if r.cookie == "set" { h.text_of(token) } else { "" } }
 }
@@ -164,14 +237,24 @@ priv fn tell_issues(w: World) needs { std.sys.Stdio } {
     for t in w.tables { for i in t.issues { if i.level == .Error { std.sys.Stdio.eprintln("${t.file} ${i.at}: ${i.why}") } } }
 }
 
+/// The queue settings the command line asks to seed at startup (throttle, submission rate, replay time scale).
+priv fn queue_seed_steps(c: Cli) -> Vec<Step> {
+    let seed: Vec<Step> = []
+    if c.max_concurrent > 0 { seed.push(step("UPDATE line SET throttle = ? WHERE id = 1", [int(c.max_concurrent.to_i64())])) }
+    if c.mock_per_minute > 0 { seed.push(step("UPDATE line SET mock_per_minute = ? WHERE id = 1", [bsqlite.OwnedVal.Real(c.mock_per_minute.to_f64())])) }
+    if c.time_scale > 0.0 { seed.push(step("UPDATE line SET time_scale = ? WHERE id = 1", [bsqlite.OwnedVal.Real(c.time_scale)])) }
+    seed
+}
+
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, hyper.BadConfig, DbError } {
     let c = cli_of(std.os.args())
     // The supervisor starts this program again, with the same arguments, as its child. Only the parent has the lock.
     let parent = !hyper.internal.sp_inside()
     if parent {
-        if cli_run(c) is .Some(code) { std.sys.Process.exit(code) }
+        let ran = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { cli_run(c) }
+        if ran is .Some(code) { std.sys.Process.exit(code) }
         std.sys.Fs.make_dir_all(c.root)?
-        if !c.nolock { let why = lock_take(c.root, c.mock); if !why.is_empty() { std.sys.Stdio.eprintln("chat: $why"); std.sys.Process.exit(1) } }
+        if !c.nolock { let why = lock_take(c.root, c.mock, c.replay); if !why.is_empty() { std.sys.Stdio.eprintln("chat: $why"); std.sys.Process.exit(1) } }
     }
     defer { if parent && !c.nolock { lock_drop(c.root) } }
     let config = config_of(c.root) catch { e => { std.sys.Stdio.eprintln("chat: ${stop_why(e)}"); Config {} } }
@@ -183,18 +266,20 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     w.sbox = sbox_at()
     w.model = config.model.clone()
     w.limits = config.limits.clone()
-    let database = if c.mock { "${c.root}/mock.db" } else { "${c.root}/app.db" }
-    provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }), SqliteData(database), http.SseHub.Memory(http.SseHubConfig {}), hyper.Source.None, MockBrain(3_000, 9_000) } {
+    let database = db_of(c)
+    let aigw = if !c.aigw.is_empty() { c.aigw.clone() } else { std.sys.Env.var("HARNESS_AIGW_URL") ?? "http://127.0.0.1:1241/v1" }
+    w.replay = c.replay
+    w.aigw = aigw.clone()
+    for b in std.os.environ_bytes() { let s = std.text.from_utf8_lossy(b); match (try s.find("=")) { .Ok(at) => w.envs.push((s[0..at].clone(), s[at + 1..s.len()].clone())), .Err(_) => {} } }
+    provide { std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }), SqliteData(database), http.SseHub.Memory(http.SseHubConfig {}), ArtifactFilesLive } {
         keep_copy(database, w.tables)?
         for line in migrate(w.heap, w.tables) catch { e => { std.sys.Stdio.eprintln("harness: the database does not take the schema: ${e.why()}"); fail e } } { std.sys.Stdio.eprintln("migrated $line") }
         check_sql(mut w.routes)
         tell_issues(w)
-        let h = vein.Heap.new()
-        w.factories_sync(mut h) catch { e => std.sys.Stdio.eprintln("the factories: ${stop_why(e)}") }
-        match (try w.jobs("jobs.sync", mut h, [])) {
-            .Ok(said) => { let bad = h.field(said, "problems"); for i in 0..bad.len() { std.sys.Stdio.eprintln("a job: ${h.json_str(h.at(bad, i))}") } },
-            .Err(e) => std.sys.Stdio.eprintln("the jobs: ${stop_why(e)}"),
-        }
+        let seed = queue_seed_steps(c)
+        if !seed.is_empty() { let _ = (try put(seed)).ok() }
+        if c.replay { let _seeded = w.seed_replays(c.root.clone()) catch { e => { std.sys.Stdio.eprintln("the replays: ${stop_why(e)}"); false } } }
+        // The v3 factory/job syncs are gone with their tables; Beta ops scan definition files directly (see server/ops.blood).
         provide {
             // Units is outside of the files, so it can refuse a wrong path of the API before the files answer with the page. Gate is between them: a browser that is not signed in goes to the login page.
             EngineLive(UNITS), Engine.App, hyper.static_files.Plugin(hyper.static_files.Config { root: "web/public", fallback: "index.html" }), Gate, Units(w), hyper.openapi.Serve(hyper.openapi.Options { docs_path: "" }), hyper.mcp.Mcp(hyper.mcp.Options {}),
@@ -203,8 +288,8 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
             scope {
                 let eyes = fork { watch(UNITS)? }
                 defer std.tasks.Task.cancel(move eyes)
-                // Without the mock nothing can answer a turn yet, so the queue only fills.
-                let hands = fork { if w.mock { w.run_line()? } }
+                // The line always runs: mock, replay, and real brains all answer here (the mock's own senders stay gated inside the tick).
+                let hands = fork { w.engine_loop()? }
                 defer std.tasks.Task.cancel(move hands)
                 hyper.run_live(options)?
             }

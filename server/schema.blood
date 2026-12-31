@@ -231,13 +231,21 @@ pub fn migrate(h: vein.Heap, tables: Vec<Table>) -> Vec<str> needs { Data } fail
 }
 
 /// How many tables a row of this one hangs from, one behind the other. A diagram puts the tables in columns by it.
-pub fn level(h: vein.Heap, tables: Vec<Table>, name: str, deep: u64 = 0) -> u64 {
+pub fn level(h: vein.Heap, tables: Vec<Table>, name: str, deep: u64 = 0) -> u64 { level_seen(h, tables, name, deep, []) }
+
+/// The level with a visited set: FK graphs can cycle (tasks <-> workflow_runs, tasks <-> hooks_received),
+/// and an unmemoized walk over a cycle blows up exponentially long before the depth cap matters.
+priv fn level_seen(h: vein.Heap, tables: Vec<Table>, name: str, deep: u64, seen: Vec<str>) -> u64 {
+    if seen.contains(name) { return 0 }
     let .Some(t) = tables.find({ x => x.name == name }) else { return 0 }
+    let next_seen: Vec<str> = []
+    for s in seen.clone() { next_seen.push(s.clone()) }
+    next_seen.push(name.clone())
     let out: u64 = 0
     let columns = h.field(t.unit, "columns")
     for k in 0..columns.len() {
         let to = h.field_str(h.val_at(columns, k), "ref").split(".")[0].clone()
-        if !to.is_empty() && to != name && deep < 20 { out = std.num.max(out, level(h, tables, to, deep + 1) + 1) }
+        if !to.is_empty() && to != name && deep < 20 { out = std.num.max(out, level_seen(h, tables, to, deep + 1, next_seen.clone()) + 1) }
     }
     out
 }

@@ -27,6 +27,7 @@ emits:
   read: "{}, a click into the text. The session counts as read."
   tree_move: "{by}, -1 or 1."
   tree_choose: "{}"
+  tree_close: "{}"
   escape: "{}. Twice within 750 ms opens the history tree, and once closes it."
   typed: "{}, any other key, so that a first Escape no longer counts."
 state:
@@ -54,7 +55,8 @@ on:
     when !(tree_open && !new_chat) && event.key == 'Enter' && !event.shift && (!empty || pic): emit send {text: trim(draft), image: pic}
     when !(tree_open && !new_chat) && event.key == 'Enter' && !event.shift && (!empty || pic): set pos = -1
     when !new_chat && event.key == 'Escape' && waiting: emit stop {}
-    when !new_chat && event.key == 'Escape' && !waiting: emit escape {}
+    when !new_chat && event.key == 'Escape' && !waiting && tree_open: emit tree_close {}
+    when !new_chat && event.key == 'Escape' && !waiting && !tree_open: emit escape {at: event.at}
     when !new_chat && tree_open && event.key == 'ArrowUp': emit tree_move {by: -1}
     when !new_chat && tree_open && event.key == 'ArrowDown': emit tree_move {by: 1}
     when back && event.key == 'ArrowUp' && !event.shift && !event.ctrl && at == n: set stash = draft
@@ -135,6 +137,7 @@ css: |
   .composer:has(.draft-ta:focus)::before { opacity: 1; }
   .composer.composer-flat { background: transparent; border-top: 0; padding: 0; }
   .composer-inner { max-width: none; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+  .composer-area .composer-inner { padding: 0 12px 12px; }
   .composer-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .composer-preset {
     display: inline-flex;

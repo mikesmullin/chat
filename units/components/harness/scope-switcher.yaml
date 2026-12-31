@@ -36,7 +36,7 @@ template: |
       <TextInput value={text ?? query} placeholder="Search teams and activities" @change="search"/>
       <div :for="t in rows" :key="t.slug">
         <div class="ss-team">{t.name}</div>
-        <div :for="a in t.activities ?? []" :key="a.id"><button type="button" class="ss-activity {team == t.slug && slug == a.slug ? 'is-on' : ''}" @click="pick(t.slug, a.slug)"><i class="ph ph-cube"/><span>{a.name}</span></button></div>
+        <div :for="a in t.activities ?? []" :key="a.id"><button type="button" class="ss-activity {team == t.slug && slug == a.slug ? 'is-on' : ''}" @click="pick(t.slug, a.slug)"><i class="ph ph-stack"/><span>{a.name}</span></button></div>
       </div>
       <p :if="!len(rows)" class="ss-empty">No teams or activities match your search.</p>
     </div>

@@ -1,6 +1,0 @@
-# Automations with a schedule that the mock also starts before their time, at the rate of the slider.
-# Their own schedule goes on beside it. With the slider at 0 nothing starts by itself, and no schedule does either.
-start:
-  - mock/triage/triage/sweep
-  - mock/support/digest
-  - mock/delivery/checks

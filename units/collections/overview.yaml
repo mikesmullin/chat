@@ -2,10 +2,9 @@ collection: overview
 title: Overview and queue
 icon: gauge
 doc: What waits for a slot, what runs, and the levers for it.
-cover: {component: queue-controls, state: "Running with the mock"}
+cover: {component: queue-controls, state: "Running"}
 components:
   - queue-controls
-  - turn-row
   - delivery-row
   - cycle-row
   - chat-row

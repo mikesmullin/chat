@@ -1,0 +1,125 @@
+table: workflow_runs
+group: Workflows
+doc: one execution (formerly a cycle or a job run)
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  space:
+    type: text
+    not_null: true
+    doc: ACL scope (spaces are files, referenced by slug)
+  workflow:
+    type: text
+    not_null: true
+    doc: blueprint metadata.name within the space; the blueprint is read from disk by (space, slug). NOT a FK -- there is no workflows table
+  source_sha:
+    type: text
+    not_null: true
+    default: ''
+    doc: sha256 of the blueprint file at instantiation
+  task_id:
+    type: int
+    ref: tasks.id
+    on_delete: 'null'
+    doc: 'cached: runs for a task'
+  list:
+    type: text
+    doc: 'cached: originating list slug (scoped by space), for filtering'
+  parent_workflow_run_id:
+    type: int
+    ref: workflow_runs.id
+    on_delete: 'null'
+    doc: 'cached: sub-run, if any'
+  coordinator_chat_id:
+    type: int
+    ref: chats.id
+    on_delete: 'null'
+    doc: 'cached: the run''s coordinator chat (UI link)'
+  title:
+    type: text
+    not_null: true
+    default: ''
+    doc: 'cached: list display'
+  state:
+    type: text
+    not_null: true
+    default: queued
+    options:
+    - queued
+    - running
+    - blocked
+    - posting
+    - stopping
+    - success
+    - failure
+    - aborted
+    doc: 'cached: enumeration + engine dispatch'
+  current_stage_path:
+    type: text
+    not_null: true
+    default: ''
+    doc: 'cached: where the run is now (UI progress), e.g. ''make/test'''
+  pull_request_id:
+    type: int
+    ref: pull_requests.id
+    on_delete: 'null'
+    doc: 'cached: resulting PR, if any (UI link)'
+  dedupe_key:
+    type: text
+    doc: 'cached: idempotency key while queued; no separate workflow queue table is needed'
+  available_at:
+    type: int
+    doc: 'cached: earliest time this run may start (delays/backoff); engine polling'
+  error:
+    type: text
+    doc: 'cached: failure reason for display (also logged as a chat_events error=1 row)'
+  started_at:
+    type: int
+    doc: cached
+  ended_at:
+    type: int
+    doc: cached
+  created_at:
+    type: int
+    not_null: true
+    doc: 'cached: sort/filter'
+  updated_at:
+    type: int
+    not_null: true
+    doc: 'cached: last write (UI refresh)'
+  params:
+    type: json
+    not_null: true
+    default: '{}'
+  trigger_source:
+    type: text
+    not_null: true
+    default: manual
+    options:
+    - manual
+    - automation
+    - hook
+    - agent
+    - event
+  automation_run_id:
+    type: int
+    ref: automation_runs.id
+    on_delete: 'null'
+  hooks_received_id:
+    type: int
+    ref: hooks_received.id
+    on_delete: 'null'
+  repo_path:
+    type: text
+    doc: full path to the repo this run works on; absent that, inherited from its List (via its Task)
+  worktree_path:
+    type: text
+    doc: full path to this run's git worktree; absent that, inherited from its List (via its Task)
+  created_by:
+    type: text
+    doc: username of the user who created the run (users are derived, never a FK)
+  created_by_agent:
+    type: text
+    doc: agent name of the agent who created the run (agents are files)

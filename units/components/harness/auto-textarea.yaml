@@ -8,13 +8,16 @@ props:
   placeholder: {type: str, default: ""}
   max_rows: {type: num, default: 4}
   mono: {type: bool, doc: The font of code.}
+  bare: {type: bool, doc: No background behind the text.}
+  flush: {type: bool, doc: No padding, border or background.}
+  body: {type: bool, doc: "Primary page content: 12pt text with a comfortable line height."}
   label: {type: str, doc: What a screen reader says. Without it, that is the placeholder.}
 emits:
   change: "{value}, with each key."
 on:
   type: "emit change {value: event.value}"
 template: |
-  <div class="auto-ta-wrap" style="--auto-ta-font: {mono ? 'var(--mono)' : 'var(--sans)'}; --auto-ta-max: {max(max_rows, 1) * 18 + 16}px"><textarea class="auto-ta" rows="1" data-grow="" placeholder={placeholder} value={value} aria-label="{label || placeholder}" @input="type"></textarea></div>
+  <div class="auto-ta-wrap {bare ? 'is-bare' : ''} {flush ? 'is-flush' : ''} {body ? 'is-body' : ''}" style="--auto-ta-font: {mono ? 'var(--mono)' : 'var(--sans)'}; --auto-ta-max: {max(max_rows, 1) * 18 + 16}px"><textarea class="auto-ta" rows="1" data-grow="" placeholder={placeholder} value={value} aria-label="{label || placeholder}" @input="type"></textarea></div>
 css: |
   .auto-ta-wrap { width: 100%; }
   textarea.auto-ta {
@@ -24,9 +27,15 @@ css: |
   }
   textarea.auto-ta:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
   textarea.auto-ta::placeholder { color: var(--gray-dim); opacity: 1; }
+  .is-bare textarea.auto-ta, .is-bare textarea.auto-ta:focus { background: transparent; border-color: transparent; box-shadow: none; }
+  .is-flush textarea.auto-ta, .is-flush textarea.auto-ta:focus { padding: 0; border: 0; background: transparent; box-shadow: none; }
+  .is-body textarea.auto-ta { font-size: 16px; line-height: 1.65; }
   .ae-field textarea.auto-ta { border-color: transparent; }
   .ae-field textarea.auto-ta:focus { border-color: var(--gray-dim); }
 states:
   - {name: Empty, props: {placeholder: Type and hit Enter…}}
   - {name: Three lines, props: {value: "Read the notes first.\nThen write the test.\nThen the code."}}
   - {name: Too many lines, note: It scrolls after four., props: {mono: true, value: "one\ntwo\nthree\nfour\nfive\nsix"}}
+  - {name: Bare, props: {bare: true, placeholder: Describe the task…}}
+  - {name: Flush, props: {flush: true, value: "Read the notes first.\nThen write the test."}}
+  - {name: Body, props: {body: true, flush: true, value: "A bar in the lower left corner with the scale, in metres and in feet."}}

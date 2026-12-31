@@ -1,0 +1,28 @@
+table: task_dependencies
+group: Tasks
+doc: replaces workunit_dep
+key:
+- task_id
+- depends_on
+checks:
+- task_id <> depends_on
+columns:
+  task_id:
+    type: int
+    not_null: true
+    ref: tasks.id
+    on_delete: cascade
+    doc: the task that waits
+  depends_on:
+    type: int
+    not_null: true
+    ref: tasks.id
+    on_delete: cascade
+    doc: the task that must finish first
+  position:
+    type: int
+    not_null: true
+    default: 0
+  created_at:
+    type: int
+    not_null: true

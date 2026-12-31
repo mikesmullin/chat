@@ -15,15 +15,6 @@ pub fn is_slug(s: str) -> bool {
     b.len() > 0 && b.len() <= 100 && b[0] != '.' && b[0] != '-' && b.all({ c => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' })
 }
 
-/// A name in a definition. It is also a variable of a run, so it starts with a letter or `_`.
-pub fn is_def_name(s: str) -> bool { let b: [u8] = s; b.len() > 0 && !(b[0] >= '0' && b[0] <= '9') && b[0] != '-' && b.all({ c => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' }) }
-
-pub fn slug(name: str) -> str {
-    let out = std.bytes.Bytes.new()
-    for c in std.bytes.of_str(std.text.ascii_lower_str(name.trim())) { out.push_byte(if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' { c } else { '-' }) }
-    std.bytes.Bytes.into_str_lossy(move out)
-}
-
 /// The YAML of a file, or null when there is none. A file that is no YAML is an error that names it.
 pub fn read_yaml(mut h: vein.Heap, path: str) -> vein.Val needs { std.sys.Fs } fails { Stop } {
     let text = std.sys.Fs.read_text(path) ?? return vein.Val.Null
@@ -40,41 +31,10 @@ pub fn write_text(path: str, text: str) needs { std.sys.Fs } fails { Stop } {
 
 pub fn write_yaml(h: vein.Heap, path: str, v: vein.Val) needs { std.sys.Fs } fails { Stop } { write_text(path, h.yaml_str(v))? }
 
-/// The files below a folder that end with `end`, relative to it and sorted. A folder that is not there has none.
-pub fn files_in(root: str, end: str) -> Vec<str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
-    for e in std.fs_ops.walk_dir(root) ?? [] { if e.path.ends_with(end) { out.push(if e.path.starts_with("$root/") { e.path[root.len() + 1..].clone() } else { e.path.clone() }) } }
-    out.sort()
-    out
-}
-
-pub struct Git { pub ok: bool, pub out: str, pub err: str }
-
-/// Runs git in `dir`. There is no shell, so no text becomes a command. A name of a caller must still not look like an option: check it with [[is_ref]].
-pub fn git(dir: str, args: Vec<str>) -> Git needs { std.sys.Process } {
-    let c = std.sys.command("git")
-    c.cwd = dir.clone()
-    c.timeout_ns = 60_000_000_000
-    c.args = ["-c", "core.quotepath=off", "-c", "credential.interactive=false", "-c", "core.askPass=true"]
-    for a in args { c.args.push(a.clone()) }
-    match (try std.sys.Process.run_status(c)) {
-        .Ok(o) => Git { ok: o.status is .Code(0), out: o.stdout.clone(), err: o.stderr.clone() },
-        .Err(e) => Git { ok: false, out: "", err: "${e}" },
-    }
-}
-
 /// A branch, a tag or a commit that git reads as a name.
 pub fn is_ref(s: str) -> bool {
     let b: [u8] = s
     b.len() > 0 && b.len() <= 250 && b[0] != '-' && !s.contains("..") && !s.contains("@{") && !s.ends_with("/") && !s.ends_with(".lock") && b.all({ c => c > ' ' && c != 127 && c != '~' && c != '^' && c != ':' && c != '?' && c != '*' && c != '[' && c != '\\' })
 }
 
-/// Takes the definitions for one writer. The others wait.
-pub fn hold(root: str) -> std.os.Fd from {} needs { std.sys.Fs } fails { Stop } {
-    let fd = std.sys.Fs.open("$root/.files.lock", .ReadWriteCreate) catch { e => fail Stop.Broken { why: "$root/.files.lock: ${e}" } }
-    if (try std.sys.Fs.lock(fd, .Exclusive)).err() is .Some(e) { let _ = (try std.sys.Fs.close(move fd)).ok(); fail Stop.Broken { why: "$root/.files.lock: ${e}" } }
-    fd
-}
-pub fn let_go(move fd: std.os.Fd) needs { std.sys.Fs } { let _ = (try std.sys.Fs.close(move fd)).ok() }
 
-pub fn drop_file(path: str) needs { std.sys.Fs } fails { Stop } { std.sys.Fs.remove(path) catch { e => fail Stop.Broken { why: "$path: ${e}" } } }

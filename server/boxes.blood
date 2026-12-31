@@ -34,7 +34,9 @@ priv fn box_id(h: vein.Heap, args: Vec<(str, vein.Val)>) -> str fails { Stop } {
     id
 }
 
-/// What sbox-b runs, and what it is still making, merged.
+/// What sbox-b runs, and what it is still making, merged by id: a running box keeps its running
+/// state and gains the made row's made_at (and its error while it is not ready); a made box that
+/// never became a container (still creating, or failed) appears on its own.
 priv fn boxes_combined(at: str, mut h: vein.Heap) -> vein.Val needs { http.Client, std.sys.Stdio } fails { Stop } {
     let run = boxes_running(at, mut h)?
     let made = boxes_made(at, mut h)?
@@ -42,8 +44,11 @@ priv fn boxes_combined(at: str, mut h: vein.Heap) -> vein.Val needs { http.Clien
     let seen: Vec<str> = []
     for i in 0..run.len() {
         let r = h.at(run, i)
-        seen.push(h.field_str(r, "id"))
-        rows.push(r)
+        let id = h.field_str(r, "id")
+        seen.push(id.clone())
+        let at: i64 = -1
+        for k in 0..made.len() { if at < 0 && h.field_str(h.at(made, k), "id") == id { at = k.to_i64() } }
+        rows.push(if at >= 0 { pack(mut h, [("id", h.str(id)), ("image", h.field(r, "image")), ("desktop", h.field(r, "desktop")), ("ready", h.field(r, "ready")), ("state", h.field(r, "state")), ("error", if h.truthy(h.field(r, "ready")) { h.str("") } else { h.field(h.at(made, at.to_u64()), "error") }), ("made_at", h.field(h.at(made, at.to_u64()), "made_at"))]) } else { r })
     }
     for k in 0..made.len() {
         let m = h.at(made, k)

@@ -1,8 +1,0 @@
-# New versions. The webhook has no inbox: an automation waits for it, and starts a job.
-# One that is not done starts nothing, because the automation asks for the state done.
-team: mock
-webhook: deploys
-send:
-  - first: {"service":"tiles","version":"1.{n}.0","state":"done","id":"{id}"}
-  - first: {"service":"search","version":"2.{n}.1","state":"done","id":"{id}"}
-  - first: {"service":"tiles","version":"1.{n}.0","state":"started","id":"{id}"}

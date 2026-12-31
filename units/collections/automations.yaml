@@ -5,7 +5,6 @@ doc: "What starts work by itself: crons and webhooks."
 cover: {component: automations-table, state: "Automations"}
 components:
   - automations-table
-  - clock-row
   - automation-form
   - automation-chip
   - cron-field

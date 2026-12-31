@@ -1,0 +1,179 @@
+namespace harness
+
+priv fn replay_dir(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = ".build/test-replay-$name"
+    let _ = (try std.sys.Fs.remove_tree(dir)).ok()
+    std.sys.Fs.make_dir_all(dir)?
+    "$dir/app.db"
+}
+
+priv fn replay_world() -> World needs { Data, std.sys.Fs } fails { Stop, DbError } {
+    let w = World.load("units")
+    w.files = ".factory"
+    let _ = migrate(w.heap, w.tables)?
+    w
+}
+
+priv fn replay_sql(sql: str) needs { Data } fails { Stop } { let _ = put([step(sql, [])])? }
+priv fn replay_is(sql: str) -> str needs { Data } fails { Stop } { let r = ask_now(sql, [])?; std.text.join([std.text.join([cell_str(c) for c in x], " ") for x in r], ", ") }
+
+
+priv fn replay_turn() -> Turn { Turn { id: 1, session: "s1", model: "test-model", prompt: "Say hello" } }
+
+test "a real reply is parsed from the gateway answer" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemStdio, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        provide { SqliteData(replay_dir("real")?) } {
+            let _w = replay_world()?
+            http.ClientStubCtrl.on_post("/chat/completions", 200, "{\"choices\":[{\"message\":{\"content\":\"hello from the model\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":3}}}")
+            let got = brain_real_reply(replay_turn(), "http://127.0.0.1:9999")
+            match got.reply { .Said { text } => assert text == "hello from the model", _ => assert false }
+            assert got.used.input == 10 && got.used.output == 5 && got.used.cached == 3
+        }
+    }
+}
+
+test "a coordinator's transit is parsed from the gateway tool call" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemStdio, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        provide { SqliteData(replay_dir("transit")?) } {
+            let _w = replay_world()?
+            http.ClientStubCtrl.on_post("/chat/completions", 200, "{\"choices\":[{\"message\":{\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"factory__transit_blueprint\",\"arguments\":\"{\\\"stage\\\":\\\"make\\\",\\\"prompt\\\":\\\"go build\\\"}\"}}]}}],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":7}}")
+            let turn = Turn { id: 2, session: "c1", model: "test-model", prompt: "Choose the next stage", ways: ["make", "end"] }
+            let got = brain_real_reply(turn, "http://127.0.0.1:9999")
+            match got.reply { .Transit { stage, prompt } => assert stage == "make" && prompt == "go build", _ => assert false }
+        }
+    }
+}
+
+test "a replayed reply comes back at the scaled delay" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemStdio, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        provide { SqliteData(replay_dir("replay")?) } {
+            let _w = replay_world()?
+            let root = ".build/test-replay-files"
+            let _ = (try std.sys.Fs.remove_tree(root)).ok()
+            std.sys.Fs.make_dir_all("$root/replays")?
+            write_text("$root/replays/r1.json", "{\"kind\":\"chat\",\"id\":\"s1\",\"replies\":[{\"prompt\":\"Say hello\",\"delay_ms\":4000,\"reply\":{\"kind\":\"said\",\"text\":\"Hi there.\"},\"used\":{\"input\":5,\"cached\":0,\"output\":2,\"first_ms\":10}}]}")?
+            replay_sql("UPDATE queue_controls SET time_scale = 0.5")?
+            let at = brain_replay_begin(replay_turn(), 100_000, "$root/replays", 0.0)
+            assert at == 102_000
+            let got = brain_replay_reply(replay_turn(), at, "$root/replays", 0.0)
+            match got.reply { .Said { text } => assert text == "Hi there.", _ => assert false }
+            assert got.used.output == 2
+        }
+    }
+}
+
+test "an exported chat seeds a replay database and its turn waits" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = ops_dir("export")?
+        provide { SqliteData("$root/app.db") } {
+            let _w = ops_world()?
+            replay_sql("INSERT INTO chats (id, space, title, created_by, created_at, updated_at) VALUES (101, 'mock/delivery', 'Export me', 'ann', 1000, 1000)")?
+            replay_sql("INSERT INTO chat_participants (chat_id, username, seat) VALUES (101, 'ann', 0)")?
+            replay_sql("INSERT INTO chat_events (chat_id, kind, payload, occurred_at) VALUES (101, 'user', '{\"content\":\"Hello?\"}', 1000), (101, 'assistant', '{\"content\":\"Hi there.\"}', 4000)")?
+        }
+        let c = Cli {}
+        c.root = root.clone()
+        provide { SqliteData("$root/app.db") } { assert export_in(c, "101")? == "$root/replays/101.json" }
+        let text = std.sys.Fs.read_text("$root/replays/101.json") ?? ""
+        assert text.contains("Hi there.") && text.contains("\"prompt\":\"Hello?\"") && text.contains("\"delay_ms\":3000")
+        provide { SqliteData("$root/replay.db") } {
+            let w2 = ops_world()?
+            assert w2.seed_replays(root.clone())?
+            assert replay_is("SELECT count(*) FROM chats")? == "1"
+            assert replay_is("SELECT state FROM chats")? == "running"
+            assert replay_is("SELECT payload FROM chat_events WHERE kind = 'user'")?.contains("Hello?")
+        }
+    }
+}
+
+// Moved from replay.blood in Goal Charlie: only tests reach the ModeBrain-shaped real/replay entry points now;
+// the live engine (engine4.blood) has its own real reply. Kept here so their parsing stays covered.
+
+priv fn soul_of(session: str) -> str needs { Data } {
+    match (try ask_now("SELECT coalesce(a.soul, '') FROM conversation c LEFT JOIN agents a ON lower(a.name) = lower(coalesce(c.agent, '')) WHERE c.id = ?", [t(session)])) {
+        .Ok(rows) if !rows.is_empty() => cell_str(rows[0][0]),
+        _ => "",
+    }
+}
+
+/// One real answer: build messages from the session transcript, ask the gateway, and shape the result to the turn.
+/// The messages for one real answer: the agent's soul, then the transcript as roles.
+priv fn real_messages(turn: Turn, mut h: vein.Heap) -> Vec<vein.Val> needs { Data } {
+    let msgs: Vec<vein.Val> = []
+    let soul = soul_of(turn.session)
+    if !soul.is_empty() { msgs.push(pack(mut h, [("role", h.str("system")), ("content", h.str(soul))])) }
+    let nodes = match (try ask_now("SELECT kind, coalesce(content, ''), coalesce(payload, ''), coalesce(tool_name, ''), coalesce(tool_call_id, '') FROM nodes WHERE conversation_id = ? ORDER BY seq", [t(turn.session)])) { .Ok(r) => r, .Err(_) => [] }
+    for r in nodes {
+        let kind = cell_str(r[0])
+        let content = cell_str(r[1])
+        match kind {
+            "user" => msgs.push(pack(mut h, [("role", h.str("user")), ("content", h.str(content))])),
+            "assistant" => msgs.push(pack(mut h, [("role", h.str("assistant")), ("content", h.str(content))])),
+            "tool_call" => msgs.push(pack(mut h, [("role", h.str("assistant")), ("content", h.str(content))])),
+            "tool_result" => msgs.push(pack(mut h, [("role", h.str("tool")), ("tool_call_id", h.str(cell_str(r[4]))), ("content", h.str(content))])),
+            _ => {}
+        }
+    }
+    if msgs.is_empty() { msgs.push(pack(mut h, [("role", h.str("user")), ("content", h.str(turn.prompt.clone()))])) }
+    msgs
+}
+
+/// The one tool a coordinator may call: choose the next stage.
+priv fn transit_tool(turn: Turn, mut h: vein.Heap) -> vein.Val {
+    let stages: Vec<vein.Val> = []
+    for wname in turn.ways { stages.push(h.str(wname)) }
+    let params = pack(mut h, [("type", h.str("object")), ("properties", pack(mut h, [("stage", pack(mut h, [("type", h.str("string")), ("enum", h.list(stages))])), ("prompt", pack(mut h, [("type", h.str("string"))]))])), ("required", h.list([h.str("stage"), h.str("prompt")]))])
+    pack(mut h, [("type", h.str("function")), ("function", pack(mut h, [("name", h.str("factory__transit_blueprint")), ("description", h.str("Choose the next stage of the blueprint workflow and prompt its worker.")), ("parameters", params)]))])
+}
+
+priv fn judged_reply(turn: Turn, content: str, used: Used) -> Heard {
+    for lab in turn.labels { if content.contains(lab) { return Heard { reply: .Judged { label: lab.clone(), why: content.clone() }, used } } }
+    Heard { reply: .Judged { label: turn.labels[0].clone(), why: content.clone() }, used }
+}
+
+priv fn suggests_reply(mut h: vein.Heap, content: str, used: Used) -> Heard {
+    let list: Vec<(str, str)> = []
+    let slice: str = match (try content.find("[")) {
+        .Ok(i) => match (try content.rfind("]")) { .Ok(j) => if j > i { content[i..j + 1].clone() } else { "" }, .Err(_) => "" },
+        .Err(_) => "",
+    }
+    if !slice.is_empty() {
+        let parsed = match (try h.parse(slice.clone())) { .Ok(a) => a, .Err(_) => vein.Val.Null }
+        if parsed is .List { .. } {
+            for i in 0..parsed.len() {
+                let it = h.at(parsed, i)
+                if it is .Obj { .. } { list.push((field_or(h, it, "problem", content), field_or(h, it, "solution", content))) }
+                else { list.push((h.text_of(it), h.text_of(it))) }
+            }
+        }
+    }
+    if list.is_empty() { list.push((content.clone(), content.clone())) }
+    Heard { reply: .Suggests { list }, used }
+}
+
+/// One real answer: build messages from the session transcript, ask the gateway, and shape the result to the turn.
+pub fn brain_real_reply(turn: Turn, aigw: str) -> Heard needs { Data, http.Client, std.sys.Stdio } {
+    let h = vein.Heap.new()
+    let model = if turn.model.is_empty() { first_model(aigw, mut h) } else { turn.model.clone() }
+    let pairs: Vec<(str, vein.Val)> = [("model", h.str(model)), ("messages", h.list(real_messages(turn, mut h)))]
+    if !turn.ways.is_empty() { pairs.push(("tools", h.list([transit_tool(turn, mut h)]))) }
+    let text = aigw_do(aigw, .Post, "/chat/completions", h.json_str(pack(mut h, pairs)))
+    if text.is_empty() {
+        std.sys.Stdio.eprintln("the model gateway at $aigw did not answer")
+        return Heard { reply: .Said { text: "[the model gateway did not answer]" }, used: Used {} }
+    }
+    let resp = h.parse(text) ?? vein.Val.Null
+    let msg = h.field(h.at(h.field(resp, "choices"), 0), "message")
+    let content = h.field_str(msg, "content")
+    let used = real_used(h, resp)
+    if !turn.labels.is_empty() { return judged_reply(turn, content, used) }
+    if !turn.failing.is_empty() { return suggests_reply(mut h, content, used) }
+    if !turn.ways.is_empty() { return transit_reply(turn, mut h, msg, content, used) }
+    Heard { reply: .Said { text: content }, used }
+}
+
+
+pub fn brain_replay_begin(turn: Turn, now: i64, dir: str, scale: f64) -> i64 needs { Data, std.sys.Fs, std.sys.Stdio } {
+    match replay_hit(turn, dir, scale) { .Some(hit) => now + hit.0, .None => now + 1_000 }
+}
+

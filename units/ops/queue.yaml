@@ -1,0 +1,68 @@
+api: queue
+base: /api/queue
+doc: 'The global queue controls (one row): pause, concurrency, submission rate, replay time scale.'
+needs: user
+errors: {}
+routes:
+  get:
+    get: ''
+    doc: The queue controls.
+    tool: true
+    one: true
+    sql:
+    - SELECT * FROM queue_controls WHERE id = 1
+    out:
+      ..: queue_controls
+  update:
+    patch: ''
+    doc: Changes queue controls (omitted fields keep their values).
+    tool: true
+    touches: [queue]
+    one: true
+    in:
+      paused:
+        type: bool
+      max_concurrent:
+        type: int
+      mock_per_minute:
+        type: num
+      time_scale:
+        type: num
+    sql:
+    - UPDATE queue_controls SET paused = coalesce(:paused, paused), max_concurrent = coalesce(:max_concurrent, max_concurrent), mock_per_minute = coalesce(:mock_per_minute, mock_per_minute), time_scale = coalesce(:time_scale, time_scale), updated_at = :now WHERE id = 1
+    - SELECT * FROM queue_controls WHERE id = 1
+    out:
+      ..: queue_controls
+  nuke:
+    post: /nuke
+    doc: Deletes every row in every table that holds replay/run output (the schema and the YAML files stay; queue_controls, devices, pats and audit_logs keep their rows so the session stays signed in). The replay feeder resumes from the empty database at mock_per_minute.
+    tool: true
+    needs: admin
+    touches: [queue, tasks, chats, workflows, notices, spaces, agents, lists, blueprints, automations, sandboxes, judgements, suggestions, benchmarks, pull_requests, artifacts, auth]
+    run: ops.nuke
+    out:
+      deleted: bool
+  burst:
+    post: /burst
+    doc: Begins many chats and workflow runs at once (load testing). Each chat gets the space's first agent and a first message; each run starts from `workflow` (or the space's first blueprint).
+    tool: true
+    needs: user
+    touches: [queue, tasks, chats, workflows]
+    run: ops.burst
+    in:
+      chats:
+        type: int
+        default: 0
+      runs:
+        type: int
+        default: 0
+      workflow:
+        type: str
+        default: ''
+      space:
+        type: str
+        default: ''
+    out:
+      chats: int
+      runs: int
+      workflow: str

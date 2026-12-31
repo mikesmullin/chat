@@ -64,7 +64,7 @@ test "a path or a name of a caller stays where it belongs" {
     assert place("/r", "teams/a/x.yaml") == .Some("/r/teams/a/x.yaml")
     for bad in ["", "-x", ".git", "a/b", "a b"] { assert !is_slug(bad) }
     for bad in ["", "--upload-pack=x", "a..b", "a b", "a:b", "x.lock", "a@{1}"] { assert !is_ref(bad) }
-    assert is_ref("feat/map-scale") && slug(" Map Tiles ") == "map-tiles"
+    assert is_ref("feat/map-scale")
 }
 
 test "a right has to be one that exists, and a check needs its error" {

@@ -74,8 +74,9 @@ template: |
       <div class="cp-list">
         <button :for="o, i in hits" :key="o.value" type="button" class="cp-row {i == aim ? 'is-aim' : ''}" @click="pick(o)" @enter="hover(i)">
           <KanbanState :if="o.kanban" state={o.kanban} size={16}/>
-          <i :if="!o.kanban && o.icon" class="ph ph-{o.icon} cp-icon"/>
-          <span class="cp-label">{o.label ?? o.value}<span :if="o.sub" class="cp-sub"> &gt; {o.sub}</span></span>
+          <CycleState :if="!o.kanban && o.icon == 'workflow'" tone="idle" title="Workflow"/>
+          <i :else :if="!o.kanban && o.icon" class="ph ph-{o.icon} cp-icon"/>
+          <span class="cp-label">{o.label ?? o.value}<i :if="o.sub" class="ph ph-caret-right cp-sep"/><span :if="o.sub" class="{o.sub_bold ? 'cp-sub cp-sub-bold' : 'cp-sub'}">{o.sub}</span></span>
           <i :if="multi ? contains(on, o.value) : o.value == value" class="ph ph-check cp-check"/>
           <span :if="i < 9" class="cp-key">{i + 1}</span>
         </button>
@@ -106,7 +107,7 @@ css: |
     font-family: var(--sans); font-size: 15px; line-height: 1.4; outline: none; padding: 0;
   }
   .cp-search input::placeholder { color: var(--gray-dim); opacity: 1; }
-  .cp-list { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; }
+  .cp-list { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; max-height: min(64vh, 520px); overflow-y: auto; }
   .cp-row {
     display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px;
     border: 0; border-radius: 8px; background: transparent; color: var(--muted);
@@ -116,7 +117,9 @@ css: |
   .cp-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .cp-icon { font-size: 16px; flex: 0 0 auto; }
   .cp-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cp-sep { font-size: 11px; color: var(--gray-dim); margin: 0 4px; vertical-align: -1px; }
   .cp-sub { color: var(--gray-dim); }
+  .cp-sub-bold { color: var(--text); font-weight: 700; }
   .cp-check { font-size: 14px; flex: 0 0 auto; }
   .cp-key {
     flex: 0 0 auto; min-width: 22px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px;
@@ -125,7 +128,7 @@ css: |
   .cp-empty { margin: 0; padding: 14px 10px; color: var(--gray-dim); font-size: 13px; }
 states:
   - {name: Status, props: {context: "RUN-15224 Rewrite the migration runner on mobile", placeholder: "Change status…", value: "in-review", options: [{value: backlog, label: Backlog, icon: circle-dashed}, {value: todo, label: Todo, icon: circle}, {value: in-progress, label: "In Progress", icon: circle-half}, {value: in-review, label: "In Review", icon: check-circle}, {value: done, label: Done, icon: check-fat}, {value: canceled, label: Canceled, icon: x-circle}, {value: duplicate, label: Duplicate, icon: copy}]}}
-  - {name: Filter, props: {context: Chats, placeholder: "Filter chats…", value: chat, options: [{value: chat, label: Chats, icon: chat-circle}, {value: cycle, label: Coordinators, icon: flow-arrow}, {value: stage, label: Workers, icon: robot}, {value: job, label: Jobs, icon: briefcase}, {value: measure, label: Quality, icon: scales}, {value: "", label: All, icon: list-checks}]}}
+  - {name: Filter, props: {context: Chats, placeholder: "Filter chats…", value: chat, options: [{value: chat, label: Chats, icon: chat-circle}, {value: cycle, label: Coordinators, icon: workflow}, {value: stage, label: Workers, icon: robot}, {value: job, label: Jobs, icon: briefcase}, {value: measure, label: Quality, icon: scales}, {value: "", label: All, icon: list-checks}]}}
   - {name: Empty, props: {context: Chats, placeholder: "Filter chats…", options: []}}
   - {name: Closed, props: {context: Chats, placeholder: "Filter chats…", open: false, options: [{value: chat, label: Chats, icon: chat-circle}]}}
   - {name: Multi, props: {context: Columns, placeholder: "Show columns…", multi: true, on: [todo, doing, review, done], options: [{value: backlog, label: Backlog, kanban: 'backlog'}, {value: todo, label: Todo, kanban: 'todo'}, {value: doing, label: Doing, kanban: 'doing'}, {value: review, label: Review, kanban: 'review'}, {value: done, label: Done, kanban: 'done'}]}}

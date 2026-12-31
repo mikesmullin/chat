@@ -1,0 +1,28 @@
+table: audit_logs
+group: People
+doc: The audit_logs table.
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  acted_at:
+    type: int
+    not_null: true
+    doc: when
+  acted_by:
+    type: text
+    not_null: true
+    doc: which user did it
+  acted_as:
+    type: text
+    doc: who they masqueraded/acted as
+  action:
+    type: text
+    not_null: true
+    doc: What they did.
+  detail:
+    type: text
+    not_null: true
+    default: ''
+    doc: To what.

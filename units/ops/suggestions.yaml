@@ -1,0 +1,67 @@
+api: suggestions
+base: /api/suggestions
+doc: 'Suggestions: text outputs of self-improvement runs.'
+needs: user
+errors: {}
+routes:
+  list:
+    get: ''
+    doc: Every suggestion, newest first.
+    tool: true
+    in:
+      limit:
+        type: int
+        default: 200
+    sql:
+    - SELECT * FROM suggestions ORDER BY id DESC LIMIT :limit
+    out:
+    - ..: suggestions
+  get:
+    get: /{id}
+    doc: One suggestion by id.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    sql:
+    - SELECT * FROM suggestions WHERE id = :id
+    out:
+      ..: suggestions
+  review:
+    patch: /{id}
+    doc: Sets a suggestion status (review, approved, rejected). Applying it (spawning a workflow run) is an engine operation.
+    tool: true
+    touches: [suggestions]
+    in:
+      id:
+        type: int
+        required: true
+      status:
+        type: enum
+        options:
+        - review
+        - approved
+        - rejected
+        required: true
+    one: true
+    sql:
+    - UPDATE suggestions SET status = :status, updated_at = :now WHERE id = :id
+    - SELECT * FROM suggestions WHERE id = :id
+    out:
+      ..: suggestions
+  apply:
+    post: /{id}/apply
+    doc: 'Applies a suggestion: spawns a workflow run whose first prompt is the suggestion text.'
+    tool: true
+    touches: [suggestions]
+    run: ops.apply_suggestion
+    status: 201
+    in:
+      id:
+        type: int
+        required: true
+    out:
+      suggestion_id: int
+      workflow_run_id: int

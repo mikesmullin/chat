@@ -8,6 +8,7 @@ props:
   title: {type: str, doc: What it says on hover.}
 template: |
   <svg class="pie-ring" viewBox="0 0 16 16" aria-hidden="true" title={title} style="{color ? 'color:' + color : ''}">
+    <title :if="title">{title}</title>
     <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="2" pathLength="1"/>
     <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2" pathLength="1" stroke-linecap="round" transform="rotate(-90 8 8)" stroke-dasharray="{fraction} 1"/>
   </svg>

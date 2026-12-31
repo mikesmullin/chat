@@ -1,0 +1,31 @@
+api: judgements
+base: /api/judgements
+doc: 'Judgements: evaluation jobs and their score outputs (one row is both).'
+needs: user
+errors: {}
+routes:
+  list:
+    get: ''
+    doc: Every judgement row, newest first.
+    tool: true
+    in:
+      limit:
+        type: int
+        default: 200
+    sql:
+    - SELECT * FROM judgements ORDER BY id DESC LIMIT :limit
+    out:
+    - ..: judgements
+  get:
+    get: /{id}
+    doc: One judgement by id.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    sql:
+    - SELECT * FROM judgements WHERE id = :id
+    out:
+      ..: judgements

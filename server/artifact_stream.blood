@@ -1,0 +1,52 @@
+/// Streams large artifact files without holding the whole body in a worker reply.
+/// A file route stays on the reactor (`RouteKind.Sse`) and answers with `hyper.chunks`; this
+/// layer keeps the open ranges and reads one part at a time as the caller consumes it.
+namespace harness
+
+pub shareable service ArtifactFiles {
+    /// Starts a stream of `path` over `from..to` and returns its id.
+    fn open(path: str, from: u64, to: u64) -> u64
+}
+
+priv struct StreamFile {
+    pub path: str
+    pub offset: u64
+    pub end: u64
+}
+
+const STREAM_CHUNK: u64 = 65_536
+
+pub layer ArtifactFilesLive: ArtifactFiles, hyper.Source needs { std.sys.Fs } {
+    let files: std.sync.Shared<std.sync.Mutex<Map<u64, StreamFile>>> = std.sync.Shared.new_mutex<Map<u64, StreamFile>>(Map.new())
+    let seq: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+
+    fn open(path: str, from: u64, to: u64) -> u64 {
+        let id = seq.fetch_add(1, .SeqCst) + 1
+        std.sync.Shared.with_mutex(files, { mut m => m.insert(id, StreamFile { path: path.clone(), offset: from, end: to }) })
+        id
+    }
+
+    fn pull(id: u64, mut out: std.bytes.Bytes) -> http.PullStep {
+        let maybe = std.sync.Shared.with_mutex(files, { m => m.get_cloned(id) })
+        let .Some(st) = maybe else { return .Done }
+        if st.offset >= st.end { let _ = std.sync.Shared.with_mutex(files, { mut m => m.remove(id) }); return .Done }
+        let want = std.num.min<u64>(STREAM_CHUNK, st.end - st.offset)
+        let opened = try std.sys.Fs.open(st.path.clone(), .ReadNonBlockNoFollow)
+        let .Ok(fd) = move opened else { return .Abort }
+        let chunk = std.bytes.Bytes.new()
+        let got = std.sys.Fs.read_at(fd, st.offset, want, mut chunk) ?? 0
+        std.sys.Fs.close_quiet(move fd)
+        if got == 0 { return .Abort }
+        out.push_bytes(chunk.view_of())
+        let next = st.offset + got
+        if next >= st.end {
+            let _ = std.sync.Shared.with_mutex(files, { mut m => m.remove(id) })
+            .Done
+        } else {
+            std.sync.Shared.with_mutex(files, { mut m => m.insert(id, StreamFile { path: st.path.clone(), offset: next, end: st.end }) })
+            .More
+        }
+    }
+
+    fn closed(id: u64) { let _ = std.sync.Shared.with_mutex(files, { mut m => m.remove(id) }) }
+}

@@ -1,84 +1,85 @@
 page: org
-doc: "The teams and their activities as a chart. One tile per activity, with what it is doing today."
+doc: "Spaces grouped by team, one tile per activity: its agents and what is moving there today."
 state:
-  teams: {}
+  spaces: {}
   rail_w: "$route.kept.railW ?? 240"
-  ss_team: ""
-  ss_activity: ""
+  ss_space: "$route.kept.ssSpace ?? \"\""
   me: {}
   people: {}
   sw: {}
   lo: {}
-  chart: {}
   agents: {}
   boxes: {}
-  sessions: {}
+  tasks: {}
+  chats: {}
+  runs: {}
 derive:
-  rows: "chart.data ?? []"
-  total_agents: "sum(map(rows, r => r.agents ?? 0))"
-  waiting: "sum(map(rows, r => r.tasks_review ?? 0))"
-  shown: "rows"
+  rows: "map(spaces.data ?? [], d => {team: d.metadata.team ?? '', slug: d.metadata.name, activity: d.metadata.displayName || d.metadata.name, space: ((d.metadata.team ?? '') ? d.metadata.team + '/' + d.metadata.name : d.metadata.name), agents: len(filter(agents.data ?? [], a => a.metadata.space == ((d.metadata.team ?? '') ? d.metadata.team + '/' + d.metadata.name : d.metadata.name))), tasks_review: len(filter(tasks.data ?? [], t => t.space == ((d.metadata.team ?? '') ? d.metadata.team + '/' + d.metadata.name : d.metadata.name) && t.kanban == 'review')), runs_running: len(filter(runs.data ?? [], r => r.space == ((d.metadata.team ?? '') ? d.metadata.team + '/' + d.metadata.name : d.metadata.name) && r.state == 'running')), runs_done: len(filter(runs.data ?? [], r => r.space == ((d.metadata.team ?? '') ? d.metadata.team + '/' + d.metadata.name : d.metadata.name) && r.state == 'success')), tasks_running: len(filter(tasks.data ?? [], t => t.space == ((d.metadata.team ?? '') ? d.metadata.team + '/' + d.metadata.name : d.metadata.name) && t.kanban == 'doing')), tasks_done: len(filter(tasks.data ?? [], t => t.space == ((d.metadata.team ?? '') ? d.metadata.team + '/' + d.metadata.name : d.metadata.name) && t.kanban == 'done')), chats_running: len(filter(chats.data ?? [], c => c.space == ((d.metadata.team ?? '') ? d.metadata.team + '/' + d.metadata.name : d.metadata.name) && c.state == 'running')), chats_done: len(filter(chats.data ?? [], c => c.space == ((d.metadata.team ?? '') ? d.metadata.team + '/' + d.metadata.name : d.metadata.name) && c.state == 'success')), latest: (filter(chats.data ?? [], c => c.space == ((d.metadata.team ?? '') ? d.metadata.team + '/' + d.metadata.name : d.metadata.name))[0] ?? {}).title ?? ''})"
+  filtered: "ss_space ? filter(rows, r => r.space == ss_space) : rows"
+  total_agents: "sum(map(filtered, r => r.agents ?? 0))"
+  waiting: "sum(map(filtered, r => r.tasks_review ?? 0))"
+  shown: "filtered"
   teams_shown: "uniq(map(shown, r => r.team))"
   box_state: "parse('{' + join(map(boxes.data.boxes ?? [], b => json(b.id) + ':' + json(b.state)), ',') + '}')"
-  agents_of: "map(agents.data ?? [], a => a)"
-  failed: "find([chart, agents, boxes], x => x.ok == false)"
+  failed: "find([spaces, agents, boxes, tasks, chats, runs], x => x.ok == false)"
 on:
   rail: |
     keep {railW: event.w}
     set rail_w = event.w
   scope: |
-    keep {ssTeam: event.team, ssActivity: event.activity}
-    set ss_team = event.team
-    set ss_activity = event.activity
+    keep {ssSpace: event.space}
+    set ss_space = event.space
   switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
-  sw_done: "when sw.ok: go '/'"
+  sw_done: "when sw.ok: go '/overview'"
   logout: "call auth_logout -> lo"
   lo_done: "go '/login'"
+  go_login: "go '/login'"
+  load_all: |
+    call spaces_list -> spaces
+    call agents_list -> agents
+    call sandboxes_list -> boxes
+    call tasks_list {limit: 500} -> tasks
+    call chats_list {limit: 500} -> chats
+    call workflows_list {limit: 200} -> runs
   load: |
     title 'Org Chart'
     set rail_w = $route.kept.railW ?? 240
-    set ss_team = $route.kept.ssTeam ?? ""
-    set ss_activity = $route.kept.ssActivity ?? ""
+    set ss_space = $route.kept.ssSpace ?? ""
     call auth_me -> me
-    call people_list -> people
-    call teams_list {all: true} -> teams
-    call org_chart -> chart
-    call agents_list -> agents
-    call sandboxes_list -> boxes
-    call sessions_list {limit: 1000} -> sessions
+    call users_list -> people
+    after 0 load_all
   live: |
-    when event.topic == 'all' || event.topic == 'queue' || event.topic == 'tasks' || event.topic == 'sessions': call org_chart -> chart
-    when event.topic == 'all' || event.topic == 'sessions': call sessions_list {limit: 1000} -> sessions
-    when event.topic == 'all' || event.topic == 'sandboxes': call sandboxes_list -> boxes
+    when event.topic == 'all' || event.topic == 'tasks' || event.topic == 'chats' || event.topic == 'workflows' || event.topic == 'spaces' || event.topic == 'agents' || event.topic == 'sandboxes': after 0 load_all
 template: |
   <div class="page">
-    <SideRail page="org" teams={teams.data ?? []} width={rail_w} @resize="rail" team={ss_team} activity={ss_activity} @scope="scope" user={me.data.display_name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @logout="logout"/>
+    <SideRail page="org" spaces={spaces.data ?? []} width={rail_w} @resize="rail" space={ss_space} @scope="scope" user={me.data.name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @signin="go_login" @logout="logout"/>
     <div class="main">
     <div class="body">
       <header class="head">
-        <h1>Org chart</h1>
+        <h1>Spaces</h1>
         <p>{len(teams_shown)} teams · {len(rows)} activities · {count(total_agents)} agents</p>
         <span class="waiting"><i class="ph ph-circle-dot"/> {count(waiting)} waiting in Review</span>
       </header>
       <p :if="failed" class="bad">{failed.data.detail ?? 'The server does not answer.'} {failed.data.fix}</p>
       <div :for="team in teams_shown" :key="team" class="team">
-        <div class="team-head"><h2>{team}</h2><span>{count(sum(map(filter(shown, r => r.team == team), r => r.agents ?? 0)))} agents</span></div>
+        <div class="team-head"><h2>{team || '—'}</h2><span>{count(sum(map(filter(shown, r => r.team == team), r => r.agents ?? 0)))} agents</span></div>
         <div class="tiles">
           <section :for="r in filter(shown, x => x.team == team)" :key="r.slug" class="tile">
-            <header><span class="tile-icon"><i class="ph ph-squares-four"/></span><div><h3>{r.activity}</h3><p>{r.team} · {count(r.agents ?? 0)} agents</p></div></header>
-            <div class="tile-agents"><i :for="a in filter(agents_of, x => x.team == r.team && lower(x.activity) == lower(r.slug))" :key="a.id" class="ph ph-{a.icon || 'robot'}" style="color: {a.accent_color || '#a78bfa'}"/><span :if="len(filter(agents_of, x => x.team == r.team && lower(x.activity) == lower(r.slug))) > 8">+{len(filter(agents_of, x => x.team == r.team && lower(x.activity) == lower(r.slug))) - 8}</span></div>
+            <header><span class="tile-icon"><i class="ph ph-squares-four"/></span><div><h3>{r.activity}</h3><p>{r.space} · {count(r.agents ?? 0)} agents</p></div></header>
+            <div class="tile-agents"><i :for="a in filter(agents.data ?? [], x => x.metadata.space == r.space)" :key="a.metadata.name" class="ph ph-{a.spec.icon || 'robot'}" style="color: {a.spec.accent_color || '#a78bfa'}"/><span :if="len(filter(agents.data ?? [], x => x.metadata.space == r.space)) > 8">+{len(filter(agents.data ?? [], x => x.metadata.space == r.space)) - 8}</span></div>
             <div class="tile-stats">
-              <p><span class="dot run"/> {count(r.cycles_running ?? 0)} cycles running · {count(r.cycles_done ?? 0)} done today</p>
+              <p><span class="dot run"/> {count(r.runs_running ?? 0)} runs running · {count(r.runs_done ?? 0)} done</p>
               <p><span class="dot run"/> {count(r.tasks_running ?? 0)} tasks running · {count(r.tasks_done ?? 0)} done today</p>
               <p><span class="dot run"/> {count(r.chats_running ?? 0)} chats running · {count(r.chats_done ?? 0)} done today</p>
-              <p :if="len(uniq(map(filter(sessions.data ?? [], s => s.team == r.team && lower(s.activity ?? '') == lower(r.slug) && s.sandbox), s => s.sandbox)))"><span class="dot run"/> {count(len(filter(uniq(map(filter(sessions.data ?? [], s => s.team == r.team && lower(s.activity ?? '') == lower(r.slug) && s.sandbox), s => s.sandbox)), id => contains(['ready', 'starting'], get(box_state, id) ?? ''))))} sandboxes running · {count(len(uniq(map(filter(sessions.data ?? [], s => s.team == r.team && lower(s.activity ?? '') == lower(r.slug) && s.sandbox), s => s.sandbox))) - len(filter(uniq(map(filter(sessions.data ?? [], s => s.team == r.team && lower(s.activity ?? '') == lower(r.slug) && s.sandbox), s => s.sandbox)), id => contains(['ready', 'starting'], get(box_state, id) ?? ''))))} stopped</p>
+              <p :if="len(uniq(map(filter(agents.data ?? [], x => x.metadata.space == r.space && x.spec.sandbox_id), x => x.spec.sandbox_id)))"><span class="dot run"/> {count(len(filter(uniq(map(filter(agents.data ?? [], x => x.metadata.space == r.space && x.spec.sandbox_id), x => x.spec.sandbox_id)), id => contains(['ready', 'starting'], get(box_state, id) ?? ''))))} sandboxes running · {count(len(uniq(map(filter(agents.data ?? [], x => x.metadata.space == r.space && x.spec.sandbox_id), x => x.spec.sandbox_id))) - len(filter(uniq(map(filter(agents.data ?? [], x => x.metadata.space == r.space && x.spec.sandbox_id), x => x.spec.sandbox_id)), id => contains(['ready', 'starting'], get(box_state, id) ?? ''))))} stopped</p>
+              <p :if="len(filter(people.data ?? [], u => contains(u.spaces ?? [], r.space)))"><span class="dot run"/> {count(len(filter(people.data ?? [], u => contains(u.spaces ?? [], r.space))))} members</p>
             </div>
             <p :if="r.latest" class="tile-latest"><i class="ph ph-chat-circle"/><span>{slice(r.latest, 0, 60)}{len(r.latest) > 60 ? '…' : ''}</span></p>
-            <p :else class="tile-latest none">No assistant answer yet.</p>
+            <p :else class="tile-latest none">No chat yet.</p>
           </section>
         </div>
       </div>
-      <p :if="chart.ok && !len(shown)" class="none">No activity fits.</p>
+      <p :if="spaces.ok && !len(shown)" class="none">No space fits. Spaces are YAML files (kind: Space).</p>
     </div>
     </div>
   </div>

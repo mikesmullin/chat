@@ -7,6 +7,7 @@ props:
   task: {type: obj, required: true, doc: "{id, summary, kanban, error, error_message, last_transition_at, team, factory, project, external_key, stage, agent, stage_done, stage_total, turn_id, held}, as GET /api/tasks/board has it."}
   agents: {type: obj, default: {}, doc: "The look of agents by handle, each {icon, accent}, for the Presence of the agent that works on the task."}
   plan_total: {type: num, default: 0, doc: "How many root stages the blueprint of this task has, from the board page. 0 when unknown."}
+  stage_progress: {type: num, default: 0, doc: "Live stage progress 0..1 ((now - started_at) / last_elapsed_ms); when > 0 it drives the bar instead of the stage count."}
   selected: {type: bool, doc: Its details are open.}
 emits:
   open: "{id}"
@@ -17,8 +18,8 @@ derive:
   total: "plan_total > 0 ? plan_total : (task.stage_total ?? 0)"
   show_progress: "task.kanban == 'doing' && total > 1"
   stage_no: "min(total, (task.stage_done ?? 0) + 1)"
-  progress: "total ? round(100 * stage_no / total) : 0"
-  seats: "task.agent ? [{kind: 'agent', handle: task.agent, icon: (agents[task.agent] ?? {}).icon, accentColor: (agents[task.agent] ?? {}).accent}] : []"
+  progress: "stage_progress > 0 ? round(stage_progress * 100) : (total ? round(100 * stage_no / total) : 0)"
+  seats: "task.delegate_agent ? [{kind: 'agent', handle: task.delegate_agent, icon: (agents[task.delegate_agent] ?? {}).icon, accentColor: (agents[task.delegate_agent] ?? {}).accent}] : []"
 on:
   open: "emit open {id: task.id}"
 template: |
@@ -26,7 +27,7 @@ template: |
     <button type="button" class="kc-body">
       <span class="kc-title">{title}</span>
       <span :if="task.error" class="kc-error">{task.error_message || 'It failed.'}</span>
-      <span :if="show_progress" class="kc-progress"><span class="kc-bar"><span style="width:{progress}%"/></span></span>
+      <span :if="show_progress || stage_progress > 0" class="kc-progress"><span class="kc-bar"><span style="width:{progress}%"/></span></span>
       <span :if="task.held" class="kc-held"><i class="ph ph-pause"/>paused</span>
       <span :if="ticket || len(seats)" class="kc-foot"><span :if="ticket" class="kc-ticket">{ticket}</span><span :if="len(seats)" class="kc-presence"><Presence participants={seats} agents={agents} cap={4} compact/></span></span>
     </button>

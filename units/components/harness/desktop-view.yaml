@@ -7,8 +7,9 @@ props:
   control: {type: bool, doc: In full size. Only one or a few at once.}
   ready: {type: bool, default: true, doc: "A desktop that is not ready has no picture yet."}
   why: {type: str, default: The desktop is starting…, doc: What to say while it is not ready.}
+  fill: {type: bool, default: false, doc: Fill the parent box (letterboxing the picture) instead of its own 16/10 aspect ratio.}
 template: |
-  <div class="dv {control ? 'is-full' : ''}">
+  <div class="dv {control ? 'is-full' : ''} {fill ? 'is-fill' : ''}">
     <canvas :if="ready && control" :key="'full ' + id" class="dv-pic" tabindex="0" width="1280" height="800" aria-label="The desktop of {id}. It takes the mouse and the keyboard." data-screen="/api/sandboxes/{id}/open"/>
     <img :if="ready && !control" :key="'small ' + id" class="dv-pic" alt="The desktop of {id}" data-live="/api/sandboxes/{id}/picture"/>
     <p class="dv-note"><i class="ph ph-desktop"/><span :if="!ready">{why}</span><span :if="ready" class="dv-wait">Connecting to the desktop…</span><span :if="ready" class="dv-lost">The desktop does not answer. It tries again.</span><span :if="ready" class="dv-refused">You may not control this desktop. Ask an admin for the right sandbox.create, or sign in as someone who has it.</span></p>
@@ -16,6 +17,7 @@ template: |
 css: |
   .dv { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; background: #0b0b0d; }
   .dv-pic { position: relative; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; outline: none; }
+  .dv.is-fill { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; }
   .dv.is-full { overflow: visible; height: 100%; aspect-ratio: auto; display: flex; align-items: flex-start; justify-content: center; background: none; }
   .is-full .dv-pic { width: auto; height: auto; max-width: 100%; max-height: 100%; }
   .is-full .dv-pic:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -28,6 +30,7 @@ css: |
   .dv-pic:is([data-state=lost], [data-state=refused]) ~ .dv-note .dv-wait { display: none; }
 states:
   - {name: Small, props: {id: sandbox2-1a2b3c4d}}
+  - {name: Fill, props: {id: sandbox2-1a2b3c4d, fill: true}}
   - {name: Full size, props: {id: sandbox2-1a2b3c4d, control: true}, width: 640px}
   - {name: Starting, props: {id: sandbox2-1a2b3c4d, ready: false}}
   - {name: Failed, props: {id: sandbox2-1a2b3c4d, ready: false, why: The container did not start.}}

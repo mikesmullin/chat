@@ -15,7 +15,8 @@ on:
   pick: emit pick {label}
 template: |
   <button type="button" class="row t-{tone} {selected ? 'on' : ''}" style="padding-left:{8 + depth * 14}px" title={label} @click="pick">
-    <i :if="icon" class="ph ph-{icon}"/>
+    <CycleState :if="icon == 'workflow'" tone="idle" title={label}/>
+    <i :else :if="icon" class="ph ph-{icon}"/>
     <span class="label">{label}</span>
     <span :if="note" class="note">{note}</span>
   </button>

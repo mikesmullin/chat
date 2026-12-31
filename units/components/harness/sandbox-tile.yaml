@@ -21,7 +21,7 @@ on:
   calm: set armed = false
 template: |
   <article class="sbt">
-    <a :if="open" class="sbt-pic" href="/sandboxes?box={box.id}" title="Open it in full size"><DesktopView id={box.id}/><span class="sbt-go"><i class="ph ph-cursor-click"/>Take control</span></a>
+    <a :if="open" class="sbt-pic" href="/sandboxes/{box.id}" title="Open it in full size"><DesktopView id={box.id}/><span class="sbt-go"><i class="ph ph-cursor-click"/>Take control</span></a>
     <div :if="!open && box.desktop" class="sbt-pic {failed ? 'is-collapsed' : ''}"><DesktopView id={box.id} ready={false} why={busy ? 'It is being destroyed…' : failed ? box.error || 'It did not start.' : 'It is starting…'}/></div>
     <div class="sbt-foot">
       <SandboxDot id={box.id} state={box.state}/>

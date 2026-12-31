@@ -1,0 +1,242 @@
+page: workflows
+doc: "Workflow runs and the blueprints they run from. An open run shows its stages, steps and journal; a blueprint can be started here."
+state:
+  spaces: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_space: "$route.kept.ssSpace ?? \"\""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
+  list: {}
+  one: {}
+  blueprints: {}
+  sel: ""
+  tab: ""
+  find: ""
+  limit: 100
+  palette_open: false
+  start_name: ""
+  start_space: ""
+  start_params: "{}"
+  start_prompt: ""
+  started: {}
+  graph: {}
+  source: {}
+  yamlView: false
+  split: 50
+  collapsed: false
+  side: 380
+  s0: 0
+  stopped: {}
+derive:
+  segs: "$route.segments ?? []"
+  route_run: "join(slice(segs, 1, 2), '')"
+  route_start: "route_run == 'start'"
+  route_start_space: "route_start ? replace(join(slice(segs, 2, 3), ''), '~', '/') : ''"
+  route_start_name: "route_start ? join(slice(segs, 3, 4), '') : ''"
+  route_sel: "route_start ? '' : route_run"
+  tab_options: "[{value: '', label: 'All', icon: 'list-checks'}, {value: 'running', label: 'Running', icon: 'play-circle'}, {value: 'queued', label: 'Queued', icon: 'clock'}, {value: 'success', label: 'Done', icon: 'check-circle'}, {value: 'failure', label: 'Failed', icon: 'x-circle'}, {value: 'aborted', label: 'Stopped', icon: 'stop-circle'}]"
+  tab_label: "(find(tab_options, o => o.value == tab) ?? {}).label ?? 'All'"
+  tab_icon: "(find(tab_options, o => o.value == tab) ?? {}).icon ?? 'list-checks'"
+  rows: "filter(list.data ?? [], x => (!ss_space || x.space == ss_space) && (!tab || x.state == tab) && (!find || contains(lower(x.title ?? x.workflow ?? ''), lower(find))))"
+  run: "one.ok && one.data.id == num(sel) ? one.data : null"
+  tones: "{queued: 'idle', pending: 'idle', running: 'working', blocked: 'blocked', posting: 'working', stopping: 'working', success: 'done', failure: 'error', aborted: 'error'}"
+  words: "{queued: 'waits in the queue', running: 'runs', blocked: 'waits for an answer', posting: 'ends', stopping: 'stops', success: 'is done', failure: 'failed', aborted: 'was stopped'}"
+  journal_tail: "slice(run.journal ?? [], len(run.journal ?? []) > 100 ? len(run.journal ?? []) - 100 : 0)"
+  visits: "map(run ? run.tasks ?? [] : [], t => {id: t.id, stage_path: t.stage_path, stage_title: t.stage_title || t.stage_path, worker: t.agent || '', state: t.state, chat_id: t.chat_id, started_at: t.started_at, ended_at: t.ended_at, created_at: t.created_at, last_elapsed_ms: ((find(run.stages ?? [], st => st.stage_path == t.stage_path) ?? {}).last_elapsed_ms ?? 0)})"
+  plan: "graph.ok ? graph.data : {}"
+  log: "flat(map(visits, s => [{id: s.id * 2, stage_name: s.stage_path, kind: 'stage_start', message: s.stage_title, created_at: s.started_at ?? s.created_at}, {id: s.id * 2 + 1, stage_name: s.stage_path, kind: 'stage_end', message: s.stage_title + ': ' + (s.state ?? ''), created_at: s.ended_at ?? s.created_at}]))"
+  yamlText: "source.ok ? source.data.text : ''"
+  bps_here: "filter(blueprints.data ?? [], b => !ss_space || b.metadata.space == ss_space)"
+  bad: "find([list, one, started, stopped], x => x.ok == false)"
+on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssSpace: event.space}
+    set ss_space = event.space
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/overview'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
+  go_login: "go '/login'"
+  load_one: "call workflows_get {id: sel} -> one"
+  one_done: |
+    when one.ok: call blueprints_graph {name: one.data.workflow, run_id: sel} -> graph
+    when one.ok: call blueprints_source {name: one.data.workflow} -> source
+  load: |
+    title 'Workflows'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_space = $route.kept.ssSpace ?? ""
+    set side = num($route.kept.workflowsSideW ?? 380) ?? 380
+    when side < 200 || side > 600: set side = 380
+    call auth_me -> me
+    call users_list -> people
+    call spaces_list -> spaces
+    set sel = route_sel
+    set start_name = route_start_name
+    set start_space = route_start_space
+    when route_start: set start_params = '{}'
+    when route_start: set start_prompt = ''
+    call workflows_list {limit: 100} -> list
+    call blueprints_list -> blueprints
+    when sel: after 0 load_one
+  route: |
+    set sel = route_sel
+    when route_start: set start_name = route_start_name
+    when route_start: set start_space = route_start_space
+    when route_start: set one = {}
+    when route_start: set graph = {}
+    when !route_start: set start_name = ''
+    when sel: call workflows_get {id: sel} -> one
+  live: |
+    when event.topic == 'workflows' || event.topic == 'all': call workflows_list {limit: limit} -> list
+    when (event.topic == 'workflows' || event.topic == 'all') && sel: after 0 load_one
+  open_palette: set palette_open = true
+  close_palette: set palette_open = false
+  tab_pick: |
+    set tab = event.value
+    set palette_open = false
+  type: "set find = event.value"
+  more: "set limit = min(limit + 100, 300)"
+  open: go '/workflows/' + event.id
+  start_for(name, space): |
+    set start_params = '{}'
+    set start_prompt = ''
+    go '/workflows/start/' + replace(space, '/', '~') + '/' + name
+  params_input: "set start_params = event.value"
+  prompt_input: "set start_prompt = event.value"
+  start_run: "call workflows_start {space: start_space, workflow: start_name, params: start_params, prompt: start_prompt} -> started"
+  started_done: |
+    when started.ok: set start_name = ''
+    when started.ok: go '/workflows/' + ((started.data[0] ?? started.data) ?? {}).id
+  stop: "call workflows_stop {id: sel} -> stopped"
+  toggle: "set yamlView = !yamlView"
+  grab: |
+    when event.phase == 'move': set split = min(85, max(15, round(event.part * 100)))
+    when event.phase == 'move' && split <= 20: set collapsed = true
+    when event.phase == 'move' && split >= 25: set collapsed = false
+  gtoggle: |
+    when collapsed && split < 35: set split = 50
+    set collapsed = !collapsed
+  sidegrab: |
+    when event.phase == 'start': set s0 = side
+    when event.phase == 'move': set side = min(600, max(200, s0 + event.dx))
+    when event.phase == 'end': keep {workflowsSideW: side}
+  graph_pick: |
+    when event.path && (find(reverse(visits), v => v.stage_path == event.path && v.chat_id) ?? {}).chat_id: go '/chats/' + (find(reverse(visits), v => v.stage_path == event.path && v.chat_id) ?? {}).chat_id
+  stopped_done: |
+    when stopped.ok: call workflows_list {limit: limit} -> list
+    when stopped.ok: after 0 load_one
+template: |
+  <div class="page">
+    <SideRail page="workflows" spaces={spaces.data ?? []} width={rail_w} @resize="rail" space={ss_space} @scope="scope" user={me.data.name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @signin="go_login" @logout="logout"/>
+    <div class="main">
+    <div class="body {sel ? 'has-one' : ''}" style="--side-w: {side}px">
+      <section class="side">
+        <div class="side-grip" title="drag to resize" @drag="sidegrab"/>
+        <div class="tools"><input class="find" type="search" placeholder="Find a title" aria-label="Find a title" value={find} @input="type"/><div><button type="button" class="kind-pill" aria-haspopup="dialog" @click="open_palette"><i class="ph ph-{tab_icon}"/><span>{tab_label}</span></button></div></div>
+        <p :if="bad" class="bad">{bad.data.detail ?? 'The server does not answer.'} {bad.data.fix}</p>
+        <div class="rows">
+          <CycleRow :for="c in rows" :key="c.id" cycle={c} selected={num(sel) == c.id} now={$now} @open="open"/>
+          <p :if="list.ok && !len(rows)" class="none">{find || tab ? 'No run fits.' : 'No run yet. Start one from a blueprint below.'}</p>
+          <button :if="len(rows) >= limit && limit < 300" type="button" class="quiet more" @click="more">Show more</button>
+        </div>
+        <div class="bp-foot">
+          <p class="sec-title">Workflows</p>
+          <div :for="b in bps_here" :key="b.metadata.space + '/' + b.metadata.name" class="bp-row"><span class="bp-main"><span class="bp-name">{b.metadata.displayName || b.metadata.name}</span></span><button type="button" class="quiet" @click="start_for(b.metadata.name, b.metadata.space)"><i class="ph ph-fill ph-play start-icon"/>Run</button></div>
+          <p :if="blueprints.ok && !len(bps_here)" class="none">No blueprint files found. They live as YAML on disk (kind: Workflow).</p>
+        </div>
+      </section>
+      <section :if="run" class="one">
+        <header class="head"><CycleState tone={tones[run.state] ?? 'idle'} title={run.state}/><div class="head-main"><h1>{run.title || run.workflow || 'Untitled'}</h1><p>Workflow {run.workflow} of {run.space} {words[run.state] ?? run.state}{run.started_at ? ' · ' + since(run.started_at, run.ended_at ?? $now) : ''}{run.current_stage_path ? ' · at ' + run.current_stage_path : ''}</p></div><a :if="run.coordinator_chat_id" class="quiet" href="/chats/{run.coordinator_chat_id}"><i class="ph ph-chats-circle"/>Coordinator</a><a :if="run.task_id" class="quiet" href="/task/{run.task_id}"><KanbanState state="backlog" size={14}/>Task</a><button :if="run.state == 'queued' || run.state == 'running'" type="button" class="quiet" @click="stop"><i class="ph ph-stop-circle"/>Stop</button><button type="button" class="quiet" @click="toggle"><i class="ph {yamlView ? 'ph-blueprint' : 'ph-code'}"/><span>{yamlView ? 'Blueprint' : 'YAML'}</span></button></header>
+        <p :if="run.error" class="bad">{run.error}</p>
+        <div class="work" data-drop="work" style="grid-template-rows: {collapsed ? 'auto 6px minmax(0, 1fr)' : 'minmax(0, ' + split + 'fr) 6px minmax(0, ' + (100 - split) + 'fr)'}">
+          <div class="graph"><CyclePipeline :if="graph.ok" :key="sel" cycle={run} blueprint={plan} steps={visits} now={$now} collapsed={collapsed} @toggle="gtoggle" @select="graph_pick"/><p :if="graph.ok == false" class="none">Its blueprint cannot be drawn. {graph.data.detail ?? ''}</p></div>
+          <div class="grabber" @drag="grab"/>
+          <div class="console"><JournalTail :if="!yamlView" entries={log} started_at={run.started_at} ended_at={run.ended_at}/><pre :else class="yaml-text"><rich of={code(yamlText, 'yaml')}/></pre></div>
+        </div>
+      </section>
+      <section :if="!run && start_name" class="one start-panel">
+        <h1>Start {start_name}</h1>
+        <p class="none" style="padding:0">in {start_space}</p>
+        <label class="fld">Params (JSON)<textarea rows="3" value={start_params} @input="params_input"/></label>
+        <label class="fld">First prompt<textarea rows="3" value={start_prompt} @input="prompt_input" placeholder="Optional first prompt for the coordinator"/></label>
+        <button type="button" class="quiet" @click="start_run"><i class="ph ph-play"/>Start run</button>
+      </section>
+      <section :if="!run && !start_name && sel" class="one"><p class="none">{one.ok == false ? one.data.detail : 'Loading…'}</p></section>
+      <section :if="!run && !start_name && !sel" class="one"><p class="none">Open a run to see its stages, or start one from a blueprint.</p></section>
+    </div>
+    </div>
+  </div>
+  <CommandPalette :if="palette_open" open context="Run state" placeholder="Filter runs…" options={tab_options} value={tab} @pick="tab_pick" @close="close_palette"/>
+css: |
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side-w, 380px) minmax(0, 1fr); }
+  .side { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+  .side-grip { position: absolute; top: 0; bottom: 0; right: -4px; width: 7px; cursor: col-resize; touch-action: none; user-select: none; z-index: 40; background: transparent; }
+  .side-grip:hover { background: var(--accent); opacity: .4; }
+  .tools { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .find { min-width: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); font-size: 13px; }
+  .kind-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 12.5px; cursor: pointer; }
+  .kind-pill:hover { background: var(--panel); }
+  .kind-pill .ph { font-size: 13px; }
+  .tab { padding: 4px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+  .tab:hover { background: var(--panel-2); }
+  .rows { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 1px; padding: 4px 6px; }
+  .quiet { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; }
+  .quiet:hover { background: var(--panel-2); }
+  .start-icon { color: var(--pastel-green, #22c55e); }
+  .more { margin: 12px auto; display: flex; }
+  .none { margin: 0; padding: 14px; color: var(--gray-dim); font-size: 12.5px; }
+  .bad { margin: 0; padding: 8px 14px; color: var(--pastel-red); font-size: 12.5px; }
+  .head { display: flex; align-items: center; gap: 11px; padding: 11px 16px; border-bottom: 1px solid var(--border); }
+  .head-main { flex: 1; min-width: 0; }
+  .head h1 { margin: 0; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head p { margin: 2px 0 0; color: var(--gray-dim); font-size: 12.5px; }
+  .one { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .work { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 6px minmax(0, 1fr); }
+  .yaml-text { margin: 0; padding: 14px; color: var(--text); font: 12px/1.5 var(--mono); white-space: pre; overflow-wrap: normal; tab-size: 2; }
+  .yaml-text .js-key { color: #82aaff; }
+  .yaml-text .js-s { color: #a5d6a7; }
+  .yaml-text .js-n { color: #f0b072; }
+  .yaml-text .js-c { color: #6e7a8a; font-style: italic; }
+  .yaml-text .js-k { color: #c792ea; }
+  .graph { grid-column: 1; grid-row: 1; position: relative; min-width: 0; min-height: 0; display: flex; }
+  .grabber { grid-column: 1; grid-row: 2; cursor: row-resize; }
+  .console { grid-column: 1; grid-row: 3; min-height: 0; overflow: auto; border-radius: 10px; background: var(--panel); margin: 0 8px 8px; }
+  .graph > * { flex: 1; min-width: 0; }
+  .sgrab { cursor: col-resize; }
+  @media (max-width: 1100px) {
+    .body.has-one { grid-template-columns: minmax(0, 1fr) !important; }
+    .body.has-one .side, .body.has-one .sgrab { display: none; }
+    .work { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 3fr) 6px minmax(0, 2fr) !important; }
+  }
+  .bp-foot { flex: 0 0 auto; max-height: 50%; overflow-y: auto; border-top: 1px solid var(--border); padding-bottom: 4px; }
+  .sec-title { margin: 10px 14px 4px; font-size: 11px; font-weight: 600; color: var(--gray-dim); text-transform: uppercase; letter-spacing: .06em; }
+  .bp-row { display: flex; align-items: center; gap: 8px; padding: 5px 14px; border-top: 1px solid var(--line); }
+  .bp-main { flex: 1; min-width: 0; display: flex; align-items: center; }
+  .bp-name { font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .graph-box { padding: 8px 16px; border-bottom: 1px solid var(--border); }
+  .stages { padding: 12px 16px; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
+  .stage-head { display: flex; align-items: center; gap: 8px; }
+  .stage-path { font-size: 13.5px; font-weight: 600; color: var(--text); }
+  .stage-state { color: var(--gray-dim); font-size: 12px; }
+  .stage-chat { color: var(--accent); font-size: 12px; text-decoration: none; }
+  .step { display: flex; align-items: center; gap: 8px; margin: 4px 0 0 22px; font-size: 12.5px; color: var(--muted); }
+  .step-kind { flex: none; font: 600 10.5px var(--mono); text-transform: uppercase; color: var(--gray-dim); }
+  .step-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .step-agent { flex: none; color: var(--gray-dim); font-size: 11.5px; }
+  .journal { border-top: 1px solid var(--border); padding: 10px 16px; overflow: auto; max-height: 300px; }
+  .journal h3 { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
+  .jrow { display: flex; gap: 10px; padding: 3px 0; font-size: 12.5px; }
+  .jkind { flex: none; width: 110px; font: 600 10.5px var(--mono); text-transform: uppercase; color: var(--gray-dim); }
+  .jmsg { flex: 1; min-width: 0; color: var(--text); }
+  .jwhen { flex: none; color: var(--gray-dim); font-size: 11.5px; }
+  .start-panel { padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+  .start-panel h1 { margin: 0; font-size: 18px; }
+  .fld { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--muted); width: min(560px, 100%); }
+  .fld textarea { padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; }

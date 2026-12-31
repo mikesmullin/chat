@@ -1,0 +1,102 @@
+api: exercises
+base: /api/exercises
+doc: Exercise definitions (one prompt each).
+needs: user
+errors:
+  bad_path:
+    status: 422
+    message: That name would leave the data folder.
+    fix: Use a plain name without path separators.
+routes:
+  list:
+    get: ''
+    doc: Exercise definitions (one prompt each).
+    tool: true
+    run: ops.files
+    in:
+      kind:
+        type: str
+        default: Exercise
+    out:
+    - kind: str
+      metadata: json
+      spec: json
+  get:
+    get: /{name}
+    doc: Exercise definitions (one prompt each). by metadata.name.
+    tool: true
+    run: ops.files
+    one: true
+    in:
+      name:
+        type: str
+        required: true
+      kind:
+        type: str
+        default: Exercise
+    out:
+      kind: str
+      metadata: json
+      spec: json
+  create:
+    post: ''
+    doc: Creates or replaces a Exercise definition file.
+    tool: true
+    touches: [benchmarks]
+    run: ops.write_file
+    in: &id001
+      name:
+        type: str
+        required: true
+      space:
+        type: str
+        default: ''
+      team:
+        type: str
+        default: ''
+      displayName:
+        type: str
+        default: ''
+      description:
+        type: str
+        default: ''
+      doc:
+        type: any
+        required: true
+      kind:
+        type: str
+        default: Exercise
+    out: &id002
+      path: str
+      kind: str
+      name: str
+  update:
+    patch: /{name}
+    doc: Creates or replaces a Exercise definition file.
+    tool: true
+    touches: [benchmarks]
+    run: ops.write_file
+    in: *id001
+    out: *id002
+  delete:
+    delete: /{name}
+    doc: Deletes a Exercise definition file.
+    tool: true
+    touches: [benchmarks]
+    run: ops.delete_file
+    in:
+      name:
+        type: str
+        required: true
+      space:
+        type: str
+        default: ''
+      team:
+        type: str
+        default: ''
+      kind:
+        type: str
+        default: Exercise
+    out:
+      deleted: bool
+      path: str

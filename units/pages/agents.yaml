@@ -1,0 +1,150 @@
+page: agents
+doc: "Agents: enumerate the Agent definitions and edit one, with its model, soul, engagement, isolation and tools."
+state:
+  spaces: {}
+  rail_w: "$route.kept.railW ?? 240"
+  ss_space: "$route.kept.ssSpace ?? \"\""
+  me: {}
+  people: {}
+  sw: {}
+  lo: {}
+  list: {}
+  view: {}
+  sel: ""
+  draft: {}
+  tools: []
+  models: []
+  sandboxes: []
+  icons: []
+  specializations: {}
+  creating: false
+  saving: false
+  saved: false
+  error: ""
+  closed: []
+  form_original: ""
+  form_space: ""
+  saved_agent: {}
+  removed: {}
+derive:
+  segs: "$route.segments ?? []"
+  route_agent: "join(slice(segs, 1, 2), '')"
+  docs: "list.data ?? []"
+  agents: "map(docs, d => {name: d.metadata.name, icon: d.spec.icon || 'robot', accentColor: d.spec.accent_color || '#a78bfa', description: d.metadata.description || d.spec.description || '', model: type(d.spec.models) == 'list' ? (type(d.spec.models[0]) == 'str' ? (d.spec.models[0] ?? '') : (d.spec.models[0].ref ?? '')) : (d.spec.models ?? ''), sandbox: d.spec.sandbox_id || (d.spec.isolation == 'sandbox' ? 'sandbox' : ''), sandboxImage: '', toolAcl: parse('{' + join(map(type(d.spec.tools_enabled) == 'list' ? d.spec.tools_enabled : [], n => json(n) + ':\"always\"'), ',') + '}')})"
+  agent_names: "map(docs, d => d.metadata.name)"
+  cur_index: "index(agent_names, n => n == form_original)"
+  cur_at: "cur_index >= 0 ? cur_index : 0"
+  prev_name: "len(agent_names) ? agent_names[(cur_at + len(agent_names) - 1) % len(agent_names)] : ''"
+  next_name: "len(agent_names) ? agent_names[(cur_at + 1) % len(agent_names)] : ''"
+  sp0: "((spaces.data ?? [])[0] ?? {}).metadata ?? {}"
+  first_space: "sp0.name ? (((sp0.team ?? '') ? sp0.team + '/' : '') + sp0.name) : ''"
+  blank_draft: "{name: '', description: '', icon: 'robot', accentColor: '#a78bfa', engagement: 'engaged', soul: '', goals: '', memory: '', models: [{ref: '', fallbacks: [], optional: false}], reasoning: '', maxTurns: '', isolation: 'host', sandbox: '', toolAcl: {}}"
+on:
+  rail: |
+    keep {railW: event.w}
+    set rail_w = event.w
+  scope: |
+    keep {ssSpace: event.space}
+    set ss_space = event.space
+  switch: "call auth_login {name: event.name, fingerprint: 'blood-web'} -> sw"
+  sw_done: "when sw.ok: go '/overview'"
+  logout: "call auth_logout -> lo"
+  lo_done: "go '/login'"
+  go_login: "go '/login'"
+  load: |
+    title 'Agents'
+    set rail_w = $route.kept.railW ?? 240
+    set ss_space = $route.kept.ssSpace ?? ""
+    call auth_me -> me
+    call users_list -> people
+    call spaces_list -> spaces
+    call agents_list {kind: 'Agent'} -> list
+    set sel = route_agent
+    set creating = sel == 'new'
+    call agents_view {name: sel == 'new' ? '' : sel, space: ''} -> view
+  route: |
+    set sel = route_agent
+    when sel == 'new': set creating = true
+    when sel == 'new': set error = ''
+    when sel == 'new': set form_original = ''
+    when sel == 'new': set saved = false
+    when sel == 'new': call agents_view {name: '', space: ''} -> view
+    when sel != '' && sel != 'new': set creating = false
+    when sel != '' && sel != 'new': set error = ''
+    when sel != '' && sel != 'new': call agents_view {name: sel, space: ''} -> view
+    when sel == '': set creating = false
+    when sel == '': set draft = {}
+    when sel == '': set error = ''
+  view_done: |
+    when view.ok: set tools = view.data.tools ?? []
+    when view.ok: set models = view.data.models ?? []
+    when view.ok: set sandboxes = view.data.sandboxes ?? []
+    when view.ok: set icons = view.data.icons ?? []
+    when view.ok: set specializations = view.data.specializations ?? {}
+    when view.ok && sel != '' && sel != 'new' && view.data.agent: set draft = view.data.agent
+    when view.ok && sel != '' && sel != 'new' && view.data.agent: set form_original = view.data.agent.name ?? sel
+    when view.ok && sel != '' && sel != 'new' && view.data.agent: set form_space = view.data.agent.space ?? (ss_space || first_space)
+    when view.ok && sel == 'new': set draft = blank_draft
+    when view.ok && sel == 'new': set form_space = ss_space || first_space
+    when view.ok == false: set error = view.data.detail ?? 'The server does not answer.'
+  open: "when event.name: go '/agents/' + event.name"
+  new_agent: "go '/agents/new'"
+  back: "go '/agents'"
+  editor_draft: |
+    set draft = event.draft
+    set saved = false
+  editor_closed: "set closed = event.closed"
+  save: |
+    set error = trim(draft.name ?? '') == '' ? 'an agent needs a name' : ''
+    when trim(draft.name ?? '') != '' && !saving: set saving = true; call agents_save {original: form_original, space: form_space, draft: draft} -> saved_agent
+  saved_agent_done: |
+    when saved_agent.ok: set saving = false
+    when saved_agent.ok: set saved = true
+    when saved_agent.ok: set error = ''
+    when saved_agent.ok: set creating = false
+    when saved_agent.ok: set form_original = saved_agent.data.name ?? form_original
+    when saved_agent.ok: set sel = saved_agent.data.name ?? sel
+    when saved_agent.ok: call agents_list {kind: 'Agent'} -> list
+    when saved_agent.ok: call agents_view {name: saved_agent.data.name ?? sel, space: form_space} -> view
+    when saved_agent.ok: go '/agents/' + (saved_agent.data.name ?? sel)
+    when saved_agent.ok: after 700 clear_saved
+    when saved_agent.ok == false: set saving = false
+    when saved_agent.ok == false: set error = saved_agent.data.detail ?? saved_agent.data.fix ?? 'Could not save the agent.'
+  clear_saved: set saved = false
+  remove_agent: "when form_original != '' && !creating: call agents_delete {name: form_original, space: form_space, kind: 'Agent'} -> removed"
+  removed_done: |
+    when removed.ok: call agents_list {kind: 'Agent'} -> list
+    when removed.ok: set draft = {}
+    when removed.ok: set form_original = ''
+    when removed.ok: set creating = false
+    when removed.ok: go '/agents'
+    when removed.ok == false: set error = removed.data.detail ?? removed.data.fix ?? 'Could not delete the agent.'
+  prev_agent: "when !creating && prev_name != '': go '/agents/' + prev_name"
+  next_agent: "when !creating && next_name != '': go '/agents/' + next_name"
+template: |
+  <div class="page">
+    <SideRail page="agents" spaces={spaces.data ?? []} width={rail_w} @resize="rail" space={ss_space} @scope="scope" user={me.data.name ?? ''} people={people.data ?? []} admin={me.data.admin ?? false} signed_in={me.data.signed_in ?? false} @switch="switch" @signin="go_login" @logout="logout"/>
+    <div class="main">
+      <div class="body">
+        <div class="inner">
+          <p :if="error && !sel && !creating" class="bad">{error}</p>
+          <AgentsGrid :if="!sel && !creating" agents={agents} kind="Agent" selected={form_original} @create="new_agent" @open="open"/>
+          <div :if="sel || creating" class="edit">
+            <a class="back" href="/agents"><i class="ph ph-arrow-left"/>All agents</a>
+            <AgentEditor :if="len(keys(draft)) > 0" draft={draft} kind="Agent" creating={creating} saving={saving} saved={saved} error={error} closed={closed} models={models} specializations={specializations} sandboxes={sandboxes} tools={tools} icons={icons} @draft="editor_draft" @save="save" @previous="prev_agent" @next="next_agent" @remove="remove_agent" @closed="editor_closed"/>
+            <p :if="!creating && sel && len(keys(draft)) == 0 && error == ''" class="none">Loading…</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+css: |
+  .page { height: 100%; display: flex; flex-direction: row; }
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .body { flex: 1; min-height: 0; overflow: auto; padding: 18px 20px 60px; }
+  .inner { max-width: 960px; margin: 0 auto; width: 100%; }
+  .edit { display: flex; flex-direction: column; gap: 10px; max-width: 720px; margin: 0 auto; }
+  .back { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); font-size: 12px; text-decoration: none; }
+  .back:hover { background: var(--panel-2); }
+  .bad { margin: 0 0 12px; color: var(--pastel-red); font-size: 12.5px; }
+  .none { margin: 0; padding: 14px; color: var(--gray-dim); font-size: 12.5px; text-align: center; }

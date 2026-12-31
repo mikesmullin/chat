@@ -1,0 +1,81 @@
+table: chat_events
+group: Sessions
+doc: The chat_events table.
+columns:
+  id:
+    type: int
+    pk: true
+    auto: true
+  chat_id:
+    type: int
+    not_null: true
+    ref: chats.id
+    on_delete: cascade
+  parent_id:
+    type: int
+    ref: chat_events.id
+    on_delete: cascade
+    doc: previous event on this branch
+  participant_id:
+    type: int
+    ref: chat_participants.id
+    on_delete: 'null'
+  kind:
+    type: text
+    not_null: true
+    options:
+    - user
+    - assistant
+    - thought
+    - system
+    - tool_call
+    - tool_result
+    - internal
+    doc: '''internal'' logs non-agentic events (participant join/leave, and eventually many others) as an English-readable summary; no ''summary'' kind; see the compaction note below'
+  payload:
+    type: json
+    not_null: true
+    default: '{}'
+    doc: the entire JSON object returned by the completion HTTP API endpoint, reduced to what is applicable for this node
+  summary:
+    type: text
+    not_null: true
+    default: ''
+    doc: automatic per-event summarization is a later phase; remains '' until then (when it lands, an LLM fills in a one-line explanation to aid skimming)
+  tool_name:
+    type: text
+  tool_call_id:
+    type: text
+    doc: links a tool_result to its tool_call
+  tool_ok:
+    type: bool
+  denied:
+    type: bool
+    not_null: true
+    default: false
+  error:
+    type: bool
+    not_null: true
+    default: false
+    doc: indicates if the summary contains an error message
+  input_tokens:
+    type: int
+    not_null: true
+    default: 0
+  cached_tokens:
+    type: int
+    not_null: true
+    default: 0
+  output_tokens:
+    type: int
+    not_null: true
+    default: 0
+  duration_ms:
+    type: int
+  visible:
+    type: bool
+    not_null: true
+    default: true
+  occurred_at:
+    type: int
+    not_null: true

@@ -1,0 +1,792 @@
+/// Tools for the v4 worker chats: the sandbox tools of sbox-b and the factory/chat tools of a run.
+/// A worker loop calls the model, runs the tool calls it asks for, records them in chat_events, and
+/// stops when the worker calls factory__stage_outcome.
+namespace harness
+
+pub struct ToolOutcome {
+    pub text: str
+    pub is_error: bool = false
+    pub terminal: bool = false
+    pub success: bool = false
+}
+
+priv fn tool_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+priv fn tool_fail(text: str) -> ToolOutcome { ToolOutcome { text: text.clone(), is_error: true, terminal: false, success: false } }
+
+const SANDBOX_TOOL_NAMES: [str; 18] = ["bash", "read", "write", "browser_status", "browser_open", "browser_navigate", "browser_dialog", "browser_resize", "browser_snapshot", "browser_act", "browser_evaluate", "browser_wait_for", "browser_recording_start", "browser_recording_stop", "browser_list", "browser_close", "browser_fullscreen", "browser_narrate"]
+
+/// Runs a shell command as this server, for git worktree bookkeeping.
+priv fn sh_run(w: World, cmd_text: str, cwd: str) -> (bool, str) needs { std.sys.Process } {
+    run_shell(w, cmd_text, cwd, [], 0)
+}
+
+pub fn basename_of(path: str) -> str {
+    let parts = path.split("/")
+    if parts.is_empty() { path.clone() } else { parts[parts.len() - 1].clone() }
+}
+
+/// One HTTP call to sbox-b. Returns (status, body); status 0 means sbox-b did not answer.
+priv fn sbox_call(w: World, method: http.Method, path: str, body: str) -> (i64, str) needs { http.Client } {
+    let r = http.ClientRequest.new(method, "${w.sbox}$path").with_max_response_bytes(8_000_000)
+        .with_timeout(http.ClientTimeout { connect_ms: 3_000, headers_ms: 180_000, total_ms: 300_000, idle_ms: 180_000 })
+    if !body.is_empty() { r = r.with_json_body(body) }
+    match (try http.Client.execute(r)) {
+        .Ok(got) => (got.status.to_i64(), got.text() ?? ""),
+        .Err(_) => (0, "sbox-b did not answer"),
+    }
+}
+
+priv fn poll_sbox(w: World, id: str) -> bool needs { http.Client, std.sys.Clock } {
+    let tries: i64 = 0
+    while tries < 240 {
+        let (st, body) = sbox_call(w, .Get, "/api/orchestration/sandboxes/$id", "")
+        if st == 404 { return false }
+        if st >= 200 && st < 300 {
+            let h = vein.Heap.new()
+            let doc = h.parse(body) ?? vein.Val.Null
+            let state = h.field_str(doc, "state")
+            if state == "ready" || state == "running" { return true }
+            if state == "error" || state == "dead" { return false }
+        }
+        std.time.sleep(std.time.millis(500))
+        tries += 1
+    }
+    false
+}
+
+priv fn find_sandbox(w: World, mut h: vein.Heap, wt: str) -> Option<vein.Val> needs { http.Client } {
+    let (st, body) = sbox_call(w, .Get, "/api/orchestration/sandboxes", "")
+    if st < 200 || st >= 300 { return .None }
+    let doc = h.parse(body) ?? vein.Val.Null
+    let list = h.field(doc, "sandboxes")
+    if list is .List { .. } {
+        for i in 0..list.len() {
+            let sb = h.at(list, i)
+            let vols = h.field(sb, "volumes")
+            if vols is .List { .. } {
+                for j in 0..vols.len() {
+                    let v = h.at(vols, j)
+                    if h.field_str(v, "path") == wt && h.field_str(v, "mount") == "/work" { return .Some(sb) }
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn drop_sbox(w: World, id: str) needs { http.Client } {
+    let _ = sbox_call(w, .Delete, "/api/orchestration/sandboxes/$id", "")
+}
+
+priv fn prepare_sbox(w: World, id: str) needs { http.Client } {
+    let h = vein.Heap.new()
+    let args = pack(mut h, [("command", h.str("git config --global --add safe.directory /work 2>/dev/null || sudo git config --system --add safe.directory /work 2>/dev/null || true"))])
+    let params = pack(mut h, [("name", h.str("bash")), ("arguments", args)])
+    let body = h.json_str(pack(mut h, [("method", h.str("tools/call")), ("params", params)]))
+    let _ = sbox_call(w, .Post, "/api/orchestration/sandboxes/$id/exec/rpc", body)
+}
+
+priv fn tool_repo_of(w: World, mut h: vein.Heap, space: str, workflow: str, repo_path: str) -> str needs { std.sys.Fs } {
+    if !repo_path.trim().is_empty() { return repo_path.trim().clone() }
+    let .Some(bp) = blueprint_of(w, mut h, space.clone(), workflow.clone()) else { return "" }
+    let repos = h.field(h.field(bp, "spec"), "repositories")
+    if repos is .List { .. } && repos.len() > 0 {
+        let first = h.at(repos, 0)
+        if first is .Str { .. } { return h.text_of(first).trim().clone() }
+        let p = h.field_str(first, "path")
+        if !p.trim().is_empty() { return p.trim().clone() }
+    }
+    ""
+}
+
+/// Fills a List's worktree branch/path pattern.
+priv fn pattern_fill(pat: str, parent: str, repo_name: str, tag: str, hex: str) -> str {
+    let out = pat.replace("{{parent}}", parent)
+    out = out.replace("{{repo}}", repo_name)
+    out = out.replace("{{prefix}}", tag.clone())
+    out = out.replace("{{tag}}", tag)
+    out = out.replace("{{hash}}", hex.clone())
+    out = out.replace("{{hex}}", hex)
+    out
+}
+
+priv fn make_worktree(w: World, repo: str, branch: str, wt: str) -> bool needs { std.sys.Process, std.sys.Fs } fails { Stop } {
+    let (ok_base, base_raw) = sh_run(w, "git -C '$repo' rev-parse --abbrev-ref HEAD", w.files.clone())
+    let base = if ok_base && !base_raw.trim().is_empty() { base_raw.trim().clone() } else { "HEAD" }
+    let wt_parent = match (try wt.rfind("/")) { .Ok(at) => wt[0..at].clone(), .Err(_) => w.files.clone() }
+    std.sys.Fs.make_dir_all(wt_parent) catch { e => fail Stop.Broken { why: "could not make the worktree folder: ${e}" } }
+    let cmd_text = "git -C '$repo' worktree prune && git -C '$repo' worktree add -b '$branch' '$wt' '$base'"
+    let (ok, out) = sh_run(w, cmd_text, w.files.clone())
+    let _ = out
+    ok
+}
+
+/// Creates the run's shared Git worktree once, on a fresh branch, and returns its host path.
+pub fn ensure_worktree(w: World, mut h: vein.Heap, run_id: i64) -> str needs { Data, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock } fails { Stop } {
+    let rows = ask_now("SELECT space, workflow, coalesce(repo_path, ''), coalesce(worktree_path, ''), coalesce(task_id, 0) FROM workflow_runs WHERE id = ?", [int(run_id)])?
+    if rows.is_empty() { fail Stop.Refused { code: "run_missing" } }
+    let (space, workflow, repo_given, wt_given, task_id) = (cell_str(rows[0][0]), cell_str(rows[0][1]), cell_str(rows[0][2]), cell_str(rows[0][3]), cell_num(rows[0][4]).to_i64())
+    if !wt_given.is_empty() && (std.sys.Fs.exists(wt_given.clone()) ?? false) { return wt_given }
+    let spec = task_list_spec(w, mut h, space.clone(), task_id)
+    let list_repo = list_repo_of(h, spec)
+    let repo = tool_repo_of(w, mut h, space, workflow, if repo_given.trim().is_empty() { list_repo } else { repo_given.clone() })
+    if repo.is_empty() { fail Stop.Broken { why: "workflow run $run_id has no repository configured" } }
+    let (bp0, pp0) = list_worktree_patterns(h, spec)
+    let repo_name = basename_of(repo.clone())
+    let hex = std.text.to_hex(std.sys.Random.bytes(4) ?? [])
+    let tag = "run-$run_id"
+    let branch_pat = if bp0.trim().is_empty() { "factory/run-$run_id-{{hex}}".clone() } else { bp0 }
+    let branch = pattern_fill(branch_pat, "${w.files}/worktrees", repo_name.clone(), tag.clone(), hex.clone())
+    let path_pat = if pp0.trim().is_empty() { "${w.files}/worktrees/{{repo}}/$tag-{{hex}}".clone() } else { pp0 }
+    let wt = pattern_fill(path_pat, "${w.files}/worktrees", repo_name, tag, hex)
+    if !make_worktree(w, repo.clone(), branch.clone(), wt.clone())? { fail Stop.Broken { why: "git worktree add failed for $wt" } }
+    let _ = put([step("UPDATE workflow_runs SET repo_path = ?, worktree_path = ?, updated_at = ? WHERE id = ?", [t(repo.clone()), t(wt.clone()), int(tool_now()), int(run_id)])])?
+    wt
+}
+
+/// Creates a chat's Git worktree from its List's worktree config (or the List's workspace_root).
+pub fn ensure_chat_worktree(w: World, mut h: vein.Heap, chat_id: i64) -> str needs { Data, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock } fails { Stop } {
+    let rows = ask_now("SELECT space, coalesce(repo_path, ''), coalesce(worktree_path, ''), coalesce(task_id, 0) FROM chats WHERE id = ?", [int(chat_id)])?
+    if rows.is_empty() { fail Stop.Refused { code: "chat_missing" } }
+    let (space, repo_given, wt_given, task_id) = (cell_str(rows[0][0]), cell_str(rows[0][1]), cell_str(rows[0][2]), cell_num(rows[0][3]).to_i64())
+    if !wt_given.is_empty() && (std.sys.Fs.exists(wt_given.clone()) ?? false) { return wt_given }
+    let spec = task_list_spec(w, mut h, space, task_id)
+    let list_repo = list_repo_of(h, spec)
+    let repo = if !repo_given.trim().is_empty() { repo_given.trim().clone() } else { list_repo }
+    if repo.is_empty() { fail Stop.Broken { why: "chat $chat_id has no repository configured" } }
+    let (bp0, pp0) = list_worktree_patterns(h, spec)
+    let repo_name = basename_of(repo.clone())
+    let hex = std.text.to_hex(std.sys.Random.bytes(4) ?? [])
+    let tag = "chat-$chat_id"
+    let branch_pat = if bp0.trim().is_empty() { "chat/$tag-{{hex}}".clone() } else { bp0 }
+    let branch = pattern_fill(branch_pat, "${w.files}/worktrees", repo_name.clone(), tag.clone(), hex.clone())
+    let path_pat = if pp0.trim().is_empty() { "${w.files}/worktrees/{{repo}}/$tag-{{hex}}".clone() } else { pp0 }
+    let wt = pattern_fill(path_pat, "${w.files}/worktrees", repo_name, tag, hex)
+    if !make_worktree(w, repo.clone(), branch.clone(), wt.clone())? { fail Stop.Broken { why: "git worktree add failed for $wt" } }
+    let _ = put([step("UPDATE chats SET repo_path = ?, worktree_path = ?, updated_at = ? WHERE id = ?", [t(repo.clone()), t(wt.clone()), int(tool_now()), int(chat_id)])])?
+    wt
+}
+
+priv fn sandbox_at(w: World, mut h: vein.Heap, wt: str, repo: str, artdir: str) -> str needs { std.sys.Fs, http.Client, std.sys.Clock } fails { Stop } {
+    match find_sandbox(w, mut h, wt.clone()) {
+        .Some(sb) => {
+            let sid = h.field_str(sb, "id")
+            let state = h.field_str(sb, "state")
+            if state == "ready" || state == "running" { return sid }
+            if state == "creating" || state == "starting" || state == "pending" {
+                if poll_sbox(w, sid.clone()) { return sid }
+            }
+            drop_sbox(w, sid.clone())
+        },
+        .None => {}
+    }
+    std.sys.Fs.make_dir_all(artdir.clone()) catch { e => fail Stop.Broken { why: "could not make the artifacts folder: ${e}" } }
+    let vols: Vec<vein.Val> = []
+    vols.push(pack(mut h, [("type", h.str("bind")), ("path", h.str(wt.clone())), ("mount", h.str("/work")), ("mode", h.str("rw"))]))
+    let gitdir = "$repo/.git"
+    if std.sys.Fs.exists(gitdir.clone()) ?? false {
+        vols.push(pack(mut h, [("type", h.str("bind")), ("path", h.str(gitdir.clone())), ("mount", h.str(gitdir.clone())), ("mode", h.str("rw"))]))
+    }
+    vols.push(pack(mut h, [("type", h.str("bind")), ("path", h.str(artdir.clone())), ("mount", h.str("/artifacts")), ("mode", h.str("rw"))]))
+    let body = h.json_str(pack(mut h, [("image", h.str("sbox-desktop:latest")), ("network", vein.Val.Bool(true)),
+        ("resources", pack(mut h, [("cpus", vein.Val.Num(0.0))])), ("volumes", h.list(vols))]))
+    let (st, res) = sbox_call(w, .Post, "/api/orchestration/sandboxes", body)
+    if st < 200 || st >= 300 { fail Stop.Broken { why: "sbox-b refused the sandbox: ${res.trim()}" } }
+    let doc = h.parse(res) ?? vein.Val.Null
+    let sid = h.field_str(doc, "id")
+    if sid.is_empty() { fail Stop.Broken { why: "sbox-b returned no sandbox id" } }
+    if !poll_sbox(w, sid.clone()) {
+        drop_sbox(w, sid.clone())
+        fail Stop.Broken { why: "sandbox $sid did not become ready" }
+    }
+    prepare_sbox(w, sid.clone())
+    sid
+}
+
+/// The sandbox for this run: reused while its /work volume is the run's worktree, created otherwise.
+pub fn sandbox_for_run(w: World, mut h: vein.Heap, run_id: i64) -> str needs { Data, std.sys.Fs, std.sys.Process, std.sys.Random, http.Client, std.sys.Clock } fails { Stop } {
+    let wt = ensure_worktree(w, mut h, run_id)?
+    let rows = ask_now("SELECT coalesce(repo_path, '') FROM workflow_runs WHERE id = ?", [int(run_id)])?
+    let repo = if rows.is_empty() { "" } else { cell_str(rows[0][0]) }
+    sandbox_at(w, mut h, wt, repo, "${w.files}/artifacts/run-$run_id")?
+}
+
+/// The sandbox for a plain task chat, using the chat's own worktree.
+pub fn sandbox_for_chat(w: World, mut h: vein.Heap, chat_id: i64) -> str needs { Data, std.sys.Fs, std.sys.Process, std.sys.Random, http.Client, std.sys.Clock } fails { Stop } {
+    let wt = ensure_chat_worktree(w, mut h, chat_id)?
+    let rows = ask_now("SELECT coalesce(repo_path, '') FROM chats WHERE id = ?", [int(chat_id)])?
+    let repo = if rows.is_empty() { "" } else { cell_str(rows[0][0]) }
+    sandbox_at(w, mut h, wt, repo, "${w.files}/artifacts/chat-$chat_id")?
+}
+
+pub fn agent_tools(w: World, mut h: vein.Heap, space: str, agent: str) -> Vec<str> needs { std.sys.Fs } {
+    for d in yaml_docs_of(w, mut h, "Agent") {
+        let meta = h.field(d, "metadata")
+        if h.field_str(meta, "name") == agent && (space.is_empty() || h.field_str(meta, "space") == space) {
+            let spec = h.field(d, "spec")
+            if h.has(spec, "tools_enabled") {
+                let out: Vec<str> = []
+                for s in words(h, h.field(spec, "tools_enabled")) { out.push(s.clone()) }
+                return out
+            }
+            let out: Vec<str> = ["factory__notify_supervisor", "factory__stage_outcome", "chat__ask"]
+            if words(h, h.field(spec, "mcp")).contains("sandbox") {
+                for t in SANDBOX_TOOL_NAMES { out.push("sandbox__$t".clone()) }
+            }
+            return out
+        }
+    }
+    []
+}
+
+/// The agent's first configured model reference, or empty when it has none.
+priv fn first_model_ref(mut h: vein.Heap, ms: vein.Val) -> str {
+    if !(ms is .List) { return "" }
+    for i in 0..ms.len() {
+        let it = h.at(ms, i)
+        let r0 = if it is .Str { .. } { h.text_of(it) } else if it is .Obj { .. } { let a = h.field_str(it, "ref"); if a.is_empty() { h.field_str(it, "model") } else { a } } else { "" }
+        let r = r0.trim().clone()
+        if !r.is_empty() { return r }
+    }
+    ""
+}
+
+pub fn agent_model(w: World, mut h: vein.Heap, space: str, agent: str) -> str needs { std.sys.Fs } {
+    if agent.is_empty() { return "" }
+    for d in yaml_docs_of(w, mut h, "Agent") {
+        let meta = h.field(d, "metadata")
+        if h.field_str(meta, "name") != agent { continue }
+        if !space.is_empty() && h.field_str(meta, "space") != space { continue }
+        return first_model_ref(mut h, h.field(h.field(d, "spec"), "models"))
+    }
+    ""
+}
+
+pub fn model_for(w: World, mut h: vein.Heap, space: str, agent: str) -> str needs { std.sys.Fs, http.Client } {
+    let m = agent_model(w, mut h, space, agent)
+    if m.is_empty() { first_model(w.aigw.clone(), mut h) } else { m }
+}
+
+pub fn schema_prop(mut h: vein.Heap, ty: str, desc: str) -> vein.Val {
+    pack(mut h, [("type", h.str(ty.clone())), ("description", h.str(desc.clone()))])
+}
+
+pub fn schema_obj(mut h: vein.Heap, props: Vec<(str, vein.Val)>, required: Vec<str>) -> vein.Val {
+    let row: Vec<vein.Val> = []
+    for (k, v) in props { row.push(h.str(k)); row.push(v) }
+    let reqs: Vec<vein.Val> = []
+    for r in required { reqs.push(h.str(r)) }
+    pack(mut h, [("type", h.str("object")), ("properties", h.obj(row)), ("required", h.list(reqs))])
+}
+
+pub fn tool_def(mut h: vein.Heap, name: str, desc: str, params: vein.Val) -> vein.Val {
+    let fun = pack(mut h, [("name", h.str(name)), ("description", h.str(desc)), ("parameters", params)])
+    pack(mut h, [("type", h.str("function")), ("function", fun)])
+}
+
+/// The tool definitions a worker sees: its allowed sandbox tools from sbox-b plus the factory/chat tools.
+pub fn worker_tool_defs(w: World, mut h: vein.Heap, run_id: i64, chat_id: i64, space: str, agent: str) -> Vec<vein.Val> needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Random, http.Client, std.sys.Clock } fails { Stop } {
+    let allowed = agent_tools(w, mut h, space.clone(), agent.clone())
+    let defs: Vec<vein.Val> = []
+    let wants_sandbox = allowed.any({ a => a.starts_with("sandbox__") })
+    if wants_sandbox {
+        let sid = if run_id > 0 { sandbox_for_run(w, mut h, run_id)? } else { sandbox_for_chat(w, mut h, chat_id)? }
+        if !sid.is_empty() {
+            let (st, body) = sbox_call(w, .Get, "/api/orchestration/sandboxes/$sid/exec/tools", "")
+            if st >= 200 && st < 300 {
+                let doc = h.parse(body) ?? vein.Val.Null
+                let tools = h.field(doc, "tools")
+                if tools is .List { .. } {
+                    for i in 0..tools.len() {
+                        let tool = h.at(tools, i)
+                        let tname = h.field_str(tool, "name")
+                        let full = "sandbox__$tname"
+                        if !allowed.contains(full.clone()) { continue }
+                        let desc = h.field_str(tool, "description")
+                        let raw_schema = h.field(tool, "inputSchema")
+                        let params = if raw_schema is .Obj { .. } { raw_schema } else { schema_obj(mut h, [], []) }
+                        defs.push(tool_def(mut h, full, desc, params))
+                    }
+                }
+            }
+        }
+    }
+    if allowed.contains("factory__notify_supervisor") {
+        let params = schema_obj(mut h, [
+            ("summary", schema_prop(mut h, "string", "A short title, e.g. \"Triage findings\".")),
+            ("detail", schema_prop(mut h, "string", "One to three plain sentences.")),
+        ], ["summary", "detail"])
+        defs.push(tool_def(mut h, "factory__notify_supervisor", "Send a message to your supervisor (the run's coordinating worker): a short summary title and a one-to-three sentence detail.", params))
+    }
+    if allowed.contains("factory__stage_outcome") {
+        let params = schema_obj(mut h, [
+            ("success", schema_prop(mut h, "boolean", "true when the stage's work is done, false when it cannot be done.")),
+            ("err", schema_prop(mut h, "string", "Why it failed (required when success is false).")),
+        ], ["success"])
+        defs.push(tool_def(mut h, "factory__stage_outcome", "Finish your work with its outcome: success=true when done; success=false with a one-line `err` when it cannot be done. Ends your turn.", params))
+    }
+    if allowed.contains("chat__vcs_open_pr") {
+        let att = pack(mut h, [("type", h.str("array")), ("items", pack(mut h, [("type", h.str("string"))])), ("description", h.str("files to attach to the PR description instead of committing them"))])
+        let params = schema_obj(mut h, [
+            ("repo", schema_prop(mut h, "string", "tracked repo name, e.g. vibe-arcade")),
+            ("sourceBranch", schema_prop(mut h, "string", "the branch carrying the work")),
+            ("targetBranch", schema_prop(mut h, "string", "defaults to the repo's default branch")),
+            ("title", schema_prop(mut h, "string", "pull request title (used only when creating)")),
+            ("description", schema_prop(mut h, "string", "markdown description (used only when creating)")),
+            ("attachments", att),
+        ], ["repo", "sourceBranch"])
+        defs.push(tool_def(mut h, "chat__vcs_open_pr", "Open a pull request against a tracked repo and attach files to its description WITHOUT committing them (demo videos, notes, reports). If an open PR already exists for the source branch it is reused. Returns the PR.", params))
+    }
+    if allowed.contains("chat__vcs_list_repos") || allowed.contains("chat__vcs_open_pr") {
+        let params = schema_obj(mut h, [], [])
+        defs.push(tool_def(mut h, "chat__vcs_list_repos", "List the repositories configured for this run.", params))
+    }
+    if allowed.contains("chat__ask") {
+        let qitem = pack(mut h, [("type", h.str("object")),
+            ("properties", pack(mut h, [("question", pack(mut h, [("type", h.str("string"))])),
+                ("options", pack(mut h, [("type", h.str("array")), ("items", pack(mut h, [("type", h.str("string"))]))])),
+                ("recommended", pack(mut h, [("type", h.str("integer"))])),
+                ("allowOther", pack(mut h, [("type", h.str("boolean"))]))])),
+            ("required", h.list([h.str("question"), h.str("options")]))])
+        let qs = pack(mut h, [("type", h.str("array")), ("items", qitem), ("description", h.str("The questions, asked together and answered together."))])
+        let params = schema_obj(mut h, [("questions", qs)], ["questions"])
+        defs.push(tool_def(mut h, "chat__ask", "Ask the human operator one or more questions. Use only when you cannot proceed without a decision only they can make.", params))
+    }
+    defs
+}
+
+priv fn register_recordings(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, space: str, text: str) needs { Data, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let wt = ""
+    let tag = ""
+    if run_id > 0 {
+        let rows = ask_now("SELECT coalesce(worktree_path, '') FROM workflow_runs WHERE id = ?", [int(run_id)])?
+        wt = if rows.is_empty() { "" } else { cell_str(rows[0][0]) }
+        tag = "run-$run_id"
+    } else {
+        let rows = ask_now("SELECT coalesce(worktree_path, '') FROM chats WHERE id = ?", [int(chat_id)])?
+        wt = if rows.is_empty() { "" } else { cell_str(rows[0][0]) }
+        tag = "chat-$chat_id"
+    }
+    if wt.is_empty() { return }
+    let cleaned = text.replace("\n", " ").replace("\r", " ").replace("\t", " ").replace("\"", " ").replace("'", " ").replace("`", " ").replace(",", " ").replace(";", " ").replace(")", " ").replace("(", " ").replace("}", " ")
+    let stage_id = if run_id > 0 { let q = ask_now("SELECT coalesce(stage_id, 0) FROM workflow_tasks WHERE chat_id = ? ORDER BY id DESC LIMIT 1", [int(chat_id)])?; if q.is_empty() { 0 } else { cell_num(q[0][0]).to_i64() } } else { 0 }
+    let dir = "${w.files}/artifacts/$tag"
+    for raw in cleaned.split(" ") {
+        let token = raw.trim().clone()
+        if !token.starts_with("/work/") { continue }
+        let lower = std.text.ascii_lower_str(token.clone())
+        if !(lower.ends_with(".mp4") || lower.ends_with(".webm") || lower.ends_with(".mov") || lower.ends_with(".mkv") || lower.ends_with(".gif") || lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg")) { continue }
+        let rel = token[6..token.len()].clone()
+        let host = "${wt}/$rel"
+        if !(std.sys.Fs.exists(host.clone()) ?? false) { continue }
+        let name = basename_of(host.clone())
+        let seen = ask_now("SELECT id FROM artifacts WHERE chat_id = ? AND name = ? ORDER BY id DESC LIMIT 1", [int(chat_id), t(name.clone())])?
+        if !seen.is_empty() { continue }
+        let (kind, mime) = mime_for(name.clone())
+        std.sys.Fs.make_dir_all(dir.clone()) catch { e => fail Stop.Broken { why: "could not make artifacts folder: ${e}" } }
+        let dest = "$dir/$name"
+        let _ = (try std.sys.Fs.copy_file(host.clone(), dest.clone())).ok()
+        let size = match (try std.sys.Fs.stat(dest.clone())) { .Ok(s) => s.len.to_i64(), .Err(_) => 0 }
+        let now = tool_now()
+        let _ = put([step("INSERT INTO artifacts (space, chat_id, workflow_run_id, workflow_stage_id, kind, name, mime_type, size_bytes, storage_path, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [t(space.clone()), int(chat_id), if run_id > 0 { int(run_id) } else { bsqlite.OwnedVal.Null }, if stage_id > 0 { int(stage_id) } else { bsqlite.OwnedVal.Null }, t(kind), t(name.clone()), t(mime), int(size), t("artifacts/$tag/$name"), t("sandbox__browser_recording_stop"), int(now), int(now)])])?
+    }
+}
+
+pub fn mime_for(name: str) -> (str, str) {
+    let lower = std.text.ascii_lower_str(name)
+    if lower.ends_with(".mp4") { ("video", "video/mp4") }
+    else if lower.ends_with(".webm") { ("video", "video/webm") }
+    else if lower.ends_with(".mov") { ("video", "video/quicktime") }
+    else if lower.ends_with(".mkv") { ("video", "video/x-matroska") }
+    else if lower.ends_with(".gif") { ("image", "image/gif") }
+    else if lower.ends_with(".png") { ("image", "image/png") }
+    else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") { ("image", "image/jpeg") }
+    else if lower.ends_with(".webp") { ("image", "image/webp") }
+    else if lower.ends_with(".mp3") { ("audio", "audio/mpeg") }
+    else if lower.ends_with(".wav") { ("audio", "audio/wav") }
+    else if lower.ends_with(".md") || lower.ends_with(".txt") || lower.ends_with(".json") { ("file", "text/plain") }
+    else { ("file", "application/octet-stream") }
+}
+
+priv fn attach_pr_file(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, space: str, pr_id: i64, wt: str, raw: str) -> vein.Val needs { Data, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let bad = pack(mut h, [("error", h.str("path leaves the checkout")), ("path", h.str(raw.clone()))])
+    if raw.contains("..") { return bad }
+    let host = if raw.starts_with("/work/") { "${wt}/${raw[6..raw.len()]}" }
+        else if raw.starts_with("/artifacts/") { "${w.files}/${raw[1..raw.len()]}" }
+        else if raw == wt.clone() { wt.clone() }
+        else if raw.starts_with("${wt}/") { raw.clone() }
+        else if raw.starts_with("/") { return pack(mut h, [("error", h.str("host paths are not allowed")), ("path", h.str(raw.clone()))]) }
+        else { "${wt}/$raw" }
+    if !(std.sys.Fs.exists(host.clone()) ?? false) { return pack(mut h, [("error", h.str("file not found")), ("path", h.str(raw.clone()))]) }
+    let name = basename_of(host.clone())
+    let now = tool_now()
+    let found = ask_now("SELECT id FROM artifacts WHERE workflow_run_id = ? AND name = ? ORDER BY id DESC LIMIT 1", [int(run_id), t(name.clone())])?
+    if !found.is_empty() {
+        let aid = cell_num(found[0][0]).to_i64()
+        let _ = put([step("UPDATE artifacts SET pull_request_id = ?, updated_at = ? WHERE id = ?", [int(pr_id), int(now), int(aid)])])?
+        return pack(mut h, [("id", vein.Val.Num(aid.to_f64())), ("name", h.str(name.clone())), ("path", h.str(raw.clone())), ("already", vein.Val.Bool(true))])
+    }
+    let (kind, mime) = mime_for(name.clone())
+    let dir = "${w.files}/artifacts/run-$run_id"
+    std.sys.Fs.make_dir_all(dir.clone()) catch { e => fail Stop.Broken { why: "could not make artifacts folder: ${e}" } }
+    let dest = "$dir/$name"
+    let copied = (try std.sys.Fs.copy_file(host.clone(), dest.clone())).ok()
+    if copied is .None { return pack(mut h, [("error", h.str("could not copy the file")), ("path", h.str(raw.clone()))]) }
+    let size = match (try std.sys.Fs.stat(dest.clone())) { .Ok(s) => s.len.to_i64(), .Err(_) => 0 }
+    let rows = put([step("INSERT INTO artifacts (space, chat_id, workflow_run_id, pull_request_id, kind, name, mime_type, size_bytes, storage_path, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        [t(space.clone()), int(chat_id), int(run_id), int(pr_id), t(kind), t(name.clone()), t(mime), int(size), t("artifacts/run-$run_id/$name"), t("chat__vcs_open_pr"), int(now), int(now)])])?
+    let aid = cell_num(rows.items[0][0]).to_i64()
+    pack(mut h, [("id", vein.Val.Num(aid.to_f64())), ("name", h.str(name.clone())), ("path", h.str(raw.clone())), ("url", h.str("/artifacts/run-$run_id/$name"))])
+}
+
+priv fn resolve_repo_path(w: World, mut h: vein.Heap, space: str, workflow: str, repo_path: str, repo_arg: str) -> str needs { std.sys.Fs } {
+    let cands: Vec<str> = []
+    if !repo_path.trim().is_empty() { cands.push(repo_path.trim().clone()) }
+    let .Some(bp) = blueprint_of(w, mut h, space, workflow) else { let _ = cands; return "" }
+    let repos = h.field(h.field(bp, "spec"), "repositories")
+    if repos is .List { .. } {
+        for i in 0..repos.len() {
+            let it = h.at(repos, i)
+            let p = if it is .Str { .. } { h.text_of(it).trim().clone() } else { h.field_str(it, "path").trim().clone() }
+            if !p.is_empty() && !cands.contains(p.clone()) { cands.push(p) }
+        }
+    }
+    if cands.is_empty() { if repo_arg.starts_with("/") { return repo_arg.trim().clone() }; return "" }
+    if repo_arg.trim().is_empty() { return cands[0].clone() }
+    for p in cands {
+        if p == repo_arg.trim().clone() || basename_of(p.clone()) == repo_arg.trim().clone() { return p.clone() }
+    }
+    if repo_arg.starts_with("/") { return repo_arg.trim().clone() }
+    ""
+}
+
+priv fn vcs_open_pr(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, space: str, agent: str, args: vein.Val) -> ToolOutcome needs { Data, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { Stop } {
+    let rows = ask_now("SELECT space, workflow, coalesce(repo_path, ''), coalesce(worktree_path, '') FROM workflow_runs WHERE id = ?", [int(run_id)])?
+    if rows.is_empty() { return tool_fail("this chat is not part of a workflow run") }
+    let (rspace, workflow, rrepo, rwt) = (cell_str(rows[0][0]), cell_str(rows[0][1]), cell_str(rows[0][2]), cell_str(rows[0][3]))
+    let repo_arg = h.field_str(args, "repo").trim().clone()
+    let repo_path = resolve_repo_path(w, mut h, rspace.clone(), workflow.clone(), rrepo.clone(), repo_arg.clone())
+    if repo_path.is_empty() { return tool_fail("repo '$repo_arg' is not configured for this run") }
+    let wt = if rwt.is_empty() { ensure_worktree(w, mut h, run_id)? } else { rwt }
+    let source = h.field_str(args, "sourceBranch").trim().clone()
+    if source.is_empty() { return tool_fail("`sourceBranch` is required") }
+    let target = { let t0 = h.field_str(args, "targetBranch").trim().clone(); if t0.is_empty() { "main" } else { t0 } }
+    if source == target { return tool_fail("sourceBranch and targetBranch must differ") }
+    let (branch_ok, _) = sh_run(w, "git -C '$repo_path' rev-parse --verify --quiet 'refs/heads/$source' >/dev/null", w.files.clone())
+    if !branch_ok { return tool_fail("branch '$source' not found in $repo_path; commit the work on that branch first") }
+    let title = h.field_str(args, "title").trim().clone()
+    let description = h.field_str(args, "description")
+    let existing = ask_now("SELECT id, number, title, document FROM pull_requests WHERE repo_path = ? AND source_branch = ? AND target_branch = ? AND state NOT IN ('merged', 'rejected') ORDER BY id DESC LIMIT 1", [t(repo_path.clone()), t(source.clone()), t(target.clone())])?
+    let pr_id: i64 = 0
+    let number: i64 = 0
+    let fresh = false
+    let now = tool_now()
+    if existing.is_empty() {
+        let nrow = ask_now("SELECT coalesce(max(number), 0) + 1 FROM pull_requests WHERE repo_path = ?", [t(repo_path.clone())])?
+        number = if nrow.is_empty() { 1 } else { cell_num(nrow[0][0]).to_i64() }
+        let actor = pack(mut h, [("kind", h.str("agent")), ("name", h.str(agent.clone()))])
+        let ev = pack(mut h, [("kind", h.str("created")), ("actor", actor), ("detail", h.str("")), ("created_at", vein.Val.Num(now.to_f64()))])
+        let doc = pack(mut h, [("description", h.str(description.clone())), ("merged_by", vein.Val.Null), ("merge_commit", vein.Val.Null), ("merged_at", vein.Val.Null), ("events", h.list([ev])), ("reviews", h.list([]))])
+        let made = put([step("INSERT INTO pull_requests (space, repo_path, number, source_branch, target_branch, title, state, document, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?) RETURNING id",
+            [t(rspace.clone()), t(repo_path.clone()), int(number), t(source.clone()), t(target.clone()), t(title.clone()), t(h.json_str(doc)), int(now), int(now)])])?
+        pr_id = cell_num(made.items[0][0]).to_i64()
+        fresh = true
+    } else {
+        pr_id = cell_num(existing[0][0]).to_i64()
+        number = cell_num(existing[0][1]).to_i64()
+        let old_title = cell_str(existing[0][2])
+        let new_title = if title.is_empty() { old_title.clone() } else { title.clone() }
+        let old_doc = h.parse(cell_str(existing[0][3])) ?? vein.Val.Null
+        let new_desc = if description.is_empty() { h.field_str(old_doc, "description") } else { description.clone() }
+        let doc = pack(mut h, [("description", h.str(new_desc)), ("merged_by", h.field(old_doc, "merged_by")), ("merge_commit", h.field(old_doc, "merge_commit")), ("merged_at", h.field(old_doc, "merged_at")), ("events", h.field(old_doc, "events")), ("reviews", h.field(old_doc, "reviews"))])
+        let _ = put([step("UPDATE pull_requests SET title = ?, document = ?, updated_at = ? WHERE id = ?", [t(new_title), t(h.json_str(doc)), int(now), int(pr_id)])])?
+    }
+    let _ = put([step("UPDATE workflow_runs SET pull_request_id = ?, updated_at = ? WHERE id = ?", [int(pr_id), int(now), int(run_id)]),
+        step("UPDATE artifacts SET pull_request_id = ?, updated_at = ? WHERE workflow_run_id = ? AND pull_request_id IS NULL", [int(pr_id), int(now), int(run_id)])])?
+    let attached: Vec<vein.Val> = []
+    let att = h.field(args, "attachments")
+    if att is .List { .. } {
+        for i in 0..att.len() {
+            let raw = h.text_of(h.at(att, i)).trim().clone()
+            if raw.is_empty() { continue }
+            attached.push(attach_pr_file(w, mut h, chat_id, run_id, rspace.clone(), pr_id, wt.clone(), raw.clone())?)
+        }
+    }
+    let out = pack(mut h, [("ok", vein.Val.Bool(true)), ("repo", h.str(repo_arg.clone())), ("repo_path", h.str(repo_path.clone())),
+        ("id", vein.Val.Num(pr_id.to_f64())), ("number", vein.Val.Num(number.to_f64())), ("source_branch", h.str(source.clone())),
+        ("target_branch", h.str(target.clone())), ("state", h.str("open")), ("title", h.str(title.clone())), ("existing", vein.Val.Bool(!fresh)), ("attachments", h.list(attached))])
+    ToolOutcome { text: h.json_str(out), is_error: false, terminal: false, success: false }
+}
+
+/// Runs one tool call for a worker chat. Returns what the model sees, and whether it ended the stage.
+pub fn execute_worker_tool(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, space: str, agent: str, name: str, args: vein.Val) -> ToolOutcome needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Random, http.Client, std.sys.Clock } fails { Stop } {
+    if name.starts_with("sandbox__") {
+        let tool = name[9..name.len()].clone()
+        let got = if run_id > 0 { try sandbox_for_run(w, mut h, run_id) } else { try sandbox_for_chat(w, mut h, chat_id) }
+        let sid = match got { .Ok(s) => s, .Err(e) => return tool_fail("Could not prepare the sandbox: ${stop_why(e)}") }
+        if sid.is_empty() { return tool_fail("No sandbox is available for this run.") }
+        let params = pack(mut h, [("name", h.str(tool.clone())), ("arguments", args)])
+        let body = h.json_str(pack(mut h, [("method", h.str("tools/call")), ("params", params)]))
+        let (st, res) = sbox_call(w, .Post, "/api/orchestration/sandboxes/$sid/exec/rpc", body)
+        if st < 200 || st >= 300 {
+            let doc = h.parse(res.clone()) ?? vein.Val.Null
+            let why = { let m = h.field_str(h.field(doc, "error"), "message"); if m.is_empty() { res.trim().clone() } else { m } }
+            return tool_fail("sandbox tool $tool failed: $why")
+        }
+        let doc = h.parse(res) ?? vein.Val.Null
+        let ok = h.truthy(h.field(doc, "ok"))
+        let result = h.field(doc, "result")
+        let is_err = h.truthy(h.field(result, "isError"))
+        let text = ""
+        let content = h.field(result, "content")
+        if content is .List { .. } {
+            for i in 0..content.len() {
+                let item = h.at(content, i)
+                let ty = h.field_str(item, "type")
+                let piece = if ty == "text" { h.field_str(item, "text") } else if ty == "image" { "[image omitted]" } else { "" }
+                if piece.is_empty() { continue }
+                if !text.is_empty() { text.push("\n") }
+                text.push(piece)
+            }
+        }
+        if text.trim().is_empty() {
+            let sc = h.field(result, "structuredContent")
+            if !(sc is .Null) { text.push(h.json_str(sc)) }
+        }
+        let sc = h.field(result, "structuredContent")
+        if sc is .Obj { .. } {
+            let p = h.field_str(sc, "path")
+            if !p.is_empty() && !text.contains(p.clone()) {
+                if !text.is_empty() { text.push("\n") }
+                text.push("path: $p")
+            }
+        }
+        if !ok && text.trim().is_empty() {
+            let em = h.field_str(h.field(doc, "error"), "message")
+            if !em.is_empty() { text.push(em) } else { text.push("the sandbox refused the tool") }
+        }
+        if tool.contains("browser_recording") && !text.is_empty() {
+            register_recordings(w, mut h, chat_id, run_id, space.clone(), text.clone())?
+        }
+        return ToolOutcome { text: text, is_error: !ok || is_err, terminal: false, success: false }
+    }
+    if name == "factory__notify_supervisor" {
+        let summary = h.field_str(args, "summary").trim().clone()
+        let detail = h.field_str(args, "detail").trim().clone()
+        if summary.is_empty() { return tool_fail("`summary` is required") }
+        if run_id <= 0 { return ToolOutcome { text: "Delivered.", is_error: false, terminal: false, success: false } }
+        let rows = ask_now("SELECT coalesce(stage_id, 0), id FROM workflow_tasks WHERE chat_id = ? ORDER BY id DESC LIMIT 1", [int(chat_id)])?
+        let stage_id: i64 = if rows.is_empty() { 0 } else { cell_num(rows[0][0]).to_i64() }
+        let task_id: i64 = if rows.is_empty() { 0 } else { cell_num(rows[0][1]).to_i64() }
+        let msg = if detail.is_empty() { summary.clone() } else { "$summary: $detail" }
+        let now = tool_now()
+        let _ = put([step("INSERT INTO workflow_journal_entries (workflow_run_id, stage_id, task_id, chat_id, kind, level, message, payload, created_at) VALUES (?, ?, ?, ?, 'note', 'info', ?, ?, ?)",
+            [int(run_id), if stage_id > 0 { int(stage_id) } else { bsqlite.OwnedVal.Null }, if task_id > 0 { int(task_id) } else { bsqlite.OwnedVal.Null }, int(chat_id), t(msg), t(h.json_str(args)), int(now)])])?
+        return ToolOutcome { text: "Delivered to your supervisor.", is_error: false, terminal: false, success: false }
+    }
+    if name == "factory__stage_outcome" {
+        let ok_v = h.field(args, "success")
+        let success = match ok_v { .Bool(b) => b, _ => return tool_fail("`success` must be true or false") }
+        let err = h.field_str(args, "err").trim().clone()
+        if !success && err.is_empty() { return tool_fail("give a one-line reason in `err` when success is false") }
+        if run_id <= 0 {
+            let text = if success { "Outcome recorded: success. Your turn ends here." } else { "Outcome recorded: fail. Your turn ends here." }
+            return ToolOutcome { text: text, is_error: false, terminal: true, success: success }
+        }
+        let rows = ask_now("SELECT coalesce(stage_id, 0), id FROM workflow_tasks WHERE chat_id = ? ORDER BY id DESC LIMIT 1", [int(chat_id)])?
+        let stage_id: i64 = if rows.is_empty() { 0 } else { cell_num(rows[0][0]).to_i64() }
+        let task_id: i64 = if rows.is_empty() { 0 } else { cell_num(rows[0][1]).to_i64() }
+        let now = tool_now()
+        let state = if success { "success" } else { "fail" }
+        let msg = if err.is_empty() { "Outcome recorded: $state".clone() } else { "Outcome recorded: $state: $err" }
+        let _ = put([step("INSERT INTO workflow_journal_entries (workflow_run_id, stage_id, task_id, chat_id, kind, level, message, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [int(run_id), if stage_id > 0 { int(stage_id) } else { bsqlite.OwnedVal.Null }, if task_id > 0 { int(task_id) } else { bsqlite.OwnedVal.Null }, int(chat_id), t("note"), t(if success { "info" } else { "error" }), t(msg), t(h.json_str(args)), int(now)])])?
+        let text = if success { "Outcome recorded: success. Your turn ends here." } else { "Outcome recorded: fail. Your turn ends here." }
+        return ToolOutcome { text: text.clone(), is_error: false, terminal: true, success: success }
+    }
+    if name == "chat__vcs_list_repos" {
+        let rows = ask_now("SELECT coalesce(repo_path, ''), space, workflow FROM workflow_runs WHERE id = ?", [int(run_id)])?
+        let rrepo = if rows.is_empty() { "" } else { cell_str(rows[0][0]) }
+        let rspace = if rows.is_empty() { space.clone() } else { cell_str(rows[0][1]) }
+        let workflow = if rows.is_empty() { "" } else { cell_str(rows[0][2]) }
+        let out: Vec<vein.Val> = []
+        let seen: Vec<str> = []
+        let first = resolve_repo_path(w, mut h, rspace.clone(), workflow.clone(), rrepo.clone(), "")
+        if !first.is_empty() { seen.push(first.clone()); out.push(pack(mut h, [("name", h.str(basename_of(first.clone()))), ("path", h.str(first.clone()))])) }
+        if !rspace.is_empty() {
+            let bp_opt = blueprint_of(w, mut h, rspace, workflow)
+            match bp_opt {
+                .Some(bp) => {
+                    let repos = h.field(h.field(bp, "spec"), "repositories")
+                    if repos is .List { .. } {
+                        for i in 0..repos.len() {
+                            let it = h.at(repos, i)
+                            let p = if it is .Str { .. } { h.text_of(it).trim().clone() } else { h.field_str(it, "path").trim().clone() }
+                            if p.is_empty() || seen.contains(p.clone()) { continue }
+                            seen.push(p.clone())
+                            out.push(pack(mut h, [("name", h.str(basename_of(p.clone()))), ("path", h.str(p))]))
+                        }
+                    }
+                },
+                .None => {}
+            }
+        }
+        return ToolOutcome { text: h.json_str(h.list(out)), is_error: false, terminal: false, success: false }
+    }
+    if name == "chat__vcs_open_pr" {
+        return vcs_open_pr(w, mut h, chat_id, run_id, space.clone(), agent.clone(), args)?
+    }
+    if name == "chat__ask" {
+        let questions = h.field(args, "questions")
+        if !(questions is .List { .. }) || questions.len() == 0 { return tool_fail("questions must be a non-empty list") }
+        let title = h.field_str(h.at(questions, 0), "question").trim().clone()
+        let body = ""
+        for i in 0..questions.len() {
+            let q = h.field_str(h.at(questions, i), "question").trim().clone()
+            if q.is_empty() { continue }
+            if !body.is_empty() { body.push("\n") }
+            body.push("- $q")
+        }
+        if title.is_empty() { return tool_fail("the first question has no text") }
+        let task_id: i64 = if run_id > 0 {
+            let rows = ask_now("SELECT coalesce(task_id, 0) FROM workflow_runs WHERE id = ?", [int(run_id)])?
+            if rows.is_empty() { 0 } else { cell_num(rows[0][0]).to_i64() }
+        } else {
+            let rows = ask_now("SELECT coalesce(task_id, 0) FROM chats WHERE id = ?", [int(chat_id)])?
+            if rows.is_empty() { 0 } else { cell_num(rows[0][0]).to_i64() }
+        }
+        let rspace: str = if run_id > 0 {
+            let rows = ask_now("SELECT space FROM workflow_runs WHERE id = ?", [int(run_id)])?
+            if rows.is_empty() { space.clone() } else { cell_str(rows[0][0]) }
+        } else {
+            let rows = ask_now("SELECT space FROM chats WHERE id = ?", [int(chat_id)])?
+            if rows.is_empty() { space.clone() } else { cell_str(rows[0][0]) }
+        }
+        let now = tool_now()
+        let made = put([step("INSERT INTO notices (space, chat_id, task_id, workflow_run_id, kind, title, body, payload, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'question', ?, ?, ?, 'pending', ?, ?) RETURNING id",
+            [t(rspace), int(chat_id), if task_id > 0 { int(task_id) } else { bsqlite.OwnedVal.Null }, if run_id > 0 { int(run_id) } else { bsqlite.OwnedVal.Null }, t(title), t(body), t(h.json_str(args)), int(now), int(now)])])?
+        let nid = cell_num(made.items[0][0]).to_i64()
+        let out = pack(mut h, [("ok", vein.Val.Bool(true)), ("notice_id", vein.Val.Num(nid.to_f64())), ("status", h.str("pending")), ("note", h.str("Your questions are with the operator."))])
+        return ToolOutcome { text: h.json_str(out), is_error: false, terminal: false, success: false }
+    }
+    tool_fail("there is no tool `$name`")
+}
+
+priv fn insert_worker_event(w: World, mut h: vein.Heap, chat_id: i64, kind: str, payload: str, tool_name: str, tool_call_id: str, tool_ok: bool, is_error: bool) -> i64 needs { Data, std.sys.Clock } fails { Stop } {
+    let tip = branch_tip(w, chat_id)
+    let now = tool_now()
+    let rows = put([step("INSERT INTO chat_events (chat_id, parent_id, kind, payload, tool_name, tool_call_id, tool_ok, error, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        [int(chat_id), if tip > 0 { int(tip) } else { bsqlite.OwnedVal.Null }, t(kind.clone()), t(payload.clone()), t(tool_name.clone()), t(tool_call_id.clone()), int(if tool_ok { 1 } else { 0 }), int(if is_error { 1 } else { 0 }), int(now)])])?
+    let id = cell_num(rows.items[0][0]).to_i64()
+    let _ = put([step("UPDATE chats SET current_event_id = ?, updated_at = ? WHERE id = ?", [int(id), int(now), int(chat_id)])])?
+    id
+}
+
+/// A worker chat's model loop: ask, run the tools it calls, feed the results back, until it reports an outcome.
+pub fn brain_worker_loop(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, mut msgs: Vec<vein.Val>, space: str, agent: str) -> Heard needs { Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let defs = match (try worker_tool_defs(w, mut h, run_id, chat_id, space.clone(), agent.clone())) {
+        .Ok(d) => d,
+        .Err(e) => return Heard { reply: .Failed { text: "Could not prepare the worker tools: ${stop_why(e)}" }, used: Used {} },
+    }
+    let model = model_for(w, mut h, space.clone(), agent.clone())
+    let total = Used { input: 0, cached: 0, output: 0, first_ms: 0, context: 0 }
+    let turn: i64 = 0
+    while turn < 1000 {
+        turn += 1
+        let now_state = match (try ask_now("SELECT state FROM chats WHERE id = ?", [int(chat_id)])) { .Ok(r) if !r.is_empty() => cell_str(r[0][0]), _ => "" }
+        if now_state != "running" { return Heard { reply: .Failed { text: "Stopped." }, used: total } }
+        let pairs: Vec<(str, vein.Val)> = [("model", h.str(model.clone())), ("messages", h.list(msgs.clone()))]
+        if !defs.is_empty() { pairs.push(("tools", h.list(defs.clone()))) }
+        let t0 = std.sys.Clock.wall().ns / 1_000_000
+        let text = aigw_do(w.aigw.clone(), .Post, "/chat/completions", h.json_str(pack(mut h, pairs)))
+        let model_ms = (std.sys.Clock.wall().ns / 1_000_000) - t0
+        if text.is_empty() {
+            std.sys.Stdio.eprintln("the model gateway at ${w.aigw} did not answer")
+            return Heard { reply: .Failed { text: "The model gateway did not answer." }, used: total }
+        }
+        let resp = h.parse(text) ?? vein.Val.Null
+        let msg = h.field(h.at(h.field(resp, "choices"), 0), "message")
+        let content = h.field_str(msg, "content")
+        let u = real_used(h, resp)
+        total.input += u.input
+        total.cached += u.cached
+        total.output += u.output
+        total.first_ms += if model_ms > 0 { model_ms } else { u.first_ms }
+        total.context = if u.context > 0 { u.context } else { u.input + u.output }
+        let calls = h.field(msg, "tool_calls")
+        if calls.len() == 0 {
+            if content.trim().is_empty() { return Heard { reply: .Failed { text: "The worker produced no reply." }, used: total } }
+            return Heard { reply: .Said { text: content.trim().clone() }, used: total }
+        }
+        let norm_calls: Vec<vein.Val> = []
+        let call_ids: Vec<str> = []
+        let call_names: Vec<str> = []
+        let call_args_text: Vec<str> = []
+        let call_args_vals: Vec<vein.Val> = []
+        for i in 0..calls.len() {
+            let c = h.at(calls, i)
+            let cid = { let x = h.field_str(c, "id"); if x.is_empty() { "call-$turn-$i".clone() } else { x } }
+            let fun = h.field(c, "function")
+            let cname = h.field_str(fun, "name")
+            let raw = h.field(fun, "arguments")
+            let atext = if raw is .Str { .. } { h.text_of(raw) } else if raw is .Null { "{}" } else { h.json_str(raw) }
+            let atext2 = if atext.trim().is_empty() { "{}" } else { atext.trim().clone() }
+            let argval = if atext2.trim() == "{}" { pack(mut h, []) } else { h.parse(atext2.clone()) ?? vein.Val.Null }
+            let fnode = pack(mut h, [("name", h.str(cname.clone())), ("arguments", h.str(atext2.clone()))])
+            norm_calls.push(pack(mut h, [("id", h.str(cid.clone())), ("type", h.str("function")), ("function", fnode)]))
+            call_ids.push(cid)
+            call_names.push(cname)
+            call_args_text.push(atext2)
+            call_args_vals.push(argval)
+        }
+        msgs.push(pack(mut h, [("role", h.str("assistant")), ("content", h.str(content.clone())), ("tool_calls", h.list(norm_calls))]))
+        for i in 0..call_ids.len() {
+            let call_state = match (try ask_now("SELECT state FROM chats WHERE id = ?", [int(chat_id)])) { .Ok(r) if !r.is_empty() => cell_str(r[0][0]), _ => "" }
+            if call_state != "running" { return Heard { reply: .Failed { text: "Stopped." }, used: total } }
+            let cid = call_ids[i].clone()
+            let cname = call_names[i].clone()
+            let atext = call_args_text[i].clone()
+            let argval = call_args_vals[i]
+            let parsed_ok = argval is .Obj { .. }
+            let args_for = if parsed_ok { argval } else { pack(mut h, []) }
+            let cpayload = pack(mut h, [("id", h.str(cid.clone())), ("name", h.str(cname.clone())), ("args", if parsed_ok { argval } else { h.str(atext.clone()) })])
+            let _ = insert_worker_event(w, mut h, chat_id, "tool_call", h.json_str(cpayload), cname.clone(), cid.clone(), true, false)?
+            let outcome = if !parsed_ok {
+                ToolOutcome { text: "The tool arguments are not a JSON object: $atext", is_error: true, terminal: false, success: false }
+            } else {
+                match (try execute_worker_tool(w, mut h, chat_id, run_id, space.clone(), agent.clone(), cname.clone(), args_for)) {
+                    .Ok(o) => o,
+                    .Err(e) => ToolOutcome { text: "The tool failed: ${stop_why(e)}", is_error: true, terminal: false, success: false },
+                }
+            }
+            let rpayload = pack(mut h, [("tool_call_id", h.str(cid.clone())), ("name", h.str(cname.clone())), ("content", h.str(outcome.text.clone())), ("text", h.str(outcome.text.clone())), ("ok", vein.Val.Bool(!outcome.is_error))])
+            let _ = insert_worker_event(w, mut h, chat_id, "tool_result", h.json_str(rpayload), cname.clone(), cid.clone(), !outcome.is_error, outcome.is_error)?
+            msgs.push(pack(mut h, [("role", h.str("tool")), ("tool_call_id", h.str(cid.clone())), ("content", h.str(outcome.text.clone()))]))
+            if outcome.terminal {
+                if outcome.success {
+                    let said = if content.trim().is_empty() { "Stage complete." } else { content.trim().clone() }
+                    return Heard { reply: .Said { text: said }, used: total }
+                }
+                let why = if outcome.text.trim().is_empty() { "The stage failed." } else { outcome.text.trim().clone() }
+                return Heard { reply: .Failed { text: why }, used: total }
+            }
+        }
+    }
+    Heard { reply: .Failed { text: "The worker did not finish within 1000 turns." }, used: total }
+}
+
+/// The role note added to a worker's system prompt.
+pub fn worker_guide(w: World, run_id: i64, agent: str) -> str needs { Data } {
+    let rows = match (try ask_now("SELECT coalesce(stage_title, ''), coalesce(stage_path, ''), coalesce((SELECT title FROM workflow_runs WHERE id = ?), '') FROM workflow_tasks WHERE workflow_run_id = ? ORDER BY id DESC LIMIT 1", [int(run_id), int(run_id)])) {
+        .Ok(r) => r,
+        .Err(_) => [],
+    }
+    let stage_title = if rows.is_empty() { "" } else { cell_str(rows[0][0]) }
+    let stage_path = if rows.is_empty() { "" } else { cell_str(rows[0][1]) }
+    let run_title = if rows.is_empty() { "" } else { cell_str(rows[0][2]) }
+    let stage_name = if !stage_title.is_empty() { stage_title.clone() } else if !stage_path.is_empty() { stage_path.clone() } else { agent.clone() }
+    let role = if !run_title.is_empty() { "\"$run_title\"" } else { "\"this run\"" }
+    "## Your role: the worker for one stage of a workflow run\nYou are working the **$stage_name** stage of the run $role.\n- Do this stage's work and nothing beyond it.\n- Report findings with `factory__notify_supervisor(summary, detail)`: `summary` is a short title, `detail` one to three plain sentences. Report at least once, before you finish.\n- You cannot ask the operator yourself. If a human decision is needed, put the question in your report and finish; your supervisor will ask.\n- Finish by calling `factory__stage_outcome(success, err)`: `success: true` when the stage's work is done, `false` with a one-line reason when it cannot be. Nothing you write after that is read.\n- Inside the sandbox, `/work` is this run's shared Git worktree and `/artifacts` is its artifacts folder."
+}

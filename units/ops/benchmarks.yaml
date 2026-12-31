@@ -1,0 +1,63 @@
+api: benchmarks
+base: /api/benchmarks
+doc: Benchmark runs and their trials. Definitions are YAML files (see the Benchmark kind).
+needs: user
+errors: {}
+routes:
+  list:
+    get: ''
+    doc: Every benchmark run, newest first.
+    tool: true
+    in:
+      limit:
+        type: int
+        default: 200
+    sql:
+    - SELECT * FROM benchmark_runs ORDER BY id DESC LIMIT :limit
+    out:
+    - ..: benchmark_runs
+  get:
+    get: /{id}
+    doc: One benchmark run with its trials.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    one: true
+    sql:
+    - SELECT * FROM benchmark_runs WHERE id = :id
+    parts:
+      trials: SELECT * FROM benchmark_trials WHERE benchmark_run_id = :id ORDER BY id
+    out:
+      ..: benchmark_runs
+      trials:
+      - ..: benchmark_trials
+  trials:
+    get: /{id}/trials
+    doc: The trials of a benchmark run.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    sql:
+    - SELECT * FROM benchmark_trials WHERE benchmark_run_id = :id ORDER BY id
+    out:
+    - ..: benchmark_trials
+  start:
+    post: /start
+    doc: Starting a benchmark run is not yet an operation (definitions are files; runs are started by the engine).
+    tool: true
+    touches: [benchmarks]
+    run: ops.start_benchmark
+    status: 201
+    in:
+      space:
+        type: str
+        required: true
+      name:
+        type: str
+        required: true
+    out:
+      ..: benchmark_runs
