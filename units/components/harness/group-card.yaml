@@ -29,8 +29,7 @@ template: |
     </div>
   </Card>
 css: |
-  .group-body { margin: 4px 0 0 7px; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--agent-accent, #a78bfa) 75%, transparent); }
-  .group-body.is-single { margin-left: 0; padding-left: 0; border-left: 0; }
+  .group-body { margin: 4px 0 0 0; padding-left: 0; border-left: 0; }
   .group-card.is-partial.is-running > .group-body { display: flex; flex-direction: column; }
   .group-more { font-size: 11px; opacity: .75; margin-top: 2px; cursor: pointer; }
   .group-more:hover { opacity: 1; }

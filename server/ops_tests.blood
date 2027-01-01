@@ -19,7 +19,7 @@ test "an operation creates and reads a task" {
         provide { SqliteData("$root/app.db") } { let _w = ops_world()? }
         let c = Cli {}
         c.root = root.clone()
-        let made = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Hello ops")])?
+        let made = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Hello ops"), ("description", "Hello ops")])?
         assert made.contains("\"summary\":\"Hello ops\"") && made.contains("\"id\":1")
         let got = ops_invoke(c, "tasks_get", [("id", "1")])?
         assert got.contains("Hello ops")
@@ -103,7 +103,7 @@ test "nuke empties the tables a replay made and keeps the queue controls" {
         provide { SqliteData("$root/app.db") } { let _w = ops_world()? }
         let c = Cli {}
         c.root = root.clone()
-        let made = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Nuke me")])?
+        let made = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Nuke me"), ("description", "Nuke me")])?
         assert made.contains("\"summary\":\"Nuke me\"")
         let out = ops_invoke(c, "queue_nuke", [])?
         assert out.contains("\"deleted\":true")
@@ -141,9 +141,9 @@ test "a task inherits its list's workflow when none is chosen" {
         write_text("$root/spaces/mock/delivery/lists/inbox.yaml", "apiVersion: chat/v1\nkind: List\nmetadata:\n  name: inbox\n  space: mock/delivery\nspec:\n  agents: [planner]\n  workflow: hello\n")?
         let c = Cli {}
         c.root = root.clone()
-        let made = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Inherited")])?
+        let made = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Inherited"), ("description", "Inherited")])?
         assert made.contains("\"workflow\":\"hello\"")
-        let chosen = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Chosen"), ("workflow", "other")])?
+        let chosen = ops_invoke(c, "tasks_create", [("space", "mock/delivery"), ("list", "inbox"), ("summary", "Chosen"), ("description", "Chosen"), ("workflow", "other")])?
         assert chosen.contains("\"workflow\":\"other\"")
     }
 }

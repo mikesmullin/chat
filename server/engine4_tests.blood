@@ -20,7 +20,7 @@ test "a mock cycle runs its stage to the end" {
         let root = e4_dir("cycle")?
         std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/workflows")?
         write_text("$root/spaces/mock/delivery/workflows/hello.yaml", "apiVersion: chat/v1\nkind: Workflow\nmetadata:\n  name: hello\n  space: mock/delivery\nspec:\n  worker: planner\n  stages:\n    - name: only\n      prompt: Say hi\n      to:\n        - stage: end\n")?
-        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks } {
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
             let w = e4_world(root.clone())?
             let h = vein.Heap.new()
             let empty_params = pack(mut h, [])
@@ -46,7 +46,7 @@ test "a cron automation fires once when due" {
         let root = e4_dir("cron")?
         std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/automations")?
         write_text("$root/spaces/mock/delivery/automations/tick.yaml", "apiVersion: chat/v1\nkind: Automation\nmetadata:\n  name: tick\n  space: mock/delivery\nspec:\n  when:\n    cron: {expression: \"* * * * *\"}\n  action: {kind: task, list: inbox, title_template: \"Cron task\"}\n  list: inbox\n")?
-        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks } {
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
             let w = e4_world(root.clone())?
             let t0: i64 = 1_800_000_000_000
             w.engine4_tick(t0)?
@@ -62,8 +62,8 @@ test "a hook delivery becomes a task linked to its receipt" {
     provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let root = e4_dir("hooktask")?
         std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/automations")?
-        write_text("$root/spaces/mock/delivery/automations/slack.yaml", "apiVersion: chat/v1\nkind: Automation\nmetadata:\n  name: slack\n  space: mock/delivery\nspec:\n  when:\n    hook: {source_kind: slack}\n  action: {kind: task, list: inbox, title_template: \"Slack: {{normalized.text}}\", reference_template: \"{{normalized.threadTs}}\"}\n  prompt_template: \"From {{normalized.user}} in {{normalized.channelName}}\"\n")?
-        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks } {
+        write_text("$root/spaces/mock/delivery/automations/slack.yaml", "apiVersion: chat/v1\nkind: Automation\nmetadata:\n  name: slack\n  space: mock/delivery\nspec:\n  when:\n    hook: {source_kind: slack}\n  action: {kind: task, list: inbox, title_template: \"Slack: {{normalized.text}}\", reference_template: \"{{normalized.threadTs}}\", group_template: \"{{normalized.channelName}}\"}\n  prompt_template: \"From {{normalized.user}} in {{normalized.channelName}}\"\n")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
             let w = e4_world(root.clone())?
             let h = vein.Heap.new()
             let text = std.sys.Fs.read_text("$root/spaces/mock/delivery/automations/slack.yaml") ?? ""
@@ -74,8 +74,9 @@ test "a hook delivery becomes a task linked to its receipt" {
             let payload = h.parse("{\"normalized\":{\"text\":\"map jumps\",\"user\":\"ann\",\"channelName\":\"#maps\",\"threadTs\":\"t-1\"}}") ?? vein.Val.Null
             let first = fire_automation(w, mut h, doc, "hook", payload, now, mk_delivery)?
             assert h.field_str(first, "outcome") == "started"
-            let task = ask_now("SELECT summary, description, hooks_received_id FROM tasks", [])?
+            let task = ask_now("SELECT summary, description, hooks_received_id, reference_id, group_id FROM tasks", [])?
             assert task.len() == 1 && cell_str(task[0][0]) == "Slack: map jumps" && cell_str(task[0][1]) == "From ann in #maps" && cell_num(task[0][2]).to_i64() == mk_delivery
+            assert cell_str(task[0][3]) == "t-1" && cell_str(task[0][4]) == "#maps"
             assert line_count("SELECT count(*) FROM task_revisions")? == "1"
             let second_rows = put([step("INSERT INTO hooks_received (space, automation, delivery_id, status_code, outcome, payload, payload_bytes, received_at) VALUES ('mock/delivery', 'slack', 'd-2', 202, '', '{}', 0, ?) RETURNING id", [int(now + 1)])])?
             let second = cell_num(second_rows.items[0][0]).to_i64()
@@ -98,7 +99,7 @@ test "a todo task is picked up and worked by its list's agents" {
         let root = e4_dir("pickup-chat")?
         std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/lists")?
         write_text("$root/spaces/mock/delivery/lists/inbox.yaml", "apiVersion: chat/v1\nkind: List\nmetadata:\n  name: inbox\n  space: mock/delivery\nspec:\n  agents: [planner, builder]\n  routing: everyone\n  soul_preamble: Be careful.\n  workspace_root: /tmp/work\n")?
-        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks } {
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
             let w = e4_world(root.clone())?
             let now: i64 = 1_800_000_000_000
             let rows = put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_at, updated_at, last_transition_at) VALUES ('mock/delivery', 'inbox', 'Do it', 'With care', 'todo', ?, ?, ?) RETURNING id", [int(now), int(now), int(now)])])?
@@ -122,7 +123,7 @@ test "a todo task starts its list's workflow and completes" {
         std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/lists")?
         write_text("$root/spaces/mock/delivery/workflows/hello.yaml", "apiVersion: chat/v1\nkind: Workflow\nmetadata:\n  name: hello\n  space: mock/delivery\nspec:\n  worker: planner\n  stages:\n    - name: only\n      prompt: Say hi\n      to:\n        - stage: end\n")?
         write_text("$root/spaces/mock/delivery/lists/inbox.yaml", "apiVersion: chat/v1\nkind: List\nmetadata:\n  name: inbox\n  space: mock/delivery\nspec:\n  agents: [planner]\n  workflow: hello\n  workspace_root: /tmp/work\n")?
-        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks } {
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
             let w = e4_world(root.clone())?
             let now: i64 = 1_800_000_000_000
             let rows = put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_at, updated_at, last_transition_at) VALUES ('mock/delivery', 'inbox', 'Ship it', '', 'todo', ?, ?, ?) RETURNING id", [int(now), int(now), int(now)])])?
@@ -140,6 +141,56 @@ test "a todo task starts its list's workflow and completes" {
             assert cell_str(tr[0][1]) == "hello" && rid > 0
             let run = ask_now("SELECT state, coalesce(task_id, 0), coalesce(repo_path, '') FROM workflow_runs WHERE id = ?", [int(rid)])?
             assert cell_str(run[0][0]) == "success" && cell_num(run[0][1]).to_i64() == tid && cell_str(run[0][2]) == "/tmp/work"
+        }
+    }
+}
+
+test "sandbox cleanup removes only unclaimed sandboxes no run or chat has used for five minutes" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("sandbox-cleanup")?
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/agents")?
+        write_text("$root/spaces/mock/delivery/agents/coder.yaml", "apiVersion: chat/v1\nkind: Agent\nmetadata:\n  name: coder\n  space: mock/delivery\nspec:\n  sandbox_id: claimed0001\n")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
+            let w = e4_world(root.clone())?
+            w.sbox = "http://127.0.0.1:3000"
+            let now: i64 = 1_800_000_000_000
+            let _ = put([
+                step("INSERT INTO workflow_runs (space, workflow, state, worktree_path, created_at, updated_at) VALUES ('mock/delivery', 'wf', 'running', '/wt/active-run', ?, ?)", [int(now - 900_000), int(now - 900_000)]),
+                step("INSERT INTO workflow_runs (space, workflow, state, worktree_path, created_at, updated_at) VALUES ('mock/delivery', 'wf', 'success', '/wt/recent-run', ?, ?)", [int(now - 900_000), int(now - 60_000)]),
+                step("INSERT INTO workflow_runs (space, workflow, state, worktree_path, created_at, updated_at) VALUES ('mock/delivery', 'wf', 'success', '/wt/old-run', ?, ?)", [int(now - 900_000), int(now - 400_000)]),
+                step("INSERT INTO chats (space, title, state, worktree_path, created_at, updated_at) VALUES ('mock/delivery', 'active', 'running', '/wt/active-chat', ?, ?)", [int(now - 900_000), int(now - 900_000)]),
+                step("INSERT INTO chats (space, title, state, worktree_path, created_at, updated_at) VALUES ('mock/delivery', 'recent', 'idle', '/wt/recent-chat', ?, ?)", [int(now - 900_000), int(now - 60_000)]),
+                step("INSERT INTO chats (space, title, state, worktree_path, created_at, updated_at) VALUES ('mock/delivery', 'old', 'success', '/wt/old-chat', ?, ?)", [int(now - 900_000), int(now - 400_000)]),
+            ])?
+            let list = ""
+            list.push("{\"sandboxes\":[")
+            list.push("{\"id\":\"claimed0001\",\"volumes\":[],\"createdAt\":\"2027-01-15T07:00:00.000Z\"},")
+            list.push("{\"id\":\"manual0002\",\"volumes\":[],\"createdAt\":\"2027-01-15T07:00:00.000Z\"},")
+            list.push("{\"id\":\"fresh0003\",\"volumes\":[],\"createdAt\":\"2027-01-15T07:59:00.000Z\"},")
+            list.push("{\"id\":\"activerun04\",\"volumes\":[{\"type\":\"bind\",\"path\":\"/wt/active-run\",\"mount\":\"/work\",\"mode\":\"rw\"}],\"createdAt\":\"2027-01-15T07:00:00.000Z\"},")
+            list.push("{\"id\":\"activechat05\",\"volumes\":[{\"type\":\"bind\",\"path\":\"/wt/active-chat\",\"mount\":\"/work\",\"mode\":\"rw\"}],\"createdAt\":\"2027-01-15T07:00:00.000Z\"},")
+            list.push("{\"id\":\"recentrun06\",\"volumes\":[{\"type\":\"bind\",\"path\":\"/wt/recent-run\",\"mount\":\"/work\",\"mode\":\"rw\"}],\"createdAt\":\"2027-01-15T07:00:00.000Z\"},")
+            list.push("{\"id\":\"recentchat07\",\"volumes\":[{\"type\":\"bind\",\"path\":\"/wt/recent-chat\",\"mount\":\"/work\",\"mode\":\"rw\"}],\"createdAt\":\"2027-01-15T07:00:00.000Z\"},")
+            list.push("{\"id\":\"oldrun0008\",\"volumes\":[{\"type\":\"bind\",\"path\":\"/wt/old-run\",\"mount\":\"/work\",\"mode\":\"rw\"}],\"createdAt\":\"2027-01-15T07:00:00.000Z\"},")
+            list.push("{\"id\":\"oldchat0009\",\"volumes\":[{\"type\":\"bind\",\"path\":\"/wt/old-chat\",\"mount\":\"/work\",\"mode\":\"rw\"}],\"createdAt\":\"2027-01-15T07:00:00.000Z\"}")
+            list.push("]}")
+            http.ClientStubCtrl.on_get("/api/orchestration/sandboxes", 200, list)
+            http.ClientStubCtrl.on_delete("/api/orchestration/sandboxes/manual0002", 200, "{}")
+            http.ClientStubCtrl.on_delete("/api/orchestration/sandboxes/oldrun0008", 200, "{}")
+            http.ClientStubCtrl.on_delete("/api/orchestration/sandboxes/oldchat0009", 200, "{}")
+            assert w.sandbox_cleanup(now)?
+            assert http.ClientStubCtrl.request_count() == 4u64
+            let seen = ""
+            for req in http.ClientStubCtrl.requests() { seen.push(req.url); seen.push(" ") }
+            assert seen.contains("/api/orchestration/sandboxes/manual0002")
+            assert seen.contains("/api/orchestration/sandboxes/oldrun0008")
+            assert seen.contains("/api/orchestration/sandboxes/oldchat0009")
+            assert !seen.contains("claimed0001")
+            assert !seen.contains("fresh0003")
+            assert !seen.contains("activerun04")
+            assert !seen.contains("activechat05")
+            assert !seen.contains("recentrun06")
+            assert !seen.contains("recentchat07")
         }
     }
 }

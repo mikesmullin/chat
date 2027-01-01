@@ -41,6 +41,7 @@ emits:
   action: "{name, id}"
   open_session: "{session}, a related chat that was clicked."
   open_media: "{index, items}, an image or video to show in the lightbox."
+  export: "{text}, the task serialized as TSV."
   media: "{group, mode}, the image or video view mode changed."
   upload: "{name, size, data}, a file to upload as an artifact."
   delete: "{id}, the artifact to delete."
@@ -78,11 +79,15 @@ derive:
   prop_title: "{status: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Due date', labels: 'Labels', list: 'List', workflow: 'Workflow'}[prop] ?? prop"
   prop_value: "prop == 'status' ? task.kanban : prop == 'priority' ? priority : prop == 'assignee' ? assignee_value : prop == 'due' ? due_label : prop == 'labels' ? '' : prop == 'list' ? (task.list || '') : prop == 'workflow' ? (task.workflow || '') : ''"
   prop_options: "!prop ? [] : prop == 'status' ? [{value: 'backlog', label: 'Backlog', kanban: 'backlog'}, {value: 'todo', label: 'Todo', kanban: 'todo'}, {value: 'doing', label: 'Doing', kanban: 'doing'}, {value: 'review', label: 'Review', kanban: 'review'}, {value: 'done', label: 'Done', kanban: 'done'}] : prop == 'priority' ? [{value: 'urgent', label: 'Urgent', icon: 'flame'}, {value: 'high', label: 'High', icon: 'arrow-up'}, {value: 'medium', label: 'Medium', icon: 'minus'}, {value: 'low', label: 'Low', icon: 'arrow-down'}] : prop == 'assignee' ? [{value: '__none__', label: 'Unassigned', icon: 'user'}] + map(filter(agents, a => a.metadata.space == task.space), a => {value: 'a:' + a.metadata.name, label: a.metadata.name, icon: a.spec.icon || 'robot'}) + map(people, p => {value: 'u:' + p.username, label: p.username, icon: 'user'}) : prop == 'due' ? [{value: '', label: 'No due date', icon: 'calendar-blank'}, {value: date(now ?? $now, 'YYYY-MM-DD'), label: 'Today', icon: 'calendar'}, {value: date((now ?? $now) + 86400000, 'YYYY-MM-DD'), label: 'Tomorrow', icon: 'calendar'}, {value: date((now ?? $now) + 604800000, 'YYYY-MM-DD'), label: 'Next week', icon: 'calendar'}] : prop == 'labels' ? map(uniq(tags + ['bug', 'feature', 'product', 'engineering', 'design', 'support', 'marketing']), t => {value: t, label: t, icon: contains(tags, t) ? 'check' : 'tag'}) : prop == 'list' ? map(lists_here, l => {value: l.metadata.name, label: l.metadata.displayName || l.metadata.name, icon: 'folder'}) : prop == 'workflow' ? [{value: '__none__', label: '(no workflow)', icon: 'ban'}] + map(blueprints_here, b => {value: b.metadata.name, label: b.metadata.displayName || b.metadata.name, icon: 'workflow'}) : []"
-  dep_options: "map(filter(tasks, t => t.id != task.id && !some(deps, d => d.id == t.id)), t => {value: t.id, label: t.summary, kanban: t.kanban})"
-  jump_options: "map(tasks, t => {value: t.id, label: t.summary, kanban: t.kanban})"
+  dep_options: "map(filter(tasks, t => t.id != task.id && !some(deps, d => d.id == t.id)), t => {value: t.id, label: t.summary || t.description || ('Task ' + t.id), kanban: t.kanban})"
+  jump_options: "map(tasks, t => {value: t.id, label: t.summary || t.description || ('Task ' + t.id), kanban: t.kanban})"
   menu_next: "map(next, n => {value: 'move:' + n.to, label: 'Move to ' + n.label, kanban: n.to})"
   menu_links: "(task.chat_id ? [{value: 'chat:' + task.chat_id, label: 'Open its chat', icon: 'chats-circle'}] : []) + (task.workflow_run_id ? [{value: 'run:' + task.workflow_run_id, label: 'Open its workflow run', icon: 'workflow'}] : [])"
-  menu_options: "menu_next + menu_links + [{value: 'board', label: 'Open the board', icon: 'kanban'}, {value: 'tasks', label: 'Jump to task…', icon: 'list-checks'}, {value: 'copy', label: 'Copy permalink', icon: 'link'}]"
+  menu_options: "menu_next + menu_links + [{value: 'board', label: 'Open the board', icon: 'kanban'}, {value: 'tasks', label: 'Jump to task…', icon: 'list-checks'}, {value: 'export', label: 'Export to TSV', icon: 'download-simple'}, {value: 'copy', label: 'Copy permalink', icon: 'link'}]"
+  export_fields: "['description', 'summary', 'space', 'list', 'kanban', 'workflow', 'important', 'urgent', 'tags', 'stakeholders', 'delegate_username', 'delegate_agent', 'external_source', 'external_key', 'reference_id', 'group_id', 'due_at', 'rank', 'estimate_optimistic_at', 'estimate_likely_at', 'estimate_pessimistic_at', 'created_by']"
+  export_cells: "[task.description ?? '', task.summary ?? '', task.space ?? '', task.list ?? '', task.kanban ?? '', task.workflow ?? '', task.important ? 'true' : 'false', task.urgent ? 'true' : 'false', json(task.tags ?? []), json(task.stakeholders ?? []), task.delegate_username ?? '', task.delegate_agent ?? '', task.external_source ?? '', task.external_key ?? '', task.reference_id ?? '', task.group_id ?? '', task.due_at == null ? '' : str(task.due_at), str(task.rank ?? 0), task.estimate_optimistic_at == null ? '' : str(task.estimate_optimistic_at), task.estimate_likely_at == null ? '' : str(task.estimate_likely_at), task.estimate_pessimistic_at == null ? '' : str(task.estimate_pessimistic_at), task.created_by ?? '']"
+  export_escaped: "map(export_cells, v => contains(v, '\t') || contains(v, '\n') || contains(v, '\r') || contains(v, '\"') ? '\"' + replace(v, '\"', '\"\"') + '\"' : v)"
+  export_tsv: "join(export_fields, '\t') + '\n' + join(export_escaped, '\t')"
 on:
   close: emit close
   open_session: "emit open_session {session: event.session}"
@@ -142,7 +147,8 @@ on:
     when starts(event.value, 'run:'): emit action {name: 'run', id: slice(event.value, 4)}
     when event.value == 'tasks': set jump_open = true
     when event.value == 'copy': emit copy {text: permalink}
-    when event.value != 'tasks' && event.value != 'copy' && !starts(event.value, 'move:') && !starts(event.value, 'chat:') && !starts(event.value, 'run:'): emit action {name: event.value}
+    when event.value == 'export': emit export {text: export_tsv}
+    when event.value != 'tasks' && event.value != 'copy' && event.value != 'export' && !starts(event.value, 'move:') && !starts(event.value, 'chat:') && !starts(event.value, 'run:'): emit action {name: event.value}
 template: |
   <div class="td">
     <header class="td-top">
@@ -157,7 +163,7 @@ template: |
     </header>
     <div class="td-cols">
       <main class="td-main">
-        <h1 class="td-title"><KanbanState state={task.kanban} size={27}/><span>{task.summary}</span></h1>
+        <h1 class="td-title"><KanbanState state={task.kanban} size={27}/><span>{task.summary || task.description || 'Untitled'}</span></h1>
         <div class="td-status">
           <p class="td-meta"><span><Reltime at={task.last_transition_at} now={now}/> in {status}</span><span :if="task.external_key" class="td-meta-cycle"><i class="ph ph-webhook-logo"/><span>{task.external_source}: {task.external_key}</span></span></p>
           <div :if="len(next)" class="td-acts"><button :for="n in next" :key="n.to" type="button" class="td-btn" @click="next_move(n)"><span>Move to</span><KanbanState state={n.to} size={14}/><span>{n.label}</span></button></div>
@@ -184,12 +190,12 @@ template: |
           </div>
           <div :if="!deps_closed && (len(deps) || len(dependents))" class="td-subs">
             <div :for="d in deps" :key="'dep' + d.id" class="td-sub">
-              <a class="td-sub-title" href="/task/{d.id}"><KanbanState state={d.kanban} size={14}/> {d.summary}</a>
+              <a class="td-sub-title" href="/task/{d.id}"><KanbanState state={d.kanban} size={14}/> {d.summary || d.description || ('Task ' + d.id)}</a>
               <span class="td-sub-state">waits for</span>
               <button type="button" class="td-tag td-tag-add" title="Remove dependency" aria-label="Remove dependency" @click="remove_dep(d.id)"><i class="ph ph-x"/></button>
             </div>
             <div :for="d in dependents" :key="'dby' + d.id" class="td-sub">
-              <a class="td-sub-title" href="/task/{d.id}"><KanbanState state={d.kanban} size={14}/> {d.summary}</a>
+              <a class="td-sub-title" href="/task/{d.id}"><KanbanState state={d.kanban} size={14}/> {d.summary || d.description || ('Task ' + d.id)}</a>
               <span class="td-sub-state">waits for this</span>
             </div>
           </div>

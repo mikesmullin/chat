@@ -30,6 +30,7 @@ pub fn World.ops(w: World, name: str, mut h: vein.Heap, args: Vec<(str, vein.Val
         "ops.create_chat" => ops_create_chat(w, mut h, args)?,
         "ops.task_create" => ops_task_create(w, mut h, args)?,
         "ops.task_artifacts" => ops_task_artifacts(w, mut h, args)?,
+        "ops.task_import" => ops_task_import(w, mut h, args)?,
         "ops.chat_phrases" => ops_chat_phrases(w, mut h, args)?,
         "ops.chat_view" => chat_view(w, mut h, args)?,
         "ops.chat_tree" => chat_tree(w, mut h, args)?,
@@ -925,6 +926,204 @@ priv fn ops_task_artifacts(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)
     pack(mut h, [("artifacts", h.list(artifacts)), ("pr", pr)])
 }
 
+const IMPORT_FIELDS: [str; 24] = ["summary", "description", "kanban", "important", "urgent", "tags", "stakeholders", "delegate_username", "delegate_agent", "workflow", "external_source", "external_key", "reference_id", "group_id", "due_at", "rank", "created_by", "space", "list", "estimate_optimistic_at", "estimate_likely_at", "estimate_pessimistic_at", "id", "hooks_received_id"]
+
+priv fn import_canon_field(name: str) -> str {
+    match name {
+        "referenceId" => "reference_id".clone(),
+        "groupId" => "group_id".clone(),
+        _ => name.clone(),
+    }
+}
+
+priv fn import_result(mut h: vein.Heap, ok: bool, imported: i64, skipped: i64, error: str, ids: Vec<vein.Val>) -> vein.Val {
+    pack(mut h, [("ok", vein.Val.Bool(ok)), ("imported", vein.Val.Num(imported.to_f64())), ("skipped", vein.Val.Num(skipped.to_f64())), ("error", h.str(error)), ("ids", h.list(ids))])
+}
+
+priv fn import_keep_row(mut rows: Vec<Vec<str>>, move row: Vec<str>) {
+    if row.any({ c => !c.trim().is_empty() }) { rows.push(row) }
+}
+
+priv fn import_rows_of(text: str, delim: u8) -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let cur: Vec<u8> = []
+    let quoted = false
+    let b: [u8] = text
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if c == '"' {
+            if quoted && i + 1 < b.len() && b[i + 1] == '"' { cur.push('"'); i += 2; continue }
+            quoted = !quoted
+            i += 1
+            continue
+        }
+        if c == delim && !quoted {
+            row.push(std.text.from_utf8_lossy(cur.clone()))
+            cur.clear()
+            i += 1
+            continue
+        }
+        if (c == '\n' || c == '\r') && !quoted {
+            if c == '\r' && i + 1 < b.len() && b[i + 1] == '\n' { i += 1 }
+            row.push(std.text.from_utf8_lossy(cur.clone()))
+            cur.clear()
+            import_keep_row(mut rows, row.clone())
+            row.clear()
+            i += 1
+            continue
+        }
+        cur.push(c)
+        i += 1
+    }
+    if !cur.is_empty() || !row.is_empty() {
+        row.push(std.text.from_utf8_lossy(cur.clone()))
+        import_keep_row(mut rows, row.clone())
+    }
+    rows
+}
+
+priv fn import_col(row: Vec<(str, str)>, name: str) -> str {
+    for (k, v) in row { if k == name { return v.clone() } }
+    ""
+}
+
+priv fn import_bool(s: str) -> Option<bool> {
+    let t = std.text.ascii_lower_str(s.trim().clone())
+    if t.is_empty() || t == "false" || t == "0" || t == "no" || t == "n" { return .Some(false) }
+    if t == "true" || t == "1" || t == "yes" || t == "y" { return .Some(true) }
+    .None
+}
+
+priv fn import_opt_int(s: str) -> Option<i64> {
+    let t = s.trim().clone()
+    if t.is_empty() { return .None }
+    let n = std.num.parse_i64(t) catch { _ => return .None }
+    .Some(n)
+}
+
+priv fn import_json_list(mut h: vein.Heap, s: str) -> Option<str> {
+    let t = s.trim().clone()
+    if t.is_empty() { return .Some("[]".clone()) }
+    if t.starts_with("[") {
+        let v = h.parse(t) ?? vein.Val.Null
+        if v is .List { .. } { return .Some(h.json_str(v)) }
+        return .None
+    }
+    let arr: Vec<vein.Val> = []
+    for p in t.replace(";", ",").split(",") {
+        let x = p.trim().clone()
+        if !x.is_empty() { arr.push(h.str(x)) }
+    }
+    .Some(h.json_str(h.list(arr)))
+}
+
+priv fn import_validate_row(mut h: vein.Heap, row: Vec<(str, str)>) -> str {
+    if import_col(row.clone(), "description").trim().is_empty() { return "description is required".clone() }
+    let k = import_col(row.clone(), "kanban").trim().clone()
+    if !k.is_empty() && !["backlog", "todo", "doing", "review", "done"].any({ x => x == k }) { return "kanban must be backlog, todo, doing, review, or done".clone() }
+    if import_bool(import_col(row.clone(), "important")) is .None { return "important must be true or false".clone() }
+    if import_bool(import_col(row.clone(), "urgent")) is .None { return "urgent must be true or false".clone() }
+    if import_json_list(mut h, import_col(row.clone(), "tags")) is .None { return "tags must be a JSON array or comma-separated list".clone() }
+    if import_json_list(mut h, import_col(row.clone(), "stakeholders")) is .None { return "stakeholders must be a JSON array or comma-separated list".clone() }
+    for f in ["due_at", "rank", "estimate_optimistic_at", "estimate_likely_at", "estimate_pessimistic_at"] {
+        let raw = import_col(row.clone(), f.clone()).trim().clone()
+        if !raw.is_empty() && import_opt_int(raw) is .None { return "$f must be an integer".clone() }
+    }
+    let du = import_col(row.clone(), "delegate_username").trim().clone()
+    let da = import_col(row.clone(), "delegate_agent").trim().clone()
+    if !du.is_empty() && !da.is_empty() { return "set only one of delegate_username or delegate_agent".clone() }
+    ""
+}
+
+priv fn import_opt_time(row: Vec<(str, str)>, name: str) -> bsqlite.OwnedVal {
+    let raw = import_col(row, name).trim().clone()
+    if raw.is_empty() { return bsqlite.OwnedVal.Null }
+    int(match import_opt_int(raw) { .Some(n) => n, .None => 0 })
+}
+
+priv fn import_insert_row(mut h: vein.Heap, space: str, list: str, list_wf: str, me: str, row: Vec<(str, str)>, now: i64) -> i64 needs { Data } fails { Stop } {
+    let summary = import_col(row.clone(), "summary").trim().clone()
+    let description = import_col(row.clone(), "description")
+    let kraw = import_col(row.clone(), "kanban").trim().clone()
+    let kanban = if kraw.is_empty() { "backlog".clone() } else { kraw }
+    let important = match import_bool(import_col(row.clone(), "important")) { .Some(b) => b, .None => false }
+    let urgent = match import_bool(import_col(row.clone(), "urgent")) { .Some(b) => b, .None => false }
+    let tags = match import_json_list(mut h, import_col(row.clone(), "tags")) { .Some(s) => s, .None => "[]".clone() }
+    let stakeholders = match import_json_list(mut h, import_col(row.clone(), "stakeholders")) { .Some(s) => s, .None => "[]".clone() }
+    let wf = { let x = import_col(row.clone(), "workflow").trim().clone(); if x.is_empty() { list_wf.clone() } else { x } }
+    let duser = import_col(row.clone(), "delegate_username").trim().clone()
+    let dagent = import_col(row.clone(), "delegate_agent").trim().clone()
+    let ext_src = import_col(row.clone(), "external_source")
+    let ext_key = import_col(row.clone(), "external_key")
+    let ref_id = import_col(row.clone(), "reference_id").trim().clone()
+    let group_id = import_col(row.clone(), "group_id").trim().clone()
+    let by = { let x = import_col(row.clone(), "created_by").trim().clone(); if x.is_empty() { me.clone() } else { x } }
+    let rank = match import_opt_int(import_col(row.clone(), "rank")) { .Some(n) => n, .None => 0 }
+    let made = put([step("INSERT INTO tasks (space, list, rank, summary, description, kanban, important, urgent, tags, stakeholders, delegate_username, delegate_agent, workflow, external_source, external_key, reference_id, group_id, due_at, estimate_optimistic_at, estimate_likely_at, estimate_pessimistic_at, created_by, created_at, updated_at, last_transition_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, ?, ?, nullif(?, ''), ?, ?, ?) RETURNING id",
+        [t(space.clone()), t(list.clone()), int(rank), t(summary.clone()), t(description.clone()), t(kanban.clone()), int(if important { 1 } else { 0 }), int(if urgent { 1 } else { 0 }), t(tags), t(stakeholders), t(duser), t(dagent), t(wf.clone()), t(ext_src), t(ext_key), t(ref_id), t(group_id), import_opt_time(row.clone(), "due_at"), import_opt_time(row.clone(), "estimate_optimistic_at"), import_opt_time(row.clone(), "estimate_likely_at"), import_opt_time(row.clone(), "estimate_pessimistic_at"), t(by), int(now), int(now), int(now)])])?
+    let id = cell_num(made.items[0][0]).to_i64()
+    let changes = pack(mut h, [("summary", pack(mut h, [("from", vein.Val.Null), ("to", h.str(summary.clone()))])), ("description", pack(mut h, [("from", vein.Val.Null), ("to", h.str(description.clone()))])), ("kanban", pack(mut h, [("from", vein.Val.Null), ("to", h.str(kanban.clone()))])), ("workflow", pack(mut h, [("from", vein.Val.Null), ("to", if wf.is_empty() { vein.Val.Null } else { h.str(wf.clone()) })]))])
+    let _ = put([step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, nullif(?, ''), '', ?, ?)", [int(id), t(me.clone()), t(h.json_str(changes)), int(now)])])?
+    id
+}
+
+priv fn import_parse_headers(raw_head: Vec<str>) -> (Vec<str>, str) {
+    let headers: Vec<str> = []
+    for i in 0..raw_head.len() {
+        let raw_name = raw_head[i].trim().clone()
+        let name = import_canon_field(raw_name.clone())
+        if name.is_empty() { return (headers, "Header ${i + 1} is empty.".clone()) }
+        if headers.contains(name.clone()) { return (headers, "Duplicate header: $name".clone()) }
+        if !IMPORT_FIELDS.any({ x => x == name }) { return (headers, "Not a Task field: $raw_name".clone()) }
+        headers.push(name)
+    }
+    if !headers.contains("description".clone()) { return (headers, "Missing required Task field: description".clone()) }
+    (headers, "")
+}
+
+priv fn ops_task_import(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
+    let space = arg_str(h, args, "space").trim().clone()
+    let list = arg_str(h, args, "list").trim().clone()
+    let text = arg_str(h, args, "text")
+    let no_ids: Vec<vein.Val> = []
+    if space.is_empty() || list.is_empty() { return import_result(mut h, false, 0, 0, "Pick a list first.", no_ids) }
+    let first_line = { let p = text.split("\n"); if p.is_empty() { "" } else { p[0].clone() } }
+    let delim: u8 = if first_line.contains("\t") { '\t' } else { ',' }
+    let table = import_rows_of(text, delim)
+    if table.len() < 2 { return import_result(mut h, false, 0, 0, "Paste a header row and at least one task row.", no_ids) }
+    let (headers, head_err) = import_parse_headers(table[0].clone())
+    if !head_err.is_empty() { return import_result(mut h, false, 0, 0, head_err, no_ids) }
+    let ld = list_doc_of(w, mut h, space.clone(), list.clone())
+    if ld is .Null { return import_result(mut h, false, 0, 0, "That list does not exist.", no_ids) }
+    let list_wf = h.field_str(h.field(ld, "spec"), "workflow").trim().clone()
+    let parsed: Vec<Vec<(str, str)>> = []
+    for li in 1..table.len() {
+        let fs = table[li].clone()
+        if fs.len() != headers.len() { return import_result(mut h, false, 0, 0, "Row ${li + 1}: expected ${headers.len()} columns, found ${fs.len()}.", no_ids) }
+        let row: Vec<(str, str)> = []
+        for ci in 0..headers.len() { row.push((headers[ci].clone(), fs[ci].trim().clone())) }
+        let err = import_validate_row(mut h, row.clone())
+        if !err.is_empty() { return import_result(mut h, false, 0, 0, "Row ${li + 1}: $err", no_ids) }
+        parsed.push(row)
+    }
+    let now = arg(h, args, "now").num().to_i64()
+    let me = arg_str(h, args, "me_name")
+    let ids: Vec<vein.Val> = []
+    let skipped: i64 = 0
+    for row in parsed {
+        let ref_id = import_col(row.clone(), "reference_id").trim().clone()
+        if !ref_id.is_empty() {
+            let ex = ask_now("SELECT id FROM tasks WHERE space = ? AND (reference_id = ? OR external_key = ?) LIMIT 1", [t(space.clone()), t(ref_id.clone()), t(ref_id.clone())])?
+            if !ex.is_empty() { skipped += 1; continue }
+        }
+        let id = import_insert_row(mut h, space.clone(), list.clone(), list_wf.clone(), me.clone(), row, now)?
+        ids.push(vein.Val.Num(id.to_f64()))
+    }
+    import_result(mut h, true, ids.len().to_i64(), skipped, "", ids)
+}
+
 priv fn ops_task_create(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs } fails { Stop } {
     let space = arg_str(h, args, "space").trim().clone()
     let list = arg_str(h, args, "list").trim().clone()
@@ -939,11 +1138,13 @@ priv fn ops_task_create(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) 
     let delegate_agent = arg_str(h, args, "delegate_agent")
     let external_source = arg_str(h, args, "external_source")
     let external_key = arg_str(h, args, "external_key")
+    let reference_id = arg_str(h, args, "reference_id")
+    let group_id = arg_str(h, args, "group_id")
     let comment = arg_str(h, args, "comment")
     let now = arg(h, args, "now").num().to_i64()
     let me_name = arg_str(h, args, "me_name")
-    let rows = put([step("INSERT INTO tasks (space, list, summary, description, kanban, workflow, delegate_username, delegate_agent, external_source, external_key, created_by, created_at, updated_at, last_transition_at) VALUES (?, ?, ?, ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, ?) RETURNING id",
-        [t(space.clone()), t(list.clone()), t(summary.clone()), t(description.clone()), t(kanban.clone()), t(workflow.clone()), t(delegate_username.clone()), t(delegate_agent.clone()), t(external_source.clone()), t(external_key.clone()), t(me_name.clone()), int(now), int(now), int(now)])])?
+    let rows = put([step("INSERT INTO tasks (space, list, summary, description, kanban, workflow, delegate_username, delegate_agent, external_source, external_key, reference_id, group_id, created_by, created_at, updated_at, last_transition_at) VALUES (?, ?, ?, ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, ?) RETURNING id",
+        [t(space.clone()), t(list.clone()), t(summary.clone()), t(description.clone()), t(kanban.clone()), t(workflow.clone()), t(delegate_username.clone()), t(delegate_agent.clone()), t(external_source.clone()), t(external_key.clone()), t(reference_id.clone()), t(group_id.clone()), t(me_name.clone()), int(now), int(now), int(now)])])?
     let task_id = cell_num(rows.items[0][0]).to_i64()
     let changes = pack(mut h, [("summary", pack(mut h, [("from", vein.Val.Null), ("to", h.str(summary.clone()))])), ("description", pack(mut h, [("from", vein.Val.Null), ("to", h.str(description.clone()))])), ("kanban", pack(mut h, [("from", vein.Val.Null), ("to", h.str(kanban.clone()))])), ("workflow", pack(mut h, [("from", vein.Val.Null), ("to", if workflow.is_empty() { vein.Val.Null } else { h.str(workflow.clone()) })]))])
     let _ = put([step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, nullif(?, ''), ?, ?, ?)", [int(task_id), t(me_name.clone()), t(comment), t(h.json_str(changes)), int(now)])])?

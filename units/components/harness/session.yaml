@@ -54,18 +54,15 @@ template: |
       <div class="messages" data-stick data-rows={len(seen)} @window="window">
         <div :if="from > 0" class="gap" style="height:{win.above ?? from * 80}px"/>
         <div :for="m, i in part" :key="m.id" data-row={from + i} class="{short ? (m.kind == 'thread' ? 'thread-line' : 'thread-row') : 'turn-row'} {m.kind == 'assistant' ? 'is-assistant' : ''}" style="--agent-accent:{m.accent || '#a78bfa'};--d:{m.depth ?? 0}">
-          <Rail :if="!short" turn={!!(m.turn || m.direct)} dot={(m.kind == 'assistant' || (m.kind == 'work_group' && marks[i].last)) && !m.direct} first={marks[i].above || (!m.direct && marks[i].first)} last={!marks[i].above && !m.direct && marks[i].last}/>
           <div class="{m.kind == 'thread' ? 'thread-slot' : 'msg-block'} {m.kind == 'user' ? 'msg-user' : ''} {m.direct ? 'msg-direct-reply' : ''}"><component :is="m.card" :props="m.props" advanced={advanced} now={now} @any="card(m)"/></div>
           <button :if="m.reply && m.kind != 'assistant' && !short" type="button" class="byline-reply {m.handle && m.event && m.event == reply_to ? 'is-target' : ''}" title="Enter direct reply — messages go to this agent only until you exit" aria-label="Reply to this agent" @click="reply(m)"><i class="ph ph-arrow-elbow-left"/><span>Reply</span></button>
         </div>
         <div :if="to < len(seen)" class="gap" style="height:{win.below ?? 0}px"/>
         <StageEventCard :if="stage.session" event={{stageTitle: stage.title, session: stage.session}} running={true} started={stage.started} now={now} @open="stage"/>
         <div :if="thinking && !short" class="turn-row" style="--agent-accent:{stream.accent || '#a78bfa'}">
-          <Rail turn={true} dot={false} first={!begun} last={!stream.text}/>
           <div class="msg-block"><ReasoningCard text={stream.reasoning} running={true} advanced={true}/></div>
         </div>
         <div :if="stream.text" class="{short ? '' : 'turn-row'} is-assistant" style="--agent-accent:{stream.accent || '#a78bfa'}">
-          <Rail :if="!short" turn={true} first={!begun && !thinking} last={true}/>
           <div class="msg-block"><AssistantCard text={stream.text} name={stream.handle ?? ''} byline={false}/></div>
         </div>
         <div :if="waiting && (stopping || stop_unconfirmed)" class="stop-note">{stopping ? 'Stopping…' : 'Stop not confirmed. Try again.'}</div>
@@ -85,8 +82,6 @@ css: |
   .messages > .turn-row, .messages > .thread-row, .messages > .gap { flex: 0 0 auto; }
   .stop-note { align-self: flex-start; color: var(--mjs-dim); font-size: 13px; padding: 4px 0; }
   .turn-row { display: flex; align-items: stretch; gap: 10px; --turn-gap: 4px; --dot-center: 10px; }
-  .turn-row:has(+ .turn-row .msg-block.msg-direct-reply) > .turn-rail::before { display: block; top: var(--dot-center, 10px); bottom: calc(var(--turn-gap, 4px) * -1); height: auto; border-radius: 0 0 2px 2px; }
-  .turn-row.is-assistant { --dot-center: 14px; }
   .msg-block { display: flex; flex-direction: column; gap: 0; max-width: 94%; align-self: flex-start; }
   .turn-row .msg-block { flex: 1 1 auto; min-width: 0; }
   /* UserCard has its own width and its own side. */

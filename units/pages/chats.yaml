@@ -172,10 +172,8 @@ on:
     set sel = route_chat
     when sel: after 0 load_chat
   live: |
-    when event.topic == 'chats' || event.topic == 'all': call chats_list {limit: limit} -> list
-    when (event.topic == 'chats' || event.topic == 'all') && sel: after 0 load_chat
-    when (event.topic == 'workflows' || event.topic == 'all') && sel: after 0 load_chat
-    when (event.topic == 'artifacts' || event.topic == 'all') && sel: after 0 load_chat
+    when event.topic == 'chats' || event.topic == 'tasks' || event.topic == 'all': call chats_list {limit: limit} -> list
+    when (event.topic == 'chats' || event.topic == 'workflows' || event.topic == 'artifacts' || event.topic == 'pull_requests' || event.topic == 'all') && sel: after 0 load_chat
   open_state_palette: set state_open = true
   close_state_palette: set state_open = false
   state_pick: |

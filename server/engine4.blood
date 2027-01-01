@@ -18,11 +18,11 @@ pub fn World.engine_loop(w: World) needs {Data, std.sys.Clock, std.sys.Fs, std.s
             cleaned = now
             let _ = w.sandbox_cleanup(now) catch { e => { std.sys.Stdio.eprintln("engine4: ${stop_why(e)}"); false } }
         }
-        if moved { for topic in ["queue", "tasks", "chats", "workflows", "notices", "spaces", "agents", "lists", "blueprints", "automations", "sandboxes", "judgements", "suggestions", "benchmarks", "pull_requests", "artifacts", "auth"] { let _ = hyper.publish("vein", hyper.Event { data: "{\"topic\":\"$topic\"}", event: "data" }) } }
+        if moved { let _ = hyper.publish("vein", hyper.Event { data: "{\"topic\":\"all\"}", event: "data" }) }
     }
 }
 
-pub fn World.engine4_tick(w: World, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks} fails { Stop } {
+pub fn World.engine4_tick(w: World, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks, http.SseHub} fails { Stop } {
     let moved = w.automations_due(now)?
     if w.replay && w.replay_feed(now)? { moved = true }
     if w.workflow_resume(now)? { moved = true }
@@ -833,22 +833,25 @@ priv fn h_json_content(text: str) -> str {
 }
 
 /// Dispatches running chats while slots are free. Returns true if anything moved.
-priv fn World.chats_dispatch(w: World, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process , std.sys.Clock, std.tasks.Tasks} fails { Stop } {
+priv fn World.chats_dispatch(w: World, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process , std.sys.Clock, std.tasks.Tasks, http.SseHub} fails { Stop } {
     let conf = ask_now("SELECT paused, max_concurrent FROM queue_controls WHERE id = 1", [])?
     if conf.is_empty() || cell_num(conf[0][0]) != 0.0 { return false }
     let slots_max = cell_num(conf[0][1]).to_i64()
-    let moved = false
-    while true {
-        // Dispatch is synchronous on this loop, so each pick completes before the next: the slot
-        // limit only bites at zero. (Counting running chats against max_concurrent would deadlock
-        // on seeded replay chats, which arrive pre-marked running with nobody in flight.)
-        if slots_max <= 0 { break }
-        let pick = ask_now("SELECT id, space, coalesce(title, ''), coalesce(task_id, 0) FROM chats WHERE state = 'running' ORDER BY updated_at, id LIMIT 1", [])?
-        if pick.is_empty() { break }
-        let chat_id = cell_num(pick[0][0]).to_i64()
-        if dispatch_one(w, chat_id, now)? { moved = true } else { break }
+    if slots_max <= 0 { return false }
+    let pick = ask_now("SELECT id FROM chats WHERE state = 'running' ORDER BY updated_at, id LIMIT ?", [int(slots_max)])?
+    if pick.is_empty() { return false }
+    scope {
+        let handles: Vec<std.tasks.Task<bool, std.tasks.NoError>> = Vec.new_linear()
+        for r in pick {
+            let chat_id = cell_num(r[0]).to_i64()
+            handles.push_linear(fork {
+                dispatch_one(w, chat_id, now) catch { e => { std.sys.Stdio.eprintln("dispatch chat $chat_id: ${stop_why(e)}"); false } }
+            })
+        }
+        let any = false
+        handles.drain_with { move h => if std.tasks.Task.join_ok(move h) { any = true } }
+        any
     }
-    moved
 }
 
 /// The coordinator context of a chat: its run, current stage, the stages it may transit to, and the note for its system prompt.
@@ -931,7 +934,7 @@ priv fn worker_run_of(w: World, chat_id: i64) -> i64 needs { Data } {
     r
 }
 
-priv fn dispatch_one(w: World, chat_id: i64, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process , std.sys.Clock, std.tasks.Tasks} fails { Stop } {
+priv fn dispatch_one(w: World, chat_id: i64, now: i64) -> bool needs {Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process , std.sys.Clock, std.tasks.Tasks, http.SseHub} fails { Stop } {
     let h = vein.Heap.new()
     let row = ask_now("SELECT space, coalesce(title, ''), coalesce(task_id, 0) FROM chats WHERE id = ?", [int(chat_id)])?
     if row.is_empty() { return false }
@@ -960,16 +963,19 @@ priv fn dispatch_one(w: World, chat_id: i64, now: i64) -> bool needs {Data, std.
     } else if w.mock {
         mock_heard(turn2)
     } else if is_coord {
-        brain_real_reply4(w, mut h, turn, msgs, space.clone(), agent.clone(), is_coord)
+        brain_real_reply4(w, mut h, turn, msgs, space.clone(), agent.clone(), is_coord)?
     } else {
-        brain_worker_loop(w, mut h, chat_id, run_id, mut msgs, space.clone(), agent.clone())?
+        match brain_worker_step(w, mut h, chat_id, run_id, msgs, space.clone(), agent.clone())? {
+            .Some(x) => x,
+            .None => return true,
+        }
     }
     apply_reply(w, mut h, chat_id, run_id, is_coord, current.clone(), got, now_ms())?
 }
 
 
 /// Phase 3 of the v4 brain: real gateway call with the assembled messages.
-priv fn brain_real_reply4(w: World, mut h: vein.Heap, turn: Turn, msgs: Vec<vein.Val>, space: str, agent: str, is_coord: bool) -> Heard needs { Data, std.sys.Fs, http.Client, std.sys.Stdio, std.sys.Clock } {
+priv fn brain_real_reply4(w: World, mut h: vein.Heap, turn: Turn, msgs: Vec<vein.Val>, space: str, agent: str, is_coord: bool) -> Heard needs { Data, std.sys.Fs, http.Client, std.sys.Stdio, std.sys.Clock } fails { Stop } {
     let model = if turn.model.is_empty() { model_for(w, mut h, space.clone(), agent.clone()) } else { turn.model.clone() }
     let pairs: Vec<(str, vein.Val)> = [("model", h.str(model)), ("messages", h.list(msgs))]
     if is_coord {
@@ -997,6 +1003,7 @@ priv fn brain_real_reply4(w: World, mut h: vein.Heap, turn: Turn, msgs: Vec<vein
     let resp = h.parse(text) ?? vein.Val.Null
     let msg = h.field(h.at(h.field(resp, "choices"), 0), "message")
     let content = h.field_str(msg, "content")
+    let _ = record_model_output(w, mut h, turn.id, msg, content.clone(), model_ms, h.field(h.field(resp, "usage"), "prompt_tokens").num().to_i64(), false)?
     let mut_u = real_used(h, resp)
     let used = Used { input: mut_u.input, cached: mut_u.cached, output: mut_u.output, first_ms: if model_ms > 0 { model_ms } else { mut_u.first_ms }, context: mut_u.context }
     if is_coord { return coord_reply(turn, mut h, msg, content, used) }
@@ -1207,6 +1214,22 @@ pub fn fire_automation(w: World, mut h: vein.Heap, doc: vein.Val, triggered_by: 
     pack(mut h, [("automation_run_id", vein.Val.Num(run_row_id.to_f64())), ("outcome", h.str(outcome.clone())), ("chat_id", vein.Val.Num(chat_id.to_f64())), ("workflow_run_id", vein.Val.Num(workflow_run_id.to_f64())), ("task_id", vein.Val.Num(task_id.to_f64()))])
 }
 
+priv fn first_text(a: str, b: str, c: str, d: str, e: str) -> str {
+    if !a.is_empty() { return a.clone() }
+    if !b.is_empty() { return b.clone() }
+    if !c.is_empty() { return c.clone() }
+    if !d.is_empty() { return d.clone() }
+    e.clone()
+}
+
+priv fn task_ref_group(mut h: vein.Heap, spec: vein.Val, action: vein.Val, payload: vein.Val) -> (str, str) {
+    let ref_tpl = first_text(h.field_str(action, "reference_template"), h.field_str(action, "referenceId"), h.field_str(action, "reference_id_template"), h.field_str(spec, "referenceId"), h.field_str(spec, "reference_id"))
+    let reference = first_text(render_tpl(mut h, ref_tpl, payload).trim().clone(), h.field_str(payload, "referenceId"), "", "", "")
+    let grp_tpl = first_text(h.field_str(action, "group_template"), h.field_str(action, "groupId"), h.field_str(action, "group_id_template"), h.field_str(spec, "groupId"), h.field_str(spec, "group_id"))
+    let group_id = first_text(render_tpl(mut h, grp_tpl, payload).trim().clone(), h.field_str(payload, "groupId"), "", "", "")
+    (reference, group_id)
+}
+
 priv fn fire_task(w: World, mut h: vein.Heap, doc: vein.Val, action: vein.Val, payload: vein.Val, now: i64, delivery_id: i64) -> i64 needs { Data, std.sys.Fs } fails { Stop } {
     let meta = h.field(doc, "metadata")
     let (space, name) = (h.field_str(meta, "space"), h.field_str(meta, "name"))
@@ -1217,19 +1240,19 @@ priv fn fire_task(w: World, mut h: vein.Heap, doc: vein.Val, action: vein.Val, p
     let title = if title_tpl.is_empty() { h.field_str(payload, "title") } else { render_tpl(mut h, title_tpl, payload) }
     let final_title = if title.is_empty() { name } else { title }
     let body = render_tpl(mut h, h.field_str(spec, "prompt_template"), payload)
-    let reference = render_tpl(mut h, h.field_str(action, "reference_template"), payload)
+    let (reference, group_id) = task_ref_group(mut h, spec, action, payload)
     let column = { let c = h.field_str(action, "task_column"); if c.is_empty() { "backlog" } else { c } }
     let action_wf = h.field_str(action, "workflow").trim().clone()
     let ld = list_doc_of(w, mut h, space.clone(), list.clone())
     let list_wf = if ld is .Null { "" } else { h.field_str(h.field(ld, "spec"), "workflow").trim().clone() }
     let workflow = if action_wf.is_empty() { list_wf } else { action_wf }
     if !reference.is_empty() {
-        let found = ask_now("SELECT id, summary, description FROM tasks WHERE space = ? AND external_source = ? AND external_key = ?", [t(space.clone()), t(name.clone()), t(reference.clone())])?
+        let found = ask_now("SELECT id, summary, description FROM tasks WHERE space = ? AND (reference_id = ? OR (external_source = ? AND external_key = ?))", [t(space.clone()), t(reference.clone()), t(name.clone()), t(reference.clone())])?
         if !found.is_empty() {
             let id = cell_num(found[0][0]).to_i64()
             let (old_summary, old_body) = (cell_str(found[0][1]), cell_str(found[0][2]))
             let receipt = if delivery_id > 0 { int(delivery_id) } else { bsqlite.OwnedVal.Null }
-            let steps: Vec<Step> = [step("UPDATE tasks SET summary = ?, description = ?, hooks_received_id = coalesce(?, hooks_received_id), updated_at = ? WHERE id = ?", [t(final_title.clone()), t(body.clone()), receipt, int(now), int(id)])]
+            let steps: Vec<Step> = [step("UPDATE tasks SET summary = ?, description = ?, hooks_received_id = coalesce(?, hooks_received_id), reference_id = coalesce(nullif(?, ''), reference_id), group_id = coalesce(nullif(?, ''), group_id), updated_at = ? WHERE id = ?", [t(final_title.clone()), t(body.clone()), receipt, t(reference.clone()), t(group_id.clone()), int(now), int(id)])]
             if old_summary != final_title || old_body != body {
                 let changes = pack(mut h, [("summary", pack(mut h, [("from", h.str(old_summary)), ("to", h.str(final_title.clone()))])), ("description", pack(mut h, [("from", h.str(old_body)), ("to", h.str(body.clone()))]))])
                 steps.push(step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, NULL, '', ?, ?)", [int(id), t(h.json_str(changes)), int(now)]))
@@ -1238,8 +1261,8 @@ priv fn fire_task(w: World, mut h: vein.Heap, doc: vein.Val, action: vein.Val, p
             return id
         }
     }
-    let rows = put([step("INSERT INTO tasks (space, list, summary, description, kanban, workflow, external_source, external_key, hooks_received_id, created_by, created_at, updated_at, last_transition_at) VALUES (?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), ?, ?, ?, ?, ?) RETURNING id",
-        [t(space.clone()), t(list.clone()), t(final_title.clone()), t(body.clone()), t(column.clone()), t(workflow.clone()), t(name.clone()), t(reference.clone()), if delivery_id > 0 { int(delivery_id) } else { bsqlite.OwnedVal.Null }, t(name.clone()), int(now), int(now), int(now)])])?
+    let rows = put([step("INSERT INTO tasks (space, list, summary, description, kanban, workflow, external_source, external_key, reference_id, group_id, hooks_received_id, created_by, created_at, updated_at, last_transition_at) VALUES (?, ?, ?, ?, ?, nullif(?, ''), ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, ?, ?, ?) RETURNING id",
+        [t(space.clone()), t(list.clone()), t(final_title.clone()), t(body.clone()), t(column.clone()), t(workflow.clone()), t(name.clone()), t(reference.clone()), t(reference.clone()), t(group_id.clone()), if delivery_id > 0 { int(delivery_id) } else { bsqlite.OwnedVal.Null }, t(name.clone()), int(now), int(now), int(now)])])?
     let task_id = cell_num(rows.items[0][0]).to_i64()
     let changes = pack(mut h, [("summary", pack(mut h, [("from", vein.Val.Null), ("to", h.str(final_title.clone()))])), ("description", pack(mut h, [("from", vein.Val.Null), ("to", h.str(body.clone()))])), ("kanban", pack(mut h, [("from", vein.Val.Null), ("to", h.str(column.clone()))]))])
     let _ = put([step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, NULL, '', ?, ?)", [int(task_id), t(h.json_str(changes)), int(now)])])?
@@ -1324,32 +1347,52 @@ pub fn hooks_answer(w: World, c: hyper.Ctx) -> http.Response needs { Data, std.s
 
 // ── Sandbox cleanup ────────────────────────────────────────────────────────────────────────────────
 
-/// Deletes sandboxes no agent file claims and that are older than five minutes, via sbox-b.
-/// One cleanup candidate: an unclaimed sandbox older than five minutes is deleted via sbox-b.
-priv fn sandbox_one(w: World, mut h: vein.Heap, b: vein.Val, claimed: Vec<str>, claimed_paths: Vec<str>, now: i64) -> bool needs { Data, std.sys.Stdio, http.Client } {
+/// How long a sandbox may go unclaimed and unused before it is destroyed.
+const SANDBOX_IDLE_MS: i64 = 300_000
+
+/// Worktrees whose sandboxes must be kept: active runs, chats with a running turn, and any run or
+/// chat that wrote something in the last five minutes (the inactivity grace period).
+priv fn sandbox_in_use_paths(cutoff: i64) -> Vec<str> needs { Data } fails { Stop } {
+    let out: Vec<str> = []
+    let run_rows = ask_now("SELECT DISTINCT coalesce(worktree_path, '') FROM workflow_runs WHERE coalesce(worktree_path, '') <> '' AND (state IN ('queued', 'running', 'blocked', 'posting', 'stopping') OR updated_at > ?)", [int(cutoff)])?
+    for r in run_rows {
+        let p = cell_str(r[0])
+        if !p.is_empty() && !out.contains(p.clone()) { out.push(p) }
+    }
+    let chat_rows = ask_now("SELECT DISTINCT coalesce(worktree_path, '') FROM chats WHERE coalesce(worktree_path, '') <> '' AND (state = 'running' OR updated_at > ?)", [int(cutoff)])?
+    for r in chat_rows {
+        let p = cell_str(r[0])
+        if !p.is_empty() && !out.contains(p.clone()) { out.push(p) }
+    }
+    out
+}
+
+/// One cleanup candidate: an unclaimed sandbox that no run/chat is using and that has been idle for
+/// over five minutes is deleted via sbox-b.
+priv fn sandbox_one(w: World, mut h: vein.Heap, b: vein.Val, claimed: Vec<str>, used_paths: Vec<str>, now: i64) -> bool needs { Data, std.sys.Stdio, http.Client } {
     let id = h.field_str(b, "id")
     if id.is_empty() || claimed.contains(id) { return false }
     let vols = h.field(b, "volumes")
     if vols is .List { .. } {
         for j in 0..vols.len() {
             let v = h.at(vols, j)
-            if h.field_str(v, "mount") == "/work" && claimed_paths.contains(h.field_str(v, "path")) { return false }
+            if h.field_str(v, "mount") == "/work" && used_paths.contains(h.field_str(v, "path")) { return false }
         }
     }
     let created = h.field_str(b, "createdAt")
     if created.is_empty() { return false }
-    let age = match (try ask_now("SELECT CAST((julianday(?) - julianday(?)) * 86400000 AS INTEGER)", [int(now), t(created.clone())])) { .Ok(r) if !r.is_empty() => cell_num(r[0][0]).to_i64(), _ => 0 }
+    let age = match (try ask_now("SELECT CAST((julianday(? / 1000.0, 'unixepoch') - julianday(?)) * 86400000 AS INTEGER)", [int(now), t(created.clone())])) { .Ok(r) if !r.is_empty() => cell_num(r[0][0]).to_i64(), _ => 0 }
     // createdAt may be epoch ms as a number in some sbox-b versions; the SQL above only parses ISO text.
     let created_num = h.field(b, "createdAt").num().to_i64()
     let age_ms = if age > 0 { age } else if created_num > 0 { now - created_num } else { 0 }
-    if age_ms <= 300_000 { return false }
+    if age_ms <= SANDBOX_IDLE_MS { return false }
     match (try sbox(w.sbox, .Delete, "/api/orchestration/sandboxes/$id", "", "")) {
-        .Ok(_) => { std.sys.Stdio.eprintln("sandbox $id cleaned up (unclaimed for over 5 minutes)"); true },
+        .Ok(_) => { std.sys.Stdio.eprintln("sandbox $id cleaned up (unclaimed and unused for over 5 minutes)"); true },
         .Err(_) => false,
     }
 }
 
-/// Deletes sandboxes no agent file claims and that are older than five minutes, via sbox-b.
+/// Deletes sandboxes no agent file claims and that no run, chat or agent has used for five minutes.
 pub fn World.sandbox_cleanup(w: World, now: i64) -> bool needs { Data, std.sys.Fs, std.sys.Stdio, http.Client } fails { Stop } {
     let h = vein.Heap.new()
     let claimed: Vec<str> = []
@@ -1357,15 +1400,12 @@ pub fn World.sandbox_cleanup(w: World, now: i64) -> bool needs { Data, std.sys.F
         let sid = h.field_str(h.field(d, "spec"), "sandbox_id")
         if !sid.is_empty() { claimed.push(sid.clone()) }
     }
-    let active_paths: Vec<str> = []
-    for r in ask_now("SELECT coalesce(worktree_path, '') FROM workflow_runs WHERE state IN ('queued', 'running', 'blocked', 'posting', 'stopping') AND coalesce(worktree_path, '') <> ''", [])? {
-        active_paths.push(cell_str(r[0]))
-    }
+    let used_paths = sandbox_in_use_paths(now - SANDBOX_IDLE_MS)?
     let list = sbox_json(w.sbox.clone(), mut h, .Get, "/api/orchestration/sandboxes")?
     let all = match h.field(list, "sandboxes") { .List { .. } => h.field(list, "sandboxes"), _ => list }
     let cleaned = false
     if all is .List { .. } {
-        for i in 0..all.len() { if sandbox_one(w, mut h, h.at(all, i), claimed.clone(), active_paths.clone(), now) { cleaned = true } }
+        for i in 0..all.len() { if sandbox_one(w, mut h, h.at(all, i), claimed.clone(), used_paths.clone(), now) { cleaned = true } }
     }
     cleaned
 }

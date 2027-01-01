@@ -80,6 +80,12 @@ columns:
   external_key:
     type: text
     doc: e.g. 'jira:MAP-12'; a hook finds/updates the task by this
+  reference_id:
+    type: text
+    doc: external reference id/dedupe key (webhooks and imports)
+  group_id:
+    type: text
+    doc: groups similar tasks together
   hooks_received_id:
     type: int
     ref: hooks_received.id

@@ -684,97 +684,140 @@ priv fn insert_worker_event(w: World, mut h: vein.Heap, chat_id: i64, kind: str,
     id
 }
 
-/// A worker chat's model loop: ask, run the tools it calls, feed the results back, until it reports an outcome.
-pub fn brain_worker_loop(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, mut msgs: Vec<vein.Val>, space: str, agent: str) -> Heard needs { Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock } fails { Stop } {
+/// Records a model reasoning turn (or assistant content) in the chat transcript branch.
+pub fn insert_model_event(w: World, mut h: vein.Heap, chat_id: i64, kind: str, payload: str, duration_ms: i64) -> i64 needs { Data, std.sys.Clock } fails { Stop } {
+    let tip = branch_tip(w, chat_id)
+    let now = tool_now()
+    let rows = put([step("INSERT INTO chat_events (chat_id, parent_id, kind, payload, duration_ms, occurred_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        [int(chat_id), if tip > 0 { int(tip) } else { bsqlite.OwnedVal.Null }, t(kind), t(payload), int(duration_ms), int(now)])])?
+    let id = cell_num(rows.items[0][0]).to_i64()
+    let _ = put([step("UPDATE chats SET current_event_id = ?, updated_at = ? WHERE id = ?", [int(id), int(now), int(chat_id)])])?
+    id
+}
+
+/// Publishes a coalesced chat update while a long worker turn runs.
+pub fn publish_chats_now(last: i64) -> i64 needs { std.sys.Clock, http.SseHub } {
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    if now - last < 400 { return last }
+    let _ = hyper.publish("vein", hyper.Event { data: "{\"topic\":\"chats\"}", event: "data" })
+    now
+}
+
+/// Records the model's reasoning, and its content when it accompanied tool calls, for the transcript.
+pub fn record_model_output(w: World, mut h: vein.Heap, chat_id: i64, msg: vein.Val, content: str, model_ms: i64, context: i64, tool_turn: bool) -> i64 needs { Data, std.sys.Clock } fails { Stop } {
+    let carrier: i64 = 0
+    let reasoning = { let r = h.field_str(msg, "reasoning_content"); if r.is_empty() { h.field_str(msg, "reasoning") } else { r } }
+    if !reasoning.trim().is_empty() {
+        let rp = pack(mut h, [("reasoning", h.str(reasoning.trim().clone())), ("context", vein.Val.Num(context.to_f64()))])
+        carrier = insert_model_event(w, mut h, chat_id, "thought", h.json_str(rp), if model_ms > 0 { model_ms } else { 0 })?
+    }
+    if tool_turn && h.field(msg, "tool_calls").len() > 0 && !content.trim().is_empty() {
+        let ap = pack(mut h, [("content", h.str(content.trim().clone())), ("finish", h.str("tool_calls")), ("context", vein.Val.Num(context.to_f64()))])
+        let id = insert_model_event(w, mut h, chat_id, "assistant", h.json_str(ap), 0)?
+        if carrier == 0 { carrier = id }
+    }
+    carrier
+}
+
+pub fn attach_usage(event_id: i64, input_tokens: i64, cached_tokens: i64, output_tokens: i64, duration_ms: i64) -> () needs { Data } fails { Stop } {
+    let _ = put([step("UPDATE chat_events SET input_tokens = ?, cached_tokens = ?, output_tokens = ?, duration_ms = ? WHERE id = ?", [int(input_tokens), int(cached_tokens), int(output_tokens), int(duration_ms), int(event_id)])])?
+}
+
+priv fn parse_worker_calls(mut h: vein.Heap, calls: vein.Val, chat_id: i64, turn: i64) -> (Vec<str>, Vec<str>, Vec<str>, Vec<vein.Val>) {
+    let call_ids: Vec<str> = []
+    let call_names: Vec<str> = []
+    let call_args_text: Vec<str> = []
+    let call_args_vals: Vec<vein.Val> = []
+    for i in 0..calls.len() {
+        let c = h.at(calls, i)
+        let cid = { let x = h.field_str(c, "id"); if x.is_empty() { "call-$chat_id-$turn-$i".clone() } else { x } }
+        let fun = h.field(c, "function")
+        let cname = h.field_str(fun, "name")
+        let raw = h.field(fun, "arguments")
+        let atext = if raw is .Str { .. } { h.text_of(raw) } else if raw is .Null { "{}" } else { h.json_str(raw) }
+        let atext2 = if atext.trim().is_empty() { "{}" } else { atext.trim().clone() }
+        let argval = if atext2.trim() == "{}" { pack(mut h, []) } else { h.parse(atext2.clone()) ?? vein.Val.Null }
+        call_ids.push(cid)
+        call_names.push(cname)
+        call_args_text.push(atext2)
+        call_args_vals.push(argval)
+    }
+    (call_ids, call_names, call_args_text, call_args_vals)
+}
+
+priv fn run_worker_call(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, space: str, agent: str, cid: str, cname: str, atext: str, argval: vein.Val, context: i64) -> (bool, i64, ToolOutcome) needs { Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let call_state = match (try ask_now("SELECT state FROM chats WHERE id = ?", [int(chat_id)])) { .Ok(r) if !r.is_empty() => cell_str(r[0][0]), _ => "" }
+    if call_state != "running" { return (true, 0, ToolOutcome { text: "Stopped.", is_error: true, terminal: false, success: false }) }
+    let parsed_ok = argval is .Obj { .. }
+    let args_for = if parsed_ok { argval } else { pack(mut h, []) }
+    let cpayload = pack(mut h, [("id", h.str(cid.clone())), ("name", h.str(cname.clone())), ("args", if parsed_ok { argval } else { h.str(atext.clone()) }), ("context", vein.Val.Num(context.to_f64()))])
+    let call_ev = insert_worker_event(w, mut h, chat_id, "tool_call", h.json_str(cpayload), cname.clone(), cid.clone(), true, false)?
+    let outcome = if !parsed_ok {
+        ToolOutcome { text: "The tool arguments are not a JSON object: $atext", is_error: true, terminal: false, success: false }
+    } else {
+        match (try execute_worker_tool(w, mut h, chat_id, run_id, space.clone(), agent.clone(), cname.clone(), args_for)) {
+            .Ok(o) => o,
+            .Err(e) => ToolOutcome { text: "The tool failed: ${stop_why(e)}", is_error: true, terminal: false, success: false },
+        }
+    }
+    let rpayload = pack(mut h, [("tool_call_id", h.str(cid.clone())), ("name", h.str(cname.clone())), ("content", h.str(outcome.text.clone())), ("text", h.str(outcome.text.clone())), ("ok", vein.Val.Bool(!outcome.is_error))])
+    let _ = insert_worker_event(w, mut h, chat_id, "tool_result", h.json_str(rpayload), cname.clone(), cid.clone(), !outcome.is_error, outcome.is_error)?
+    (false, call_ev, outcome)
+}
+
+priv fn terminal_heard(outcome: ToolOutcome, content: str, used: Used) -> Option<Heard> {
+    if !outcome.terminal { return .None }
+    if outcome.success {
+        let said = if content.trim().is_empty() { "Stage complete." } else { content.trim().clone() }
+        return .Some(Heard { reply: .Said { text: said }, used: used })
+    }
+    let why = if outcome.text.trim().is_empty() { "The stage failed." } else { outcome.text.trim().clone() }
+    .Some(Heard { reply: .Failed { text: why }, used: used })
+}
+
+/// One model step of a worker chat: ask, run the tools it calls, and report only when it is finished.
+/// When it still has work, None is returned and the chat stays running for the next engine pass.
+pub fn brain_worker_step(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, msgs: Vec<vein.Val>, space: str, agent: str) -> Option<Heard> needs { Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, http.SseHub } fails { Stop } {
     let defs = match (try worker_tool_defs(w, mut h, run_id, chat_id, space.clone(), agent.clone())) {
         .Ok(d) => d,
-        .Err(e) => return Heard { reply: .Failed { text: "Could not prepare the worker tools: ${stop_why(e)}" }, used: Used {} },
+        .Err(e) => return .Some(Heard { reply: .Failed { text: "Could not prepare the worker tools: ${stop_why(e)}" }, used: Used {} }),
     }
     let model = model_for(w, mut h, space.clone(), agent.clone())
-    let total = Used { input: 0, cached: 0, output: 0, first_ms: 0, context: 0 }
-    let turn: i64 = 0
-    while turn < 1000 {
-        turn += 1
-        let now_state = match (try ask_now("SELECT state FROM chats WHERE id = ?", [int(chat_id)])) { .Ok(r) if !r.is_empty() => cell_str(r[0][0]), _ => "" }
-        if now_state != "running" { return Heard { reply: .Failed { text: "Stopped." }, used: total } }
-        let pairs: Vec<(str, vein.Val)> = [("model", h.str(model.clone())), ("messages", h.list(msgs.clone()))]
-        if !defs.is_empty() { pairs.push(("tools", h.list(defs.clone()))) }
-        let t0 = std.sys.Clock.wall().ns / 1_000_000
-        let text = aigw_do(w.aigw.clone(), .Post, "/chat/completions", h.json_str(pack(mut h, pairs)))
-        let model_ms = (std.sys.Clock.wall().ns / 1_000_000) - t0
-        if text.is_empty() {
-            std.sys.Stdio.eprintln("the model gateway at ${w.aigw} did not answer")
-            return Heard { reply: .Failed { text: "The model gateway did not answer." }, used: total }
-        }
-        let resp = h.parse(text) ?? vein.Val.Null
-        let msg = h.field(h.at(h.field(resp, "choices"), 0), "message")
-        let content = h.field_str(msg, "content")
-        let u = real_used(h, resp)
-        total.input += u.input
-        total.cached += u.cached
-        total.output += u.output
-        total.first_ms += if model_ms > 0 { model_ms } else { u.first_ms }
-        total.context = if u.context > 0 { u.context } else { u.input + u.output }
-        let calls = h.field(msg, "tool_calls")
-        if calls.len() == 0 {
-            if content.trim().is_empty() { return Heard { reply: .Failed { text: "The worker produced no reply." }, used: total } }
-            return Heard { reply: .Said { text: content.trim().clone() }, used: total }
-        }
-        let norm_calls: Vec<vein.Val> = []
-        let call_ids: Vec<str> = []
-        let call_names: Vec<str> = []
-        let call_args_text: Vec<str> = []
-        let call_args_vals: Vec<vein.Val> = []
-        for i in 0..calls.len() {
-            let c = h.at(calls, i)
-            let cid = { let x = h.field_str(c, "id"); if x.is_empty() { "call-$turn-$i".clone() } else { x } }
-            let fun = h.field(c, "function")
-            let cname = h.field_str(fun, "name")
-            let raw = h.field(fun, "arguments")
-            let atext = if raw is .Str { .. } { h.text_of(raw) } else if raw is .Null { "{}" } else { h.json_str(raw) }
-            let atext2 = if atext.trim().is_empty() { "{}" } else { atext.trim().clone() }
-            let argval = if atext2.trim() == "{}" { pack(mut h, []) } else { h.parse(atext2.clone()) ?? vein.Val.Null }
-            let fnode = pack(mut h, [("name", h.str(cname.clone())), ("arguments", h.str(atext2.clone()))])
-            norm_calls.push(pack(mut h, [("id", h.str(cid.clone())), ("type", h.str("function")), ("function", fnode)]))
-            call_ids.push(cid)
-            call_names.push(cname)
-            call_args_text.push(atext2)
-            call_args_vals.push(argval)
-        }
-        msgs.push(pack(mut h, [("role", h.str("assistant")), ("content", h.str(content.clone())), ("tool_calls", h.list(norm_calls))]))
-        for i in 0..call_ids.len() {
-            let call_state = match (try ask_now("SELECT state FROM chats WHERE id = ?", [int(chat_id)])) { .Ok(r) if !r.is_empty() => cell_str(r[0][0]), _ => "" }
-            if call_state != "running" { return Heard { reply: .Failed { text: "Stopped." }, used: total } }
-            let cid = call_ids[i].clone()
-            let cname = call_names[i].clone()
-            let atext = call_args_text[i].clone()
-            let argval = call_args_vals[i]
-            let parsed_ok = argval is .Obj { .. }
-            let args_for = if parsed_ok { argval } else { pack(mut h, []) }
-            let cpayload = pack(mut h, [("id", h.str(cid.clone())), ("name", h.str(cname.clone())), ("args", if parsed_ok { argval } else { h.str(atext.clone()) })])
-            let _ = insert_worker_event(w, mut h, chat_id, "tool_call", h.json_str(cpayload), cname.clone(), cid.clone(), true, false)?
-            let outcome = if !parsed_ok {
-                ToolOutcome { text: "The tool arguments are not a JSON object: $atext", is_error: true, terminal: false, success: false }
-            } else {
-                match (try execute_worker_tool(w, mut h, chat_id, run_id, space.clone(), agent.clone(), cname.clone(), args_for)) {
-                    .Ok(o) => o,
-                    .Err(e) => ToolOutcome { text: "The tool failed: ${stop_why(e)}", is_error: true, terminal: false, success: false },
-                }
-            }
-            let rpayload = pack(mut h, [("tool_call_id", h.str(cid.clone())), ("name", h.str(cname.clone())), ("content", h.str(outcome.text.clone())), ("text", h.str(outcome.text.clone())), ("ok", vein.Val.Bool(!outcome.is_error))])
-            let _ = insert_worker_event(w, mut h, chat_id, "tool_result", h.json_str(rpayload), cname.clone(), cid.clone(), !outcome.is_error, outcome.is_error)?
-            msgs.push(pack(mut h, [("role", h.str("tool")), ("tool_call_id", h.str(cid.clone())), ("content", h.str(outcome.text.clone()))]))
-            if outcome.terminal {
-                if outcome.success {
-                    let said = if content.trim().is_empty() { "Stage complete." } else { content.trim().clone() }
-                    return Heard { reply: .Said { text: said }, used: total }
-                }
-                let why = if outcome.text.trim().is_empty() { "The stage failed." } else { outcome.text.trim().clone() }
-                return Heard { reply: .Failed { text: why }, used: total }
-            }
-        }
+    let now_state = match (try ask_now("SELECT state FROM chats WHERE id = ?", [int(chat_id)])) { .Ok(r) if !r.is_empty() => cell_str(r[0][0]), _ => "" }
+    if now_state != "running" { return .Some(Heard { reply: .Failed { text: "Stopped." }, used: Used {} }) }
+    let pairs: Vec<(str, vein.Val)> = [("model", h.str(model.clone())), ("messages", h.list(msgs))]
+    if !defs.is_empty() { pairs.push(("tools", h.list(defs))) }
+    let t0 = std.sys.Clock.wall().ns / 1_000_000
+    let text = aigw_do(w.aigw.clone(), .Post, "/chat/completions", h.json_str(pack(mut h, pairs)))
+    let model_ms = (std.sys.Clock.wall().ns / 1_000_000) - t0
+    if text.is_empty() {
+        std.sys.Stdio.eprintln("the model gateway at ${w.aigw} did not answer")
+        return .Some(Heard { reply: .Failed { text: "The model gateway did not answer." }, used: Used {} })
     }
-    Heard { reply: .Failed { text: "The worker did not finish within 1000 turns." }, used: total }
+    let resp = h.parse(text) ?? vein.Val.Null
+    let msg = h.field(h.at(h.field(resp, "choices"), 0), "message")
+    let content = h.field_str(msg, "content")
+    let u = real_used(h, resp)
+    let used = Used { input: u.input, cached: u.cached, output: u.output, first_ms: if model_ms > 0 { model_ms } else { u.first_ms }, context: if u.context > 0 { u.context } else { u.input + u.output } }
+    let carrier = record_model_output(w, mut h, chat_id, msg, content.clone(), model_ms, used.context, true)?
+    let last_pub: i64 = publish_chats_now(0)
+    let calls = h.field(msg, "tool_calls")
+    if calls.len() == 0 {
+        if content.trim().is_empty() { return .Some(Heard { reply: .Failed { text: "The worker produced no reply." }, used: used }) }
+        return .Some(Heard { reply: .Said { text: content.trim().clone() }, used: used })
+    }
+    let (call_ids, call_names, call_args_text, call_args_vals) = parse_worker_calls(mut h, calls, chat_id, tool_now())
+    let first_call_event: i64 = 0
+    for i in 0..call_ids.len() {
+        let (stopped, call_ev, outcome) = run_worker_call(w, mut h, chat_id, run_id, space.clone(), agent.clone(), call_ids[i].clone(), call_names[i].clone(), call_args_text[i].clone(), call_args_vals[i], used.context)?
+        if stopped { return .Some(Heard { reply: .Failed { text: "Stopped." }, used: used }) }
+        if i == 0 { first_call_event = call_ev }
+        let _ = publish_chats_now(last_pub)
+        match terminal_heard(outcome, content.clone(), used) { .Some(hd) => return .Some(hd), .None => {} }
+    }
+    let target = if carrier > 0 { carrier } else { first_call_event }
+    if target > 0 { attach_usage(target, used.input, used.cached, used.output, if model_ms > 0 { model_ms } else { 0 })? }
+    .None
 }
 
 /// The role note added to a worker's system prompt.

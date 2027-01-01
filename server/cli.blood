@@ -40,7 +40,7 @@ const HELP: str = "chat: the harness
   --max-concurrent <n>    seed the queue throttle (max turns at once) at startup
   --mock-per-minute <n>   seed how many mock/replay submissions begin per minute (0 stops them)
   --headless      run in the foreground, like -fg, without a browser
-  --aigw <url>    base URL of the model gateway for real answers (default: $$HARNESS_AIGW_URL or http://127.0.0.1:1241/v1)
+  --aigw <url>    base URL of the model gateway for real answers (default: $$HARNESS_AIGW_URL, $$AIGW_URL, or https://127.0.0.1:1234/v1)
   --nolock        something else, such as systemd, watches over the server
 "
 

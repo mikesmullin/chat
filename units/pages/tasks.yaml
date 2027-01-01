@@ -31,6 +31,12 @@ state:
   cols_open: false
   plans: {}
   prog: {}
+  import_open: false
+  import_text: ""
+  import_error: ""
+  importing: false
+  import_res: {}
+  toast: ""
   plan: {}
   plan_key: ""
   long: null
@@ -82,7 +88,7 @@ derive:
   column_options: "[{value: 'backlog', label: 'Backlog', kanban: 'backlog'}, {value: 'todo', label: 'Todo', kanban: 'todo'}, {value: 'doing', label: 'Doing', kanban: 'doing'}, {value: 'review', label: 'Review', kanban: 'review'}, {value: 'done', label: 'Done', kanban: 'done'}]"
   task_col_label: "(find(column_options, o => o.value == (task_draft.kanban ?? 'backlog')) ?? {}).label ?? 'Backlog'"
   task_wf_label: "(find(task_workflow_options, o => o.value == (task_draft.workflow ?? '')) ?? {}).label ?? '(no workflow)'"
-  task_summary_text: "slice(join(slice(split(trim(task_draft.description ?? ''), '\n'), 0, 1), ''), 0, 120)"
+  task_summary_text: "''"
 on:
   rail: |
     keep {railW: event.w}
@@ -226,11 +232,45 @@ on:
     set task_col_open = false
     set task_wf_open = false
   key: |
+    when event.key == 'Escape' && import_open: set import_open = false
+    when event.key == 'Escape' && import_open: set import_error = ''
     when event.key == 'Escape' && task_open && !task_col_open && !task_wf_open: set task_open = false
     when event.key == 'Escape' && task_open && !task_col_open && !task_wf_open: set task_error = ''
   task_key: |
     when event.key == 'Escape' && !task_col_open && !task_wf_open: set task_open = false
     when event.key == 'Escape' && !task_col_open && !task_wf_open: set task_error = ''
+  open_import: |
+    set import_open = true
+    set import_text = ''
+    set import_error = ''
+    set importing = false
+  close_import: |
+    set import_open = false
+    set import_error = ''
+    set importing = false
+  import_input: "set import_text = event.value"
+  import_key: |
+    when event.key == 'Escape': set import_open = false
+    when event.key == 'Escape': set import_error = ''
+    when event.key == 'Escape': set importing = false
+  import_action: |
+    when event.name == 'cancel': set import_open = false
+    when event.name == 'cancel': set import_error = ''
+    when event.name == 'import': set import_error = ''
+    when event.name == 'import': call tasks_import {space: selected_space, list: selected_name, text: import_text ?? ''} -> import_res
+    when event.name == 'import': set importing = true
+  import_res_done: |
+    set importing = false
+    when import_res.ok == true && import_res.data.ok == true: set import_open = false
+    when import_res.ok == true && import_res.data.ok == true: set import_text = ''
+    when import_res.ok == true && import_res.data.ok == true: set import_error = ''
+    when import_res.ok == true && import_res.data.ok == true: set toast = 'Imported ' + str(import_res.data.imported) + ' Tasks to ' + selected_title + ' List.' + (import_res.data.skipped > 0 ? ' ' + str(import_res.data.skipped) + ' skipped.' : '')
+    when import_res.ok == true && import_res.data.ok == true: after 3500 toast_hide
+    when import_res.ok == true && import_res.data.ok == true: call tasks_list {limit: most} -> tasks
+    when import_res.ok == true && import_res.data.ok == true: call lists_list -> lists
+    when import_res.ok == true && import_res.data.ok != true: set import_error = import_res.data.error
+    when import_res.ok != true: set import_error = import_res.data.detail ?? 'The server does not answer.'
+  toast_hide: "set toast = ''"
   task_desc: "set task_draft = put(task_draft, 'description', event.value)"
   task_kanban: "set task_draft = put(task_draft, 'kanban', event.value)"
   open_task_col: set task_col_open = true
@@ -338,7 +378,7 @@ template: |
                     <div :if="selected_wt_repo || selected_wt_branch || selected_wt_path" class="lcfg-row"><span class="lcfg-k">Worktree</span><span class="lcfg-v lcfg-mono">repo {selected_wt_repo || '—'} · branch {selected_wt_branch || '(default)'} · path {selected_wt_path || '(default)'}</span></div>
                   </div>
                 </div>
-                <div class="lhead-actions"><button type="button" class="quiet" @click="edit_list"><i class="ph ph-pencil-simple"/>Edit</button><button type="button" class="primary" @click="toggle_task"><i class="ph ph-plus"/>New task</button></div>
+                <div class="lhead-actions"><button type="button" class="quiet" @click="edit_list"><i class="ph ph-pencil-simple"/>Edit</button><button type="button" class="primary" @click="toggle_task"><i class="ph ph-plus"/>New task</button><button type="button" class="quiet" @click="open_import"><i class="ph ph-upload"/>Import</button></div>
               </header>
               <div :if="task_open" class="task-form">
                 <p :if="task_error" class="bad">{task_error}</p>
@@ -349,11 +389,11 @@ template: |
                   <button type="button" class="primary" disabled={task_saving || trim(task_draft.description ?? '') == ''} @click="create_task"><i class="ph ph-check"/>{task_saving ? 'Creating…' : 'Create Task'}</button>
                 </div>
               </div>
-              <h2 class="thead"><KanbanState state="backlog" size={14}/><span>Tasks</span><b>{len(list_tasks)}</b></h2>
+              <h2 class="thead"><KanbanState state="todo" size={14}/><span>Tasks</span><b>{len(list_tasks)}</b></h2>
               <div class="trows">
                 <a :for="t in list_tasks" :key="t.id" class="trow" href={'/task/' + t.id}>
                   <KanbanState state={t.kanban}/>
-                  <span class="t-summary">{t.summary}</span>
+                  <span class="t-summary">{t.summary || t.description || 'Untitled'}</span>
                   <span :if="t.workflow" class="t-flow">{t.workflow}</span>
                   <span class="t-id">#{t.id}</span>
                 </a>
@@ -373,6 +413,12 @@ template: |
   <CommandPalette :if="task_col_open" open context="Kanban Column" placeholder="Pick a column…" options={column_options} value={task_draft.kanban ?? 'backlog'} @pick="task_col_pick" @close="close_task_col"/>
   <CommandPalette :if="task_wf_open" open context="Workflow" placeholder="Pick a workflow…" options={task_workflow_options} value={task_draft.workflow ?? ''} @pick="task_wf_pick" @close="close_task_wf"/>
   <CommandPalette :if="cols_open" open multi context="Columns" placeholder="Show columns…" options={col_options} on={col_on} @pick="col_pick" @close="close_cols"/>
+  <Modal :if="import_open" title={'Import tasks into ' + selected_title} width="560px" sticky={true} actions={[{name: 'import', label: importing ? 'Importing…' : 'Import', primary: true, disabled: importing || trim(import_text ?? '') == ''}]} @close="close_import" @action="import_action">
+    <p :if="import_error" class="bad import-error">{import_error}</p>
+    <p class="import-hint">Paste a TSV or CSV table. The first row is the header row; headers must be Task fields and summary is required.</p>
+    <div class="import-entry" @keydown="import_key"><AutoTextarea label="Tasks to import" value={import_text ?? ''} placeholder="Paste CSV or TSV here…" max_rows={18} mono={true} @change="import_input"/></div>
+  </Modal>
+  <div :if="toast" class="toast">{toast}</div>
 css: |
   .page { height: 100%; display: flex; flex-direction: row; }
   .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -445,6 +491,10 @@ css: |
   .t-flow { flex: none; padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; color: var(--gray-dim); font-size: 11px; }
   .t-id { flex: none; color: var(--gray-dim); font: 11px var(--mono); }
   .bad { margin: 0; padding: 6px 0; color: var(--pastel-red); font-size: 12.5px; }
+  .import-error { margin: 0; padding: 0; }
+  .import-hint { margin: 0; color: var(--gray-dim); font-size: 11.5px; line-height: 1.45; }
+  .import-entry { width: 100%; }
+  .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 230; padding: 9px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 12.5px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
   .none { margin: 0; padding: 14px; color: var(--gray-dim); font-size: 12.5px; }
   .tabbar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px 0; }
   .tabs-left, .tabs-right { display: flex; align-items: center; gap: 6px; min-width: 0; }

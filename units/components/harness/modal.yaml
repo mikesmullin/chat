@@ -11,19 +11,22 @@ props:
   actions: {type: list, default: [], doc: "The buttons at the bottom. Each one is {name, label, primary, disabled}."}
   error: {type: str, doc: A line in red at the end of the body.}
   width: {type: str, default: 440px, doc: "How wide the card is, if there is room."}
+  sticky: {type: bool, default: false, doc: "Clicking beside it or its close button does not close it; Escape still does."}
 emits:
   close: "The cross, or a click beside the card."
   action: "{name}, the button that was clicked."
 on:
   close: emit close
+  overlay: "when !sticky: emit close"
   keep: ""
+  key: "when event.key == 'Escape': emit close"
   act(name): "emit action {name: name}"
 template: |
-  <div :if="open" class="md-overlay" @click="close">
+  <div :if="open" class="md-overlay" tabindex="-1" autofocus @click="overlay" @keydown="key">
     <div class="md-card" style="--md-w:{width}" role="dialog" aria-modal="true" aria-label={title} @click="keep">
       <div class="md-head">
         <h2 class="md-title">{title}</h2>
-        <button type="button" class="md-close" aria-label="Close" @click="close"><i class="ph ph-x"/></button>
+        <button :if="!sticky" type="button" class="md-close" aria-label="Close" @click="close"><i class="ph ph-x"/></button>
       </div>
       <div class="md-body"><slot/><p :if="error" class="md-error">{error}</p></div>
       <div class="md-actions"><ModalButton :for="a, i in actions" :key="a.name ?? i" label={a.label} primary={a.primary ?? false} disabled={a.disabled ?? false} @press="act(a.name ?? a.label)"/></div>
@@ -51,4 +54,5 @@ states:
   - {name: Open, props: {title: Judge past runs, error: Dialog body goes here., actions: [{name: cancel, label: Cancel}, {name: confirm, label: Confirm, primary: true}]}}
   - {name: Busy, props: {title: Judge past runs, actions: [{name: cancel, label: Cancel}, {name: run, label: Starting…, primary: true, disabled: true}]}}
   - {name: Narrow, props: {title: A title that is too long for one line of a card that is only three hundred pixels wide, width: 300px, actions: [{name: ok, label: Close}]}}
+  - {name: Sticky, props: {title: Import tasks, sticky: true, actions: [{name: ok, label: Import, primary: true}]}}
   - {name: Closed, props: {title: Judge past runs, open: false}}

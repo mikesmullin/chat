@@ -25,6 +25,7 @@ state:
   assets: {}
   media_items: []
   media_index: 0
+  toast: ""
   art_media_mode: tile
   art_up: {}
   art_deleted: {}
@@ -98,9 +99,8 @@ on:
     when route_task != sel && route_task != '': call tasks_artifacts {id: route_task} -> assets
     set sel = route_task
   live: |
-    when (event.topic == 'tasks' || event.topic == 'all') && sel: after 0 load_one
-    when (event.topic == 'artifacts' || event.topic == 'pull_requests') && sel: call tasks_artifacts {id: sel} -> assets
-    when event.topic == 'tasks' || event.topic == 'all': call tasks_list {limit: 500} -> tasks
+    when (event.topic == 'tasks' || event.topic == 'workflows' || event.topic == 'artifacts' || event.topic == 'pull_requests' || event.topic == 'all') && sel: after 0 load_one
+    when event.topic == 'tasks' || event.topic == 'lists' || event.topic == 'all': call tasks_list {limit: 500} -> tasks
   close: go '/board'
   key: |
     when event.key == 'Escape': go '/board'
@@ -145,6 +145,11 @@ on:
   jump: "go '/task/' + event.id"
   copy: copy event.text
   open_session: "when event.session: go '/chats/' + event.session"
+  export_tsv: |
+    copy event.text
+    set toast = 'Exported Task to clipboard.'
+    after 3500 toast_hide
+  toast_hide: "set toast = ''"
   action: |
     when event.name == 'board': go '/board'
     when event.name == 'run': go '/workflows/' + event.id
@@ -169,12 +174,13 @@ template: |
       <div :if="!sel" class="inner"><p class="none">No task chosen. <a href="/board">Back to the board</a>.</p></div>
       <div :else :if="one.ok == false" class="inner"><p class="bad">{one.data.detail ?? 'The server does not answer.'} {one.data.fix}</p><a class="quiet" href="/board"><i class="ph ph-arrow-left"/>Board</a></div>
       <div :else :if="one.ok && one.data.id == num(sel)" class="inner">
-        <TaskDetail :key="sel + ':' + (one.data.updated_at ?? '')" task={one.data} agents={agents.data ?? []} people={people.data ?? []} lists={lists.data ?? []} blueprints={blueprints.data ?? []} revisions={revisions.data ?? []} deps={dep_tasks} dependents={dependent_tasks} tasks={visible_tasks} receipt={receipt.data ?? {}} run={run_doc.data ?? {}} artifacts={artifacts} pr={pr} media_mode={art_media_mode} source_kind={source_kind} position={position} total={total} error={why} now={$now} @close="close" @move="move" @priority="priority" @assignee="assignee" @due="due" @label="label" @list="list" @workflow="workflow" @save_desc="save_desc" @comment="comment" @depend="depend" @undepend="undepend" @jump="jump" @copy="copy" @action="action" @open_session="open_session" @open_media="task_media" @media="art_media" @upload="art_upload" @delete="art_delete"/>
+        <TaskDetail :key="sel + ':' + (one.data.updated_at ?? '')" task={one.data} agents={agents.data ?? []} people={people.data ?? []} lists={lists.data ?? []} blueprints={blueprints.data ?? []} revisions={revisions.data ?? []} deps={dep_tasks} dependents={dependent_tasks} tasks={visible_tasks} receipt={receipt.data ?? {}} run={run_doc.data ?? {}} artifacts={artifacts} pr={pr} media_mode={art_media_mode} source_kind={source_kind} position={position} total={total} error={why} now={$now} @close="close" @move="move" @priority="priority" @assignee="assignee" @due="due" @label="label" @list="list" @workflow="workflow" @save_desc="save_desc" @comment="comment" @depend="depend" @undepend="undepend" @jump="jump" @copy="copy" @action="action" @open_session="open_session" @open_media="task_media" @media="art_media" @upload="art_upload" @delete="art_delete" @export="export_tsv"/>
       </div>
       <p :else class="none">Loading…</p>
     </div>
     </div>
     <Lightbox :if="len(media_items) > 0" items={media_items} index={media_index} @close="close_media" @go="go_media"/>
+    <div :if="toast" class="toast">{toast}</div>
   </div>
 css: |
   .page { height: 100%; display: flex; flex-direction: row; }
@@ -186,3 +192,4 @@ css: |
   .bad { margin: 0 0 12px; color: var(--pastel-red); font-size: 12.5px; }
   .quiet { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); font-size: 12.5px; text-decoration: none; }
   .quiet:hover { background: var(--panel-2); }
+  .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 230; padding: 9px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 12.5px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }

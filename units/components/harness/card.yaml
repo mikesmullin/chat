@@ -65,8 +65,8 @@ css: |
   .look-approval.fold-card { border-color: color-mix(in srgb, #fb923c 38%, transparent); background: var(--panel-2); color: var(--muted); }
 
   .fold-card {
-    width: 100%; margin: 4px 0 8px; padding: 2px 0 2px 12px; border-radius: 0; border: 0;
-    border-left: 2px solid color-mix(in srgb, var(--agent-accent, #a78bfa) 75%, transparent);
+    width: 100%; margin: 4px 0 8px; padding: 2px 0; border-radius: 0; border: 0;
+    border-left: 0;
     background: transparent; line-height: normal;
     color: color-mix(in srgb, var(--agent-accent, #a78bfa) 55%, #ffffff);
     cursor: pointer;
@@ -79,7 +79,7 @@ css: |
   .fold-note { font-weight: 400; text-transform: none; letter-spacing: 0; opacity: .75; flex: 0 0 auto; }
   .fold-note.is-failed { color: #e8908c; }
   .fold-subject { font-weight: 700; }
-  .look-error.fold-card { border-left: 2px solid rgba(217, 83, 79, .8); }
+  .look-error.fold-card { border-left: 0; }
   .look-error .fold-head { color: #e8908c; }
 
   .fold-card.is-collapsed { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 2px 0; padding: 0; background: transparent; border: 0; border-radius: 0; }
@@ -114,6 +114,8 @@ css: |
     font-size: 13px; font-weight: 400; color: var(--mjs-gray); cursor: pointer;
   }
   .group-head .fold-label { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .group-head:hover, .fold-lv > .fold-head:hover, .fold-card:hover > .fold-head { color: #666; }
+  .look-error .fold-head:hover, .fold-card.look-error:hover > .fold-head, .fold-lv.is-failed > .fold-head:hover, .fold-card.fold-lv.is-failed:hover > .fold-head { color: #c96f6b; }
 
   @keyframes fold-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
   .shimmer {

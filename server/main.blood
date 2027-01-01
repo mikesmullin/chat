@@ -246,6 +246,17 @@ priv fn queue_seed_steps(c: Cli) -> Vec<Step> {
     seed
 }
 
+/// The model gateway base URL: the flag, then env, then the local aigw TLS gateway.
+priv fn aigw_base_of(c: Cli) -> str needs { std.sys.Env } {
+    if !c.aigw.is_empty() { return c.aigw.clone() }
+    let harness_url = std.sys.Env.var("HARNESS_AIGW_URL") ?? ""
+    if !harness_url.is_empty() { return harness_url }
+    let legacy_url = std.sys.Env.var("AIGW_URL") ?? ""
+    if legacy_url.is_empty() { return "https://127.0.0.1:1234/v1".clone() }
+    let base = if legacy_url.ends_with("/") { legacy_url[0..legacy_url.len() - 1].clone() } else { legacy_url }
+    if base.ends_with("/v1") { base } else { "${base}/v1" }
+}
+
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, hyper.BadConfig, DbError } {
     let c = cli_of(std.os.args())
     // The supervisor starts this program again, with the same arguments, as its child. Only the parent has the lock.
@@ -267,7 +278,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     w.model = config.model.clone()
     w.limits = config.limits.clone()
     let database = db_of(c)
-    let aigw = if !c.aigw.is_empty() { c.aigw.clone() } else { std.sys.Env.var("HARNESS_AIGW_URL") ?? "http://127.0.0.1:1241/v1" }
+    let aigw = aigw_base_of(c)
     w.replay = c.replay
     w.aigw = aigw.clone()
     for b in std.os.environ_bytes() { let s = std.text.from_utf8_lossy(b); match (try s.find("=")) { .Ok(at) => w.envs.push((s[0..at].clone(), s[at + 1..s.len()].clone())), .Err(_) => {} } }

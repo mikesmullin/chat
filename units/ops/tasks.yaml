@@ -17,9 +17,11 @@ routes:
         type: int
         default: 200
     sql:
-    - SELECT * FROM tasks ORDER BY id DESC LIMIT :limit
+    - SELECT t.*, CASE WHEN r.state = 'failure' THEN 1 ELSE 0 END AS error, coalesce(r.error, '') AS error_message FROM tasks t LEFT JOIN workflow_runs r ON r.id = t.workflow_run_id ORDER BY t.id DESC LIMIT :limit
     out:
     - ..: tasks
+      error: bool
+      error_message: str
   get:
     get: /{id}
     doc: One task by id.
@@ -61,10 +63,10 @@ routes:
         required: true
       summary:
         type: str
-        required: true
+        default: ''
       description:
         type: str
-        default: ''
+        required: true
       kanban:
         type: enum
         options:
@@ -89,6 +91,12 @@ routes:
       external_key:
         type: str
         default: ''
+      reference_id:
+        type: str
+        default: ''
+      group_id:
+        type: str
+        default: ''
       comment:
         type: str
         default: ''
@@ -96,6 +104,29 @@ routes:
     one: true
     out:
       ..: tasks
+  import:
+    post: /import
+    doc: Imports tasks from TSV or CSV text into a list. First row is headers of Task fields; description is required. space and list are implied by the target list; matching columns are accepted and ignored.
+    tool: true
+    touches: [tasks]
+    max_body: 5000000
+    run: ops.task_import
+    in:
+      space:
+        type: str
+        required: true
+      list:
+        type: str
+        required: true
+      text:
+        type: str
+        required: true
+    out:
+      ok: bool
+      imported: int
+      skipped: int
+      error: str
+      ids: any
   update:
     patch: /{id}
     doc: Changes a task. Empty strings leave fields unchanged; updated_at always moves.

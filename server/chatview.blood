@@ -251,7 +251,7 @@ priv fn event_metrics(evs: Vec<ChatEv>) -> (i64, i64, i64, i64, str, i64, i64, i
     for e in evs {
         total = total + e.input_tokens + e.output_tokens
         bytes = bytes + e.text.len().to_i64()
-        if e.kind == "assistant" || (e.kind == "tool_call" && e.name == "factory__transit_blueprint") {
+        if e.kind == "assistant" || (e.kind == "tool_call" && e.name == "factory__transit_blueprint") || e.input_tokens > 0 || e.output_tokens > 0 {
             last_in = e.input_tokens
             last_out = e.output_tokens
             sum_in = sum_in + e.input_tokens
@@ -522,6 +522,23 @@ priv fn session_sandboxes(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64)
     out
 }
 
+/// Shows the assistant byline only on the last assistant response of each turn.
+priv fn mark_last_assistant_bylines(mut h: vein.Heap, rows: Vec<vein.Val>) -> Vec<vein.Val> {
+    let out = rows.clone()
+    let seen: Vec<str> = []
+    let i = rows.len()
+    while i > 0 {
+        i -= 1
+        if h.field_str(rows[i], "kind") != "assistant" { continue }
+        let turn = h.field_str(rows[i], "turn")
+        let last = !turn.is_empty() && !seen.contains(turn.clone())
+        if !turn.is_empty() { seen.push(turn) }
+        let props = h.field(rows[i], "props")
+        out[i] = h.with(rows[i], h.str("props"), h.with(props, h.str("byline"), vein.Val.Bool(last)))
+    }
+    out
+}
+
 pub fn chat_view(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Clock, http.Client } fails { Stop } {
     let chat_id = arg(h, args, "id").num().to_i64()
     let me_name = arg_str(h, args, "me_name")
@@ -615,6 +632,7 @@ pub fn chat_view(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein
         let base = if turn.is_empty() { "t0" } else { turn.clone() }
         flush_work(mut h, mut built, work.clone(), base, last_hd.clone(), ac, now)
     }
+    built = mark_last_assistant_bylines(mut h, built)
     let target_idx: i64 = -1
     for i in 0..built.len() {
         if h.field_str(built[i], "kind") != "user" { target_idx = i.to_i64() }

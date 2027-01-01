@@ -70,7 +70,7 @@ template: |
       <div :for="g in groups" :key="g.key" class="rail-group">
         <button type="button" class="rail-head" title={g.label} @click="group(g.key)"><i class="ph ph-{g.open ? 'caret-down' : 'caret-right'}"/><span>{g.label}</span></button>
         <div :if="g.open" class="rail-items">
-          <a :for="i in g.items" :key="i.name" href={i.to} title={i.label} class="rail-item {i.name == page ? 'on' : ''}"><KanbanState :if="i.name == 'tasks'" state="backlog" size={16}/><i :else class="ph ph-{i.icon}"/><span>{i.label}</span></a>
+          <a :for="i in g.items" :key="i.name" href={i.to} title={i.label} class="rail-item {i.name == page ? 'on' : ''}"><KanbanState :if="i.name == 'tasks'" state="todo" size={16}/><i :else class="ph ph-{i.icon}"/><span>{i.label}</span></a>
         </div>
       </div>
     </div>
