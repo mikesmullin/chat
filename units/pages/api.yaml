@@ -1,5 +1,5 @@
 page: api
-doc: Every route of the API units. What is shown here is what the engine runs.
+doc: Every route of the API units. What is shown here is what the engine runs. The right sidebar hides with the header button, and stays hidden or shown (kept in this browser).
 live: [comments]
 state:
   sel: null
@@ -15,6 +15,7 @@ state:
   saved: {}
   side_w: 264
   side0: 264
+  right_open: true
 derive:
   segs: "$route.segments ?? []"
   route_api: "join(slice(segs, 1, 2), '')"
@@ -35,12 +36,16 @@ on:
     set sel = route_api == '' ? null : route_api
     set side_w = num($route.kept.apiSideW ?? 264) ?? 264
     when side_w < 180 || side_w > 640: set side_w = 264
+    set right_open = $route.kept.apiRight ?? true
     call studio_routes -> list
     call studio_comments -> comments
   side_resize: |
     when event.phase == 'start': set side0 = side_w
     when event.phase == 'move': set side_w = min(640, max(180, side0 + event.dx))
     when event.phase == 'end': keep {apiSideW: side_w}
+  right_toggle: |
+    keep {apiRight: !right_open}
+    set right_open = !right_open
   live: "when event.topic != 'data': call studio_comments -> comments"
   route: |
     set sel = route_api == '' ? null : route_api
@@ -66,11 +71,12 @@ on:
   save: "call studio_save {file: event.file, text: event.text} -> saved"
 template: |
   <div class="page">
-    <AppBar page="api" title="{plural(len(routes), 'route')} in {plural(len(apis), 'unit')}">
+    <AppBar page="api" nav={false} title="{plural(len(routes), 'route')} in {plural(len(apis), 'unit')}">
       <a class="quiet" href="/openapi.json" target="_blank">OpenAPI</a>
       <CiteBar items={cites} @copy="recopy" @clear="forget"/>
+      <button type="button" class="rail-toggle {right_open ? 'on' : ''}" title={right_open ? 'Hide the right sidebar' : 'Show the right sidebar'} aria-label="Toggle right sidebar" aria-expanded="{right_open ? 'true' : 'false'}" @click="right_toggle"><i class="ph ph-sidebar-simple flip"/></button>
     </AppBar>
-    <div class="body" style="--side-w: {side_w}px">
+    <div class="body {right_open ? '' : 'no-right'}" style="--side-w: {side_w}px">
       <aside class="left">
         <div class="side-grip" title="drag to resize" @drag="side_resize"/>
         <input class="find" type="search" placeholder="Find a route" value={find} @input="find"/>
@@ -107,7 +113,7 @@ template: |
           <table><tr :for="e in cur.errors" :key="e.code"><td class="n">{e.status}</td><td><code>{e.code}</code></td><td>{e.message} <span>{e.fix}</span></td></tr></table>
         </div>
       </section>
-      <aside class="right">
+      <aside :if="right_open" class="right">
         <div :if="!cur" class="part"><h4>Nothing is selected</h4><p class="doc">Pick a route to see what it does and to try it.</p></div>
         <div :else class="part">
           <h4>{cur.id}</h4>
@@ -136,6 +142,11 @@ template: |
 css: |
   .page { height: 100%; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side-w, 264px) minmax(0, 1fr) 360px; }
+  .body.no-right { grid-template-columns: var(--side-w, 264px) minmax(0, 1fr); }
+  .rail-toggle { flex: 0 0 auto; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 4px; border-radius: 5px; font-size: 14px; line-height: 1; }
+  .rail-toggle:hover { color: var(--text); background: var(--panel-2); }
+  .rail-toggle.on { color: var(--text); }
+  .flip { display: inline-block; transform: scaleX(-1); }
   .left, .right { background: var(--panel); min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px; }
   .left { position: relative; border-right: 1px solid var(--border); overflow: auto; }
   .right { border-left: 1px solid var(--border); overflow: auto; padding: 14px; }

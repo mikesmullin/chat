@@ -7,6 +7,10 @@ errors:
     status: 404
     message: There is no chat with this id.
     fix: Read the ids from GET /api/chats.
+  checklist_bad:
+    status: 422
+    message: The checklist items must be a list of {text, done, level?}.
+    fix: Send the whole list, every item with text.
   phrases_bad:
     status: 422
     message: Phrases must be a list of strings.
@@ -97,6 +101,27 @@ routes:
       artifacts: any
       pr: any
       judgements: any
+      checklist: any
+  checklist_save:
+    post: /{id}/checklist
+    doc: Save this chat's checklist from its panel. Mirrored at the end of its task's description when it has a task.
+    tool: true
+    touches: [chats, tasks]
+    in:
+      id:
+        type: int
+        required: true
+      items:
+        type: any
+        required: true
+      by:
+        type: str
+        default: ''
+    run: ops.chat_checklist_save
+    out:
+      items: any
+      done: int
+      total: int
   tree:
     get: /{id}/tree
     doc: The conversation's event tree, laid out for the branch graph.

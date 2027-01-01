@@ -22,6 +22,7 @@ state:
   start_prompt: ""
   started: {}
   graph: {}
+  checks: {}
   source: {}
   yamlView: false
   split: 50
@@ -44,7 +45,7 @@ derive:
   tones: "{queued: 'idle', pending: 'idle', running: 'working', blocked: 'blocked', posting: 'working', stopping: 'working', success: 'done', failure: 'error', aborted: 'error'}"
   words: "{queued: 'waits in the queue', running: 'runs', blocked: 'waits for an answer', posting: 'ends', stopping: 'stops', success: 'is done', failure: 'failed', aborted: 'was stopped'}"
   journal_tail: "slice(run.journal ?? [], len(run.journal ?? []) > 100 ? len(run.journal ?? []) - 100 : 0)"
-  visits: "map(run ? run.tasks ?? [] : [], t => {id: t.id, stage_path: t.stage_path, stage_title: t.stage_title || t.stage_path, worker: t.agent || '', state: t.state, chat_id: t.chat_id, started_at: t.started_at, ended_at: t.ended_at, created_at: t.created_at, last_elapsed_ms: ((find(run.stages ?? [], st => st.stage_path == t.stage_path) ?? {}).last_elapsed_ms ?? 0)})"
+  visits: "map(run ? run.tasks ?? [] : [], t => {id: t.id, stage_path: t.stage_path, stage_title: t.stage_title || t.stage_path, worker: t.agent || '', state: t.state, chat_id: t.chat_id, started_at: t.started_at, ended_at: t.ended_at, created_at: t.created_at, last_elapsed_ms: ((find(run.stages ?? [], st => st.stage_path == t.stage_path) ?? {}).last_elapsed_ms ?? 0), checklist: ((find((checks.data ?? {}).checklists ?? [], c => c.visit_id == t.id) ?? {}).items ?? [])})"
   plan: "graph.ok ? graph.data : {}"
   log: "flat(map(visits, s => [{id: s.id * 2, stage_name: s.stage_path, kind: 'stage_start', message: s.stage_title, created_at: s.started_at ?? s.created_at}, {id: s.id * 2 + 1, stage_name: s.stage_path, kind: 'stage_end', message: s.stage_title + ': ' + (s.state ?? ''), created_at: s.ended_at ?? s.created_at}]))"
   yamlText: "source.ok ? source.data.text : ''"
@@ -65,6 +66,7 @@ on:
   load_one: "call workflows_get {id: sel} -> one"
   one_done: |
     when one.ok: call blueprints_graph {name: one.data.workflow, run_id: sel} -> graph
+    when one.ok: call workflows_checklists {id: sel} -> checks
     when one.ok: call blueprints_source {name: one.data.workflow} -> source
   load: |
     title 'Workflows'

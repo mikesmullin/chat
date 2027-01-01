@@ -10,6 +10,7 @@ state:
   lo: {}
   list: {}
   view: {}
+  checklist_saved: {}
   agents: {}
   made: {}
   sent: {}
@@ -88,6 +89,7 @@ derive:
   metrics: "view_data.metrics ?? {}"
   run_of: "view_data.run ?? {}"
   sandboxes: "view_data.sandboxes ?? []"
+  chat_checklist: "view_data.checklist ?? []"
   desk_box: "(find(sandboxes, s => s.id == desk_id) ?? (sandboxes[0] ?? {}))"
   stage_of: "chat ? ((find(run_of.tasks ?? [], t => t.chat_id == chat.id) ?? {}).stage_path ?? (find(run_of.stages ?? [], st => st.chat_id == chat.id) ?? {}).stage_path ?? '') : ''"
   stage_chat: "stage_of != ''"
@@ -319,6 +321,8 @@ on:
   art_delete: "call artifacts_delete {id: event.id} -> art_deleted"
   art_deleted_done: "when art_deleted.ok && sel: after 0 load_chat"
   draft: set draft = event.draft
+  save_checklist: "call chats_checklist_save {id: sel, items: event.items, by: me_name} -> checklist_saved"
+  checklist_saved_done: "when checklist_saved.ok && sel: call chats_view {id: sel} -> view"
   send: |
     set command = sel && starts(trim(event.text) + ' ', '/phrase ')
     set add_phrase = command ? trim(slice(trim(event.text), 7)) : ''
@@ -386,6 +390,7 @@ template: |
             </div>
             <p :if="bad" class="bad">{bad.data.detail ?? 'The server does not answer.'} {bad.data.fix}</p>
             <BrowserPane :if="len(sandboxes) > 0" :key="sel" sandboxes={sandboxes} sandbox={desk_box.id ?? ''} collapsed={desk_collapsed} @collapsed="desk_collapse" @sandbox="desk_pick"/>
+            <div :if="len(chat_checklist)" class="chat-checklist"><ChecklistPanel :key="sel + ':' + len(chat_checklist) + ':' + len(filter(chat_checklist, it => it.done))" items={chat_checklist} @save_checklist="save_checklist"/></div>
             <div class="composer-area">
               <p :if="flash" class="cmd-flash">{flash}</p>
               <div :if="metrics_any" class="composer-metrics"><span :if="metrics.tps > 0" class="metric-chip"><i class="ph ph-gauge"/><span>{round(metrics.tps)} tok/s</span></span><span :if="metrics.input_tokens > 0" class="metric-chip"><i class="ph ph-arrow-up"/><span>{count(metrics.input_tokens)}{metrics.output_tokens > 0 ? '' : ' tok'}</span></span><span :if="metrics.output_tokens > 0" class="metric-chip"><i class="ph ph-arrow-down"/><span>{count(metrics.output_tokens)} tok</span></span><span :if="metrics.bytes > 0" class="metric-chip"><i class="ph ph-database"/><span>{count(metrics.bytes)} bytes</span></span><span :if="metrics.duration_ms > 0" class="metric-chip"><i class="ph ph-timer"/><span>{metrics_elapsed} elapsed</span></span></div>
@@ -464,6 +469,7 @@ css: |
   .rt-link { margin-left: auto; font-size: 11.5px; color: var(--accent-soft); }
   .timeline-box { padding: 12px; }
   .composer-area { padding: 0; }
+  .chat-checklist { margin: 0 12px 8px; }
   .cmd-flash { margin: 0; padding: 4px 12px 2px; color: var(--muted); font-size: 11.5px; }
   .composer-metrics { display: flex; justify-content: flex-start; align-items: center; flex-wrap: wrap; gap: 0; padding: 2px 12px 4px; font-size: 11px; color: var(--gray-dim); user-select: none; background: transparent; }
   .metric-chip { display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; white-space: nowrap; }

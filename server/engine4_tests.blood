@@ -194,3 +194,275 @@ test "sandbox cleanup removes only unclaimed sandboxes no run or chat has used f
         }
     }
 }
+
+test "a chat checklist reads the block a person wrote on its task, and writing one rewrites it with a revision" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("checklist-tools")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
+            let w = e4_world(root.clone())?
+            let now: i64 = 1_800_000_000_000
+            let tmade = put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_at, updated_at, last_transition_at) VALUES ('mock/delivery', 'inbox', 'Ship it', ?, 'doing', ?, ?, ?) RETURNING id",
+                [t("Please ship\n\n- [x] draft the plan\n- [ ] build it"), int(now), int(now), int(now)])])?
+            let tid = cell_num(tmade.items[0][0]).to_i64()
+            let cmade = put([step("INSERT INTO chats (space, title, task_id, state, created_by, created_at, updated_at) VALUES ('mock/delivery', 'work', ?, 'running', 'ann', ?, ?) RETURNING id",
+                [int(tid), int(now), int(now)])])?
+            let cid = cell_num(cmade.items[0][0]).to_i64()
+            let read1 = {
+                let hw = vein.Heap.new()
+                let args = pack(mut hw, [])
+                let o = execute_worker_tool(w, mut hw, cid, 0, "mock/delivery", "planner", "chat__checklist_read", args)?
+                assert !o.is_error
+                o.text.clone()
+            }
+            {
+                let hp = vein.Heap.new()
+                let got = hp.parse(read1) ?? vein.Val.Null
+                assert hp.field(got, "items").len() == 2 && hp.field(got, "done").num() == 1.0
+                assert hp.field_str(hp.at(hp.field(got, "items"), 1), "text") == "build it"
+            }
+            let wrote = {
+                let hw = vein.Heap.new()
+                let items = hw.list([
+                    pack(mut hw, [("text", hw.str("draft the plan")), ("done", vein.Val.Bool(true))]),
+                    pack(mut hw, [("content", hw.str("build the thing")), ("status", hw.str("in_progress")), ("level", vein.Val.Num(0.0))]),
+                    pack(mut hw, [("text", hw.str("announce it")), ("done", vein.Val.Bool(false))]),
+                ])
+                let args = pack(mut hw, [("items", items)])
+                let o = execute_worker_tool(w, mut hw, cid, 0, "mock/delivery", "planner", "chat__checklist_write", args)?
+                assert !o.is_error
+                o.text.clone()
+            }
+            assert wrote.contains("1 of 3 complete")
+            let task = ask_now("SELECT description FROM tasks WHERE id = ?", [int(tid)])?
+            assert cell_str(task[0][0]) == "Please ship\n\n- [x] draft the plan\n- [ ] build the thing\n- [ ] announce it"
+            let revs = ask_now("SELECT changes FROM task_revisions WHERE task_id = ?", [int(tid)])?
+            assert revs.len() == 1 && cell_str(revs[0][0]).contains("\"to\"") && cell_str(revs[0][0]).contains("build the thing")
+            let evts = ask_now("SELECT count(*) FROM chat_events WHERE chat_id = ? AND kind = 'internal' AND json_extract(payload, '$.checklist') IS NOT NULL", [int(cid)])?
+            assert cell_num(evts[0][0]) == 1.0
+            let read2 = {
+                let hw = vein.Heap.new()
+                let args = pack(mut hw, [])
+                let o = execute_worker_tool(w, mut hw, cid, 0, "mock/delivery", "planner", "chat__checklist_read", args)?
+                o.text.clone()
+            }
+            {
+                let hp = vein.Heap.new()
+                let got = hp.parse(read2) ?? vein.Val.Null
+                assert hp.field(got, "items").len() == 3 && hp.field(got, "total").num() == 3.0
+            }
+            let solo = put([step("INSERT INTO chats (space, title, state, created_by, created_at, updated_at) VALUES ('mock/delivery', 'solo', 'running', 'ann', ?, ?) RETURNING id",
+                [int(now), int(now)])])?
+            let sid = cell_num(solo.items[0][0]).to_i64()
+            let clear = {
+                let hw = vein.Heap.new()
+                let args = pack(mut hw, [("items", hw.list([]))])
+                let o = execute_worker_tool(w, mut hw, sid, 0, "mock/delivery", "planner", "chat__checklist_write", args)?
+                o.text.clone()
+            }
+            assert clear.contains("cleared")
+            let bad = {
+                let hw = vein.Heap.new()
+                let bad_args = pack(mut hw, [("items", hw.list([pack(mut hw, [("done", vein.Val.Bool(true))])]))])
+                let o = execute_worker_tool(w, mut hw, sid, 0, "mock/delivery", "planner", "chat__checklist_write", bad_args)?
+                assert o.is_error
+                o.text.clone()
+            }
+            assert bad.contains("no text")
+        }
+    }
+}
+
+test "a task fetched by id splits its description into prose and checklist" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("task-get-checklist")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
+            let w = e4_world(root.clone())?
+            let now: i64 = 1_800_000_000_000
+            let made = put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_at, updated_at, last_transition_at) VALUES ('mock/delivery', 'inbox', 'Ship it', ?, 'doing', ?, ?, ?) RETURNING id",
+                [t("Prose here\n\n- [x] one\n  - [ ] nested\n- [ ] two"), int(now), int(now), int(now)])])?
+            let tid = cell_num(made.items[0][0]).to_i64()
+            let hw = vein.Heap.new()
+            let args: Vec<(str, vein.Val)> = [("id", vein.Val.Num(tid.to_f64()))]
+            let got = w.ops("ops.task_get", mut hw, args)?
+            assert hw.field_str(got, "prose") == "Prose here"
+            let items = hw.field(got, "checklist")
+            assert items.len() == 3 && hw.field_str(hw.at(items, 1), "text") == "nested"
+            assert hw.field(hw.at(items, 1), "level").num() == 1.0 && hw.truthy(hw.field(hw.at(items, 0), "done"))
+        }
+    }
+}
+
+test "task revisions carry a split line diff of their description change" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("task-revisions-diff")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
+            let w = e4_world(root.clone())?
+            let now: i64 = 1_800_000_000_000
+            let tmade = put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_at, updated_at, last_transition_at) VALUES ('mock/delivery', 'inbox', 'Ship it', 'a', 'doing', ?, ?, ?) RETURNING id",
+                [int(now), int(now), int(now)])])?
+            let tid = cell_num(tmade.items[0][0]).to_i64()
+            let changes = {
+                let hw = vein.Heap.new()
+                let inner = pack(mut hw, [("from", hw.str("a\nb\nc")), ("to", hw.str("a\nx\nc"))])
+                hw.json_str(pack(mut hw, [("description", inner)]))
+            }
+            let _rmade = put([step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, NULL, '', ?, ?)",
+                [int(tid), t(changes.clone()), int(now)])])?
+            let hw = vein.Heap.new()
+            let args: Vec<(str, vein.Val)> = [("id", vein.Val.Num(tid.to_f64()))]
+            let got = w.ops("ops.task_revisions", mut hw, args)?
+            assert got.len() == 1
+            let diff = hw.field(hw.at(got, 0), "desc_diff")
+            assert diff.len() == 5
+            assert hw.field_str(hw.at(diff, 0), "kind") == "@" && hw.field_str(hw.at(diff, 0), "left") == "@@ -1,3 +1,3 @@"
+            assert hw.field_str(hw.at(diff, 1), "kind") == " " && hw.field_str(hw.at(diff, 1), "left") == "a"
+            assert hw.field_str(hw.at(diff, 2), "kind") == "-" && hw.field_str(hw.at(diff, 2), "left") == "b" && hw.field_str(hw.at(diff, 2), "right") == ""
+            assert hw.field_str(hw.at(diff, 3), "kind") == "+" && hw.field_str(hw.at(diff, 3), "right") == "x"
+            assert hw.field_str(hw.at(diff, 4), "kind") == " "
+        }
+    }
+}
+
+test "saving a chat checklist from the panel mirrors it onto its task" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("chat-checklist-save")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
+            let w = e4_world(root.clone())?
+            let now: i64 = 1_800_000_000_000
+            let tmade = put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_at, updated_at, last_transition_at) VALUES ('mock/delivery', 'inbox', 'Ship it', 'Please ship', 'doing', ?, ?, ?) RETURNING id",
+                [int(now), int(now), int(now)])])?
+            let tid = cell_num(tmade.items[0][0]).to_i64()
+            let cmade = put([step("INSERT INTO chats (space, title, task_id, state, created_by, created_at, updated_at) VALUES ('mock/delivery', 'work', ?, 'running', 'ann', ?, ?) RETURNING id",
+                [int(tid), int(now), int(now)])])?
+            let cid = cell_num(cmade.items[0][0]).to_i64()
+            let hw = vein.Heap.new()
+            let items = hw.list([
+                pack(mut hw, [("text", hw.str("one")), ("done", vein.Val.Bool(true))]),
+                pack(mut hw, [("text", hw.str("two")), ("done", vein.Val.Bool(false))]),
+            ])
+            let args: Vec<(str, vein.Val)> = [("id", vein.Val.Num(cid.to_f64())), ("items", items), ("by", hw.str("ann"))]
+            let got = w.ops("ops.chat_checklist_save", mut hw, args)?
+            assert hw.field(got, "total").num() == 2.0 && hw.field(got, "done").num() == 1.0
+            let task = ask_now("SELECT description FROM tasks WHERE id = ?", [int(tid)])?
+            assert cell_str(task[0][0]) == "Please ship\n\n- [x] one\n- [ ] two"
+        }
+    }
+}
+
+test "a run's stage checklist is included only when its chat has an agent who may write it" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("run-checklists-gate")?
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/agents")?
+        write_text("$root/spaces/mock/delivery/agents/foreman.yaml", "apiVersion: chat/v1\nkind: Agent\nmetadata:\n  name: foreman\n  space: mock/delivery\nspec:\n  tools_enabled: [chat__checklist_write]\n")?
+        write_text("$root/spaces/mock/delivery/agents/coder.yaml", "apiVersion: chat/v1\nkind: Agent\nmetadata:\n  name: coder\n  space: mock/delivery\nspec:\n  tools_enabled: [sandbox__bash]\n")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
+            let w = e4_world(root.clone())?
+            let now: i64 = 1_800_000_000_000
+            let tmade = put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_at, updated_at, last_transition_at) VALUES ('mock/delivery', 'inbox', 'Ship it', ?, 'doing', ?, ?, ?) RETURNING id",
+                [t("Please ship\n\n- [x] one\n- [ ] two"), int(now), int(now), int(now)])])?
+            let tid = cell_num(tmade.items[0][0]).to_i64()
+            let rmade = put([step("INSERT INTO workflow_runs (space, workflow, task_id, state, created_at, updated_at) VALUES ('mock/delivery', 'hello', ?, 'running', ?, ?) RETURNING id",
+                [int(tid), int(now), int(now)])])?
+            let rid = cell_num(rmade.items[0][0]).to_i64()
+            let fcmade = put([step("INSERT INTO chats (space, title, task_id, state, created_by, created_at, updated_at) VALUES ('mock/delivery', 'stage', ?, 'running', 'ann', ?, ?) RETURNING id",
+                [int(tid), int(now), int(now)])])?
+            let fc = cell_num(fcmade.items[0][0]).to_i64()
+            let ccmade = put([step("INSERT INTO chats (space, title, task_id, state, created_by, created_at, updated_at) VALUES ('mock/delivery', 'stage', ?, 'running', 'ann', ?, ?) RETURNING id",
+                [int(tid), int(now), int(now)])])?
+            let cc = cell_num(ccmade.items[0][0]).to_i64()
+            let _parts = put([
+                step("INSERT INTO chat_participants (chat_id, agent, seat) VALUES (?, 'foreman', 0)", [int(fc)]),
+                step("INSERT INTO chat_participants (chat_id, agent, seat) VALUES (?, 'coder', 0)", [int(cc)]),
+                step("INSERT INTO workflow_tasks (workflow_run_id, stage_path, agent, chat_id, state, created_at, updated_at) VALUES (?, 'plan', 'foreman', ?, 'running', ?, ?)", [int(rid), int(fc), int(now), int(now)]),
+                step("INSERT INTO workflow_tasks (workflow_run_id, stage_path, agent, chat_id, state, created_at, updated_at) VALUES (?, 'make', 'coder', ?, 'running', ?, ?)", [int(rid), int(cc), int(now), int(now)]),
+            ])?
+            let hw = vein.Heap.new()
+            let args: Vec<(str, vein.Val)> = [("id", vein.Val.Num(rid.to_f64()))]
+            let got = w.ops("ops.run_checklists", mut hw, args)?
+            let lists = hw.field(got, "checklists")
+            assert lists.len() == 1
+            assert hw.field_str(hw.at(lists, 0), "stage_path") == "plan"
+            assert hw.field(hw.at(lists, 0), "items").len() == 2
+        }
+    }
+}
+
+test "a coordinator writes the checklist and transits in the same reply" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("coord-checklist")?
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/workflows")?
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/agents")?
+        write_text("$root/spaces/mock/delivery/workflows/hello.yaml", "apiVersion: chat/v1\nkind: Workflow\nmetadata:\n  name: hello\n  space: mock/delivery\nspec:\n  worker: foreman\n  stages:\n    - name: only\n      prompt: Say hi\n      to:\n        - stage: end\n")?
+        write_text("$root/spaces/mock/delivery/agents/foreman.yaml", "apiVersion: chat/v1\nkind: Agent\nmetadata:\n  name: foreman\n  space: mock/delivery\nspec:\n  models: [stub-model]\n  tools_enabled: [chat__checklist_write, chat__checklist_read, factory__stage_outcome, factory__transit_blueprint]\n")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
+            let w = e4_world(root.clone())?
+            w.mock = false
+            let h = vein.Heap.new()
+            let empty_params = pack(mut h, [])
+            let run_id = start_workflow_run(w, mut h, "mock/delivery", "hello", empty_params, 0, "ann", "")?
+            let coord = ask_now("SELECT coalesce(coordinator_chat_id, 0) FROM workflow_runs WHERE id = ?", [int(run_id)])?
+            let coord_id = cell_num(coord[0][0]).to_i64()
+            assert coord_id > 0
+            http.ClientStubCtrl.on_post("/chat/completions", 200, "{\"choices\":[{\"message\":{\"content\":\"planning first\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"chat__checklist_write\",\"arguments\":\"{\\\"items\\\":[{\\\"text\\\":\\\"run the only stage\\\",\\\"done\\\":false}]}\"}},{\"id\":\"c2\",\"type\":\"function\",\"function\":{\"name\":\"factory__transit_blueprint\",\"arguments\":\"{\\\"stage\\\":\\\"only\\\",\\\"prompt\\\":\\\"do the only stage\\\"}\"}}]}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}")
+            w.engine4_tick(1_800_000_000_000)?
+            let evts = ask_now("SELECT count(*) FROM chat_events WHERE chat_id = ? AND kind = 'internal' AND json_extract(payload, '$.checklist') IS NOT NULL", [int(coord_id)])?
+            assert cell_num(evts[0][0]) == 1.0
+            let tasks = ask_now("SELECT count(*) FROM workflow_tasks WHERE workflow_run_id = ?", [int(run_id)])?
+            assert cell_num(tasks[0][0]) >= 1.0
+        }
+    }
+}
+
+test "the task list carries prose without the checklist block" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("tasks-list-prose")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
+            let w = e4_world(root.clone())?
+            let now: i64 = 1_800_000_000_000
+            let _made = put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_at, updated_at, last_transition_at) VALUES ('mock/delivery', 'inbox', '', ?, 'todo', ?, ?, ?)",
+                [t("doing a thing\n\n- [] first job\n- [x] second job"), int(now), int(now), int(now)])])?
+            let hw = vein.Heap.new()
+            let noargs: Vec<(str, vein.Val)> = []
+            let got = w.ops("ops.tasks_list", mut hw, noargs)?
+            assert got.len() == 1
+            let row = hw.at(got, 0)
+            assert hw.field_str(row, "prose") == "doing a thing"
+            assert hw.field_str(row, "description") == "doing a thing\n\n- [] first job\n- [x] second job"
+        }
+    }
+}
+
+test "a pickup request carries the prose and a checklist hint, not the raw block" {
+    assert task_request_text("Sum".clone(), "Body text\n\n- [] one\n- [x] two".clone()) == "Sum\n\nBody text\n\nThis task comes with a checklist. Please use your checklist tools to keep it updated as you progress.\n\n# Checklist\n- [ ] one\n- [x] two"
+    assert task_request_text("Sum".clone(), "Body only".clone()) == "Sum\n\nBody only"
+    assert task_request_text("".clone(), "\n\n- [ ] only item".clone()) == "This task comes with a checklist. Please use your checklist tools to keep it updated as you progress.\n\n# Checklist\n- [ ] only item"
+}
+
+test "a sandbox-capable agent in a chat with no repository still gets sandbox tools" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let root = e4_dir("worker-tools-no-repo")?
+        std.sys.Fs.make_dir_all("$root/spaces/mock/delivery/agents")?
+        write_text("$root/spaces/mock/delivery/agents/coder.yaml", "apiVersion: chat/v1\nkind: Agent\nmetadata:\n  name: coder\n  space: mock/delivery\nspec:\n  tools_enabled: [sandbox__bash, factory__stage_outcome]\n")?
+        provide { SqliteData("$root/app.db"), std.tasks.PoolTasks, http.SseHub.Memory(http.SseHubConfig {}) } {
+            let w = e4_world(root.clone())?
+            let now: i64 = 1_800_000_000_000
+            let tmade = put([step("INSERT INTO tasks (space, list, summary, description, kanban, created_at, updated_at, last_transition_at) VALUES ('mock/delivery', 'plain', 'No repo task', 'just talk', 'todo', ?, ?, ?) RETURNING id",
+                [int(now), int(now), int(now)])])?
+            let tid = cell_num(tmade.items[0][0]).to_i64()
+            let cmade = put([step("INSERT INTO chats (space, title, task_id, state, created_by, created_at, updated_at) VALUES ('mock/delivery', 'plain', ?, 'running', 'ann', ?, ?) RETURNING id",
+                [int(tid), int(now), int(now)])])?
+            let cid = cell_num(cmade.items[0][0]).to_i64()
+            http.ClientStubCtrl.on_get("/api/orchestration/sandboxes", 200, "{\"sandboxes\":[]}")
+            http.ClientStubCtrl.on_post("/api/orchestration/sandboxes", 202, "{\"id\":\"sb1\"}")
+            http.ClientStubCtrl.on_get("/api/orchestration/sandboxes/sb1", 200, "{\"id\":\"sb1\",\"state\":\"ready\"}")
+            http.ClientStubCtrl.on_get("/api/orchestration/sandboxes/sb1/exec/tools", 200, "{\"tools\":[{\"name\":\"bash\",\"description\":\"shell\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"read\",\"description\":\"reads\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}")
+            http.ClientStubCtrl.on_post("/api/orchestration/sandboxes/sb1/exec/rpc", 200, "{}")
+            let hw = vein.Heap.new()
+            let defs = worker_tool_defs(w, mut hw, 0, cid, "mock/delivery", "coder")?
+            let names = ""
+            for d in defs { names.push(hw.field_str(hw.field(d, "function"), "name")); names.push(",") }
+            assert names.contains("factory__stage_outcome")
+            assert names.contains("sandbox__bash")
+        }
+    }
+}

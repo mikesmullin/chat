@@ -1,0 +1,76 @@
+namespace harness
+
+/// The items of a description as "done:text:level" triples, for one-line assertions.
+priv fn cl_shown(description: str) -> str {
+    let out = ""
+    for it in checklist_of(description.clone()) {
+        if !out.is_empty() { out.push("; ") }
+        out.push(if it.done { "x" } else { "-" })
+        let depth: i64 = 0
+        while depth < it.level { out.push(">"); depth += 1 }
+        out.push(":")
+        out.push(it.text.clone())
+    }
+    out
+}
+
+test "a trailing checklist block is the task checklist" {
+    assert cl_shown("Roll the cache patch out\n\n- [x] stage on the canary\n- [ ] watch the p95 for an hour\n- [ ] promote") == "x:stage on the canary; -:watch the p95 for an hour; -:promote"
+    let (prose, block) = checklist_split("Roll the cache patch out\n\n- [x] stage on the canary\n- [ ] promote")
+    assert prose == "Roll the cache patch out"
+    assert block == "- [x] stage on the canary\n- [ ] promote"
+}
+
+test "a checkbox in the middle of the prose stays prose" {
+    assert cl_shown("Notes first\n- [ ] not the checklist\nthen more prose\n\n- [x] real item") == "x:real item"
+    assert cl_shown("just prose\nno boxes at all") == ""
+    assert cl_shown("") == ""
+}
+
+test "hand typed boxes and bullets read, then render normalised" {
+    let items = checklist_parse("* [X] done one\n- [_] open one\n- [ ]   spaced out  ")
+    assert items.len() == 3 && items[0].done && !items[1].done && !items[2].done
+    assert items[2].text == "spaced out"
+    assert checklist_render(items.clone()) == "- [x] done one\n- [ ] open one\n- [ ] spaced out"
+}
+
+test "levels clamp to one deeper than the item above" {
+    let items = checklist_parse("    - [ ] starts too deep\n      - [ ] jumps two\n  - [ ] honest child\n- [ ] back at the root")
+    assert items.len() == 4
+    assert items[0].level == 0 && items[1].level == 1 && items[2].level == 1 && items[3].level == 0
+    assert checklist_render(items.clone()) == "- [ ] starts too deep\n  - [ ] jumps two\n  - [ ] honest child\n- [ ] back at the root"
+}
+
+test "join puts the block after the prose and nothing when both are empty" {
+    let one = checklist_parse("- [x] ship it")
+    assert checklist_join("Please ship", one.clone()) == "Please ship\n\n- [x] ship it"
+    assert checklist_join("", one.clone()) == "- [x] ship it"
+    assert checklist_join("Please ship", []) == "Please ship"
+    assert checklist_join("", []) == ""
+}
+
+test "writing a checklist replaces the old block and keeps the prose" {
+    let before = "Please ship\n\n- [ ] old item\n- [x] older still"
+    let items = checklist_parse("- [ ] new item\n      - [x] child")
+    let (prose, _b) = checklist_split(before)
+    let after = checklist_join(prose, items.clone())
+    assert after == "Please ship\n\n- [ ] new item\n  - [x] child"
+    assert cl_shown(after.clone()) == "-:new item; x>:child"
+}
+
+test "counts and the value the tools carry" {
+    let items = checklist_parse("- [x] a\n- [ ] b\n  - [x] c")
+    assert checklist_done_count(items.clone()) == 2
+    let h = vein.Heap.new()
+    let v = checklist_val(mut h, items.clone())
+    let joined = h.json_str(v)
+    assert joined == "[{\"text\":\"a\",\"done\":true,\"level\":0},{\"text\":\"b\",\"done\":false,\"level\":0},{\"text\":\"c\",\"done\":true,\"level\":1}]"
+}
+
+test "an empty box is an unchecked item and renders as a space box" {
+    let items = checklist_parse("- [] tell a joke\n- [] wait 10sec\n- [x] done already".clone())
+    assert items.len() == 3 && !items[0].done && !items[1].done && items[2].done
+    assert items[0].text == "tell a joke" && items[1].text == "wait 10sec"
+    assert checklist_render(items.clone()) == "- [ ] tell a joke\n- [ ] wait 10sec\n- [x] done already"
+    assert cl_shown("you are performing a basic test for me\n\n\n- [] tell a joke\n- [] wait 10sec".clone()) == "-:tell a joke; -:wait 10sec"
+}

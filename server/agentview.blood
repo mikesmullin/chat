@@ -6,7 +6,7 @@ namespace harness
 
 const AGENT_TOOLS_SANDBOX: [str; 18] = ["bash", "read", "write", "browser_status", "browser_open", "browser_navigate", "browser_dialog", "browser_resize", "browser_snapshot", "browser_act", "browser_evaluate", "browser_wait_for", "browser_recording_start", "browser_recording_stop", "browser_list", "browser_close", "browser_fullscreen", "browser_narrate"]
 const AGENT_TOOLS_FACTORY: [str; 5] = ["factory__notify_supervisor", "factory__stage_outcome", "factory__transit_blueprint", "chat__vcs_open_pr", "chat__vcs_list_repos"]
-const AGENT_TOOLS_CHAT: [str; 4] = ["chat__download_artifact", "chat__upload_artifact", "chat__ask", "codemode"]
+const AGENT_TOOLS_CHAT: [str; 6] = ["chat__download_artifact", "chat__upload_artifact", "chat__ask", "codemode", "chat__checklist_write", "chat__checklist_read"]
 const AGENT_ICONS: [str; 32] = ["code", "video", "robot", "compass", "hammer", "seal-check", "flask", "eye", "gear", "wrench", "git-branch", "clock", "cube", "leaf", "lightning", "map-trifold", "moon", "note", "package", "pencil", "rocket", "sun", "user", "chats-circle", "briefcase", "hard-hat", "brain", "terminal-window", "desktop", "globe", "palette", "shield"]
 
 priv fn agent_text(mut h: vein.Heap, v: vein.Val) -> str {

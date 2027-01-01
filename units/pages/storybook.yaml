@@ -1,5 +1,5 @@
 page: storybook
-doc: A wall of collections, and every component of the open one in every state on a canvas. The tree is what the engine drew, not what a file says.
+doc: A wall of collections, and every component of the open one in every state on a canvas. The tree is what the engine drew, not what a file says. The right sidebar hides with the header button, and stays hidden or shown (kept in this browser).
 live: [comments]
 state:
   sel: null
@@ -16,6 +16,7 @@ state:
   saved: {}
   side_w: 264
   side0: 264
+  right_open: true
 derive:
   segs: "$route.segments ?? []"
   route_collection: "join(slice(segs, 1, 2), '')"
@@ -50,6 +51,7 @@ on:
   load: |
     set side_w = num($route.kept.storySideW ?? 264) ?? 264
     when side_w < 180 || side_w > 640: set side_w = 264
+    set right_open = $route.kept.storyRight ?? true
     set collection = route_collection
     call studio_comments -> comments
     when find != '': reveal null
@@ -57,6 +59,9 @@ on:
     when event.phase == 'start': set side0 = side_w
     when event.phase == 'move': set side_w = min(640, max(180, side0 + event.dx))
     when event.phase == 'end': keep {storySideW: side_w}
+  right_toggle: |
+    keep {storyRight: !right_open}
+    set right_open = !right_open
   route: |
     when route_collection != collection: set sel = null
     set find = ''
@@ -105,10 +110,11 @@ on:
   saved_done: "when saved.ok: call studio_source {file: cur.file} -> source"
 template: |
   <div class="page">
-    <AppBar page="storybook" title="{wall ? plural(len(sets), 'collection') + ', ' + plural(len(all), 'component') : (open ? open.title + ': ' : '') + plural(len(shown), 'component') + ', ' + plural(len(tops), 'state')}{bad ? ', ' + plural(bad, 'error') : ''}">
+    <AppBar page="storybook" nav={false} title="{wall ? plural(len(sets), 'collection') + ', ' + plural(len(all), 'component') : (open ? open.title + ': ' : '') + plural(len(shown), 'component') + ', ' + plural(len(tops), 'state')}{bad ? ', ' + plural(bad, 'error') : ''}">
       <CiteBar items={cites} @copy="recopy" @clear="forget"/>
+      <button type="button" class="rail-toggle {right_open ? 'on' : ''}" title={right_open ? 'Hide the right sidebar' : 'Show the right sidebar'} aria-label="Toggle right sidebar" aria-expanded="{right_open ? 'true' : 'false'}" @click="right_toggle"><i class="ph ph-sidebar-simple flip"/></button>
     </AppBar>
-    <div class="body {wall ? 'is-wall' : ''}" style="--side-w: {side_w}px">
+    <div class="body {wall ? 'is-wall' : ''} {right_open ? '' : 'no-right'}" style="--side-w: {side_w}px">
       <aside class="left">
         <div class="side-grip" title="drag to resize" @drag="side_resize"/>
         <input class="find" type="search" placeholder={open ? 'Find in ' + open.title : 'Find a component'} value={find} @input="find"/>
@@ -154,7 +160,7 @@ template: |
         <p :if="!len(shown)" class="keys">Nothing here has "{find}" in its name.</p>
         <p :else class="keys">wheel: pan · ctrl + wheel: zoom · drag the background · numpad . : fit the selection, or 1:1 · E: hilite</p>
       </section>
-      <aside :if="!wall" class="right">
+      <aside :if="!wall && right_open" class="right">
         <div :if="!cur" class="empty"><h4>Nothing is selected</h4><p>Click a component on the canvas or in the tree.</p>
           <h4 :if="len(log)">Events</h4>
           <p :for="e, i in log" :key="i" class="event"><b>{e.name}</b> {e.who} <code>{json(e.value)}</code></p>
@@ -188,7 +194,11 @@ template: |
 css: |
   .page { height: 100%; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side-w, 264px) minmax(0, 1fr) 344px; }
-  .body.is-wall { grid-template-columns: var(--side-w, 264px) minmax(0, 1fr); }
+  .body.is-wall, .body.no-right { grid-template-columns: var(--side-w, 264px) minmax(0, 1fr); }
+  .rail-toggle { flex: 0 0 auto; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 4px; border-radius: 5px; font-size: 14px; line-height: 1; }
+  .rail-toggle:hover { color: var(--text); background: var(--panel-2); }
+  .rail-toggle.on { color: var(--text); }
+  .flip { display: inline-block; transform: scaleX(-1); }
   .wall { overflow: auto; padding: 20px 24px 40px; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); grid-auto-rows: max-content; gap: 16px; align-content: start; }
   .hint { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--muted); }
   /* The transform also keeps a dialog inside of its tile. */

@@ -1,0 +1,111 @@
+component: checklist-panel
+group: Queue
+doc: "A chat's or task's checklist (the trailing block of a task description, or a chat's own list): toggle boxes, click text to edit, hover for the trash can, drag a row to reorder, + adds an item. Every edit emits the whole list; the parent persists it."
+width: 700px
+props:
+  items: {type: list, default: [], doc: "The checklist items, each {text, done, level?}."}
+emits:
+  save_checklist: "{items}, the whole checklist after any edit."
+state:
+  checklist_closed: false
+  check_items: "=items ?? []"
+  edit_i: -1
+  edit_text: ""
+  drag_i: -1
+  drag_to: -1
+  drag_dy: 0
+  row_gen: 0
+  drag_before: true
+  drag_ins: -1
+  drag_pos: 0
+  grab_y: 0
+on:
+  toggle_checklist: "set checklist_closed = !checklist_closed"
+  toggle_item(i): |
+    emit save_checklist {items: map(range(len(check_items)), j => j == i ? merge(check_items[j], {done: !check_items[j].done}) : check_items[j])}
+    set check_items = map(range(len(check_items)), j => j == i ? merge(check_items[j], {done: !check_items[j].done}) : check_items[j])
+  add_item: |
+    set check_items = check_items + [{text: '', done: false, level: 0}]
+    set edit_i = len(check_items) - 1
+    set edit_text = ""
+  remove_item(i): |
+    emit save_checklist {items: slice(check_items, 0, i) + slice(check_items, i + 1)}
+    set check_items = slice(check_items, 0, i) + slice(check_items, i + 1)
+  edit_item(i): |
+    set edit_i = i
+    set edit_text = check_items[i].text
+  edit_type: "set edit_text = event.value"
+  edit_key(i): |
+    when event.key == 'Enter' && edit_i == i && trim(edit_text) != '': emit save_checklist {items: map(range(len(check_items)), j => j == i ? merge(check_items[j], {text: trim(edit_text)}) : check_items[j])}
+    when event.key == 'Enter' && edit_i == i && trim(edit_text) != '': set check_items = map(range(len(check_items)), j => j == i ? merge(check_items[j], {text: trim(edit_text)}) : check_items[j])
+    when (event.key == 'Enter' || event.key == 'Escape') && edit_i == i && trim(edit_text) == '' && check_items[i].text == '': set check_items = slice(check_items, 0, i) + slice(check_items, i + 1)
+    when event.key == 'Enter' || event.key == 'Escape': set edit_i = -1
+  edit_blur(i): |
+    when edit_i == i && trim(edit_text) == '' && check_items[i].text == '': set check_items = slice(check_items, 0, i) + slice(check_items, i + 1)
+    when edit_i == i && trim(edit_text) != '': emit save_checklist {items: map(range(len(check_items)), j => j == i ? merge(check_items[j], {text: trim(edit_text)}) : check_items[j])}
+    when edit_i == i && trim(edit_text) != '': set check_items = map(range(len(check_items)), j => j == i ? merge(check_items[j], {text: trim(edit_text)}) : check_items[j])
+    when edit_i == i: set edit_i = -1
+  reorder(i): |
+    when event.phase == 'start' && edit_i < 0: set drag_i = i
+    when event.phase == 'start' && edit_i < 0: set drag_to = i
+    when event.phase == 'start' && edit_i < 0: set drag_ins = i
+    when event.phase == 'start' && edit_i < 0: set drag_before = true
+    when event.phase == 'start' && edit_i < 0: set drag_dy = 0
+    when event.phase == 'start' && edit_i < 0: set grab_y = event.y
+    when event.phase == 'start' && edit_i < 0: set drag_pos = i * 25 + event.y
+    when event.phase == 'move' && drag_i >= 0: set drag_dy = event.dy
+    when event.phase == 'move' && drag_i >= 0: set drag_pos = drag_i * 25 + grab_y + event.dy
+    when event.phase == 'move' && drag_i >= 0 && drag_pos >= 0 && drag_pos < len(check_items) * 25: set drag_to = min(len(check_items) - 1, floor(drag_pos / 25))
+    when event.phase == 'move' && drag_i >= 0 && drag_pos >= 0 && drag_pos < len(check_items) * 25: set drag_before = drag_pos - drag_to * 25 < 12
+    when event.phase == 'move' && drag_i >= 0 && drag_pos >= 0 && drag_pos < len(check_items) * 25: set drag_ins = drag_before ? (drag_to > drag_i ? drag_to - 1 : drag_to) : (drag_to >= drag_i ? drag_to : drag_to + 1)
+    when event.phase == 'end' && drag_i >= 0 && drag_ins != drag_i && drag_pos >= 0 && drag_pos < len(check_items) * 25: emit save_checklist {items: map([slice(check_items, 0, drag_i) + slice(check_items, drag_i + 1)], r => slice(r, 0, drag_ins) + [check_items[drag_i]] + slice(r, drag_ins))[0]}
+    when event.phase == 'end' && drag_i >= 0 && drag_ins != drag_i && drag_pos >= 0 && drag_pos < len(check_items) * 25: set check_items = map([slice(check_items, 0, drag_i) + slice(check_items, drag_i + 1)], r => slice(r, 0, drag_ins) + [check_items[drag_i]] + slice(r, drag_ins))[0]
+    when event.phase == 'end': set drag_i = -1
+    when event.phase == 'end': set drag_dy = 0
+    when event.phase == 'end': set row_gen = row_gen + 1
+  row_key(i): |
+    when event.key == 'Escape' && drag_i == i: set drag_i = -1
+    when event.key == 'Escape' && drag_i == i: set drag_to = -1
+    when event.key == 'Escape' && drag_i == i: set drag_ins = -1
+    when event.key == 'Escape' && drag_i == i: set drag_dy = 0
+    when event.key == 'Escape' && drag_i == i: set row_gen = row_gen + 1
+template: |
+          <section :if="len(check_items)" class="clp">
+            <div class="clp-head">
+              <button type="button" class="clp-toggle" @click="toggle_checklist"><i class={checklist_closed ? 'ph ph-caret-right' : 'ph ph-caret-down'}/><span>Checklist</span><span class="clp-count">{len(filter(check_items, it => it.done))}/{len(check_items)}</span></button>
+              <button type="button" class="clp-add" title="Add item" aria-label="Add item" @click="add_item"><i class="ph ph-plus"/></button>
+            </div>
+            <div :if="!checklist_closed" class="clp-list">
+              <div :for="it, i in check_items" :key="i + '-' + row_gen" class="clp-row {it.done ? 'is-done' : ''} {drag_i >= 0 && drag_to == i ? (drag_before ? 'drop-before' : 'drop-after') : ''}" style="padding-left:{(it.level ?? 0) * 18}px" tabindex="-1" autofocus={drag_i == i} data-keys={drag_i == i ? 'Escape' : ''} @drag="reorder(i)" @keydown="row_key(i)"><button type="button" class="clp-box" title={it.done ? 'Mark not done' : 'Mark done'} aria-label={it.done ? 'Mark not done' : 'Mark done'} aria-pressed="{it.done ? 'true' : 'false'}" @click="toggle_item(i)"><i class="ph {it.done ? 'ph-check-square' : 'ph-square'}"/></button><span :if="edit_i != i" class="clp-text" @click="edit_item(i)">{it.text}</span><input :else class="clp-edit" type="text" autocomplete="off" spellcheck="false" aria-label="Checklist item" value={edit_text} autofocus="" data-select="" @input="edit_type" @keydown="edit_key(i)" @focusout="edit_blur(i)"/><button type="button" class="clp-del" title="Remove item" aria-label="Remove item" @click="remove_item(i)"><i class="ph ph-trash"/></button></div>
+              <div :if="drag_i >= 0" class="clp-ghost" style="top:{drag_i * 25}px;transform:translateY({drag_dy}px)"><i class="ph {check_items[drag_i].done ? 'ph-check-square' : 'ph-square'}"/><span>{check_items[drag_i].text}</span></div>
+            </div>
+          </section>
+css: |
+  .clp { display: flex; flex-direction: column; gap: 6px; align-items: stretch; margin-top: 8px; }
+  .clp-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; }
+  .clp-toggle { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 3px 4px; border: 0; background: transparent; color: var(--gray-dim); font: inherit; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; text-align: left; cursor: pointer; }
+  .clp-toggle:hover { color: var(--text); }
+  .clp-toggle > .ph { font-size: 12px; }
+  .clp-count { margin-left: auto; font-size: 10px; font-weight: 700; color: var(--gray-dim); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); text-transform: none; }
+  .clp-add { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; font-size: 12px; }
+  .clp-add:hover { color: var(--text); border-color: var(--line-2); }
+  .clp-list { display: flex; flex-direction: column; gap: 6px; position: relative; }
+  .clp-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); min-width: 0; cursor: grab; user-select: none; }
+  .clp-row.drop-before { box-shadow: 0 -2px 0 0 var(--accent); }
+  .clp-row.drop-after { box-shadow: 0 2px 0 0 var(--accent); }
+  .clp-ghost { position: absolute; left: 0; right: 0; height: 19px; display: flex; align-items: center; gap: 8px; padding: 0 8px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; opacity: .9; pointer-events: none; z-index: 5; font-size: 13px; color: var(--text); }
+  .clp-ghost .ph { color: var(--accent); font-size: 15px; }
+  .clp-text { cursor: text; }
+  .clp-edit { flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px; }
+  .clp-del { display: none; flex: 0 0 auto; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 1px 2px; margin: -1px; font-size: 13px; line-height: 1; }
+  .clp-row:hover .clp-del, .clp-row:focus-within .clp-del { display: inline-flex; }
+  .clp-row .clp-del .ph { font-size: 13px; color: var(--muted); }
+  .clp-row .clp-del:hover .ph { color: var(--pastel-red); }
+  .clp-box { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; border: 0; background: transparent; padding: 2px; margin: -2px; cursor: pointer; }
+  .clp-row .ph { flex: 0 0 auto; font-size: 15px; color: var(--accent); }
+  .clp-row.is-done { color: var(--gray-dim); }
+  .clp-row.is-done .ph { color: var(--pastel-green); }
+  .clp-row.is-done span { text-decoration: line-through; }
+states:
+  - {name: Half done, props: {items: [{text: sketch the sprite, done: true}, {text: rig the walk animation, done: false}, {text: wire up attacks, done: false}, {text: playtest in the browser, done: false}]}}
+  - {name: Empty, props: {items: []}}

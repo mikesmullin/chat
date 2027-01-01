@@ -1,0 +1,163 @@
+component: task-wait-dashboard
+group: Inference
+doc: A task board grouped by Kanban column. Rows are task-row components; Review rows expand in place. The parent supplies display-ready data.
+width: 1100px
+height: 1100px
+props:
+  data: {type: obj, required: true, doc: "{summary, tasks, timeline, agent, review_waits, product_reviews}."}
+  expanded_id: {type: num, default: 0, doc: "The review task expanded by the parent; 0 means none."}
+state:
+  open_id: "= expanded_id"
+  view: "timeline"
+derive:
+  groups: "group(data.tasks ?? [], t => t.column)"
+  group_names: "keys(groups)"
+  kanban_keys: "{Backlog: 'backlog', Todo: 'todo', Doing: 'doing', Review: 'review', Done: 'done'}"
+emits:
+  view: "{view}, the timeline view."
+  toggle: "{task_id}, toggle a review row."
+  approve: "{task_id}, approve the selected task."
+  request_changes: "{task_id}, ask for changes to the selected task."
+on:
+  view(key): |
+    set view = key
+    emit view {view: key}
+  toggle(task): |
+    when task.column == 'Review': set open_id = open_id == task.id ? 0 : task.id
+    when task.column == 'Review': emit toggle {task_id: task.id}
+  approve(id): "emit approve {task_id: id}"
+  request_changes(id): "emit request_changes {task_id: id}"
+template: |
+  <div class="tw-root">
+    <header class="tw-head">
+      <div><span class="tw-eyebrow">Northstar</span><h2>Tasks</h2><p>{len(data.tasks ?? [])} tickets across {len(group_names)} columns · sample review timeline</p></div>
+      <div class="tw-actions"><span class="tw-filter">Filter</span><span class="tw-filter">Group</span><button type="button" class="tw-create">+ Create task</button></div>
+    </header>
+    <div class="tw-kpis">
+      <div :for="card in data.summary" :key="card.label" class="tw-kpi">
+        <span class="tw-kpi-label">{card.label}</span><strong>{card.value}</strong><p>{card.sub}</p>
+      </div>
+    </div>
+    <div class="tw-body">
+      <section class="tw-timeline">
+        <div class="tw-section-head"><div><h3>Why each task waits</h3><p>One row per task, grouped by Kanban state</p></div><div class="tw-view-toggle"><button type="button" class="tw-view-btn {view == 'board' ? 'is-on' : ''}" @click="view('board')"><i class="ph ph-squares-four"/><span>Board</span></button><button type="button" class="tw-view-btn {view == 'timeline' ? 'is-on' : ''}" @click="view('timeline')"><i class="ph ph-chart-line"/><span>Timeline</span></button></div></div>
+        <div class="tw-legend"><span>Agent work</span><span>Construction tape</span><span>Person work</span><span>Review wait</span></div>
+        <div class="tw-rows">
+          <div :for="name in group_names" :key="name" class="tw-group">
+            <div class="tw-group-head"><KanbanState state={kanban_keys[name] ?? 'todo'} size={14}/><h4>{name}</h4><span>{len(groups[name])}</span></div>
+            <div :for="task in groups[name]" :key="task.id">
+              <TaskRow task={task} timeline={data.timeline} expanded={open_id == task.id} @toggle="toggle(task)" @approve="approve(task.id)" @request_changes="request_changes(task.id)"/>
+            </div>
+          </div>
+        </div>
+        <p class="tw-foot">{len(data.tasks ?? [])} tickets shown · grouped by Kanban state</p>
+      </section>
+      <aside class="tw-side">
+        <div class="tw-agent-card">
+          <div class="tw-agent-head"><span class="tw-agent-icon">A</span><div><strong>{data.agent.name}</strong><p>{data.agent.state} · {data.agent.open} open tasks</p></div><span class="tw-working">{data.agent.state}</span></div>
+          <div :for="item in data.agent.open_tasks ?? []" :key="item.title" class="tw-agent-task"><strong>{item.title}</strong><p>{item.detail}</p><span>{item.time}</span></div>
+          <div class="tw-agent-next"><span>Next</span><p>{data.agent.next}</p></div>
+        </div>
+        <div class="tw-review-card"><h4>Review wait, by author</h4><p>{data.review_waits.sub}</p><div :for="row in data.review_waits.rows ?? []" :key="row.name" class="tw-review-row"><span>{row.name}</span><span class="tw-review-bar" style="width:{row.bar}"></span><strong>{row.wait}</strong></div></div>
+        <div class="tw-product-card"><h4>product</h4><p>{data.product_reviews.sub}</p><div :for="row in data.product_reviews.rows ?? []" :key="row.title" class="tw-product-row"><strong>{row.title}</strong><p>{row.detail}</p><span>{row.time}</span></div></div>
+      </aside>
+    </div>
+  </div>
+css: |
+  .tw-root { display: flex; flex-direction: column; gap: 14px; width: 100%; min-width: 0; color: var(--text); font-size: 13px; }
+  .tw-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+  .tw-head h2 { margin: 2px 0; font-size: 24px; }
+  .tw-head p { margin: 0; color: var(--muted); font-size: 12px; }
+  .tw-eyebrow { color: var(--accent-soft); font: 600 11px var(--mono); }
+  .tw-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tw-filter { padding: 5px 9px; border: 1px solid var(--border); border-radius: 7px; color: var(--muted); }
+  .tw-create { border: 0; border-radius: 8px; padding: 7px 12px; background: var(--accent); color: #0b0b14; font-weight: 700; cursor: pointer; }
+  .tw-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .tw-kpi { padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+  .tw-kpi-label { color: var(--muted); font-size: 11px; }
+  .tw-kpi strong { display: block; margin: 5px 0; color: var(--pastel-amber); font-size: 24px; }
+  .tw-kpi p { margin: 0; color: var(--gray-dim); font-size: 11px; }
+  .tw-body { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 12px; align-items: start; }
+  .tw-timeline, .tw-side > div { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); padding: 12px; }
+  .tw-section-head { display: flex; justify-content: space-between; gap: 10px; }
+  .tw-view-toggle { display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 2px; border-radius: 8px; background: #242428; }
+  .tw-view-btn { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 11px; line-height: 1; cursor: pointer; }
+  .tw-view-btn.is-on { color: var(--text); background: #0b0b0d; }
+  .tw-section-head h3, .tw-side h4, .tw-group-head h4 { margin: 0; font-size: 14px; }
+  .tw-section-head p, .tw-side p { margin: 3px 0; color: var(--gray-dim); font-size: 11px; }
+  .tw-legend { display: flex; gap: 12px; margin: 10px 0; color: var(--gray-dim); font-size: 11px; flex-wrap: wrap; }
+  .tw-group { margin-top: 10px; }
+  .tw-group-head { display: flex; justify-content: flex-start; align-items: center; gap: 6px; padding: 5px 0; color: var(--gray-dim); font-size: 11px; }
+  .tw-group-head h4 { color: #fff; font-weight: 700; }
+  .tw-foot { margin: 10px 0 0; color: var(--gray-dim); font-size: 11px; }
+  .tw-side { display: flex; flex-direction: column; gap: 10px; }
+  .tw-agent-head { display: flex; align-items: center; gap: 8px; }
+  .tw-agent-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #0b0b14; font-weight: 700; }
+  .tw-agent-head p { margin: 2px 0; }
+  .tw-working { margin-left: auto; color: var(--pastel-green); font-size: 11px; }
+  .tw-agent-task { border-top: 1px solid var(--border); padding: 8px 0; }
+  .tw-agent-task p { margin: 4px 0; }
+  .tw-agent-next { border-top: 1px solid var(--border); padding-top: 8px; }
+  .tw-review-row { display: grid; grid-template-columns: 70px minmax(0, 1fr) 60px; gap: 8px; align-items: center; margin: 7px 0; font-size: 11px; }
+  .tw-review-bar { display: block; height: 5px; border-radius: 99px; background: var(--accent); }
+  .tw-review-row strong { text-align: right; color: var(--muted); }
+  .tw-product-row { border-top: 1px solid var(--border); padding: 8px 0; }
+  .tw-product-row p { margin: 4px 0; }
+  @media (max-width: 800px) { .tw-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tw-body { grid-template-columns: minmax(0, 1fr); } }
+states:
+  - name: Review timeline
+    props:
+      expanded_id: 0
+      data:
+        summary:
+          - {label: "Waiting on you", value: "3", sub: "reviews · oldest from planner, 2 days"}
+          - {label: "planner finishes a task in", value: "41 min", sub: "Average of 2 tasks since Tuesday"}
+          - {label: "Then it waits for review", value: "1.6 days", sub: "Until a person opens it"}
+          - {label: "Work by people waits", value: "14 h", sub: "5 reviews · 2.8 times faster"}
+        timeline:
+          - {key: work, kind: accent, width: "20%"}
+          - {key: construction, kind: tape, width: "35%"}
+          - {key: person, kind: grey, width: "20%"}
+          - {key: review, kind: grey_tape, width: "25%"}
+        tasks:
+          - {id: 8, title: "Polish settings navigation", column: Review, assignee: planner, icon: compass, accent: "#a78bfa", priority: Medium, date: "2 days", agent: planner, work_time: "38 min", detail: "Done in 38 min. It has waited 2 days for you.", activities: [{text: "Audited 14 settings pages"}, {text: "Drafted a 4-section navigation in Docs"}, {text: "Asked for review in #product · Tue 2:10 PM"}], draft: "Settings navigation, draft · 2"}
+          - {id: 10, title: "Update error messages", column: Review, assignee: Ann, icon: user, accent: "#aaaaaa", priority: Medium, date: "1 day"}
+          - {id: 11, title: "Refine mobile layout", column: Review, assignee: Ben, icon: user, accent: "#aaaaaa", priority: Low, date: "6 h"}
+          - {id: 9, title: "Improve search experience across tasks", column: Review, assignee: Ben, icon: user, accent: "#aaaaaa", priority: Low, date: "3 h"}
+          - {id: 6, title: "Connect the product repository", column: Doing, assignee: planner, icon: compass, accent: "#a78bfa", priority: High, date: "22 min"}
+          - {id: 7, title: "Design empty state for projects", column: Doing, assignee: Ann, icon: user, accent: "#aaaaaa", priority: Medium, date: "23 h"}
+          - {id: 5, title: "Review welcome email", column: Doing, assignee: Ben, icon: user, accent: "#aaaaaa", priority: Medium, date: "5 h"}
+          - {id: 1, title: "Write launch announcement", column: Todo, assignee: Ann, icon: user, accent: "#aaaaaa", priority: Medium, date: "2 days"}
+          - {id: 3, title: "Update onboarding guide", column: Todo, assignee: Ann, icon: user, accent: "#aaaaaa", priority: Medium, date: "1.2 days"}
+          - {id: 4, title: "Add labels to organize tasks", column: Todo, assignee: Ben, icon: user, accent: "#aaaaaa", priority: Low, date: "22 min"}
+          - {id: 2, title: "Polish invitation flow", column: Todo, assignee: planner, icon: compass, accent: "#a78bfa", priority: High, date: "3 h"}
+          - {id: 12, title: "Publish the changelog", column: Done, assignee: Ben, icon: user, accent: "#aaaaaa", priority: Low, date: "22 min"}
+          - {id: 13, title: "Finalize branding assets", column: Done, assignee: Ann, icon: user, accent: "#aaaaaa", priority: Medium, date: "1.1 days"}
+          - {id: 14, title: "Enable analytics tracking", column: Done, assignee: planner, icon: compass, accent: "#a78bfa", priority: Medium, date: "1.2 days"}
+          - {id: 15, title: "Draft release notes", column: Backlog, assignee: Ben, icon: user, accent: "#aaaaaa", priority: High, date: "4 h"}
+          - {id: 16, title: "Prepare support answer", column: Todo, assignee: Ann, icon: user, accent: "#aaaaaa", priority: Medium, date: "8 h"}
+          - {id: 17, title: "Archive old onboarding draft", column: Done, assignee: Ben, icon: user, accent: "#aaaaaa", priority: Low, date: "3 days"}
+          - {id: 18, title: "Clarify navigation labels", column: Review, assignee: Ann, icon: user, accent: "#aaaaaa", priority: Medium, date: "2 h"}
+        agent:
+          name: planner
+          state: Working
+          open: 2
+          open_tasks:
+            - {title: "Connect the product repository", detail: "Read the repository · 212 files; Indexing open pull requests · Now; Post a summary in knowledge base.", time: "22 min in"}
+          next: "Since Tuesday · 2 tasks · 41 min each · Waited for review · 1.6 days each"
+        review_waits:
+          sub: "7 reviews · Agent work waits 2.8 times longer"
+          rows:
+            - {name: planner, wait: "1.5 days", bar: "90%"}
+            - {name: Ann, wait: "21 h", bar: "70%"}
+            - {name: builder, wait: "11 h", bar: "50%"}
+            - {name: Ben, wait: "6 h", bar: "35%"}
+        product_reviews:
+          sub: "2 ask for review"
+          rows:
+            - {title: "Polish settings navigation", detail: "planner · Tue 2:10 PM · ready for review; the draft is in Docs.", time: "2 days"}
+            - {title: "Improve search experience across tasks", detail: "Ben · 11:10 AM · ready for review when you have a moment, Ann.", time: "11 h"}
+  - name: Empty
+    props:
+      expanded_id: 0
+      data: {summary: [], tasks: [], timeline: [], agent: {name: "", state: "", open: 0, open_tasks: [], next: ""}, review_waits: {sub: "", rows: []}, product_reviews: {sub: "", rows: []}}

@@ -1,0 +1,27 @@
+component: checklist-bar
+group: Queue
+doc: "A segmented progress line for a checklist: one segment per item, coloured when the item is done, with the percentage done beside it. Shown instead of a plain progress bar when a task or a stage chat carries a checklist."
+width: 280px
+height: 40px
+props:
+  items: {type: list, default: [], doc: "The checklist items, each {text, done, level?}."}
+  show_pct: {type: bool, default: true, doc: "The overall percentage, done of total, beside the segments."}
+derive:
+  done: "len(filter(items, it => it.done))"
+  total: "len(items)"
+  pct: "total ? round(100 * done / total) : 0"
+template: |
+  <span :if="total" class="cl-bar" title="{pct}% · {done}/{total} complete">
+    <span :for="it, i in items" :key="i" class="cl-seg {it.done ? 'done' : ''}" title="{it.done ? 'Done: ' : 'Not done: '}{it.text}"/>
+    <span :if="show_pct" class="cl-pct">{pct}%</span>
+  </span>
+css: |
+  .cl-bar { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
+  .cl-seg { flex: 1 1 0; min-width: 3px; height: 5px; border-radius: 2px; background: color-mix(in srgb, var(--gray-dim) 30%, transparent); }
+  .cl-seg.done { background: var(--accent); }
+  .cl-pct { flex: 0 0 auto; font: 600 11px var(--mono); color: var(--gray-dim); margin-left: 4px; }
+states:
+  - {name: None, props: {items: []}}
+  - {name: Mixed, props: {items: [{text: draft the plan, done: true}, {text: build it, done: false}, {text: announce it, done: false}]}}
+  - {name: Compact, props: {show_pct: false, items: [{text: draft the plan, done: true}, {text: build it, done: true}, {text: announce it, done: false}]}}
+  - {name: Complete, props: {items: [{text: draft the plan, done: true}, {text: build it, done: true}]}}

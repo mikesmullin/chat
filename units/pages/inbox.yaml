@@ -77,7 +77,7 @@ template: |
             <div :if="answering == n.id" class="nrow-form"><textarea rows="2" placeholder="Your answer…" value={draft} @input="answer_input"/><button type="button" class="quiet" disabled={trim(draft) == ''} @click="answer_submit(n.id)">Send answer</button></div>
           </div>
           <p class="sec">Came in from other systems</p>
-          <button :for="t in incoming" :key="t.id" type="button" class="irow" @click="open(t.id)"><span class="irow-title">{t.summary || t.description || 'Untitled'}</span><span class="irow-chip"><i class="ph ph-webhook-logo"/>{t.external_source}</span><span :if="t.hooks_received_id" class="irow-chip" title="Has its original webhook receipt"><i class="ph ph-receipt"/></span><span class="irow-when"><Reltime at={t.created_at} now={$now}/></span></button>
+          <button :for="t in incoming" :key="t.id" type="button" class="irow" @click="open(t.id)"><span class="irow-title">{t.summary || t.prose || t.description || 'Untitled'}</span><span class="irow-chip"><i class="ph ph-webhook-logo"/>{t.external_source}</span><span :if="t.hooks_received_id" class="irow-chip" title="Has its original webhook receipt"><i class="ph ph-receipt"/></span><span class="irow-when"><Reltime at={t.created_at} now={$now}/></span></button>
           <p :if="tasks.ok && !len(incoming)" class="none">{find || source ? 'Nothing here fits.' : 'Nothing came in yet. Automations with a hook turn deliveries into tasks here.'}</p>
         </div>
       </section>

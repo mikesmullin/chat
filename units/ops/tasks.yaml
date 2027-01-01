@@ -16,15 +16,15 @@ routes:
       limit:
         type: int
         default: 200
-    sql:
-    - SELECT t.*, CASE WHEN r.state = 'failure' THEN 1 ELSE 0 END AS error, coalesce(r.error, '') AS error_message FROM tasks t LEFT JOIN workflow_runs r ON r.id = t.workflow_run_id ORDER BY t.id DESC LIMIT :limit
+    run: ops.tasks_list
     out:
     - ..: tasks
       error: bool
       error_message: str
+      prose: str
   get:
     get: /{id}
-    doc: One task by id.
+    doc: One task by id, with its description split into prose and the checklist at its end, parsed.
     tool: true
     in:
       id:
@@ -32,10 +32,11 @@ routes:
         required: true
     one: true
     none: task_missing
-    sql:
-    - SELECT * FROM tasks WHERE id = :id
+    run: ops.task_get
     out:
       ..: tasks
+      prose: str
+      checklist: any
   artifacts:
     get: /{id}/artifacts
     doc: Artifacts and pull request linked to a task and its workflow run.
@@ -207,10 +208,10 @@ routes:
       id:
         type: int
         required: true
-    sql:
-    - SELECT * FROM task_revisions WHERE task_id = :id ORDER BY id
+    run: ops.task_revisions
     out:
     - ..: task_revisions
+      desc_diff: any
   dependencies:
     get: /{id}/dependencies
     doc: What this task depends on.
@@ -284,3 +285,10 @@ routes:
       stage_path: str
       started_at: int
       last_elapsed_ms: int
+  checklists:
+    get: /checklists
+    doc: The checklist each task carries at the end of its description, for the board's segmented progress bars. Tasks without one are left out.
+    tool: true
+    run: ops.tasks_checklists
+    out:
+      checklists: any

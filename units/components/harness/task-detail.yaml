@@ -1,6 +1,6 @@
 component: task-detail
 group: Queue
-doc: "One task on its own page (v4): properties, description, source receipt, dependencies, activity from task revisions, and comments."
+doc: "One task on its own page (v4): properties, description (prose only; its checklist block shows as its own section), source receipt, dependencies, activity from task revisions, and comments."
 width: 1024px
 height: 720px
 props:
@@ -23,6 +23,7 @@ props:
   total: {type: num, default: 0}
   error: {type: str, default: ""}
   now: {type: num, default: 0}
+  me_name: {type: str, default: "", doc: "The signed-in user's name; a revision by the local 'owner' sentinel is shown as them."}
 emits:
   close: "{}"
   move: "{to}"
@@ -33,6 +34,8 @@ emits:
   list: "{value}"
   workflow: "{value} (blueprint name or '__none__')"
   save_desc: "{text}"
+  save_checklist: "{items}, the whole checklist after a box was toggled."
+  delete_task: "Confirming (after the prompt) that this task should be deleted."
   comment: "{text}"
   depend: "{id}"
   undepend: "{id}"
@@ -47,12 +50,13 @@ emits:
   delete: "{id}, the artifact to delete."
 state:
   prop: ""
-  desc: "=task.description ?? ''"
+  desc: "=task.prose ?? task.description ?? ''"
   comment: ""
   link_at: 0
   dep_open: false
   jump_open: false
   menu_open: false
+  confirm_delete: false
   show_receipt: false
   deps_closed: false
   activity_closed: false
@@ -75,15 +79,16 @@ derive:
   workflow_label: "task.workflow || 'None'"
   assignee_label: "task.delegate_agent || task.delegate_username || 'Unassigned'"
   assignee_value: "task.delegate_agent ? 'a:' + task.delegate_agent : task.delegate_username ? 'u:' + task.delegate_username : ''"
-  rev_rows: "reverse(map(revisions ?? [], r => {key: 'rev' + r.id, kind: r.comment ? 'comment' : '', who: r.author_username || 'System', verb: r.comment ? 'commented' : 'changed ' + join(keys(parse(r.changes ?? '{}') ?? {}), ' '), at: r.created_at, text: r.comment || '', href: '', href_label: ''}))"
+  rev_rows: "reverse(map(revisions ?? [], r => {key: 'rev' + r.id, kind: r.comment ? 'comment' : '', who: (r.author_username == 'owner' && me_name) ? me_name : (r.author_username || 'System'), at: r.created_at, text: r.comment || '', href: '', href_label: '', desc_diff: r.desc_diff ?? [], desc_gone: map(filter(r.desc_diff ?? [], d => d.kind == '-'), d => d.left), desc_new: map(filter(r.desc_diff ?? [], d => d.kind == '+'), d => d.right), fields: flat(map([type(r.changes) == 'obj' ? r.changes : (parse(r.changes ?? '{}') ?? {})], ch => map(filter(keys(ch), f => ch[f].from != ch[f].to), f => {field: f, from: ch[f].from, to: ch[f].to})))}))"
+  desc_base: "task.prose ?? task.description ?? ''"
   prop_title: "{status: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Due date', labels: 'Labels', list: 'List', workflow: 'Workflow'}[prop] ?? prop"
   prop_value: "prop == 'status' ? task.kanban : prop == 'priority' ? priority : prop == 'assignee' ? assignee_value : prop == 'due' ? due_label : prop == 'labels' ? '' : prop == 'list' ? (task.list || '') : prop == 'workflow' ? (task.workflow || '') : ''"
   prop_options: "!prop ? [] : prop == 'status' ? [{value: 'backlog', label: 'Backlog', kanban: 'backlog'}, {value: 'todo', label: 'Todo', kanban: 'todo'}, {value: 'doing', label: 'Doing', kanban: 'doing'}, {value: 'review', label: 'Review', kanban: 'review'}, {value: 'done', label: 'Done', kanban: 'done'}] : prop == 'priority' ? [{value: 'urgent', label: 'Urgent', icon: 'flame'}, {value: 'high', label: 'High', icon: 'arrow-up'}, {value: 'medium', label: 'Medium', icon: 'minus'}, {value: 'low', label: 'Low', icon: 'arrow-down'}] : prop == 'assignee' ? [{value: '__none__', label: 'Unassigned', icon: 'user'}] + map(filter(agents, a => a.metadata.space == task.space), a => {value: 'a:' + a.metadata.name, label: a.metadata.name, icon: a.spec.icon || 'robot'}) + map(people, p => {value: 'u:' + p.username, label: p.username, icon: 'user'}) : prop == 'due' ? [{value: '', label: 'No due date', icon: 'calendar-blank'}, {value: date(now ?? $now, 'YYYY-MM-DD'), label: 'Today', icon: 'calendar'}, {value: date((now ?? $now) + 86400000, 'YYYY-MM-DD'), label: 'Tomorrow', icon: 'calendar'}, {value: date((now ?? $now) + 604800000, 'YYYY-MM-DD'), label: 'Next week', icon: 'calendar'}] : prop == 'labels' ? map(uniq(tags + ['bug', 'feature', 'product', 'engineering', 'design', 'support', 'marketing']), t => {value: t, label: t, icon: contains(tags, t) ? 'check' : 'tag'}) : prop == 'list' ? map(lists_here, l => {value: l.metadata.name, label: l.metadata.displayName || l.metadata.name, icon: 'folder'}) : prop == 'workflow' ? [{value: '__none__', label: '(no workflow)', icon: 'ban'}] + map(blueprints_here, b => {value: b.metadata.name, label: b.metadata.displayName || b.metadata.name, icon: 'workflow'}) : []"
-  dep_options: "map(filter(tasks, t => t.id != task.id && !some(deps, d => d.id == t.id)), t => {value: t.id, label: t.summary || t.description || ('Task ' + t.id), kanban: t.kanban})"
-  jump_options: "map(tasks, t => {value: t.id, label: t.summary || t.description || ('Task ' + t.id), kanban: t.kanban})"
+  dep_options: "map(filter(tasks, t => t.id != task.id && !some(deps, d => d.id == t.id)), t => {value: t.id, label: t.summary || t.prose || t.description || ('Task ' + t.id), kanban: t.kanban})"
+  jump_options: "map(tasks, t => {value: t.id, label: t.summary || t.prose || t.description || ('Task ' + t.id), kanban: t.kanban})"
   menu_next: "map(next, n => {value: 'move:' + n.to, label: 'Move to ' + n.label, kanban: n.to})"
   menu_links: "(task.chat_id ? [{value: 'chat:' + task.chat_id, label: 'Open its chat', icon: 'chats-circle'}] : []) + (task.workflow_run_id ? [{value: 'run:' + task.workflow_run_id, label: 'Open its workflow run', icon: 'workflow'}] : [])"
-  menu_options: "menu_next + menu_links + [{value: 'board', label: 'Open the board', icon: 'kanban'}, {value: 'tasks', label: 'Jump to task…', icon: 'list-checks'}, {value: 'export', label: 'Export to TSV', icon: 'download-simple'}, {value: 'copy', label: 'Copy permalink', icon: 'link'}]"
+  menu_options: "menu_next + menu_links + [{value: 'board', label: 'Open the board', icon: 'kanban'}, {value: 'tasks', label: 'Jump to task…', icon: 'list-checks'}, {value: 'export', label: 'Export to TSV', icon: 'download-simple'}, {value: 'copy', label: 'Copy permalink', icon: 'link'}, {value: 'delete', label: 'Delete Task', icon: 'trash'}]"
   export_fields: "['description', 'summary', 'space', 'list', 'kanban', 'workflow', 'important', 'urgent', 'tags', 'stakeholders', 'delegate_username', 'delegate_agent', 'external_source', 'external_key', 'reference_id', 'group_id', 'due_at', 'rank', 'estimate_optimistic_at', 'estimate_likely_at', 'estimate_pessimistic_at', 'created_by']"
   export_cells: "[task.description ?? '', task.summary ?? '', task.space ?? '', task.list ?? '', task.kanban ?? '', task.workflow ?? '', task.important ? 'true' : 'false', task.urgent ? 'true' : 'false', json(task.tags ?? []), json(task.stakeholders ?? []), task.delegate_username ?? '', task.delegate_agent ?? '', task.external_source ?? '', task.external_key ?? '', task.reference_id ?? '', task.group_id ?? '', task.due_at == null ? '' : str(task.due_at), str(task.rank ?? 0), task.estimate_optimistic_at == null ? '' : str(task.estimate_optimistic_at), task.estimate_likely_at == null ? '' : str(task.estimate_likely_at), task.estimate_pessimistic_at == null ? '' : str(task.estimate_pessimistic_at), task.created_by ?? '']"
   export_escaped: "map(export_cells, v => contains(v, '\t') || contains(v, '\n') || contains(v, '\r') || contains(v, '\"') ? '\"' + replace(v, '\"', '\"\"') + '\"' : v)"
@@ -91,6 +96,7 @@ derive:
 on:
   close: emit close
   open_session: "emit open_session {session: event.session}"
+  relay_checklist: "emit save_checklist {items: event.items}"
   relay_media: "emit open_media {index: event.index, items: event.items}"
   media_mode: "emit media {group: event.group, mode: event.mode}"
   relay_upload: "emit upload {name: event.name, size: event.size, data: event.data}"
@@ -102,10 +108,10 @@ on:
     set link_at = $now
     emit copy {text: permalink}
   desc_input: "set desc = event.value"
-  reset_desc: "set desc = task.description ?? ''"
-  save_desc: "when (desc ?? '') != (task.description ?? ''): emit save_desc {text: desc ?? ''}"
+  reset_desc: "set desc = desc_base"
+  save_desc: "when (desc ?? '') != desc_base: emit save_desc {text: desc ?? ''}"
   desc_key: |
-    when event.key == 'Enter' && event.ctrl && (desc ?? '') != (task.description ?? ''): emit save_desc {text: desc ?? ''}
+    when event.key == 'Enter' && event.ctrl && (desc ?? '') != desc_base: emit save_desc {text: desc ?? ''}
   comment_input: "set comment = event.value"
   send_comment: |
     when trim(comment) != '': emit comment {text: trim(comment)}
@@ -133,6 +139,7 @@ on:
   toggle_receipt: "set show_receipt = !show_receipt"
   toggle_deps: "set deps_closed = !deps_closed"
   toggle_activity: "set activity_closed = !activity_closed"
+
   open_jump: "set jump_open = true"
   close_jump: "set jump_open = false"
   jump_pick: |
@@ -140,6 +147,10 @@ on:
     emit jump {id: event.value}
   open_menu: "set menu_open = true"
   close_menu: "set menu_open = false"
+  cancel_delete: "set confirm_delete = false"
+  do_delete: |
+    set confirm_delete = false
+    emit delete_task
   action_pick: |
     set menu_open = false
     when starts(event.value, 'move:'): emit move {id: task.id, to: slice(event.value, 5)}
@@ -148,7 +159,8 @@ on:
     when event.value == 'tasks': set jump_open = true
     when event.value == 'copy': emit copy {text: permalink}
     when event.value == 'export': emit export {text: export_tsv}
-    when event.value != 'tasks' && event.value != 'copy' && event.value != 'export' && !starts(event.value, 'move:') && !starts(event.value, 'chat:') && !starts(event.value, 'run:'): emit action {name: event.value}
+    when event.value == 'delete': set confirm_delete = true
+    when event.value != 'tasks' && event.value != 'copy' && event.value != 'export' && event.value != 'delete' && !starts(event.value, 'move:') && !starts(event.value, 'chat:') && !starts(event.value, 'run:'): emit action {name: event.value}
 template: |
   <div class="td">
     <header class="td-top">
@@ -163,7 +175,7 @@ template: |
     </header>
     <div class="td-cols">
       <main class="td-main">
-        <h1 class="td-title"><KanbanState state={task.kanban} size={27}/><span>{task.summary || task.description || 'Untitled'}</span></h1>
+        <h1 class="td-title"><KanbanState state={task.kanban} size={27}/><span>{task.summary || desc_base || 'Untitled'}</span></h1>
         <div class="td-status">
           <p class="td-meta"><span><Reltime at={task.last_transition_at} now={now}/> in {status}</span><span :if="task.external_key" class="td-meta-cycle"><i class="ph ph-webhook-logo"/><span>{task.external_source}: {task.external_key}</span></span></p>
           <div :if="len(next)" class="td-acts"><button :for="n in next" :key="n.to" type="button" class="td-btn" @click="next_move(n)"><span>Move to</span><KanbanState state={n.to} size={14}/><span>{n.label}</span></button></div>
@@ -177,11 +189,13 @@ template: |
         <section class="td-desc">
           <h2>Description</h2>
           <div class="td-desc-edit" @keydown="desc_key"><AutoTextarea label="Description" value={desc ?? ''} placeholder="Add a description..." max_rows={200} flush={true} body={true} @change="desc_input"/></div>
-          <div :if="(desc ?? '') != (task.description ?? '')" class="td-desc-actions">
+          <div :if="(desc ?? '') != desc_base" class="td-desc-actions">
             <button type="button" class="td-btn primary" @click="save_desc">Save description</button>
             <button type="button" class="td-btn" @click="reset_desc">Cancel</button>
           </div>
         </section>
+
+        <ChecklistPanel items={task.checklist ?? []} @save_checklist="relay_checklist"/>
         <ArtifactsPanel artifacts={artifacts ?? []} pr={pr} media_mode={media_mode} @open_media="relay_media" @media="media_mode" @upload="relay_upload" @delete="relay_delete"/>
         <section class="td-rel">
           <div class="td-rel-head">
@@ -190,12 +204,12 @@ template: |
           </div>
           <div :if="!deps_closed && (len(deps) || len(dependents))" class="td-subs">
             <div :for="d in deps" :key="'dep' + d.id" class="td-sub">
-              <a class="td-sub-title" href="/task/{d.id}"><KanbanState state={d.kanban} size={14}/> {d.summary || d.description || ('Task ' + d.id)}</a>
+              <a class="td-sub-title" href="/task/{d.id}"><KanbanState state={d.kanban} size={14}/> {d.summary || d.prose || d.description || ('Task ' + d.id)}</a>
               <span class="td-sub-state">waits for</span>
               <button type="button" class="td-tag td-tag-add" title="Remove dependency" aria-label="Remove dependency" @click="remove_dep(d.id)"><i class="ph ph-x"/></button>
             </div>
             <div :for="d in dependents" :key="'dby' + d.id" class="td-sub">
-              <a class="td-sub-title" href="/task/{d.id}"><KanbanState state={d.kanban} size={14}/> {d.summary || d.description || ('Task ' + d.id)}</a>
+              <a class="td-sub-title" href="/task/{d.id}"><KanbanState state={d.kanban} size={14}/> {d.summary || d.prose || d.description || ('Task ' + d.id)}</a>
               <span class="td-sub-state">waits for this</span>
             </div>
           </div>
@@ -207,9 +221,12 @@ template: |
           <div :if="!activity_closed" class="td-act-list">
             <div :for="e in rev_rows" :key="e.key" class="td-act {e.kind == 'comment' ? 'is-comment' : ''}">
               <div class="td-act-row">
-                <PrAvatar name={e.who} size={22}/>
-                <div class="td-act-head"><b>{e.who}</b><span>{e.verb}</span><span class="td-when">· <Reltime at={e.at} suffix=" ago" now={now}/></span></div>
+                <NameTag name={e.who} icon="user" accent="#aaaaaa" when={ago(e.at, now ?? $now)} at={e.at}/>
               </div>
+              <table :if="len(e.fields)" class="td-rev-table">
+                <thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+                <tbody><tr :for="f, i in e.fields" :key="i"><td class="td-rev-field">{f.field}</td><td><span :if="f.field == 'description' && len(e.desc_gone)"><span :for="l, k in e.desc_gone" :key="k" class="td-diff-line">{l}</span></span><span :else :if="f.field == 'description' && len(e.desc_diff)">—</span><span :else>{f.from == null ? '—' : (type(f.from) == 'list' || type(f.from) == 'obj') ? json(f.from) : str(f.from)}</span></td><td><span :if="f.field == 'description' && len(e.desc_new)"><span :for="l, k in e.desc_new" :key="k" class="td-diff-line">{l}</span></span><span :else :if="f.field == 'description' && len(e.desc_diff)">—</span><span :else>{f.to == null ? '—' : (type(f.to) == 'list' || type(f.to) == 'obj') ? json(f.to) : str(f.to)}</span></td></tr></tbody>
+              </table>
               <div :if="e.text" class="td-act-text">{e.text}</div>
             </div>
           </div>
@@ -235,7 +252,7 @@ template: |
           </div>
         </div>
         <div class="td-prop-section">
-          <RelatedList task_id={task.id} task_title={task.summary ?? ''} task_state={task.kanban || 'backlog'} run={run} omit_task={true} @open_session="open_session"/>
+          <RelatedList task_id={task.id} task_title={task.summary ?? ''} task_state={task.kanban || 'backlog'} run={run} chat_id={task.chat_id ?? 0} omit_task={true} @open_session="open_session"/>
         </div>
       </aside>
     </div>
@@ -243,6 +260,7 @@ template: |
     <CommandPalette :if="dep_open" open context="Add dependency" placeholder="Choose a task this one waits for…" options={dep_options} value="" @pick="dep_pick" @close="close_dep"/>
     <CommandPalette :if="jump_open" open context="Tasks" placeholder="Jump to a task…" options={jump_options} value={task.id} @pick="jump_pick" @close="close_jump"/>
     <CommandPalette :if="menu_open" open context="Task actions" placeholder="Choose an action…" options={menu_options} value="" @pick="action_pick" @close="close_menu"/>
+    <ConfirmDelete :if="confirm_delete" count={1} what="task" body="This task and its revisions are removed for good. This cannot be undone." @confirm="do_delete" @cancel="cancel_delete"/>
   </div>
 css: |
   .td { display: flex; flex-direction: column; min-width: 0; width: 100%; }
@@ -275,7 +293,6 @@ css: |
   .td-line { display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 0; color: var(--text); font-size: 12.5px; text-decoration: none; }
   a.td-line:hover { text-decoration: underline; }
   .td-what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .td-when { flex: none; margin: 0; color: var(--gray-dim); font-size: 11.5px; }
   .td-line-links { display: inline-flex; gap: 12px; flex: none; }
   .td-line-links a { color: var(--accent); font-size: 12px; text-decoration: none; }
   .td-line-links a:hover { text-decoration: underline; }
@@ -309,11 +326,19 @@ css: |
   .td-act-list { display: flex; flex-direction: column; gap: 12px; }
   .td-act { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .td-act-row { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
-  .td-act-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 5px; min-width: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-  .td-act-head b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
-  .td-act-head span { overflow-wrap: anywhere; }
-  .td-when { color: var(--gray-dim); font-size: 12px; }
   .td-act-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; color: var(--text); line-height: 1.55; }
+  .td-rev-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; font-family: var(--sans); }
+  .td-rev-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  .td-rev-table th, .td-rev-table td { border: 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); padding: 6px 8px; vertical-align: top; white-space: pre-wrap; word-break: break-word; color: var(--muted); }
+  .td-rev-table tbody tr:last-child td { border-bottom: 0; }
+  .td-rev-table td { color: var(--text); }
+  .td-rev-table td:nth-child(2) { color: var(--pastel-red); }
+  .td-rev-table td:nth-child(3) { color: var(--pastel-green); }
+  .td-rev-table thead th { color: #444; }
+  .td-rev-table th:nth-child(1), .td-rev-table td:nth-child(1) { width: 22%; }
+  .td-rev-field { font-size: 11.5px; color: var(--accent-soft) !important; }
+  .td-diff-line { display: block; white-space: pre-wrap; word-break: break-word; }
+
   .td-act-link { display: inline-flex; align-items: center; gap: 4px; margin-left: 32px; color: var(--accent); font-size: 12px; text-decoration: none; }
   .td-act-link:hover { text-decoration: underline; }
   .td-act-link .ph { font-size: 11px; }

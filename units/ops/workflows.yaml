@@ -47,6 +47,17 @@ routes:
       - ..: workflow_tasks
       journal:
       - ..: workflow_journal_entries
+  checklists:
+    get: /{id}/checklists
+    doc: The checklist each stage visit's chat has written (falling back to its run's task), for the pipeline's segmented progress bars.
+    tool: true
+    in:
+      id:
+        type: int
+        required: true
+    run: ops.run_checklists
+    out:
+      checklists: any
   stages:
     get: /{id}/stages
     doc: The stages of a run, in order.

@@ -255,10 +255,17 @@ pub fn start_workflow_run(w: World, mut h: vein.Heap, space: str, workflow: str,
 
 priv fn task_request_text(summary: str, description: str) -> str {
     let out = summary.trim().clone()
-    let d = description.trim().clone()
+    let (prose, _block) = checklist_split(description.clone())
+    let d = prose.trim().clone()
     if !d.is_empty() {
         if !out.is_empty() { out.push("\n\n") }
         out.push(d)
+    }
+    let items = checklist_of(description.clone())
+    if !items.is_empty() {
+        if !out.is_empty() { out.push("\n\n") }
+        out.push("This task comes with a checklist. Please use your checklist tools to keep it updated as you progress.\n\n# Checklist\n")
+        out.push(checklist_render(items))
     }
     out
 }
@@ -963,7 +970,7 @@ priv fn dispatch_one(w: World, chat_id: i64, now: i64) -> bool needs {Data, std.
     } else if w.mock {
         mock_heard(turn2)
     } else if is_coord {
-        brain_real_reply4(w, mut h, turn, msgs, space.clone(), agent.clone(), is_coord)?
+        match brain_real_reply4(w, mut h, turn, msgs, space.clone(), agent.clone(), is_coord)? { .Some(x) => x, .None => return true }
     } else {
         match brain_worker_step(w, mut h, chat_id, run_id, msgs, space.clone(), agent.clone())? {
             .Some(x) => x,
@@ -975,7 +982,28 @@ priv fn dispatch_one(w: World, chat_id: i64, now: i64) -> bool needs {Data, std.
 
 
 /// Phase 3 of the v4 brain: real gateway call with the assembled messages.
-priv fn brain_real_reply4(w: World, mut h: vein.Heap, turn: Turn, msgs: Vec<vein.Val>, space: str, agent: str, is_coord: bool) -> Heard needs { Data, std.sys.Fs, http.Client, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+/// Runs a coordinator's checklist tool calls (recording them like a worker's) and
+/// reports (acted, hasAction, stopped): hasAction means a transit/outcome call is
+/// also present, so the coordinator's reply still decides the run this pass.
+priv fn coord_checklist_calls(w: World, mut h: vein.Heap, chat_id: i64, space: str, agent: str, calls: vein.Val, context: i64) -> (bool, bool, bool) needs { Data, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let (cids, cnames, atexts, avals) = parse_worker_calls(mut h, calls, chat_id, tool_now())
+    let run_rows = ask_now("SELECT coalesce(id, 0) FROM workflow_runs WHERE coordinator_chat_id = ?", [int(chat_id)])?
+    let run_id2 = if run_rows.is_empty() { 0 } else { cell_num(run_rows[0][0]).to_i64() }
+    let acted: bool = false
+    let has_action: bool = false
+    for i in 0..cids.len() {
+        let cn = cnames[i].clone()
+        if cn == "factory__transit_blueprint" || cn == "factory__stage_outcome" { has_action = true }
+        if cn == "chat__checklist_write" || cn == "chat__checklist_read" {
+            let (stopped, _ev, _oc) = run_worker_call(w, mut h, chat_id, run_id2, space.clone(), agent.clone(), cids[i].clone(), cn.clone(), atexts[i].clone(), avals[i], context)?
+            if stopped { return (true, has_action, true) }
+            acted = true
+        }
+    }
+    (acted, has_action, false)
+}
+
+priv fn brain_real_reply4(w: World, mut h: vein.Heap, turn: Turn, msgs: Vec<vein.Val>, space: str, agent: str, is_coord: bool) -> Option<Heard> needs { Data, std.sys.Fs, http.Client, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Random } fails { Stop } {
     let model = if turn.model.is_empty() { model_for(w, mut h, space.clone(), agent.clone()) } else { turn.model.clone() }
     let pairs: Vec<(str, vein.Val)> = [("model", h.str(model)), ("messages", h.list(msgs))]
     if is_coord {
@@ -991,6 +1019,8 @@ priv fn brain_real_reply4(w: World, mut h: vein.Heap, turn: Turn, msgs: Vec<vein
             ("err", schema_prop(mut h, "string", "Why the run failed (required when success is false).")),
         ], ["success"])
         tools.push(tool_def(mut h, "factory__stage_outcome", "Record the run's outcome: success=false with a one-line `err` fails the run when a stage failed.", out_params))
+        let allowed = agent_tools(w, mut h, space.clone(), agent.clone())
+        tools = with_checklist_defs(mut h, allowed, tools)
         pairs.push(("tools", h.list(tools)))
     }
     let t0 = std.sys.Clock.wall().ns / 1_000_000
@@ -998,22 +1028,30 @@ priv fn brain_real_reply4(w: World, mut h: vein.Heap, turn: Turn, msgs: Vec<vein
     let model_ms = (std.sys.Clock.wall().ns / 1_000_000) - t0
     if text.is_empty() {
         std.sys.Stdio.eprintln("the model gateway at ${w.aigw} did not answer")
-        return Heard { reply: .Said { text: "[the model gateway did not answer]" }, used: Used {} }
+        return .Some(Heard { reply: .Said { text: "[the model gateway did not answer]" }, used: Used {} })
     }
     let resp = h.parse(text) ?? vein.Val.Null
     let msg = h.field(h.at(h.field(resp, "choices"), 0), "message")
     let content = h.field_str(msg, "content")
-    let _ = record_model_output(w, mut h, turn.id, msg, content.clone(), model_ms, h.field(h.field(resp, "usage"), "prompt_tokens").num().to_i64(), false)?
+    let _ = record_model_output(w, mut h, turn.id, msg, content.clone(), model_ms, h.field(h.field(resp, "usage"), "prompt_tokens").num().to_i64(), is_coord)?
     let mut_u = real_used(h, resp)
     let used = Used { input: mut_u.input, cached: mut_u.cached, output: mut_u.output, first_ms: if model_ms > 0 { model_ms } else { mut_u.first_ms }, context: mut_u.context }
-    if is_coord { return coord_reply(turn, mut h, msg, content, used) }
-    Heard { reply: .Said { text: content }, used }
+    if is_coord {
+        let calls = h.field(msg, "tool_calls")
+        if calls.len() > 0 {
+            let (acted, has_action, stopped) = coord_checklist_calls(w, mut h, turn.id, space.clone(), agent.clone(), calls, used.context)?
+            if stopped { return .Some(Heard { reply: .Failed { text: "Stopped." }, used: used }) }
+            if acted && !has_action { return .None }
+        }
+        return .Some(coord_reply(turn, mut h, msg, content, used))
+    }
+    .Some(Heard { reply: .Said { text: content }, used })
 }
 
 priv fn coord_reply(turn: Turn, mut h: vein.Heap, msg: vein.Val, content: str, used: Used) -> Heard {
     let calls = h.field(msg, "tool_calls")
-    if calls.len() > 0 {
-        let first = h.at(calls, 0)
+    for ci in 0..calls.len() {
+        let first = h.at(calls, ci)
         let fun = h.field(first, "function")
         let fname = h.field_str(fun, "name")
         let raw = h.field(fun, "arguments")

@@ -539,6 +539,22 @@ priv fn mark_last_assistant_bylines(mut h: vein.Heap, rows: Vec<vein.Val>) -> Ve
     out
 }
 
+/// Whether any agent participant of this chat may write its checklist (its Agent
+/// definition enables chat__checklist_write). Gates the checklist panel and the
+/// workflow stage progress bars alike.
+/// This chat's checklist when its panel may show (an agent here may write it), else empty.
+pub fn checklist_for_chat(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, space: str) -> Vec<ChecklistItem> needs { Data, std.sys.Fs } fails { Stop } {
+    if !chat_has_checklist_write(w, mut h, chat_id, space)? { return [] }
+    checklist_current(w, chat_id, run_id)?
+}
+
+pub fn chat_has_checklist_write(w: World, mut h: vein.Heap, chat_id: i64, space: str) -> bool needs { Data, std.sys.Fs } fails { Stop } {
+    for r in ask_now("SELECT DISTINCT agent FROM chat_participants WHERE chat_id = ? AND coalesce(agent, '') <> ''", [int(chat_id)])? {
+        if agent_tools(w, mut h, space.clone(), cell_str(r[0]).clone()).contains("chat__checklist_write") { return true }
+    }
+    false
+}
+
 pub fn chat_view(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein.Val needs { Data, std.sys.Fs, std.sys.Clock, http.Client } fails { Stop } {
     let chat_id = arg(h, args, "id").num().to_i64()
     let me_name = arg_str(h, args, "me_name")
@@ -681,9 +697,12 @@ pub fn chat_view(w: World, mut h: vein.Heap, args: Vec<(str, vein.Val)>) -> vein
             ("created_at", vein.Val.Num(cell_num(r[10])))]))
     }
     let sandboxes = session_sandboxes(w, mut h, chat_id, run_id)
+    // The checklist panel shows only when an agent here can write it.
+    let checklist_items = checklist_for_chat(w, mut h, chat_id, run_id, h.field_str(chat, "space").clone())?
+    let checklist = checklist_val(mut h, checklist_items)
     let _ = chat
     pack(mut h, [("chat", chat), ("participants", h.list(participants)), ("rows", h.list(built)),
-        ("metrics", metrics), ("run", run), ("artifacts", h.list(artifacts)), ("pr", pr), ("judgements", h.list(judgements)), ("sandboxes", h.list(sandboxes))])
+        ("metrics", metrics), ("run", run), ("artifacts", h.list(artifacts)), ("pr", pr), ("judgements", h.list(judgements)), ("sandboxes", h.list(sandboxes)), ("checklist", checklist)])
 }
 
 /// The bytes of one artifact file, for a route with `file: true`.

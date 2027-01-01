@@ -31,6 +31,7 @@ state:
   cols_open: false
   plans: {}
   prog: {}
+  checks: {}
   import_open: false
   import_text: ""
   import_error: ""
@@ -114,6 +115,7 @@ on:
     call blueprints_list -> blueprints
     call tasks_list {limit: most} -> tasks
     call tasks_progress -> prog
+    call tasks_checklists -> checks
     set cols = $route.kept.cols ?? {backlog: false, todo: true, doing: true, review: true, done: true}
     set closed_lanes = $route.kept.closedLanes ?? {}
     set sel = route_list
@@ -139,6 +141,7 @@ on:
     when event.topic == 'lists' || event.topic == 'all': call lists_list -> lists
     when event.topic == 'tasks' || event.topic == 'all': call tasks_list {limit: most} -> tasks
     when event.topic == 'tasks' || event.topic == 'all': call tasks_progress -> prog
+    when event.topic == 'tasks' || event.topic == 'all': call tasks_checklists -> checks
   go_board: "go '/tasks'"
   go_list: "go '/lists'"
   reload: "call tasks_list {limit: most} -> tasks"
@@ -285,8 +288,7 @@ on:
     set task_draft = put(task_draft, 'workflow', event.value)
   create_task: |
     set task_error = trim(task_draft.description ?? '') == '' ? 'Describe the task.' : ''
-    when trim(task_draft.description ?? '') != '' && !task_saving && !!selected_list: set task_saving = true
-    when trim(task_draft.description ?? '') != '' && !task_saving && !!selected_list: call tasks_create {space: selected_space, list: selected_name, summary: task_summary_text, description: task_draft.description ?? '', kanban: task_draft.kanban ?? 'backlog', workflow: task_draft.workflow ?? ''} -> task_made
+    when trim(task_draft.description ?? '') != '' && !task_saving && !!selected_list: set task_saving = true; call tasks_create {space: selected_space, list: selected_name, summary: task_summary_text, description: task_draft.description ?? '', kanban: task_draft.kanban ?? 'backlog', workflow: task_draft.workflow ?? ''} -> task_made
   task_made_done: |
     when task_made.ok: set task_saving = false
     when task_made.ok: set task_open = false
@@ -319,7 +321,7 @@ template: |
               <button type="button" class="lane-title {((closed_lanes[lane.key] ?? false) ? 'is-closed' : '')}" aria-expanded={!(closed_lanes[lane.key] ?? false)} @click="toggle_lane(lane.key)"><i class="ph ph-{((closed_lanes[lane.key] ?? false) ? 'caret-right' : 'caret-down')}"/><i class="ph ph-list-checks"/><span class="lane-name">{lane.label}</span><b>{len(lane.tasks)}</b></button>
               <div :if="!(closed_lanes[lane.key] ?? false)" class="lane-row">
                 <section :for="c in columns" :key="c.key" class="cell">
-                  <KanbanCard :for="t in filter(lane.tasks, t => t.kanban == c.key)" :key="t.id" task={t} agents={agent_look} plan_total={plans[t.workflow] ?? 0} stage_progress={prog_of[t.id] ?? 0} @open="open"/>
+                  <KanbanCard :for="t in filter(lane.tasks, t => t.kanban == c.key)" :key="t.id" task={t} agents={agent_look} plan_total={plans[t.workflow] ?? 0} stage_progress={prog_of[t.id] ?? 0} checklist={(find((checks.data ?? {}).checklists ?? [], c => c.task_id == t.id) ?? {}).items ?? []} @open="open"/>
                   <p :if="len(filter(lane.tasks, t => t.kanban == c.key)) == 0" class="cell-none">—</p>
                 </section>
               </div>
@@ -393,7 +395,7 @@ template: |
               <div class="trows">
                 <a :for="t in list_tasks" :key="t.id" class="trow" href={'/task/' + t.id}>
                   <KanbanState state={t.kanban}/>
-                  <span class="t-summary">{t.summary || t.description || 'Untitled'}</span>
+                  <span class="t-summary">{t.summary || t.prose || t.description || 'Untitled'}</span>
                   <span :if="t.workflow" class="t-flow">{t.workflow}</span>
                   <span class="t-id">#{t.id}</span>
                 </a>

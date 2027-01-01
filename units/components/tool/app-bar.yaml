@@ -1,15 +1,16 @@
 component: app-bar
 group: Tool
-doc: The top of each page. What is in it goes to the right. The pages of the app come first, and then those that show the units.
+doc: The top of each page. What is in it goes to the right. The studio pages (/api, /db, /storybook) pass nav={false} and keep only the title and what goes to the right.
 width: 760px
 props:
   page: {type: enum, options: [home, inbox, board, cycles, jobs, chats, sandboxes, quality, metrics, storybook, db, api], required: true}
   title: {type: str, doc: What the page shows now.}
+  nav: {type: bool, default: true, doc: The links to the pages of the app.}
 derive:
   pages: "[{name: 'home', to: '/', icon: 'gauge', label: 'Overview'}, {name: 'inbox', to: '/inbox', icon: 'tray', label: 'Inbox'}, {name: 'board', to: '/board', icon: 'kanban', label: 'Board'}, {name: 'cycles', to: '/cycles', icon: 'workflow', label: 'Cycles'}, {name: 'jobs', to: '/jobs', icon: 'briefcase', label: 'Jobs'}, {name: 'chats', to: '/chats', icon: 'chats-circle', label: 'Chats'}, {name: 'sandboxes', to: '/sandboxes', icon: 'cube', label: 'Sandboxes'}, {name: 'quality', to: '/quality', icon: 'scales', label: 'Quality'}, {name: 'metrics', to: '/metrics', icon: 'chart-donut', label: 'Metrics'}]"
 template: |
   <header class="bar">
-    <nav>
+    <nav :if="nav">
       <a :for="p in pages" :key="p.name" href={p.to} class="tab {p.name == page ? 'on' : ''} {p.tool ? 'tool' : ''}"><CycleState :if="p.icon == 'workflow'" tone="idle" title={p.label}/><i :else class="ph ph-{p.icon}"/>{p.label}</a>
     </nav>
     <span :if="title" class="title">{title}</span>
@@ -37,3 +38,4 @@ states:
   - {name: Components, props: {page: storybook, title: 16 components}}
   - {name: Database, props: {page: db}}
   - {name: API, props: {page: api}}
+  - {name: Bare, props: {page: storybook, nav: false, title: 16 components}}

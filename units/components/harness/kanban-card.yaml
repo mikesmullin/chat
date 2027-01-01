@@ -8,16 +8,18 @@ props:
   agents: {type: obj, default: {}, doc: "The look of agents by handle, each {icon, accent}, for the Presence of the agent that works on the task."}
   plan_total: {type: num, default: 0, doc: "How many root stages the blueprint of this task has, from the board page. 0 when unknown."}
   stage_progress: {type: num, default: 0, doc: "Live stage progress 0..1 ((now - started_at) / last_elapsed_ms); when > 0 it drives the bar instead of the stage count."}
+  checklist: {type: list, default: [], doc: "The task's checklist items {text, done, level}; when present, the bar is segmented by them instead of stage progress."}
   selected: {type: bool, doc: Its details are open.}
 emits:
   open: "{id}"
 derive:
   key_tail: "task.external_key ? split(task.external_key, ':')[len(split(task.external_key, ':')) - 1] : ''"
   ticket: "len(split(key_tail, '-')) == 2 && len(split(key_tail, '-')[0]) <= 6 && num(split(key_tail, '-')[1]) != null ? upper(key_tail) : ''"
-  headline: "task.summary || task.description || 'Untitled'"
+  headline: "task.summary || task.prose || task.description || 'Untitled'"
   title: "len(split(headline, ' ')) > 1 && len(split(split(headline, ' ')[0], '-')) == 2 && num(split(split(headline, ' ')[0], '-')[1]) != null ? slice(headline, len(split(headline, ' ')[0]) + 1) : headline"
   total: "plan_total > 0 ? plan_total : (task.stage_total ?? 0)"
   show_progress: "task.kanban == 'doing' && total > 1"
+  has_checklist: "len(checklist) > 0"
   stage_no: "min(total, (task.stage_done ?? 0) + 1)"
   progress: "stage_progress > 0 ? round(stage_progress * 100) : (total ? round(100 * stage_no / total) : 0)"
   seats: "task.delegate_agent ? [{kind: 'agent', handle: task.delegate_agent, icon: (agents[task.delegate_agent] ?? {}).icon, accentColor: (agents[task.delegate_agent] ?? {}).accent}] : []"
@@ -28,7 +30,8 @@ template: |
     <button type="button" class="kc-body">
       <span class="kc-title">{title}</span>
       <span :if="task.error" class="kc-error">{task.error_message || 'It failed.'}</span>
-      <span :if="show_progress || stage_progress > 0" class="kc-progress"><span class="kc-bar"><span style="width:{progress}%"/></span></span>
+      <span :if="has_checklist" class="kc-progress"><ChecklistBar items={checklist}/></span>
+      <span :else :if="show_progress || stage_progress > 0" class="kc-progress"><span class="kc-bar"><span style="width:{progress}%"/></span></span>
       <span :if="task.held" class="kc-held"><i class="ph ph-pause"/>paused</span>
       <span :if="ticket || len(seats)" class="kc-foot"><span :if="ticket" class="kc-ticket">{ticket}</span><span :if="len(seats)" class="kc-presence"><Presence participants={seats} agents={agents} cap={4} compact/></span></span>
     </button>
@@ -54,3 +57,4 @@ states:
   - {name: Todo and paused, props: {task: {id: a2, summary: "ann: The map jumps two levels when I scroll once. Since this morning.", kanban: todo, team: mock, factory: triage, turn_id: 4, held: true, last_transition_at: 1798300230000}}}
   - {name: Flushed, props: {task: {id: a3, summary: "Mail: how do I print a map?", kanban: done, error: true, error_message: Flushed by ann., team: mock, factory: support, last_transition_at: 1798297230000}}}
   - {name: Nothing to run, props: {selected: true, task: {id: a4, summary: "Write launch announcement", kanban: backlog, last_transition_at: 1798200830000}}}
+  - {name: Doing with checklist, props: {task: {id: a7, summary: "Write launch announcement", kanban: doing, last_transition_at: 1798300800000}, checklist: [{text: draft the plan, done: true}, {text: build it, done: false}, {text: announce it, done: false}]}}

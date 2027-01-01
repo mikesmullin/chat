@@ -1,5 +1,5 @@
 page: db
-doc: The schema as the units define it, and the data as SQLite has it.
+doc: The schema as the units define it, and the data as SQLite has it. The right sidebar hides with the header button, and stays hidden or shown (kept in this browser).
 live: [data, comments]
 state:
   view: Diagram
@@ -20,6 +20,7 @@ state:
   saved: {}
   side_w: 264
   side0: 264
+  right_open: true
 derive:
   segs: "$route.segments ?? []"
   route_group: "join(slice(segs, 1, 2), '') == 'groups' ? (join(slice(segs, 2, 3), '') || 'All') : 'All'"
@@ -46,12 +47,16 @@ on:
     set area = route_group
     set side_w = num($route.kept.dbSideW ?? 264) ?? 264
     when side_w < 180 || side_w > 640: set side_w = 264
+    set right_open = $route.kept.dbRight ?? true
     call db_schema -> schema
     call studio_comments -> comments
   side_resize: |
     when event.phase == 'start': set side0 = side_w
     when event.phase == 'move': set side_w = min(640, max(180, side0 + event.dx))
     when event.phase == 'end': keep {dbSideW: side_w}
+  right_toggle: |
+    keep {dbRight: !right_open}
+    set right_open = !right_open
   live: |
     when event.topic != 'comments': call db_schema -> schema
     when event.topic != 'comments' && cur && view == 'Rows': call db_rows {table: cur.name, sort: look.sort || null, desc: look.desc, offset: look.offset, find: look.find || null} -> data
@@ -111,10 +116,11 @@ on:
   save: "call studio_save {file: event.file, text: event.text} -> saved"
 template: |
   <div class="page">
-    <AppBar page="db" title="{plural(len(tables), 'table')}, {plural(sum(tables, t => t.rows), 'row')}{len(drift) ? ', ' + plural(len(drift), 'difference') + ' to the units' : ''}">
+    <AppBar page="db" nav={false} title="{plural(len(tables), 'table')}, {plural(sum(tables, t => t.rows), 'row')}{len(drift) ? ', ' + plural(len(drift), 'difference') + ' to the units' : ''}">
       <CiteBar items={cites} @copy="recopy" @clear="forget"/>
+      <button type="button" class="rail-toggle {right_open ? 'on' : ''}" title={right_open ? 'Hide the right sidebar' : 'Show the right sidebar'} aria-label="Toggle right sidebar" aria-expanded="{right_open ? 'true' : 'false'}" @click="right_toggle"><i class="ph ph-sidebar-simple flip"/></button>
     </AppBar>
-    <div class="body" style="--side-w: {side_w}px">
+    <div class="body {right_open ? '' : 'no-right'}" style="--side-w: {side_w}px">
       <aside class="left">
         <div class="side-grip" title="drag to resize" @drag="side_resize"/>
         <input class="find" type="search" placeholder="Find a table or a column" value={find} @input="find"/>
@@ -157,7 +163,7 @@ template: |
           <button :for="q in recent" :key="q" type="button" class="again" @click="again(q)">{q}</button>
         </div>
       </section>
-      <aside class="right">
+      <aside :if="right_open" class="right">
         <div :if="!cur" class="part"><h4>Nothing is selected</h4><p class="doc">Click a table or a column. Then cite it, or comment on it.</p>
           <h5>Database against units</h5>
           <p :for="d, i in drift" :key="i" class="gap"><b>{d.table}</b> {d.what}<code :if="d.sql">{d.sql}</code></p>
@@ -186,6 +192,11 @@ template: |
 css: |
   .page { height: 100%; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side-w, 264px) minmax(0, 1fr) 360px; }
+  .body.no-right { grid-template-columns: var(--side-w, 264px) minmax(0, 1fr); }
+  .rail-toggle { flex: 0 0 auto; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 4px; border-radius: 5px; font-size: 14px; line-height: 1; }
+  .rail-toggle:hover { color: var(--text); background: var(--panel-2); }
+  .rail-toggle.on { color: var(--text); }
+  .flip { display: inline-block; transform: scaleX(-1); }
   .left, .right { background: var(--panel); min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px; }
   .left { position: relative; border-right: 1px solid var(--border); overflow: auto; }
   .right { border-left: 1px solid var(--border); overflow: auto; padding: 14px; }

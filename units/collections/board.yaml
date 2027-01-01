@@ -6,8 +6,11 @@ cover: {component: kanban-card, state: "Doing"}
 components:
   - kanban-card
   - kanban-state
+  - checklist-bar
+  - checklist-panel
   - task-detail
   - artifacts-panel
   - task-row
   - task-priority
+  - task-wait-dashboard
   - session-state

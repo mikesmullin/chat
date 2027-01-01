@@ -7,9 +7,13 @@ width: 480px
 height: 200px
 props:
   count: {type: num, required: true, doc: How many sessions.}
+  what: {type: str, default: session, doc: "What is being deleted, one of it (task, session, …). Pluralised with a trailing s."}
+  body: {type: str, default: "", doc: "The line under the title. Without it, the sessions text."}
 emits:
   cancel: "The button, a click beside the card, or Escape."
   confirm: "The button, or Enter while no button has the focus."
+derive:
+  body_text: "body ? body : 'These conversations and their turns are removed for good. This cannot be undone.' "
 on:
   cancel: emit cancel
   confirm: emit confirm
@@ -21,8 +25,8 @@ on:
 template: |
   <div class="cdel-overlay" role="dialog" aria-modal="true" @click="cancel">
     <div class="cdel-card" tabindex="-1" data-keys="Escape" @click="keep" @keydown="key">
-      <div class="cdel-head"><i class="ph ph-trash"/><span class="cdel-title">Delete {count} {count == 1 ? 'session' : 'sessions'}?</span></div>
-      <p class="cdel-body">These conversations and their turns are removed for good. This can't be undone.</p>
+      <div class="cdel-head"><i class="ph ph-trash"/><span class="cdel-title">Delete {count} {what}{count == 1 ? '' : 's'}?</span></div>
+      <p class="cdel-body">{body_text}</p>
       <div class="cdel-actions">
         <button type="button" class="cdel-btn" autofocus @click="cancel" @keydown="esc"><span>Cancel</span></button>
         <button type="button" class="cdel-btn danger" @click="confirm" @keydown="esc"><i class="ph ph-trash"/><span>Delete {count}</span></button>

@@ -29,6 +29,7 @@ state:
   art_media_mode: tile
   art_up: {}
   art_deleted: {}
+  deleted: {}
   cols: {backlog: false, todo: true, doing: true, review: true, done: true}
   pending_out: false
   fallback: ""
@@ -125,7 +126,10 @@ on:
   label: "call tasks_update {id: sel, tags: contains(one.data.tags ?? [], event.value) ? filter(one.data.tags ?? [], t => t != event.value) : (one.data.tags ?? []) + [event.value]} -> moved"
   list: "call tasks_update {id: sel, list: event.value} -> moved"
   workflow: "call tasks_update {id: sel, workflow: event.value} -> moved"
-  save_desc: "call tasks_update {id: sel, description: event.text} -> moved"
+  save_desc: |
+    call tasks_update {id: sel, description: event.text + (len(one.data.checklist ?? []) ? '\n\n' + join(map(one.data.checklist, it => join(map(range(it.level ?? 0), x => '  '), '') + (it.done ? '- [x] ' : '- [ ] ') + it.text), '\n') : '')} -> moved
+  save_checklist: |
+    call tasks_update {id: sel, description: (one.data.prose ?? one.data.description ?? '') + (len(event.items ?? []) ? '\n\n' + join(map(event.items, it => join(map(range(it.level ?? 0), x => '  '), '') + (it.done ? '- [x] ' : '- [ ] ') + it.text), '\n') : '')} -> moved
   comment: "call tasks_update {id: sel, comment: event.text} -> commented"
   commented_done: "when commented.ok && sel: after 0 load_one"
   depend: "call tasks_depend {id: sel, depends_on: event.id} -> depd"
@@ -165,6 +169,10 @@ on:
   art_upload: "when one.ok: call artifacts_upload {space: one.data.space, name: event.name, data: event.data, task_id: one.data.id, chat_id: one.data.chat_id ?? 0, workflow_run_id: one.data.workflow_run_id ?? 0} -> art_up"
   art_up_done: "when art_up.ok && sel: after 0 load_one"
   art_delete: "call artifacts_delete {id: event.id} -> art_deleted"
+  delete: "call tasks_delete {id: sel} -> deleted"
+  deleted_done: |
+    when deleted.ok && one.data.list: go '/lists/' + one.data.list
+    when deleted.ok && !one.data.list: go '/board' 
   art_deleted_done: "when art_deleted.ok && sel: after 0 load_one"
 template: |
   <div class="page">
@@ -174,7 +182,7 @@ template: |
       <div :if="!sel" class="inner"><p class="none">No task chosen. <a href="/board">Back to the board</a>.</p></div>
       <div :else :if="one.ok == false" class="inner"><p class="bad">{one.data.detail ?? 'The server does not answer.'} {one.data.fix}</p><a class="quiet" href="/board"><i class="ph ph-arrow-left"/>Board</a></div>
       <div :else :if="one.ok && one.data.id == num(sel)" class="inner">
-        <TaskDetail :key="sel + ':' + (one.data.updated_at ?? '')" task={one.data} agents={agents.data ?? []} people={people.data ?? []} lists={lists.data ?? []} blueprints={blueprints.data ?? []} revisions={revisions.data ?? []} deps={dep_tasks} dependents={dependent_tasks} tasks={visible_tasks} receipt={receipt.data ?? {}} run={run_doc.data ?? {}} artifacts={artifacts} pr={pr} media_mode={art_media_mode} source_kind={source_kind} position={position} total={total} error={why} now={$now} @close="close" @move="move" @priority="priority" @assignee="assignee" @due="due" @label="label" @list="list" @workflow="workflow" @save_desc="save_desc" @comment="comment" @depend="depend" @undepend="undepend" @jump="jump" @copy="copy" @action="action" @open_session="open_session" @open_media="task_media" @media="art_media" @upload="art_upload" @delete="art_delete" @export="export_tsv"/>
+        <TaskDetail :key="sel + ':' + (one.data.updated_at ?? '')" task={one.data} agents={agents.data ?? []} people={people.data ?? []} lists={lists.data ?? []} blueprints={blueprints.data ?? []} revisions={revisions.data ?? []} deps={dep_tasks} dependents={dependent_tasks} tasks={visible_tasks} receipt={receipt.data ?? {}} run={run_doc.data ?? {}} artifacts={artifacts} pr={pr} media_mode={art_media_mode} source_kind={source_kind} position={position} total={total} error={why} now={$now} me_name={me.data.name ?? ''} @close="close" @move="move" @priority="priority" @assignee="assignee" @due="due" @label="label" @list="list" @workflow="workflow" @save_desc="save_desc" @save_checklist="save_checklist" @comment="comment" @depend="depend" @undepend="undepend" @jump="jump" @copy="copy" @action="action" @open_session="open_session" @open_media="task_media" @media="art_media" @upload="art_upload" @delete="art_delete" @delete_task="delete" @export="export_tsv"/>
       </div>
       <p :else class="none">Loading…</p>
     </div>

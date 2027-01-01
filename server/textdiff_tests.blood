@@ -1,0 +1,55 @@
+namespace harness
+
+/// A diff as "kind:left>right;" triples, for one-line assertions.
+priv fn diff_shown(old_s: str, new_s: str) -> str {
+    let out = ""
+    for d in text_diff(old_s.clone(), new_s.clone()) {
+        if d.kind == "@" { out.push(d.left.clone()) }
+        else {
+            out.push(d.kind.clone())
+            out.push(d.left.clone())
+            out.push(">")
+            out.push(d.right.clone())
+        }
+        out.push(";")
+    }
+    out
+}
+
+test "identical texts are all context" {
+    assert diff_shown("a\nb\nc", "a\nb\nc") == " a>a; b>b; c>c;"
+    assert diff_shown("", "") == ""
+}
+
+test "one line changed in the middle is a removal and an addition" {
+    assert diff_shown("a\nb\nc", "a\nx\nc") == "@@ -1,3 +1,3 @@; a>a;-b>;+>x; c>c;"
+}
+
+test "lines inserted and removed at the ends" {
+    assert diff_shown("b\nc", "a\nb\nc") == "@@ -1,2 +1,3 @@;+>a; b>b; c>c;"
+    assert diff_shown("a\nb\nc", "a\nb") == "@@ -1,3 +1,2 @@; a>a; b>b;-c>;"
+    assert diff_shown("", "one\ntwo") == "@@ -0,0 +1,2 @@;+>one;+>two;"
+    assert diff_shown("one\ntwo", "") == "@@ -1,2 +0,0 @@;-one>;-two>;"
+}
+
+test "moved lines diff as remove here, add there" {
+    assert diff_shown("one\ntwo\nthree", "two\nthree\none") == "@@ -1,3 +1,3 @@;-one>; two>two; three>three;+>one;"
+}
+
+test "every old line is accounted for on the left, every new one on the right" {
+    let d = text_diff("keep\nold1\nold2\nkeep2", "keep\nnew1\nkeep2\ntail")
+    let lefts = ""
+    let rights = ""
+    for row in d {
+        if row.kind != "+" && row.kind != "@" { lefts.push(row.left.clone()); lefts.push("\n") }
+        if row.kind != "-" && row.kind != "@" { rights.push(row.right.clone()); rights.push("\n") }
+    }
+    assert lefts == "keep\nold1\nold2\nkeep2\n"
+    assert rights == "keep\nnew1\nkeep2\ntail\n"
+}
+
+test "unchanged runs further than three lines from a change are elided into hunks" {
+    let old_s = "L1\nL2\nL3\nL4\nL5\nL6\nL7\nL8\nL9\nL10\nL11\nL12"
+    let new_s = "X1\nL2\nL3\nL4\nL5\nL6\nL7\nL8\nL9\nL10\nL11\nX12"
+    assert diff_shown(old_s, new_s) == "@@ -1,4 +1,4 @@;-L1>;+>X1; L2>L2; L3>L3; L4>L4;@@ -9,4 +9,4 @@; L9>L9; L10>L10; L11>L11;-L12>;+>X12;"
+}

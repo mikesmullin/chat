@@ -9,12 +9,14 @@ props:
   run: {type: obj, default: {}}
   omit_task: {type: bool, default: false, doc: "Hide the task pill, when the page itself is that task."}
   current_chat_id: {type: num, default: 0, doc: "The chat of this page, so the Related list leaves it out."}
+  chat_id: {type: num, default: 0, doc: "The task's own chat (the plain chat path, no workflow run), when it has one."}
 emits:
   open_session: "{session}, the worker chat that was clicked."
 state:
   closed: []
 derive:
-  sessions: "map(filter(run.tasks ?? [], t => t.chat_id && t.chat_id != current_chat_id), t => {key: t.id, id: t.chat_id, title: t.stage_path, state: t.state, worker: t.agent ?? '', icon: t.icon ?? 'robot', accent: t.accent ?? '#a78bfa', tone: {running: 'working', success: 'done', failure: 'error'}[t.state] ?? 'idle', at: t.ended_at ?? t.started_at ?? t.created_at})"
+  has_chat: "!!chat_id && chat_id != current_chat_id"
+  sessions: "map(filter(run.tasks ?? [], t => t.chat_id && t.chat_id != current_chat_id), t => {key: t.id, id: t.chat_id, title: t.stage_path, state: t.state, worker: t.agent ?? '', icon: t.icon ?? 'robot', accent: t.accent ?? '#a78bfa', tone: {running: 'working', success: 'done', failure: 'error'}[t.state] ?? 'idle', at: t.ended_at ?? t.started_at ?? t.created_at}) + (has_chat ? [{key: 'taskchat', id: chat_id, title: 'chat', state: task_state, worker: '', icon: 'robot', accent: '#a78bfa', tone: {backlog: 'idle', todo: 'idle', doing: 'working', review: 'done', done: 'done'}[task_state] ?? 'idle', at: 0}] : [])"
   tones: "{running: 'working', success: 'done', failure: 'error', aborted: 'error', blocked: 'blocked', queued: 'idle'}"
   has_task: "!!task_id && !omit_task"
   has_coord: "!!run.coordinator_chat_id && run.coordinator_chat_id != current_chat_id"

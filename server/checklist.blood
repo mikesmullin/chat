@@ -1,0 +1,186 @@
+/// The description ⇄ checklist mapping.
+///
+/// A checklist is not a column and not a table: the items live inside the task's
+/// `description`, as a trailing markdown block:
+///
+///     Roll the cache patch out
+///
+///     - [x] stage on the canary
+///     - [ ] watch the p95 for an hour
+///     - [ ] promote
+///
+/// The one rule: appended at the end, read from the end. `join` puts the block after
+/// the prose; `split` takes it back off the tail, so a checkbox line in the middle of
+/// a paragraph is prose and is never touched. This is the format of
+/// `/workspace/psicom-a-atms` (`app/src/checklist.rs`), kept identical so a description
+/// means the same thing in both apps; `render(parse(block)) == block` up to the glyph
+/// normalisation (`[X]`/`[_]` read, `[x]`/`[ ]` written).
+namespace harness
+
+/// One checklist item: its text, whether it is ticked, and how deep it sits (2 spaces
+/// of indent per level, at most 5, clamped to one deeper than the item above).
+pub struct ChecklistItem {
+    pub text: str
+    pub done: bool = false
+    pub level: i64 = 0
+}
+
+const CHECKLIST_MAX_LEVEL: i64 = 5
+
+/// Leading spaces and tabs stripped (tabs count as one char here; the indent counter
+/// below weights them).
+priv fn cl_trim_start(s: str) -> str {
+    let out = s.clone()
+    while out.starts_with(" ") || out.starts_with("\t") { out = out[1..out.len()].clone() }
+    out
+}
+
+/// Trailing spaces, tabs and carriage returns stripped.
+priv fn cl_trim_end(s: str) -> str {
+    let out = s.clone()
+    while out.ends_with(" ") || out.ends_with("\t") || out.ends_with("\r") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+/// Is this line a checklist item? Accepts `- [ ]`, `* [ ]` and the `[ ]`/`[_]`/`[x]`/`[X]`
+/// boxes, plus the empty box `[]` as unchecked, so a hand-typed line is read rather
+/// than silently dropped. Rendering always writes the canonical `[ ]`/`[x]`.
+pub fn checklist_is_item(line: str) -> bool {
+    let t = cl_trim_start(line.clone())
+    if !(t.starts_with("-") || t.starts_with("*")) { return false }
+    let rest = cl_trim_start(t[1..t.len()].clone())
+    if !rest.starts_with("[") { return false }
+    if rest.len() >= 2 && rest[1..2].clone() == "]" { return true }
+    if rest.len() < 3 || rest[2..3].clone() != "]" { return false }
+    let c = rest[1..2].clone()
+    c == " " || c == "_" || c == "x" || c == "X"
+}
+
+/// Is the item ticked? Anything in the box that is not a space, `_` or the empty
+/// box's `]` counts as done.
+pub fn checklist_is_done(line: str) -> bool {
+    match (try line.find("[")) {
+        .Ok(at) => {
+            if at + 2 > line.len() { return false }
+            let c = line[at + 1..at + 2].clone()
+            c != " " && c != "_" && c != "]"
+        },
+        .Err(_) => false,
+    }
+}
+
+/// The text of an item, without bullet and box, trimmed both ends.
+pub fn checklist_item_text(line: str) -> str {
+    match (try line.find("]")) {
+        .Ok(at) => line[at + 1..line.len()].trim().clone(),
+        .Err(_) => line.trim().clone(),
+    }
+}
+
+/// Leading whitespace in levels: spaces count 1 column, tabs 2, two columns to a level.
+pub fn checklist_indent(line: str) -> i64 {
+    let cols: i64 = 0
+    let rest = line.clone()
+    while rest.starts_with(" ") { cols += 1; rest = rest[1..rest.len()].clone() }
+    while rest.starts_with("\t") { cols += 2; rest = rest[1..rest.len()].clone() }
+    let lvl = cols / 2
+    if lvl > CHECKLIST_MAX_LEVEL { CHECKLIST_MAX_LEVEL } else { lvl }
+}
+
+/// Clamp a level to the honest shape: never above the cap, never more than one deeper
+/// than the item before it.
+priv fn cl_level(level: i64, prev: i64) -> i64 {
+    let lvl = level
+    if lvl < 0 { lvl = 0 }
+    if lvl > CHECKLIST_MAX_LEVEL { lvl = CHECKLIST_MAX_LEVEL }
+    if lvl > prev + 1 { lvl = prev + 1 }
+    lvl
+}
+
+/// Parse a block into items. Non-item lines are skipped, so a hand-edited description
+/// degrades to "the parts that look like items are items".
+pub fn checklist_parse(block: str) -> Vec<ChecklistItem> {
+    let out: Vec<ChecklistItem> = []
+    let prev: i64 = -1
+    for line in block.split("\n") {
+        if !checklist_is_item(line.clone()) { continue }
+        let lvl = cl_level(checklist_indent(line.clone()), prev)
+        prev = lvl
+        out.push(ChecklistItem { text: checklist_item_text(line.clone()), done: checklist_is_done(line.clone()), level: lvl })
+    }
+    out
+}
+
+/// The block as it appears in a description: one line per item.
+pub fn checklist_render(items: Vec<ChecklistItem>) -> str {
+    let out = ""
+    let prev: i64 = -1
+    for it in items {
+        let lvl = cl_level(it.level, prev)
+        prev = lvl
+        if !out.is_empty() { out.push("\n") }
+        let pad: i64 = 0
+        while pad < lvl { out.push("  "); pad += 1 }
+        out.push(if it.done { "- [x] " } else { "- [ ] " })
+        out.push(it.text.trim().clone())
+    }
+    out
+}
+
+/// Split a stored description into (prose, block), reading from the end: the longest
+/// trailing run of blank-or-item lines that contains at least one item is the block.
+pub fn checklist_split(description: str) -> (str, str) {
+    let lines = description.split("\n")
+    let start = lines.len()
+    let seen = false
+    while start > 0 {
+        let line = lines[start - 1].clone()
+        if checklist_is_item(line.clone()) { seen = true; start -= 1 }
+        else if line.trim().is_empty() { start -= 1 }
+        else { break }
+    }
+    if !seen { return (cl_trim_end(description.clone()), "") }
+    let block_lines: Vec<str> = []
+    for i in start..lines.len() {
+        let l = lines[i].clone()
+        if checklist_is_item(l.clone()) { block_lines.push(l) }
+    }
+    let prose_lines: Vec<str> = []
+    for i in 0..start { prose_lines.push(lines[i].clone()) }
+    (cl_trim_end(std.text.join(prose_lines, "\n")), std.text.join(block_lines, "\n"))
+}
+
+/// Compose prose and items back into the one string the column holds.
+pub fn checklist_join(prose: str, items: Vec<ChecklistItem>) -> str {
+    let p = prose.trim().clone()
+    let b = checklist_render(items)
+    if p.is_empty() && b.is_empty() { return "" }
+    if b.is_empty() { return p }
+    if p.is_empty() { return b }
+    let out = p
+    out.push("\n\n")
+    out.push(b)
+    out
+}
+
+/// The checklist carried by a stored description (empty when it has none).
+pub fn checklist_of(description: str) -> Vec<ChecklistItem> {
+    let (_p, block) = checklist_split(description.clone())
+    checklist_parse(block)
+}
+
+/// How many items are ticked.
+pub fn checklist_done_count(items: Vec<ChecklistItem>) -> i64 {
+    let n: i64 = 0
+    for it in items { if it.done { n += 1 } }
+    n
+}
+
+/// The items as the JSON value tools and pages carry: `[{text, done, level}]`.
+pub fn checklist_val(mut h: vein.Heap, items: Vec<ChecklistItem>) -> vein.Val {
+    let out: Vec<vein.Val> = []
+    for it in items {
+        out.push(pack(mut h, [("text", h.str(it.text)), ("done", vein.Val.Bool(it.done)), ("level", vein.Val.Num(it.level.to_f64()))]))
+    }
+    h.list(out)
+}

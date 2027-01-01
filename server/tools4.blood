@@ -55,7 +55,7 @@ priv fn poll_sbox(w: World, id: str) -> bool needs { http.Client, std.sys.Clock 
     false
 }
 
-priv fn find_sandbox(w: World, mut h: vein.Heap, wt: str) -> Option<vein.Val> needs { http.Client } {
+priv fn find_sandbox(w: World, mut h: vein.Heap, wt: str, artdir: str) -> Option<vein.Val> needs { http.Client } {
     let (st, body) = sbox_call(w, .Get, "/api/orchestration/sandboxes", "")
     if st < 200 || st >= 300 { return .None }
     let doc = h.parse(body) ?? vein.Val.Null
@@ -67,7 +67,10 @@ priv fn find_sandbox(w: World, mut h: vein.Heap, wt: str) -> Option<vein.Val> ne
             if vols is .List { .. } {
                 for j in 0..vols.len() {
                     let v = h.at(vols, j)
-                    if h.field_str(v, "path") == wt && h.field_str(v, "mount") == "/work" { return .Some(sb) }
+                    let mount = h.field_str(v, "mount")
+                    let path = h.field_str(v, "path")
+                    if mount == "/work" && !wt.is_empty() && path == wt { return .Some(sb) }
+                    if mount == "/artifacts" && path == artdir { return .Some(sb) }
                 }
             }
         }
@@ -131,7 +134,7 @@ pub fn ensure_worktree(w: World, mut h: vein.Heap, run_id: i64) -> str needs { D
     let spec = task_list_spec(w, mut h, space.clone(), task_id)
     let list_repo = list_repo_of(h, spec)
     let repo = tool_repo_of(w, mut h, space, workflow, if repo_given.trim().is_empty() { list_repo } else { repo_given.clone() })
-    if repo.is_empty() { fail Stop.Broken { why: "workflow run $run_id has no repository configured" } }
+    if repo.is_empty() { return "".clone() }
     let (bp0, pp0) = list_worktree_patterns(h, spec)
     let repo_name = basename_of(repo.clone())
     let hex = std.text.to_hex(std.sys.Random.bytes(4) ?? [])
@@ -154,7 +157,7 @@ pub fn ensure_chat_worktree(w: World, mut h: vein.Heap, chat_id: i64) -> str nee
     let spec = task_list_spec(w, mut h, space, task_id)
     let list_repo = list_repo_of(h, spec)
     let repo = if !repo_given.trim().is_empty() { repo_given.trim().clone() } else { list_repo }
-    if repo.is_empty() { fail Stop.Broken { why: "chat $chat_id has no repository configured" } }
+    if repo.is_empty() { return "".clone() }
     let (bp0, pp0) = list_worktree_patterns(h, spec)
     let repo_name = basename_of(repo.clone())
     let hex = std.text.to_hex(std.sys.Random.bytes(4) ?? [])
@@ -169,7 +172,7 @@ pub fn ensure_chat_worktree(w: World, mut h: vein.Heap, chat_id: i64) -> str nee
 }
 
 priv fn sandbox_at(w: World, mut h: vein.Heap, wt: str, repo: str, artdir: str) -> str needs { std.sys.Fs, http.Client, std.sys.Clock } fails { Stop } {
-    match find_sandbox(w, mut h, wt.clone()) {
+    match find_sandbox(w, mut h, wt.clone(), artdir.clone()) {
         .Some(sb) => {
             let sid = h.field_str(sb, "id")
             let state = h.field_str(sb, "state")
@@ -183,9 +186,11 @@ priv fn sandbox_at(w: World, mut h: vein.Heap, wt: str, repo: str, artdir: str) 
     }
     std.sys.Fs.make_dir_all(artdir.clone()) catch { e => fail Stop.Broken { why: "could not make the artifacts folder: ${e}" } }
     let vols: Vec<vein.Val> = []
-    vols.push(pack(mut h, [("type", h.str("bind")), ("path", h.str(wt.clone())), ("mount", h.str("/work")), ("mode", h.str("rw"))]))
+    if !wt.is_empty() {
+        vols.push(pack(mut h, [("type", h.str("bind")), ("path", h.str(wt.clone())), ("mount", h.str("/work")), ("mode", h.str("rw"))]))
+    }
     let gitdir = "$repo/.git"
-    if std.sys.Fs.exists(gitdir.clone()) ?? false {
+    if !wt.is_empty() && !repo.is_empty() && (std.sys.Fs.exists(gitdir.clone()) ?? false) {
         vols.push(pack(mut h, [("type", h.str("bind")), ("path", h.str(gitdir.clone())), ("mount", h.str(gitdir.clone())), ("mode", h.str("rw"))]))
     }
     vols.push(pack(mut h, [("type", h.str("bind")), ("path", h.str(artdir.clone())), ("mount", h.str("/artifacts")), ("mode", h.str("rw"))]))
@@ -230,7 +235,7 @@ pub fn agent_tools(w: World, mut h: vein.Heap, space: str, agent: str) -> Vec<st
                 for s in words(h, h.field(spec, "tools_enabled")) { out.push(s.clone()) }
                 return out
             }
-            let out: Vec<str> = ["factory__notify_supervisor", "factory__stage_outcome", "chat__ask"]
+            let out: Vec<str> = ["factory__notify_supervisor", "factory__stage_outcome", "chat__ask", "chat__checklist_write", "chat__checklist_read"]
             if words(h, h.field(spec, "mcp")).contains("sandbox") {
                 for t in SANDBOX_TOOL_NAMES { out.push("sandbox__$t".clone()) }
             }
@@ -285,33 +290,70 @@ pub fn tool_def(mut h: vein.Heap, name: str, desc: str, params: vein.Val) -> vei
     pack(mut h, [("type", h.str("function")), ("function", fun)])
 }
 
+/// The checklist tool definitions, appended to a worker's tools when its agent allows them.
+priv fn with_checklist_defs(mut h: vein.Heap, allowed: Vec<str>, move defs: Vec<vein.Val>) -> Vec<vein.Val> {
+    if allowed.contains("chat__checklist_write") {
+        let item = pack(mut h, [("type", h.str("object")),
+            ("properties", pack(mut h, [("text", schema_prop(mut h, "string", "What this step is, short and imperative (5-7 words).")),
+                ("done", schema_prop(mut h, "boolean", "true only when the step is genuinely finished.")),
+                ("level", pack(mut h, [("type", h.str("integer")), ("description", h.str("Indentation depth 0-5; usually omitted. Clamped to one deeper than the item above."))]))])),
+            ("required", h.list([h.str("text")]))])
+        let items = pack(mut h, [("type", h.str("array")), ("items", item), ("description", h.str("The COMPLETE checklist, every time. It replaces the previous list. At most 100 items; an empty list clears it."))])
+        let params = schema_obj(mut h, [("items", items)], ["items"])
+        defs.push(tool_def(mut h, "chat__checklist_write", "Maintain this chat's checklist for multi-step work (3+ distinct steps). Always send the COMPLETE list; it replaces the previous one entirely. When to use: at the start of your stage or task (read any existing list first with chat__checklist_read — a person may have written one on the task), when you discover follow-up steps mid-work, and to tick each step off the moment it is genuinely finished — never batch completions, and never rewrite a completed item's text or move it. Work the first not-done item next. Do not use it for a single trivial step or a purely conversational reply; just do the work. One call per turn, with the whole list; an empty list clears it. Titles short and imperative (5-7 words), e.g. [{\"text\":\"record the boss fight\",\"done\":true},{\"text\":\"check the drop rate\",\"done\":false}]. When this chat has a task the list is also written at the end of the task's description (with a revision) and drives the progress bars on task cards and workflow stages. When every item is done, wrap up and finish (factory__stage_outcome).", params))
+    }
+    if allowed.contains("chat__checklist_read") {
+        let params = schema_obj(mut h, [], [])
+        defs.push(tool_def(mut h, "chat__checklist_read", "Read this chat's checklist: its own list from this session if written, else the one a person wrote at the end of its task's description. Returns {items: [{text, done, level}], done, total}. Read it before planning your work, before reporting progress, and whenever you are unsure what remains; if none exists yet and the work has 3+ steps, create it with chat__checklist_write.", params))
+    }
+    defs
+}
+
+/// The definitions sbox-b lists for one sandbox, filtered to what the agent allows.
+priv fn sandbox_defs_of(w: World, mut h: vein.Heap, allowed: Vec<str>, sid: str) -> Vec<vein.Val> needs { http.Client } {
+    let out: Vec<vein.Val> = []
+    let (st, body) = sbox_call(w, .Get, "/api/orchestration/sandboxes/$sid/exec/tools", "")
+    if st >= 200 && st < 300 {
+        let doc = h.parse(body) ?? vein.Val.Null
+        let tools = h.field(doc, "tools")
+        if tools is .List { .. } {
+            for i in 0..tools.len() {
+                let tool = h.at(tools, i)
+                let tname = h.field_str(tool, "name")
+                let full = "sandbox__$tname"
+                if !allowed.contains(full.clone()) { continue }
+                let desc = h.field_str(tool, "description")
+                let raw_schema = h.field(tool, "inputSchema")
+                let params = if raw_schema is .Obj { .. } { raw_schema } else { schema_obj(mut h, [], []) }
+                out.push(tool_def(mut h, full, desc, params))
+            }
+        }
+    }
+    out
+}
+
+/// The sandbox tool definitions for a worker whose agent allows them. No repository
+/// (or sbox-b down) must not sink the turn: proceed without sandbox tools; a call to
+/// one then fails per-call with the reason.
+priv fn with_sandbox_defs(w: World, mut h: vein.Heap, allowed: Vec<str>, move defs: Vec<vein.Val>, run_id: i64, chat_id: i64) -> Vec<vein.Val> needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Random, http.Client, std.sys.Clock } fails { Stop } {
+    if !allowed.any({ a => a.starts_with("sandbox__") }) { return defs }
+    let got = if run_id > 0 { try sandbox_for_run(w, mut h, run_id) } else { try sandbox_for_chat(w, mut h, chat_id) }
+    match got {
+        .Err(e) => { std.sys.Stdio.eprintln("sandbox unavailable for chat $chat_id: ${stop_why(e)}") },
+        .Ok(sid) => {
+            if !sid.is_empty() {
+                for d in sandbox_defs_of(w, mut h, allowed.clone(), sid.clone()) { defs.push(d) }
+            }
+        }
+    }
+    defs
+}
+
 /// The tool definitions a worker sees: its allowed sandbox tools from sbox-b plus the factory/chat tools.
 pub fn worker_tool_defs(w: World, mut h: vein.Heap, run_id: i64, chat_id: i64, space: str, agent: str) -> Vec<vein.Val> needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Random, http.Client, std.sys.Clock } fails { Stop } {
     let allowed = agent_tools(w, mut h, space.clone(), agent.clone())
     let defs: Vec<vein.Val> = []
-    let wants_sandbox = allowed.any({ a => a.starts_with("sandbox__") })
-    if wants_sandbox {
-        let sid = if run_id > 0 { sandbox_for_run(w, mut h, run_id)? } else { sandbox_for_chat(w, mut h, chat_id)? }
-        if !sid.is_empty() {
-            let (st, body) = sbox_call(w, .Get, "/api/orchestration/sandboxes/$sid/exec/tools", "")
-            if st >= 200 && st < 300 {
-                let doc = h.parse(body) ?? vein.Val.Null
-                let tools = h.field(doc, "tools")
-                if tools is .List { .. } {
-                    for i in 0..tools.len() {
-                        let tool = h.at(tools, i)
-                        let tname = h.field_str(tool, "name")
-                        let full = "sandbox__$tname"
-                        if !allowed.contains(full.clone()) { continue }
-                        let desc = h.field_str(tool, "description")
-                        let raw_schema = h.field(tool, "inputSchema")
-                        let params = if raw_schema is .Obj { .. } { raw_schema } else { schema_obj(mut h, [], []) }
-                        defs.push(tool_def(mut h, full, desc, params))
-                    }
-                }
-            }
-        }
-    }
+    defs = with_sandbox_defs(w, mut h, allowed.clone(), defs, run_id, chat_id)?
     if allowed.contains("factory__notify_supervisor") {
         let params = schema_obj(mut h, [
             ("summary", schema_prop(mut h, "string", "A short title, e.g. \"Triage findings\".")),
@@ -353,6 +395,7 @@ pub fn worker_tool_defs(w: World, mut h: vein.Heap, run_id: i64, chat_id: i64, s
         let params = schema_obj(mut h, [("questions", qs)], ["questions"])
         defs.push(tool_def(mut h, "chat__ask", "Ask the human operator one or more questions. Use only when you cannot proceed without a decision only they can make.", params))
     }
+    defs = with_checklist_defs(mut h, allowed, move defs)
     defs
 }
 
@@ -520,6 +563,112 @@ priv fn vcs_open_pr(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, space
     ToolOutcome { text: h.json_str(out), is_error: false, terminal: false, success: false }
 }
 
+/// The task this chat works on, if any: its own, else its run's.
+priv fn checklist_task_of(w: World, chat_id: i64, run_id: i64) -> i64 needs { Data } fails { Stop } {
+    let rows = ask_now("SELECT coalesce(task_id, 0) FROM chats WHERE id = ?", [int(chat_id)])?
+    let tid = if rows.is_empty() { 0 } else { cell_num(rows[0][0]).to_i64() }
+    if tid > 0 { return tid }
+    if run_id > 0 {
+        let r = ask_now("SELECT coalesce(task_id, 0) FROM workflow_runs WHERE id = ?", [int(run_id)])?
+        if !r.is_empty() { return cell_num(r[0][0]).to_i64() }
+    }
+    0
+}
+
+/// This chat's own checklist, from its latest checklist event; None when it has written none.
+priv fn checklist_chat_items(w: World, chat_id: i64) -> Option<Vec<ChecklistItem>> needs { Data } fails { Stop } {
+    let rows = ask_now("SELECT payload FROM chat_events WHERE chat_id = ? AND kind = 'internal' AND json_extract(payload, '$.checklist') IS NOT NULL ORDER BY id DESC LIMIT 1", [int(chat_id)])?
+    if rows.is_empty() { return .None }
+    let h = vein.Heap.new()
+    let doc = h.parse(cell_str(rows[0][0])) ?? vein.Val.Null
+    if !h.has(doc, "checklist") { return .None }
+    .Some(checklist_parse(h.field_str(doc, "checklist")))
+}
+
+/// The checklist a chat sees: its own when it has written one, else the block at the
+/// end of its task's description (which a person may have written by hand).
+pub fn checklist_current(w: World, chat_id: i64, run_id: i64) -> Vec<ChecklistItem> needs { Data } fails { Stop } {
+    match checklist_chat_items(w, chat_id)? {
+        .Some(items) => items,
+        .None => {
+            let tid = checklist_task_of(w, chat_id, run_id)?
+            if tid <= 0 { return [] }
+            let rows = ask_now("SELECT coalesce(description, '') FROM tasks WHERE id = ?", [int(tid)])?
+            if rows.is_empty() { [] } else { checklist_of(cell_str(rows[0][0])) }
+        }
+    }
+}
+
+/// Writes a checklist: an internal event on this chat (its own list), and, when the
+/// chat has a task, the same list at the end of the task's description with a revision.
+priv fn checklist_write_tool(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, agent: str, items: Vec<ChecklistItem>) -> ToolOutcome needs { Data, std.sys.Clock } fails { Stop } {
+    let block = checklist_render(items.clone())
+    let done = checklist_done_count(items.clone())
+    let total = items.len().to_i64()
+    let now = tool_now()
+    let tip = branch_tip(w, chat_id)
+    let payload = pack(mut h, [("checklist", h.str(block.clone())), ("items", checklist_val(mut h, items.clone())), ("by", h.str(agent.clone()))])
+    let summary = "checklist: $done of $total complete"
+    let rows = put([step("INSERT INTO chat_events (chat_id, parent_id, kind, payload, summary, occurred_at) VALUES (?, ?, 'internal', ?, ?, ?) RETURNING id",
+        [int(chat_id), if tip > 0 { int(tip) } else { bsqlite.OwnedVal.Null }, t(h.json_str(payload)), t(summary), int(now)])])?
+    let eid = cell_num(rows.items[0][0]).to_i64()
+    let _ = put([step("UPDATE chats SET current_event_id = ?, updated_at = ? WHERE id = ?", [int(eid), int(now), int(chat_id)])])?
+    let tid = checklist_task_of(w, chat_id, run_id)?
+    if tid > 0 {
+        let trows = ask_now("SELECT coalesce(description, '') FROM tasks WHERE id = ?", [int(tid)])?
+        if !trows.is_empty() {
+            let old = cell_str(trows[0][0])
+            let (prose, _b) = checklist_split(old.clone())
+            let new_desc = checklist_join(prose, items.clone())
+            if new_desc != old {
+                let changes = pack(mut h, [("description", pack(mut h, [("from", h.str(old.clone())), ("to", h.str(new_desc.clone()))]))])
+                let _ = put([
+                    step("UPDATE tasks SET description = ?, updated_at = ? WHERE id = ?", [t(new_desc.clone()), int(now), int(tid)]),
+                    step("INSERT INTO task_revisions (task_id, author_username, comment, changes, created_at) VALUES (?, NULL, '', ?, ?)", [int(tid), t(h.json_str(changes)), int(now)]),
+                ])?
+            }
+        }
+    }
+    let text = if total == 0 { "Checklist cleared." } else { "Checklist updated: $done of $total complete.\n$block" }
+    if total > 0 && done == total { text.push("\nAll items are complete — wrap up and finish with factory__stage_outcome.") }
+    ToolOutcome { text: text, is_error: false, terminal: false, success: false }
+}
+
+/// Parses and validates a chat__checklist_write call, then writes the list.
+priv fn checklist_write_call(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, agent: str, args: vein.Val) -> ToolOutcome needs { Data, std.sys.Clock } fails { Stop } {
+    let raw0 = h.field(args, "items")
+    let raw = if !(raw0 is .Null) { raw0 } else { h.field(args, "todos") }
+    if !(raw is .List { .. }) { return tool_fail("`items` must be a list of {text, done, level?} — the complete list, which replaces the previous one") }
+    if raw.len() > 100 { return tool_fail("a checklist holds at most 100 items; trim it or split the work") }
+    let items: Vec<ChecklistItem> = []
+    for i in 0..raw.len() {
+        let it = h.at(raw, i)
+        let text0: str = { let t0 = h.field_str(it, "text"); if t0.trim().is_empty() { h.field_str(it, "content") } else { t0 } }
+        let text1: str = { let t1 = text0.clone(); if t1.trim().is_empty() { h.field_str(it, "step") } else { t1 } }
+        let text2: str = { let t2 = text1.clone(); if t2.trim().is_empty() { h.field_str(it, "title") } else { t2 } }
+        if text2.trim().is_empty() { return tool_fail("item ${i + 1} has no text") }
+        let done_v = h.field(it, "done")
+        let done = match done_v { .Bool(b) => b, _ => h.field_str(it, "status") == "completed" }
+        let lvl_v = h.field(it, "level")
+        let level = match lvl_v { .Num(n) => n.to_i64(), _ => 0 }
+        items.push(ChecklistItem { text: text2.trim().clone(), done: done, level: level })
+    }
+    checklist_write_tool(w, mut h, chat_id, run_id, agent, items)?
+}
+
+/// The checklist tools, reached from execute_worker_tool's tail so its dispatch stays as it was.
+priv fn checklist_tool_fallback(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, agent: str, name: str, args: vein.Val) -> ToolOutcome needs { Data, std.sys.Clock } fails { Stop } {
+    if name == "chat__checklist_write" { return checklist_write_call(w, mut h, chat_id, run_id, agent, args)? }
+    if name == "chat__checklist_read" {
+        let items = checklist_current(w, chat_id, run_id)?
+        let done = checklist_done_count(items.clone())
+        let total = items.len().to_i64()
+        let out = pack(mut h, [("items", checklist_val(mut h, items)), ("done", vein.Val.Num(done.to_f64())), ("total", vein.Val.Num(total.to_f64()))])
+        return ToolOutcome { text: h.json_str(out), is_error: false, terminal: false, success: false }
+    }
+    tool_fail("there is no tool `$name`")
+}
+
 /// Runs one tool call for a worker chat. Returns what the model sees, and whether it ended the stage.
 pub fn execute_worker_tool(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64, space: str, agent: str, name: str, args: vein.Val) -> ToolOutcome needs { Data, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Random, http.Client, std.sys.Clock } fails { Stop } {
     if name.starts_with("sandbox__") {
@@ -671,7 +820,7 @@ pub fn execute_worker_tool(w: World, mut h: vein.Heap, chat_id: i64, run_id: i64
         let out = pack(mut h, [("ok", vein.Val.Bool(true)), ("notice_id", vein.Val.Num(nid.to_f64())), ("status", h.str("pending")), ("note", h.str("Your questions are with the operator."))])
         return ToolOutcome { text: h.json_str(out), is_error: false, terminal: false, success: false }
     }
-    tool_fail("there is no tool `$name`")
+    checklist_tool_fallback(w, mut h, chat_id, run_id, agent.clone(), name.clone(), args)?
 }
 
 priv fn insert_worker_event(w: World, mut h: vein.Heap, chat_id: i64, kind: str, payload: str, tool_name: str, tool_call_id: str, tool_ok: bool, is_error: bool) -> i64 needs { Data, std.sys.Clock } fails { Stop } {
